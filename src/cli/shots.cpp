@@ -1159,6 +1159,21 @@ if (shot == "settings-menu") {
     rt.press_key(mayag::Key::enter);
     rt.press_key(mayag::Key::down);
 }
+if (shot == "font-menu") {   // a typeface menu open and browsed: rows in their faces, the terminal in the hot one
+    if (!rt.model().cfg.demo) rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[2J\x1b[HThe quick brown fox 0123456789 {}[]()=>!= -> ~/src/main.cpp\r\n"}}});
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.settings.open = true; m.settings.t = 1.0f; }}});
+    rt.tick();
+    const char* row = std::getenv("HAND_MENU_ROW");   // "family" (default) or "ui"
+    const auto specs = hand::setting_specs(rt.model().cfg);
+    std::size_t at = 0;
+    while (at < specs.size() && !(specs[at].section == "font" && specs[at].key == (row ? row : "family"))) ++at;
+    rt.send(hand::App::Msg{hand::App::Panel{mayag::dsl::SettingsOp{[at, sp = std::make_shared<std::vector<mayag::dsl::SettingSpec>>(specs)](mayag::dsl::SettingsPanelState& s) {
+        mayag::dsl::settings_ops::open_menu(s, *sp, at);
+    }}}});
+    const int downs = std::getenv("HAND_MENU_DOWN") ? std::atoi(std::getenv("HAND_MENU_DOWN")) : 3;
+    for (int i = 0; i < downs; ++i) { rt.press_key(mayag::Key::down); rt.tick(); }
+    for (int i = 0; i < 6; ++i) rt.tick();
+}
 rt.tick();
 const auto px = rt.window().read_pixels();
 const int W = static_cast<int>(size.x * 2.0f);

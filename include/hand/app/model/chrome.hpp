@@ -43,6 +43,13 @@ struct SettingsModel {
     float                          t = 0.0f;   ///< 0..1, eased in and out
 };
 
+/// A typeface menu row's face, in a preview role: which family, and whether
+/// it is in the font stack yet (the row is set in it from then on).
+struct FontPreview {
+    std::string family;
+    bool        ready = false;
+};
+
 /// The confirmation dialog: one question at a time.
 struct Ask {
     enum class Kind : std::uint8_t { paste, close_tab, quit, close_file };

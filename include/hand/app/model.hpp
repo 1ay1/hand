@@ -61,6 +61,9 @@ struct Model {
     Config                  cfg;
     Env                     env;                  ///< from Flags
     std::shared_ptr<const mayag::typo::FontStack> fonts;   ///< from Flags: what cells are measured with
+    /// What each typeface-menu preview role holds (App::sync_font_previews):
+    /// the family, and whether its face is in the stack yet.
+    std::vector<FontPreview> font_previews;
     // time, stamped by App's root update from the step time jaal passes in
     // (never read from a clock): every message one step folds agrees on it
     mayag::SteadyClock::time_point now{};          ///< this step

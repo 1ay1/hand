@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -53,13 +54,42 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
         ::unlink(path.c_str());
         v.ui_fonts = {"Noto Sans", "Inter"};   // another machine, another order
         const std::string pr = hand::resolve_font_family(v);
-        ok(s2 && pr.empty() && v.ui_font == 0 && hand::ui_family_of(v) == hand::ui_role(0),
+        ok(s2 && pr.empty() && v.ui_font == 0 && hand::ui_family_of(v) == hand::kUiRole && hand::ui_font_name(v) == "Noto Sans",
            "font.ui is kept by name and found on another machine's list");
         hand::Config w;
         ok(hand::ui_family_of(w) == mayag::FontFamily::ui, "no UI faces found: the chrome uses the stack's own UI chain");
         const auto& m = rt.model();
         ok(hand::App::theme(m).font_family == hand::ui_family_of(m.cfg) && hand::App::theme(m).font_size == m.ui_font_size,
            "the theme carries font.ui and font.ui_size to every widget");
+    }
+    std::printf("    fonts: %zu terminal families, %zu interface families offered\n", rt.model().cfg.fonts.size(),
+                rt.model().cfg.ui_fonts.size());
+    if (rt.model().fonts && rt.model().cfg.fonts.size() > 1) {   // every installed family offered, each loaded when needed
+        const auto& cfg = rt.model().cfg;
+        ok(cfg.ui_fonts.size() >= cfg.fonts.size(), "the interface menu offers every family installed");
+        using E = mayag::Edit<hand::App::Model>;
+        // choosing another terminal face: it is loaded (off the UI thread in a
+        // window; inline here) into the terminal's role, and the cell re-measured
+        const std::string want = cfg.fonts.back();
+        const auto specs = hand::setting_specs(cfg);
+        std::size_t row = 0;
+        while (row < specs.size() && !(specs[row].section == "font" && specs[row].key == "family")) ++row;
+        rt.send(hand::App::Msg{hand::App::Panel{mayag::dsl::SettingsOp{[row, n = cfg.fonts.size()](mayag::dsl::SettingsPanelState& s) {
+            s.out.push_back({mayag::dsl::SettingEdit::Op::set, row, static_cast<float>(n - 1), 0});
+        }}}});
+        for (int i = 0; i < 4; ++i) rt.tick();
+        ok(rt.model().fonts->family_name(hand::kTermRole) == want, "font.family loads the chosen family into the terminal's role");
+        // the open menu's rows on screen get their faces; nothing else is loaded
+        rt.send(hand::App::Msg{E{[](hand::App::Model& mm) { mm.settings.open = true; }}});
+        rt.send(hand::App::Msg{hand::App::Panel{mayag::dsl::SettingsOp{[row, sp = std::make_shared<std::vector<mayag::dsl::SettingSpec>>(specs)](mayag::dsl::SettingsPanelState& s) {
+            mayag::dsl::settings_ops::open_menu(s, *sp, row);
+        }}}});
+        for (int i = 0; i < 4; ++i) rt.tick();
+        std::size_t ready = 0;
+        for (const auto& p : rt.model().font_previews) ready += p.ready ? 1 : 0;
+        ok(ready > 0 && ready <= hand::kPreviewRoles, "the typeface menu's rows on screen are set in their own faces");
+        rt.send(hand::App::Msg{hand::App::ToggleSettings{}});
+        rt.tick();
     }
     {   // two sizes: the terminal (the file list is terminal text) and the interface
         using E = mayag::Edit<hand::App::Model>;

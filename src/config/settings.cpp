@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <sstream>
 
 namespace hand {
@@ -340,11 +341,16 @@ dsl::SettingSpec spec_of(const Row& r, const Config& c, const Config& d, mayag::
     if (r.options) s.options = r.options(c);
     const std::string_view key = r.key;
     if (key == "scheme") s.option_swatches = scheme_swatches();
-    // a typeface menu previews every option in its own face
-    if (std::string_view{r.section} == "font" && key == "family")
-        for (std::size_t i = 0; i < c.fonts.size(); ++i) s.option_families.push_back(mono_role(i));
-    if (std::string_view{r.section} == "font" && key == "ui")
-        for (std::size_t i = 0; i < c.ui_fonts.size(); ++i) s.option_families.push_back(ui_role(i));
+    // a typeface menu previews its options in their own faces: the rows on
+    // screen borrow preview roles (App::sync_font_previews loads them); the
+    // rest set their name in the menu's face until they come into view
+    if (std::string_view{r.section} == "font" && (key == "family" || key == "ui")) {
+        const auto& names = key == "family" ? c.fonts : c.ui_fonts;
+        s.option_families.assign(names.size(), key == "family" ? mayag::FontFamily::mono : mayag::FontFamily::ui);
+        for (std::size_t i = 0; i < c.previews.size(); ++i)
+            if (c.previews[i].mono == (key == "family") && c.previews[i].index < names.size())
+                s.option_families[c.previews[i].index] = preview_role(i);   // slot i holds that row's face
+    }
     s.modified = std::fabs(r.get(c) - r.get(d)) > 1e-4f;
     return s;
 }
@@ -365,6 +371,7 @@ std::uint64_t settings_key(const Config& c) {
     }
     for (const auto& f : c.fonts) for (char ch : f) mix(static_cast<unsigned char>(ch));
     for (const auto& f : c.ui_fonts) for (char ch : f) mix(static_cast<unsigned char>(ch));
+    for (const auto& p : c.previews) mix(static_cast<std::uint64_t>(p.index) << 1 | (p.mono ? 1u : 0u));
     return h;
 }
 
@@ -429,8 +436,47 @@ std::string resolve_font_family(Config& c) {
 }
 
 mayag::FontFamily ui_family_of(const Config& c) {
-    if (c.ui_fonts.empty()) return mayag::FontFamily::ui;
-    return ui_role(static_cast<std::size_t>(std::clamp(c.ui_font, 0, static_cast<int>(c.ui_fonts.size()) - 1)));
+    return c.ui_fonts.empty() ? mayag::FontFamily::ui : kUiRole;
+}
+
+std::string term_font_name(const Config& c) {
+    if (c.fonts.empty()) return {};
+    return c.fonts[static_cast<std::size_t>(std::clamp(c.font_family, 0, static_cast<int>(c.fonts.size()) - 1))];
+}
+std::string ui_font_name(const Config& c) {
+    if (c.ui_fonts.empty()) return {};
+    return c.ui_fonts[static_cast<std::size_t>(std::clamp(c.ui_font, 0, static_cast<int>(c.ui_fonts.size()) - 1))];
+}
+
+namespace {
+/// hand's favourite terminal faces, best first: offered first when installed.
+constexpr std::array<std::string_view, 9> kPreferredMono{
+    "JetBrainsMono Nerd Font", "JetBrains Mono", "Iosevka", "Berkeley Mono", "Geist Mono",
+    "CaskaydiaCove Nerd Font Mono", "Lilex Nerd Font Mono", "Fira Code", "DejaVu Sans Mono"};
+constexpr std::array<std::string_view, 5> kPreferredUi{"Inter", "Inter Variable", "Geist", "IBM Plex Sans", "Roboto"};
+}  // namespace
+
+void fill_font_lists(Config& c, const std::vector<InstalledFamily>& installed) {
+    // Every family installed, in both menus (a terminal in a proportional
+    // face is odd, but it is the user's machine and the user's choice): the
+    // preferred ones that are installed first -- the default is the first --
+    // then for the terminal the fixed-pitch families, then everything else,
+    // each group by name (the database sorts them).
+    const auto build = [&](std::span<const std::string_view> preferred, bool mono_first) {
+        std::vector<std::string> out;
+        std::vector<bool> taken(installed.size(), false);
+        for (auto p : preferred)
+            for (std::size_t i = 0; i < installed.size(); ++i)
+                if (!taken[i] && installed[i].name == p) { out.push_back(installed[i].name); taken[i] = true; break; }
+        for (int pass = mono_first ? 0 : 1; pass < 2; ++pass)
+            for (std::size_t i = 0; i < installed.size(); ++i)
+                if (!taken[i] && (pass == 1 || installed[i].monospace)) { out.push_back(installed[i].name); taken[i] = true; }
+        return out;
+    };
+    c.fonts = build(kPreferredMono, true);
+    c.ui_fonts = build(kPreferredUi, false);
+    c.font_family = std::clamp(c.font_family, 0, std::max(static_cast<int>(c.fonts.size()) - 1, 0));
+    c.ui_font = std::clamp(c.ui_font, 0, std::max(static_cast<int>(c.ui_fonts.size()) - 1, 0));
 }
 
 // ── hand.vibe ──────────────────────────────────────────────────────────────

@@ -31,7 +31,7 @@ struct App {
     /// never the UI thread (a pty write, a save); `task` (core): one that may
     /// block for long, on the pool.
     using Cmd = mayag::Cmd<Msg, mayag::set_title, mayag::write_clipboard, mayag::read_clipboard, mayag::window_action,
-                           mayag::world>;
+                           mayag::load_font, mayag::world>;
     using Sub = mayag::Sub<Msg>;
     /// update is handed the step's time (jaal reads the clock, never hand).
     using Clock = mayag::SteadyClock;
@@ -66,7 +66,7 @@ struct App {
     using DialogFocus = msg::DialogFocus;
     using Answer = msg::Answer;         using RememberToggle = msg::RememberToggle;
     using RequestQuit = msg::RequestQuit; using WindowAct = msg::WindowAct;
-    using Panel = msg::Panel;           using ToggleSettings = msg::ToggleSettings;
+    using Panel = msg::Panel;           using ToggleSettings = msg::ToggleSettings;  using FontIn = msg::FontIn;
     using OpenHosts = msg::OpenHosts;   using HostsKey = msg::HostsKey;     using ConnectHost = msg::ConnectHost;
     using ConnectTyped = msg::ConnectTyped; using Reconnect = msg::Reconnect; using RetryTick = msg::RetryTick; using Where = msg::Where;
     using ToggleManager = msg::ToggleManager; using Manager = msg::Manager;
@@ -129,6 +129,7 @@ struct App {
     static Cmd update(Model&, WindowAct w) { return mayag::WindowAction{.kind = w.kind}; }
     static Cmd update(Model& m, Panel p);
     static Cmd update(Model& m, ToggleSettings);
+    static Cmd update(Model& m, FontIn f);
     // TabMsg (src/app/tabs.cpp)
     static Cmd update(Model& m, NewTab);
     static Cmd update(Model& m, CloseTab c);
@@ -288,6 +289,12 @@ struct App {
     static void settle_scroll(Model& m);
     /// Bring the terminal in line with m.cfg after an edit.
     static void apply(Model& m, const Config& before);
+    /// Load what the fonts now need (src/app/settings.cpp): the chosen
+    /// terminal and interface faces when they changed, and the typeface
+    /// menu's rows on screen into preview roles.
+    static Cmd sync_fonts(Model& m, const Config& before, bool settled = false);
+    static Cmd sync_font_previews(Model& m);
+    static void rebuild_previews(Model& m);
 };
 
 }  // namespace hand

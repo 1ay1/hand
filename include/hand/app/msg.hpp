@@ -182,7 +182,10 @@ struct RequestQuit {};                                             ///< the wind
 struct WindowAct { mayag::WindowAction::Kind kind; };             ///< move / minimise / maximise (no title bar)
 struct Panel { mayag::dsl::SettingsOp op; };                      ///< an interaction in the settings panel
 struct ToggleSettings {};                                          ///< ctrl+,
-using WindowMsg = std::variant<RequestQuit, WindowAct, Panel, ToggleSettings>;
+/// A face is in the font stack (LoadFont answered): `role` now shows
+/// `family` ("" = not installed). The terminal's role re-measures the cell.
+struct FontIn { mayag::FontFamily role = mayag::FontFamily::ui; std::string family; };
+using WindowMsg = std::variant<RequestQuit, WindowAct, Panel, ToggleSettings, FontIn>;
 
 // ── ssh: the picker and connecting ─────────────────────────────────────────
 /// Where a connection opens.

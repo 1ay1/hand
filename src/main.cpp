@@ -61,9 +61,24 @@ std::vector<std::string_view> mono_candidates() {
     return v;
 }
 
+/// What hand.vibe chose, for the stack built on mayag's worker while the
+/// window opens (font_loader is a plain function: it reads these). Set once
+/// in main before the window opens; read once by that build.
+std::string g_term_font, g_ui_font;
+
+/// Every family installed, from mayag's font database (no face opened).
+std::vector<hand::InstalledFamily> installed_families(bool system) {
+    std::vector<hand::InstalledFamily> v;
+    if (!system) return v;
+    for (const auto& f : typo::system::Database::instance().families()) v.push_back({f.name, f.monospace});
+    return v;
+}
+
 /// The font stack: the first mono face leads (the chrome is mono too), and
-/// every installed candidate becomes custom_family(i) so font.family switches
-/// live without reading a file on the UI thread.
+/// only the faces in use now are loaded -- the terminal's (kTermRole) and
+/// the interface's (kUiRole). Every other installed family is offered by
+/// name and loaded when it is shown or chosen (App: LoadFont, off the UI
+/// thread), so start-up costs the same with 10 fonts installed or 1000.
 std::shared_ptr<typo::FontStack> load_fonts(bool system) {
     std::shared_ptr<typo::FontStack> s;
     if (!system) {
@@ -84,38 +99,18 @@ std::shared_ptr<typo::FontStack> load_fonts(bool system) {
         startup::mark("  fonts: default stack");
         (void)typo::system::attach_family(*s, FontFamily::mono, mono);
         startup::mark("  fonts: mono family");
-        // every installed candidate into its own role (config.hpp), once per
-        // DESIGN: the choices font.family and font.ui offer. A menu of fonts is
-        // a menu of looks, so it leaves out what isn't one: a second build of
-        // a face already listed ("Inter Variable" after "Inter") and the
-        // metric-compatible stand-ins distros install so documents keep their
-        // layout (Liberation, Nimbus, Free*: Arial and Courier clones).
-        const auto offered = [](std::string_view fam, const std::vector<std::string>& got) {
-            for (std::string_view clone : {"Liberation ", "Nimbus ", "FreeMono", "FreeSans", "Arimo", "Cousine", "Tinos"})
-                if (fam.starts_with(clone)) return false;
-            for (const auto& g : got)   // the same design under another build name
-                if (fam.size() > g.size() && fam.starts_with(g) && fam[g.size()] == ' ') return false;
-            return true;
-        };
-        const auto preload = [&](std::span<const std::string_view> cands, std::size_t cap, auto role) {
-            const auto& db = typo::system::Database::instance();
-            std::vector<std::string> got;
-            for (auto cand : cands) {
-                if (got.size() >= cap) break;
-                const typo::system::FontEntry* e = db.first_available(std::array{cand});
-                if (e == nullptr || std::find(got.begin(), got.end(), e->family) != got.end() || !offered(e->family, got)) continue;
-                const std::array<std::string_view, 1> one{cand};
-                if (auto a = typo::system::attach_family(*s, role(got.size()), one)) got.push_back(a->name);
-            }
-        };
-        preload(mono, hand::kMonoRoles, hand::mono_role);
-        startup::mark("  fonts: mono candidates");
-        std::vector<std::string_view> ui{"Inter", "Inter Variable", "Geist", "IBM Plex Sans", "Roboto"};
-        for (auto f : typo::system::ui_font_families())
-            if (std::find(ui.begin(), ui.end(), f) == ui.end()) ui.push_back(f);
-        preload(ui, hand::kUiRoles, hand::ui_role);
+        // the chosen faces (App::init resolves the same names against the same
+        // lists, so the roles hold what font.family / font.ui say)
+        hand::Config c;
+        c.font_family_wanted = g_term_font;
+        c.ui_font_wanted = g_ui_font;
+        hand::fill_font_lists(c, installed_families(true));
+        (void)hand::resolve_font_family(c);
+        if (const auto t = hand::term_font_name(c); !t.empty()) (void)typo::system::attach_loaded(*s, hand::kTermRole, typo::system::load_family(t));
+        if (const auto u = hand::ui_font_name(c); !u.empty()) (void)typo::system::attach_loaded(*s, hand::kUiRole, typo::system::load_family(u));
+        startup::mark("  fonts: chosen faces");
     }
-    return s;   // the family names live on the stack (family_name): App::init reads them
+    return s;
 }
 
 /// A screen exercising colours, attributes and wide glyphs, for --png/--headless.
@@ -178,6 +173,11 @@ int main(int argc, char** argv) {
         for (std::size_t k = 0; k < hand::presets::all.size(); ++k)
             if (hand::presets::all[k].name == sch) { cfg.scheme = static_cast<int>(k); break; }
     if (const char* mc = std::getenv("HAND_MIN_CONTRAST"); mc && *mc && mode != Mode::window) cfg.min_contrast = std::strtof(mc, nullptr);
+    // every installed family, for the font menus (the database is cached:
+    // ~10 ms, no face opened); the chosen ones the stack is built with
+    hand::fill_font_lists(cfg, installed_families(system_fonts));
+    g_term_font = cfg.font_family_wanted;
+    g_ui_font = cfg.ui_font_wanted;
 
     AppConfig ac{.title = "hand", .size = size, .decorated = cfg.decorations, .transparent = true, .option_as_alt = cfg.option_as_alt, .theme_morph = false, .fonts = scripted_fonts, .log_renderer = false};
     switch (mode) {

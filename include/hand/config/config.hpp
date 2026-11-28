@@ -18,16 +18,17 @@
 
 namespace hand {
 
-// ── typeface roles: where each preloaded face lives in the font stack ──────
-// Every candidate face is loaded at start into a mayag custom role, so
-// choosing one is writing a role byte (no file read while running). The
-// terminal's monospace candidates and the chrome's UI candidates each get a
-// block; main loads into them, the settings offer them, the view reads them.
-inline constexpr std::size_t kMonoRoles = 16;
-inline constexpr std::size_t kUiRoles   = mayag::custom_family_count - kMonoRoles;
-[[nodiscard]] constexpr mayag::FontFamily mono_role(std::size_t i) noexcept { return mayag::custom_family(i); }
-[[nodiscard]] constexpr mayag::FontFamily ui_role(std::size_t i) noexcept { return mayag::custom_family(kMonoRoles + i); }
-static_assert(kUiRoles >= 8, "room for a UI typeface picker");
+// ── typeface roles: where each face lives in the font stack ────────────────
+// The menus offer EVERY family installed (mayag's font database lists them,
+// no file opened). Faces are loaded on demand into mayag custom roles
+// (LoadFont, off the UI thread): the chosen terminal face and the chosen
+// interface face each have a role of their own, and the menu's rows borrow
+// a small ring of preview roles for the families on screen as it scrolls.
+inline constexpr mayag::FontFamily kTermRole = mayag::custom_family(0);
+inline constexpr mayag::FontFamily kUiRole   = mayag::custom_family(1);
+inline constexpr std::size_t kPreviewRoles = mayag::custom_family_count - 2;
+[[nodiscard]] constexpr mayag::FontFamily preview_role(std::size_t i) noexcept { return mayag::custom_family(2 + i % kPreviewRoles); }
+static_assert(kPreviewRoles >= 16, "a menu screen of previews, and a row either side");
 
 // What the widgets already name, hand uses as is: one type per idea.
 using CursorAnim = mayag::dsl::CursorMotion;
@@ -48,18 +49,24 @@ enum class CloseConfirm : std::uint8_t { never, running, always };
 struct Config {
     // font
     int   font_family = 0;          ///< index into `fonts`
-    /// The monospace families found on this machine, in preference order --
-    /// the choices for font.family. Filled at start from the loaded fonts
-    /// (App::Flags); never saved.
+    /// The families a terminal can use, found on this machine: every
+    /// fixed-pitch family installed, then hand's preferred ones that are
+    /// (by name), then the rest. The choices for font.family. Filled at start
+    /// from mayag's font database; never saved.
     std::vector<std::string> fonts;
     /// font.family as hand.vibe names it, read before the fonts are known;
     /// matched against `fonts` at start (resolve_font_family). Never saved.
     std::string font_family_wanted;
     /// The face the chrome is set in (tabs, settings, dialogs, the file pane):
-    /// an index into `ui_fonts`, the proportional families found at start.
+    /// an index into `ui_fonts`, every family installed.
     int   ui_font = 0;
     std::vector<std::string> ui_fonts;     ///< filled at start, never saved
     std::string ui_font_wanted;            ///< font.ui as hand.vibe names it (resolved at start)
+    /// The typeface menu's rows on screen, each in preview_role(slot): which
+    /// option of which menu the slot shows, once its face is loaded. Owned
+    /// by App::sync_font_previews; never saved.
+    struct Preview { bool mono = true; std::size_t index = 0; };
+    std::vector<Preview> previews;
     float ui_font_size = 12.5f;            ///< chrome text size, px
     float font_size = 13.0f;
     bool  ui_follows = false;              ///< the interface scales with the terminal's zoom (ctrl +/-)
@@ -174,9 +181,17 @@ bool setting_apply(Config& c, const mayag::dsl::SettingEdit& e);
 /// Match font_family_wanted (from hand.vibe) against `fonts` (found on this
 /// machine), setting font_family. Returns a problem, or "".
 std::string resolve_font_family(Config& c);
+/// One installed family: its name, and whether every cut is fixed-pitch.
+struct InstalledFamily { std::string name; bool monospace = false; };
+/// Every family installed, as the two menus list them (main fills them at
+/// start from mayag's font database).
+void fill_font_lists(Config& c, const std::vector<InstalledFamily>& installed);
 /// The role the chrome's text is set in (font.ui): FontFamily::ui when no
-/// UI face was preloaded.
+/// UI family was found.
 [[nodiscard]] mayag::FontFamily ui_family_of(const Config& c);
+/// The family font.family / font.ui name now ("" when none was found).
+[[nodiscard]] std::string term_font_name(const Config& c);
+[[nodiscard]] std::string ui_font_name(const Config& c);
 
 // ── the file ───────────────────────────────────────────────────────────────
 [[nodiscard]] std::string config_path();   ///< $HAND_CONFIG or ~/.config/hand/hand.vibe

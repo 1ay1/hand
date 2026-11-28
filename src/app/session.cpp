@@ -181,19 +181,8 @@ App::Cmd App::init(Model& m, const Flags& f) {
     m.env = f.env;
     m.fonts = f.fonts;
     m.wall_ms = m.env.wall_epoch_ms;
-    // the faces main preloaded into their roles (config.hpp): the choices
-    // font.family and font.ui offer on this machine
-    const auto found = [&](std::vector<std::string>& into, std::size_t n, auto role) {
-        into.clear();
-        if (!m.fonts) return;
-        for (std::size_t i = 0; i < n; ++i) {
-            const std::string& name = m.fonts->family_name(role(i));
-            if (name.empty() || std::ranges::find(into, name) != into.end()) break;
-            into.push_back(name);
-        }
-    };
-    found(m.cfg.fonts, kMonoRoles, mono_role);
-    found(m.cfg.ui_fonts, kUiRoles, ui_role);
+    // font.family / font.ui: the lists (every installed family) came with the
+    // config from main; the faces it names are in kTermRole / kUiRole
     if (std::string p = resolve_font_family(m.cfg); !p.empty()) {   // hand.vibe named a face this machine lacks
         m.toast.card = Toast{.title = "hand.vibe", .body = std::move(p), .kind = Toast::Kind::error};
         ++m.toast.serial;
