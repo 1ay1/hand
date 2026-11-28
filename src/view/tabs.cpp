@@ -63,7 +63,7 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
     // the last command that ran: going now, or how it ended
     std::optional<Term::Command> last;
     if (se.term) {
-        const auto cs = se.term->commands();
+        const auto& cs = se.term->commands();
         for (auto it = cs.rbegin(); it != cs.rend(); ++it) if (it->ran) { last = *it; break; }
     }
     const std::string running = last && !last->finished ? se.term->command_text(*last) : std::string{};

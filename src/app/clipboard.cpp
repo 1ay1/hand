@@ -100,7 +100,7 @@ App::Cmd App::update(Model& m, CopyKey k) {
 
 App::Cmd App::update(Model& m, CopyOutput) {
     Session& se = m.tab();
-    const auto cs = se.term->commands();
+    const auto& cs = se.term->commands();
     for (auto it = cs.rbegin(); it != cs.rend(); ++it) {
         if (!it->ran || !it->finished) continue;
         const std::string out = se.term->output_text(*it);

@@ -270,6 +270,149 @@ if (shot == "flood") {   // a real shell running a firehose: frames keep coming,
                 frames, secs, frames / secs, worst, mbps, rss_mb(), stop_ms);
     return (worst < 100.0 && rss_mb() < 400.0 && stop_ms < 1000.0) ? 0 : 1;
 }
+if (shot == "scrollback") {   // an agent's session: history full to the limit, then everything you do in it
+    using clk = std::chrono::steady_clock;
+    // agentty-style output: wrapped prose, code, box drawing, colours, a prompt mark now and then
+    const auto chunk = [](int i) {
+        std::string s;
+        if (i % 40 == 0) s += "\x1b]133;A\a\x1b[1;35m\u276F\x1b[0m \x1b]133;B\afix the scrollback lag\r\n\x1b]133;C\a";
+        switch (i % 5) {
+            case 0: s += "\x1b[1m\u25CF\x1b[0m Reading \x1b[36msrc/app/session.cpp\x1b[0m \x1b[2m(lines " + std::to_string(i) + "-" + std::to_string(i + 80) + ")\x1b[0m\r\n"; break;
+            case 1: s += "  \u2502 \x1b[38;5;" + std::to_string(16 + i % 200) + "m" + std::string(60 + i % 90, static_cast<char>('a' + i % 26)) + "\x1b[0m\r\n"; break;
+            case 2: s += "The view is rebuilt every frame, and \x1b[3meach\x1b[0m rebuild walks rows that never changed; "
+                         "that is the part to cut, so the frame only pays for what is on screen \u2014 " + std::to_string(i) + " \u2713\r\n"; break;
+            case 3: s += "\x1b[32m+\x1b[0m    if (dirty) redraw(" + std::to_string(i) + ");   // \u00e9\u00e8 \u4e2d\u6587 \U0001F680\r\n"; break;
+            default: s += "\x1b[48;5;236m " + std::string(200, '-') + " \x1b[0m\r\n"; break;
+        }
+        if (i % 40 == 39) s += "\x1b]133;D;0\a";
+        return s;
+    };
+    const int lines = std::getenv("HAND_SB_LINES") ? std::atoi(std::getenv("HAND_SB_LINES")) : 100000;
+    const auto f0 = clk::now();
+    {
+        std::string all;
+        for (int i = 0; i < lines + 2000; ++i) {
+            all += chunk(i);
+            if (all.size() > (1u << 20)) { rt.send(hand::App::Msg{hand::App::Output{std::move(all)}}); all.clear(); }
+        }
+        rt.send(hand::App::Msg{hand::App::Output{std::move(all)}});
+    }
+    for (int i = 0; i < 10; ++i) rt.tick();
+    const double fill_ms = std::chrono::duration<double, std::milli>(clk::now() - f0).count();
+    const auto info = rt.model().tab().term->scroll_info();
+    std::printf("scrollback (%d cols x %d rows): history %d rows (total %d), filled in %.0f ms, peak rss %.0f MB\n",
+                rt.model().tab().term->cols(), rt.model().tab().term->rows(), rt.model().tab().term->history(), info.total, fill_ms,
+                static_cast<double>(hand::plat::peak_rss()) / (1024.0 * 1024.0));
+    const int N = std::getenv("HAND_BENCH_LOOP") ? std::atoi(std::getenv("HAND_BENCH_LOOP")) : 120;
+    {   // output throughput with the history FULL: every new line evicts the oldest
+        std::vector<std::string> chunks;
+        int kk = 500000;
+        for (int c = 0; c < 12; ++c) { std::string s; while (s.size() < (1u << 20)) s += chunk(kk++); chunks.push_back(std::move(s)); }
+        const auto a = clk::now();
+        double worst = 0;
+        for (auto& s : chunks) {
+            const auto b = clk::now();
+            rt.send(hand::App::Msg{hand::App::Output{std::move(s)}});
+            worst = std::max(worst, std::chrono::duration<double, std::milli>(clk::now() - b).count());
+        }
+        const double secs = std::chrono::duration<double>(clk::now() - a).count();
+        std::printf("  output, history full: %.0f MB/s  (worst 1 MB update+frame %.1f ms)\n", 12.0 / secs, worst);
+    }
+    const auto run = [&](const char* what, auto&& poke) {
+        if (const char* only = std::getenv("HAND_BENCH_ONLY"); only && !std::string_view{what}.starts_with(only)) return;
+        for (int i = 0; i < 5; ++i) { poke(N + i); rt.tick(); }
+        std::vector<double> ms;
+        double view = 0, layout = 0, paint = 0, render = 0;
+        for (int i = 0; i < N; ++i) {
+            const auto a = clk::now();
+            poke(i);
+            rt.tick();
+            ms.push_back(std::chrono::duration<double, std::milli>(clk::now() - a).count());
+            const auto& f = rt.host().latency().last();
+            view += f.view_ms; layout += f.layout_ms; paint += f.paint_ms; render += f.render_ms;
+        }
+        std::sort(ms.begin(), ms.end());
+        double sum = 0; for (double x : ms) sum += x;
+        std::printf("  %-30s mean %7.3f  p50 %7.3f  p95 %7.3f  worst %7.2f ms   (view %.3f layout %.3f paint %.3f raster %.3f)\n", what,
+                    sum / N, ms[ms.size() / 2], ms[ms.size() * 95 / 100], ms.back(), view / N, layout / N, paint / N, render / N);
+    };
+    int k = lines + 2000;
+    run("idle frame", [&](int) { rt.window().move_to(Vec2{600.0f, 400.0f}); });
+    run("typing (a char/frame)", [&](int i) { rt.post(hand::App::Msg{hand::App::Output{std::string(1, static_cast<char>('a' + i % 26))}}); });
+    run("streaming (a line/frame)", [&](int) { rt.post(hand::App::Msg{hand::App::Output{chunk(k++)}}); });
+    run("streaming (40 lines/frame)", [&](int) { std::string s; for (int j = 0; j < 40; ++j) s += chunk(k++); rt.post(hand::App::Msg{hand::App::Output{s}}); });
+    // a TUI repainting its bottom panel in place (agentty's input box + status), synchronized
+    run("TUI repaint (12 rows)", [&](int i) {
+        std::string s = "\x1b[?2026h\x1b[12A\r";
+        for (int j = 0; j < 12; ++j) s += "\x1b[2K\x1b[38;5;" + std::to_string(100 + (i + j) % 100) + "m\u2502 status " + std::to_string(i) + " " + std::string(80, 'x') + "\x1b[0m\r\n";
+        s += "\x1b[?2026l";
+        rt.post(hand::App::Msg{hand::App::Output{s}});
+    });
+    run("wheel, near the bottom", [&](int i) { rt.window().scroll(Vec2{600.0f, 400.0f}, Vec2{0.0f, (i / 30) % 2 ? -48.0f : 48.0f}); });
+    // maya's inline frame: the live region (here a whole screen tall) rewritten in place, synchronized
+    run("inline frame (screen tall)", [&](int i) {
+        const int rows = rt.model().tab().term->rows() - 1;
+        std::string s = "\x1b[?2026h\x1b[" + std::to_string(rows) + "A\r";
+        for (int j = 0; j < rows; ++j) s += "\x1b[2K" + chunk(i * 7 + j).substr(0, 0) + "\x1b[38;5;" + std::to_string(100 + (i + j) % 100) + "m\u2502 " + std::string(90, static_cast<char>('a' + (i + j) % 26)) + "\x1b[0m\r\n";
+        s += "\x1b[?2026l";
+        rt.post(hand::App::Msg{hand::App::Output{s}});
+    });
+    // maya's HardReset: wipe screen + history, reprint the transcript. One update; its cost is parse + reflow.
+    const char* only_env = std::getenv("HAND_BENCH_ONLY");
+    const std::string_view only = only_env ? only_env : "";
+    if (only.empty() || only == "reset") for (const int n : {2000, 20000}) {
+        std::string s = "\x1b[?2026h\x1b[H\x1b[2J\x1b[3J";
+        for (int j = 0; j < n; ++j) s += chunk(j);
+        s += "\x1b[?2026l";
+        const auto a = clk::now();
+        rt.send(hand::App::Msg{hand::App::Output{s}});
+        const double ms = std::chrono::duration<double, std::milli>(clk::now() - a).count();
+        std::printf("  HardReset + reprint %6d lines   %.1f ms  (%.1f MB, %.0f MB/s)\n", n, ms, static_cast<double>(s.size()) / 1e6,
+                    static_cast<double>(s.size()) / 1e6 / (ms / 1e3));
+    }
+    if (only.empty()) {   // and history back to full for what follows
+        std::string all;
+        for (int i = 0; i < lines; ++i) { all += chunk(k++); if (all.size() > (1u << 20)) { rt.send(hand::App::Msg{hand::App::Output{std::move(all)}}); all.clear(); } }
+        rt.send(hand::App::Msg{hand::App::Output{std::move(all)}});
+    }
+    rt.send(hand::App::Msg{hand::App::ScrollToLine{static_cast<double>(info.total / 3)}});
+    for (int i = 0; i < 60; ++i) rt.tick();
+    run("wheel, deep in history", [&](int i) { rt.window().scroll(Vec2{600.0f, 400.0f}, Vec2{0.0f, (i / 30) % 2 ? -48.0f : 48.0f}); });
+    run("streaming while reading history", [&](int) { rt.post(hand::App::Msg{hand::App::Output{chunk(k++)}}); });
+    run("pointer over minimap", [&](int i) { rt.window().move_to(Vec2{rt.model().size.x - 4.0f, 50.0f + static_cast<float>(i % 60) * 8.0f}); });
+    {   // the minimap slid along with streaming output must match one binned from scratch
+        auto& t = *rt.model().tab().term;
+        const int B = 400;
+        (void)t.minimap(B);
+        for (int i = 0; i < 3000; ++i) rt.send(hand::App::Msg{hand::App::Output{chunk(k++)}}), (void)t.minimap(B);
+        const auto slid = t.minimap(B);
+        (void)t.minimap(B + 1);   // a different shape: forces a full re-bin
+        const auto fresh = t.minimap(B);
+        std::size_t same = 0;
+        for (const auto& a : fresh)
+            same += std::any_of(slid.begin(), slid.end(), [&](const auto& b) {
+                return std::abs(a.row - b.row) <= 1 && std::fabs(a.x0 - b.x0) < 0.02f && std::fabs(a.x1 - b.x1) < 0.02f && a.rgb == b.rgb;
+            }) ? 1 : 0;
+        std::printf("  minimap slid vs re-binned: %zu/%zu runs match (%zu slid)\n", same, fresh.size(), slid.size());
+    }
+    {
+        const auto a = clk::now();
+        rt.send(hand::App::Msg{hand::App::ScrollLive{}});
+        for (int i = 0; i < 60; ++i) rt.tick();
+        std::printf("  jump to bottom + 60 frames         %.1f ms\n", std::chrono::duration<double, std::milli>(clk::now() - a).count());
+    }
+    if (only.empty() || only == "resize") {   // the window resized by a column: every wrapped line in history re-flows
+        for (int r = 0; r < (only == "resize" ? 6 : 1); ++r) {
+        const auto a = clk::now();
+        rt.window().resize(Vec2{size.x - 9.0f, size.y}, 2.0f); rt.tick();
+        const double one = std::chrono::duration<double, std::milli>(clk::now() - a).count();
+        rt.window().resize(size, 2.0f); rt.tick();
+        std::printf("  resize by a column (one frame)     %.2f ms\n", one);
+        }
+    }
+    std::printf("  peak rss %.0f MB\n", static_cast<double>(hand::plat::peak_rss()) / (1024.0 * 1024.0));
+    return 0;
+}
 if (shot == "motion") {   // every animation on its own: how long it moves, what a frame of it costs, what it repaints
     std::string s;
     for (int i = 0; i < 300; ++i) s += "\x1b[3" + std::to_string(1 + i % 6) + "mline " + std::to_string(i) + "\x1b[0m " + std::string(20 + i % 50, 'x') + "\r\n";

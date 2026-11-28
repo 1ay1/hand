@@ -147,7 +147,12 @@ class Term {
         std::int64_t  start_ms = 0;      ///< wall clock (ms since epoch) when output began; 0 = unknown
         std::string   cwd;               ///< OSC 7 directory at its prompt, as a path ("" = unknown)
     };
-    [[nodiscard]] std::vector<Command> commands() const;
+    [[nodiscard]] const std::vector<Command>& commands() const;
+    /// Commands that finished with an id above `after`, oldest first: what a
+    /// notification scan needs. Walks back from the newest block and stops at
+    /// `after` -- O(new commands), where commands() copies every block (and
+    /// decodes every cwd) on every chunk of output.
+    [[nodiscard]] std::vector<Command> finished_since(std::uint64_t after) const;
     [[nodiscard]] std::string command_text(const Command& c) const;   ///< the typed line
     [[nodiscard]] std::string output_text(const Command& c) const;
     /// Scroll to the previous (-1) / next (+1) prompt. False when there is none.
@@ -215,6 +220,13 @@ class Term {
     mutable std::size_t   mm_hist_runs_ = 0;    ///< runs [0, this) bin history rows only
     mutable int           mm_live_bucket_ = 0;  ///< first bucket that samples a live row
     mutable std::uint64_t mm_version_ = 0;      ///< bumps when the runs change
+    mutable std::uint64_t mm_shape_key_ = 0;    ///< history's shape at the last full bin (size, width, palette, rewrites)
+    mutable std::uint64_t mm_pushed_ = 0;       ///< toe's pushed_rows() the bins stand for
+    // commands(), built once per change of the command log (the view asks
+    // several times a frame: tabs, minimap, busy state)
+    mutable std::vector<Command> cmds_;
+    mutable std::uint64_t cmds_gen_ = ~std::uint64_t{0};
+    mutable const void*   cmds_src_ = nullptr;
 };
 
 }  // namespace hand

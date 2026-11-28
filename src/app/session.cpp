@@ -248,8 +248,7 @@ void feed_background(Model& m, std::size_t i, const std::string& bytes) {
     se.bytes += bytes.size();
     se.grid_key = 0;
     // a long command finished in a background tab: say so, naming the tab
-    for (const auto& c : se.term->commands()) {
-        if (!c.finished || !c.ran || c.id <= se.notified) continue;
+    for (const auto& c : se.term->finished_since(se.notified)) {
         se.notified = c.id;
         if (m.cfg.notify_after <= 0.0f || static_cast<double>(c.duration_ms) / 1000.0 < m.cfg.notify_after) continue;
         m.toast.card = Toast{.title = (c.exit_code == 0 ? "\u2713 tab " : "\u2717 tab ") + std::to_string(i + 1) + " " +
@@ -318,8 +317,7 @@ App::Cmd App::update(Model& m, Output o) {
     if (fx.bell) m.tab().bell = false;   // seen: it is the tab you are looking at
     if (fx.clipboard_set) cmds.push_back(WriteClipboard{fx.clipboard});
     // shell integration: a long command finished while you were away -> tell you
-    for (const auto& c : m.tab().term->commands()) {
-        if (!c.finished || !c.ran || c.id <= m.tab().notified) continue;
+    for (const auto& c : m.tab().term->finished_since(m.tab().notified)) {
         m.tab().notified = c.id;
         const double secs = static_cast<double>(c.duration_ms) / 1000.0;
         if (m.cfg.notify_after <= 0.0f || secs < m.cfg.notify_after) continue;

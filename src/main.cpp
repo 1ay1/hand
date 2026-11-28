@@ -153,6 +153,9 @@ int main(int argc, char** argv) {
         // --drag: the system shell prints numbered lines, the window is dragged through sizes the
         // way a person drags it (frames, the real resize path), and nothing may be lost or doubled
         else if (a == "--drag") { mode = Mode::png; shot = "drag"; }
+        // --scrollback: headless; history filled to the limit (HAND_SB_LINES, default 100k) with an
+        // agent's output, then every interaction timed. Never opens a window.
+        else if (a == "--scrollback") { mode = Mode::png; shot = "scrollback"; }
     }
     startup::mark("hand: main");
     if (mode == Mode::window) mayag::gpu_prestart();   // ~100 ms of device bring-up, overlapped with all below
@@ -168,7 +171,8 @@ int main(int argc, char** argv) {
         if (!problems.empty()) std::fprintf(stderr, "hand: %s:\n%s", hand::config_path().c_str(), problems.c_str());
     }
     startup::mark("hand: config loaded");
-    cfg.demo = mode != Mode::window && shot != "flood" && shot != "echo" && shot != "idle" && shot != "drag";
+    cfg.demo = mode != Mode::window && shot != "flood" && shot != "echo" && shot != "idle" && shot != "drag" && shot != "scrollback";
+    if (shot == "scrollback") cfg.scrollback = std::getenv("HAND_SB_LINES") ? static_cast<float>(std::atoi(std::getenv("HAND_SB_LINES"))) : 100000.0f;
     // Scripted shots in any colour scheme: HAND_SCHEME="Clu" (by name).
     if (const char* sch = std::getenv("HAND_SCHEME"); sch && *sch && mode != Mode::window)
         for (std::size_t k = 0; k < hand::presets::all.size(); ++k)

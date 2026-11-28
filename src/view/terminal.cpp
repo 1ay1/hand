@@ -220,7 +220,7 @@ void minimap(std::vector<Node>& layers, const Ctx& c, const Model& m, const Term
     if (!minimap_on(m)) return;
     const auto info = se.term->scroll_info();
     ScrollbackInfo sb{.total = info.total, .first = info.first, .visible = info.visible};
-    const auto cmds = se.term->commands();
+    const auto& cmds = se.term->commands();
     for (const auto& cmd : cmds)
         if (cmd.prompt_row >= 0 && cmd.ran)
             sb.marks.push_back({static_cast<int>(cmd.prompt_row),

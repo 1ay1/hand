@@ -163,6 +163,7 @@ void Term::resize_for_pty(int cols, int rows) {
         auto back = std::move(pty_sized_);
         (void)toe::term::feed_output(back->m, out_since_mark_);
         p_ = std::move(back);
+        cmds_src_ = nullptr;   // a different model: its commands are rebuilt
         out_since_mark_.clear();
         ++epoch_; ++content_epoch_;
     }
@@ -456,23 +457,43 @@ std::string uri_to_path(std::string w) {
 }
 }  // namespace
 
-std::vector<Term::Command> Term::commands() const {
+namespace {
+Term::Command command_of(const toe::term::CommandBlock& b) {
+    Term::Command c;
+    c.id = b.id;
+    c.prompt_row = b.prompt_row;
+    c.output_row = b.output_row;
+    c.end_row = b.end_row;
+    c.ran = b.output_row >= 0;
+    c.finished = b.finished();
+    c.exit_code = b.exit_code.value_or(0);
+    c.duration_ms = b.duration_ms();
+    c.start_ms = b.start_ms;
+    c.cwd = uri_to_path(b.cwd);
+    return c;
+}
+}  // namespace
+
+const std::vector<Term::Command>& Term::commands() const {
+    // Blocks hold absolute rows that only move through the log itself (a
+    // remap on resize bumps its generation); the model is swapped wholesale
+    // by resize_for_pty, hence the source too.
+    const auto& log = p_->m.commands;
+    if (cmds_gen_ == log.generation() && cmds_src_ == p_.get()) return cmds_;
+    cmds_.clear();
+    for (const auto& b : log.blocks())
+        if (block_valid(b)) cmds_.push_back(command_of(b));
+    cmds_gen_ = log.generation();
+    cmds_src_ = p_.get();
+    return cmds_;
+}
+
+std::vector<Term::Command> Term::finished_since(std::uint64_t after) const {
     std::vector<Command> v;
-    for (const auto& b : p_->m.commands.blocks()) {
-        if (!block_valid(b)) continue;
-        Command c;
-        c.id = b.id;
-        c.prompt_row = b.prompt_row;
-        c.output_row = b.output_row;
-        c.end_row = b.end_row;
-        c.ran = b.output_row >= 0;
-        c.finished = b.finished();
-        c.exit_code = b.exit_code.value_or(0);
-        c.duration_ms = b.duration_ms();
-        c.start_ms = b.start_ms;
-        c.cwd = uri_to_path(b.cwd);
-        v.push_back(c);
-    }
+    const auto& bs = p_->m.commands.blocks();   // newest last, ids rising
+    for (auto it = bs.rbegin(); it != bs.rend() && it->id > after; ++it)
+        if (block_valid(*it) && it->finished() && it->output_row >= 0) v.push_back(command_of(*it));
+    std::reverse(v.begin(), v.end());
     return v;
 }
 
@@ -551,15 +572,49 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
     const std::uint64_t hist_key = (s.history_epoch() * 0x9E3779B97F4A7C15ull) ^ (palette_epoch_ << 48) ^
                                    (s.palette_epoch() << 32) ^ (static_cast<std::uint64_t>(total) << 8) ^
                                    static_cast<std::uint64_t>(buckets) ^ (static_cast<std::uint64_t>(s.size().cols) << 40);
+    // Everything about history but its content: while this holds and toe
+    // reports no rewrite, history only SLID by the rows pushed since -- a
+    // full history streaming an agent's output, every line. Then the bins
+    // shift instead of all being re-read (every bucket, three rows each, on
+    // every new line: the minimap cost more than the rest of the frame).
+    const std::uint64_t shape_key = (palette_epoch_ << 48) ^ (s.palette_epoch() << 32) ^ (static_cast<std::uint64_t>(total) << 8) ^
+                                    static_cast<std::uint64_t>(buckets) ^ (static_cast<std::uint64_t>(s.size().cols) << 40) ^
+                                    (s.history_rewrites() * 0xD6E8FEB86659FD93ull);
     int from = 0;
+    bool slid = false;
     std::vector<dsl::ScrollbackRun> old_tail;
-    if (hist_key == mm_hist_key_) {
+    if (hist_key != mm_hist_key_ && shape_key == mm_shape_key_ && mm_live_bucket_ < buckets + 1) {
+        // whole buckets slid off the top: drop their runs, renumber the rest,
+        // and bin only what moved into history since. Under a bucket's worth
+        // of lines: the bins stand (a sub-bucket shift is under a pixel).
+        const std::int64_t d = static_cast<std::int64_t>(s.pushed_rows() - mm_pushed_);
+        const int k = static_cast<int>(std::min<std::int64_t>(d * buckets / std::max<std::int64_t>(total, 1), buckets));
+        if (k < mm_live_bucket_) {
+            old_tail.assign(mm_.begin() + static_cast<std::ptrdiff_t>(mm_hist_runs_), mm_.end());
+            mm_.resize(mm_hist_runs_);
+            if (k > 0) {
+                const auto keep = std::find_if(mm_.begin(), mm_.end(), [k](const dsl::ScrollbackRun& r) { return r.row >= k; });
+                mm_.erase(mm_.begin(), keep);
+                for (auto& r : mm_) r.row -= k;
+                mm_hist_runs_ = mm_.size();
+                mm_pushed_ += static_cast<std::uint64_t>(static_cast<std::int64_t>(k) * total / buckets);
+                slid = true;
+            }
+            from = mm_live_bucket_ - k;
+            mm_hist_key_ = hist_key;
+        }
+    }
+    if (from > 0 || slid) {
+        // set above: shifted, or nothing to shift yet
+    } else if (hist_key == mm_hist_key_) {
         from = mm_live_bucket_;
         old_tail.assign(mm_.begin() + static_cast<std::ptrdiff_t>(mm_hist_runs_), mm_.end());
         mm_.resize(mm_hist_runs_);
     } else {
         mm_.clear();
         mm_hist_key_ = hist_key;
+        mm_shape_key_ = shape_key;
+        mm_pushed_ = s.pushed_rows();
         // the first bucket whose sampled lines (up to three from its start) reach a live row
         mm_live_bucket_ = buckets;
         for (int b = 0; b < buckets; ++b) {
@@ -604,7 +659,7 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
     if (from == 0 && mm_live_bucket_ >= buckets) mm_hist_runs_ = mm_.size();
     // the live tail drew the same runs as before (a keystroke on a row the
     // minimap doesn't sample): same version, so the bar's run layer is reused
-    const bool same_tail = from > 0 && std::equal(mm_.begin() + static_cast<std::ptrdiff_t>(mm_hist_runs_), mm_.end(), old_tail.begin(), old_tail.end(),
+    const bool same_tail = !slid && from > 0 && std::equal(mm_.begin() + static_cast<std::ptrdiff_t>(mm_hist_runs_), mm_.end(), old_tail.begin(), old_tail.end(),
                                [](const dsl::ScrollbackRun& a, const dsl::ScrollbackRun& b) {
                                    return a.row == b.row && a.x0 == b.x0 && a.x1 == b.x1 && a.rgb == b.rgb;
                                });
