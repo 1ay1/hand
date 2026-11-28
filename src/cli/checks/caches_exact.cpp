@@ -52,8 +52,9 @@ void caches_exact([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
                     const int p = static_cast<int>(i / 4), x = p % W, y = p / W;
                     x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y);
                 }
-            const float s = rt.window().dpi_scale();
-            std::printf("    differs in [%g,%g]-[%g,%g] (window px)\n", x0 / s, y0 / s, x1 / s, y1 / s);
+            const double s = rt.window().dpi_scale();
+            std::printf("    differs in [%g,%g]-[%g,%g] (window px)\n", static_cast<double>(x0) / s, static_cast<double>(y0) / s,
+                        static_cast<double>(x1) / s, static_cast<double>(y1) / s);
         }
         ok(cached.size() == fresh.size() && diff == 0,
            (std::string{"cached frame == fresh frame: "} + what + (diff ? " (" + std::to_string(diff) + " bytes differ)" : "")).c_str());

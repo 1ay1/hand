@@ -146,8 +146,8 @@ void editor_in(Runtime& rt, Check& ok) {
         rt.send(App::Msg{App::FileLoaded{.sid = rt.model().tab().sid, .path = rp, .text = "print('hi')\n", .mtime = 42}});
         close_front();
         rt.send(App::Msg{App::OpenFile{.path = rp, .host = box}});
-        const FileDoc* d = rt.model().tab().file ? &*rt.model().tab().file : nullptr;
-        ok(d && !d->loading && d->st.ed.text() == "print('hi')\n" && d->disk_mtime == 42,
+        const FileDoc* doc = rt.model().tab().file ? &*rt.model().tab().file : nullptr;
+        ok(doc && !doc->loading && doc->st.ed.text() == "print('hi')\n" && doc->disk_mtime == 42,
            "reopened, it shows at once with its change token (no read to wait for)");
         rt.window().type("x");
         rt.tick();

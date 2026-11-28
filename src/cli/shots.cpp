@@ -604,8 +604,9 @@ if (shot == "echo") {   // keystroke -> pty -> echo -> parsed -> frame drawn: ha
     }
     std::sort(lat.begin(), lat.end());
     const auto pct = [&](double p) { return lat.empty() ? 0.0 : lat[std::min(lat.size() - 1, static_cast<std::size_t>(p * static_cast<double>(lat.size())))]; };
+    const double keys = std::max(1.0, static_cast<double>(lat.size()));
     std::printf("echo: %zu keys  p50 %.2f ms  p95 %.2f ms  max %.2f ms  min %.2f ms  lost %d  (key fold+frame %.2f, ->echo parsed %.2f, echo frame %.2f)\n", lat.size(), pct(0.5), pct(0.95),
-                lat.empty() ? 0.0 : lat.back(), lat.empty() ? 0.0 : lat.front(), lost, keyframe / std::max<double>(1, lat.size()), trip / std::max<double>(1, lat.size()), frame / std::max<double>(1, lat.size()));
+                lat.empty() ? 0.0 : lat.back(), lat.empty() ? 0.0 : lat.front(), lost, keyframe / keys, trip / keys, frame / keys);
     // the gate: an order of magnitude over the baseline, so a regression trips it and noise doesn't
     const double p50_max = std::getenv("HAND_ECHO_P50") ? std::atof(std::getenv("HAND_ECHO_P50")) : 8.0;
     return (lost == 0 && pct(0.5) < p50_max) ? 0 : 1;

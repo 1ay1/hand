@@ -46,7 +46,7 @@ void remote_files(Runtime&, mayag::Vec2, Check& ok) {
     const std::string dir = "/tmp/hand-remote-test-" + std::to_string(self_pid());
     const std::string file = dir + "/notes.sh";
     std::filesystem::create_directories(dir);   // localhost: the same filesystem, so the test can look
-    proc::run({"sh", "-c", "printf 'echo one\\necho two\\n' > " + file + " && chmod 755 " + file + " && cd " + dir +
+    (void)proc::run({"sh", "-c", "printf 'echo one\\necho two\\n' > " + file + " && chmod 755 " + file + " && cd " + dir +
                                " && git init -q && git add notes.sh"}, {}, 5000);
 
     const auto t0 = std::chrono::steady_clock::now();
@@ -143,7 +143,7 @@ void remote_files(Runtime&, mayag::Vec2, Check& ok) {
     ok(same && same->mtime == saved->mtime, "stat after our own save: unchanged (no false alarm)");
 
     // someone else edits it (a size change makes the token differ within the same second)
-    proc::run({"sh", "-c", "printf 'echo changed elsewhere\\n' >> " + file}, {}, 2000);
+    (void)proc::run({"sh", "-c", "printf 'echo changed elsewhere\\n' >> " + file}, {}, 2000);
     const auto changed = ro::stat_file(SessionId{1}, h, book, file);
     ok(changed && changed->mtime != saved->mtime, "an outside edit is noticed");
 

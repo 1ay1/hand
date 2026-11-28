@@ -164,8 +164,8 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             rt.send(hand::App::Msg{hand::App::LinkProbed{sel.alias, true, 23, ""}});
             rt.tick();
             const auto hs = hand::detail::picker_hosts(rt.model());
-            const auto& sh = hs[static_cast<std::size_t>(rt.model().ssh.manager.ui.sel)];
-            ok(sh.link == dsl::SshHost::Link::up && sh.rtt_ms == 23, "a probed host is reachable, with its round trip");
+            const auto& row = hs[static_cast<std::size_t>(rt.model().ssh.manager.ui.sel)];
+            ok(row.link == dsl::SshHost::Link::up && row.rtt_ms == 23, "a probed host is reachable, with its round trip");
             const auto has_text = [&](std::string_view s) {
                 const std::function<bool(const Node&)> walk = [&](const Node& n) {
                     if (n.kind() == NodeKind::text && n.text().find(s) != std::string_view::npos) return true;
