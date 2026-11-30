@@ -13,7 +13,9 @@
 #include <mayag/widget/terminal/cursor_fx.hpp>
 
 #include <cstdint>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hand {
@@ -185,8 +187,9 @@ std::string resolve_font_family(Config& c);
 /// One installed family: its name, and whether every cut is fixed-pitch.
 struct InstalledFamily { std::string name; bool monospace = false; };
 /// Every family installed, as the two menus list them (main fills them at
-/// start from mayag's font database).
-void fill_font_lists(Config& c, const std::vector<InstalledFamily>& installed);
+/// start from mayag's font database). `system_ui`: the platform's own UI
+/// faces, best first (mayag's ui_font_families) -- the interface's default.
+void fill_font_lists(Config& c, const std::vector<InstalledFamily>& installed, std::span<const std::string_view> system_ui = {});
 /// The role the chrome's text is set in (font.ui): FontFamily::ui when no
 /// UI family was found.
 [[nodiscard]] mayag::FontFamily ui_family_of(const Config& c);

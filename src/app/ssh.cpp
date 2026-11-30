@@ -139,7 +139,7 @@ App::Cmd App::update(Model& m, ConnectTyped) {
     return update(m, ConnectHost{*h});
 }
 
-App::Cmd App::update(Model& m, ToggleManager) { return show_side(m, 1, true); }
+App::Cmd App::update(Model& m, ToggleManager) { m.ssh.picker.open = false; return show_side(m, 1, true); }   // from the picker too: it gives way
 
 /// The host manager as a tab of its own (editing, import, files, tunnels):
 /// opened beside you, brought to the front if it is open elsewhere, closed

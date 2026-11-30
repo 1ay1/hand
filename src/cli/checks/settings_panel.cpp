@@ -136,13 +136,17 @@ void settings_panel([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
         if (rt.model().settings.open) rt.press_key(K::escape);
     }
     {
-        // ── the close button ─────────────────────────────────────────────
+        // ── closing with the pointer: the tab's own × (the page has no second one) ──
         rt.press_key(K::comma, Mods{.ctrl = true});
         rt.tick();
         const bool was_open = rt.model().settings.open;
-        rt.click(dsl::node_id("settings.close"));
+        ok(!rt.node_rect(dsl::node_id("settings.close")).has_value(), "the settings page has no close button of its own: its tab has one");
+        const std::size_t at = rt.model().active();
+        rt.window().move_to(rt.host().center_of(dsl::part_id("tabs", at)));   // the × shows on hover
+        for (int f = 0; f < 4; ++f) rt.tick();
+        rt.click(dsl::part_id("tabs", dsl::tab_part_close + at));
         rt.tick();
-        ok(was_open && !rt.model().settings.open && rt.model().tab_count() == tabs0, "the settings' close button closes the tab");
+        ok(was_open && !rt.model().settings.open && rt.model().tab_count() == tabs0, "the settings tab's × closes it");
         if (rt.model().settings.open) rt.press_key(K::escape);
     }
     // the tab switches above slide in on frames: let them land before the next suite looks at pixels

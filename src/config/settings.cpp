@@ -458,25 +458,29 @@ constexpr std::array<std::string_view, 9> kPreferredMono{
 constexpr std::array<std::string_view, 5> kPreferredUi{"Inter", "Inter Variable", "Geist", "IBM Plex Sans", "Roboto"};
 }  // namespace
 
-void fill_font_lists(Config& c, const std::vector<InstalledFamily>& installed) {
+void fill_font_lists(Config& c, const std::vector<InstalledFamily>& installed, std::span<const std::string_view> system_ui) {
     // Every family installed, in both menus (a terminal in a proportional
     // face is odd, but it is the user's machine and the user's choice): the
     // preferred ones that are installed first -- the default is the first --
     // then for the terminal the fixed-pitch families, then everything else,
-    // each group by name (the database sorts them).
-    const auto build = [&](std::span<const std::string_view> preferred, bool mono_first) {
+    // each group by name (the database sorts them). The interface prefers the
+    // platform's own UI face (SF on a Mac, Segoe on Windows): with none of
+    // hand's picks installed, the default was the alphabetically first family
+    // -- "Academy Engraved LET" on a stock Mac.
+    const auto build = [&](std::span<const std::string_view> first, std::span<const std::string_view> preferred, bool mono_first) {
         std::vector<std::string> out;
         std::vector<bool> taken(installed.size(), false);
-        for (auto p : preferred)
-            for (std::size_t i = 0; i < installed.size(); ++i)
-                if (!taken[i] && installed[i].name == p) { out.push_back(installed[i].name); taken[i] = true; break; }
+        for (const auto& list : {first, preferred})
+            for (auto p : list)
+                for (std::size_t i = 0; i < installed.size(); ++i)
+                    if (!taken[i] && installed[i].name == p) { out.push_back(installed[i].name); taken[i] = true; break; }
         for (int pass = mono_first ? 0 : 1; pass < 2; ++pass)
             for (std::size_t i = 0; i < installed.size(); ++i)
                 if (!taken[i] && (pass == 1 || installed[i].monospace)) { out.push_back(installed[i].name); taken[i] = true; }
         return out;
     };
-    c.fonts = build(kPreferredMono, true);
-    c.ui_fonts = build(kPreferredUi, false);
+    c.fonts = build({}, kPreferredMono, true);
+    c.ui_fonts = build(system_ui, kPreferredUi, false);
     c.font_family = std::clamp(c.font_family, 0, std::max(static_cast<int>(c.fonts.size()) - 1, 0));
     c.ui_font = std::clamp(c.ui_font, 0, std::max(static_cast<int>(c.ui_fonts.size()) - 1, 0));
 }

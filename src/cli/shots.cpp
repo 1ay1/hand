@@ -1249,6 +1249,7 @@ if (shot == "resize")
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.hud_up = true; }}});
 if (shot == "settings" || shot == "settings-panel" || shot == "settings-ui-font" || shot == "settings-menu" || shot == "font-menu") {   // the settings are a tab
     rt.send(hand::App::Msg{hand::App::ToggleSettings{}});
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.strip.switch_t = 1.0f; hand::App::fit(m); }}});   // the switch, landed
     rt.tick();
 }
 if (shot == "settings") {

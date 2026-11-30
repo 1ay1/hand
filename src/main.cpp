@@ -104,7 +104,8 @@ std::shared_ptr<typo::FontStack> load_fonts(bool system) {
         hand::Config c;
         c.font_family_wanted = g_term_font;
         c.ui_font_wanted = g_ui_font;
-        hand::fill_font_lists(c, installed_families(true));
+        const auto ui = typo::system::ui_font_families();
+        hand::fill_font_lists(c, installed_families(true), ui);
         (void)hand::resolve_font_family(c);
         if (const auto t = hand::term_font_name(c); !t.empty()) (void)typo::system::attach_loaded(*s, hand::kTermRole, typo::system::load_family(t));
         if (const auto u = hand::ui_font_name(c); !u.empty()) (void)typo::system::attach_loaded(*s, hand::kUiRole, typo::system::load_family(u));
@@ -175,7 +176,8 @@ int main(int argc, char** argv) {
     if (const char* mc = std::getenv("HAND_MIN_CONTRAST"); mc && *mc && mode != Mode::window) cfg.min_contrast = std::strtof(mc, nullptr);
     // every installed family, for the font menus (the database is cached:
     // ~10 ms, no face opened); the chosen ones the stack is built with
-    hand::fill_font_lists(cfg, installed_families(system_fonts));
+    const auto system_ui = typo::system::ui_font_families();
+    hand::fill_font_lists(cfg, installed_families(system_fonts), system_ui);
     g_term_font = cfg.font_family_wanted;
     g_ui_font = cfg.ui_font_wanted;
 
