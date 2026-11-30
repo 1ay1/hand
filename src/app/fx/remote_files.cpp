@@ -96,7 +96,7 @@ App::FileSaved write_file(SessionId sid, const Host& h, const HostBook& book, co
 App::QuickListed list_project(const Host& h, const HostBook& book, const std::string& dir) {
     App::QuickListed r{.root = dir};
     const std::string script =
-        // below the shell's folder, never the repo's top (docs/VISION.md, rule 7)
+        // below the shell's folder, never the repo's top
         "cd \"$1\" 2>/dev/null || exit 3; pwd; "
         "if git rev-parse --git-dir >/dev/null 2>&1; then git ls-files --cached --others --exclude-standard -- . | head -50000; "
         "else find . -type f ! -path '*/.git/*' ! -path '*/node_modules/*' ! -path '*/build/*' ! -path '*/target/*' 2>/dev/null "

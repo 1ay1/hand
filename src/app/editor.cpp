@@ -48,7 +48,7 @@ App::Cmd read_base(const Model& m, SessionId sid, const FileDoc& d) {
 }
 
 /// Where ⌘P and ⌘⇧F look: the folder of the terminal the front tab takes
-/// its place from, on that terminal's machine (docs/VISION.md, rule 7). An
+/// its place from, on that terminal's machine. An
 /// editor tab searches where its shell is, not its file's folder; a file
 /// with no terminal behind it, beside itself.
 struct Site { std::optional<Host> host; std::string dir; };
@@ -115,7 +115,7 @@ App::Cmd App::update(Model& m, OpenFile o) {
     se.file = FileDoc{.path = o.path, .host = o.host};
     se.file->jump = jump;
     const SessionId sid = se.sid;
-    // every editor tab belongs to a terminal (docs/VISION.md, rule 6): the one
+    // every editor tab belongs to a terminal: the one
     // the front tab takes its place from; ctrl+` goes back and forth
     if (Session* t = const_cast<Session*>(terminal_of(m, m.tab()))) { se.file->from = t->sid; t->last_file = sid; }
     const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();

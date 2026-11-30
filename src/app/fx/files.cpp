@@ -306,7 +306,7 @@ void base_file(Sink out, SessionId sid, std::string path) {
 }
 
 void list_project(Sink out, std::string root) {
-    // what is below the shell's folder (docs/VISION.md, rule 7) -- never the
+    // what is below the shell's folder -- never the
     // repo's top above it. In a repo, git says which files count (ignored
     // build output stays out); elsewhere, a walk skipping what is never source.
     App::QuickListed r{.root = root};

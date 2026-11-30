@@ -92,18 +92,6 @@ void reread_file(Sink out, SessionId sid, std::string path);
 void stat_file(Sink out, SessionId sid, std::string path);
 /// The file as git's HEAD has it (FileBase; untracked or no repo: tracked=false).
 void base_file(Sink out, SessionId sid, std::string path);
-
-// ── agents (src/app/fx/agent.cpp) ──
-// A snapshot of a git working tree -- tracked and untracked, ignored files
-// out -- as a tree object, through a private index (the user's index, stash
-// and refs are never touched). Local, or on `host` over its shared connection.
-/// The baseline when an agent appears in a terminal in `dir`.
-void agent_baseline(Sink out, SessionId sid, std::optional<Host> host, HostBook book, std::string dir, std::string name);
-/// What changed since `base` (a fresh snapshot, diffed against it).
-void agent_changes(Sink out, SessionId sid, std::optional<Host> host, HostBook book, std::string root, std::string base);
-/// One file's diff between two snapshots (unified, parsed into lines).
-void agent_diff(Sink out, SessionId sid, std::optional<Host> host, HostBook book, std::string root, std::string a, std::string b,
-                std::string path, std::string key);
 /// Every file under `root` worth opening (git's list when it is a repo:
 /// ignored files stay out; else a bounded walk skipping build trees).
 void list_project(Sink out, std::string root);

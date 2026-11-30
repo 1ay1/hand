@@ -220,7 +220,7 @@ std::string base_name(const std::string& p) {
     while (s.size() > 1 && s.back() == '/') s.pop_back();
     return s.substr(s.rfind('/') == std::string::npos ? 0 : s.rfind('/') + 1);
 }
-/// A host's files, the hand way (docs/VISION.md, rule 8): a terminal on it --
+/// A host's files, the hand way: a terminal on it --
 /// the one open already, else a new connection -- with its panel showing.
 /// Files never float free of a shell.
 App::Cmd files_on(Model& m, const Host& h) {
@@ -610,7 +610,7 @@ App::Cmd App::update(Model& m, HostsOp o) {
                 cmds.push_back(update(m, ConnectHost{*h, Where::this_tab}));
                 m.pane.ui.focused = m.pane.hosts.focused = false;
                 break;
-            case A::Kind::browse: {   // its files: those of a terminal on it (docs/VISION.md, rule 8)
+            case A::Kind::browse: {   // its files: those of a terminal on it
                 if (!h) break;
                 cmds.push_back(files_on(m, *h));
                 break;

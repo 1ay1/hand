@@ -304,28 +304,13 @@ using EditorMsg = std::variant<OpenFile, FileLoaded, EditorOp, FileSaved, Editor
                                QuickOpen, QuickListed, WarmSyntax, QuickKey, QuickText, QuickPick,
                                SearchAll, SearchAllKey, SearchAllText, SearchAllDone, SearchAllPick>;
 
-// ── agents: what a coding agent in a terminal changed (docs/VISION.md, rule 11) ──
-/// A terminal's agent baseline, taken (`base` empty: none -- `error` says why).
-struct AgentBaseline { SessionId sid; std::string name; std::string root, base, error; };
-/// The files changed since the baseline, as of the snapshot `now`.
-struct AgentChanges { SessionId sid; std::string base, now; std::vector<Session::AgentChange> files; std::string error; };
-struct AgentPoll {};                                                ///< ~1 Hz while an agent is watched
-/// ctrl+shift+d: the review tab for the terminal in front (or the one the
-/// front tab belongs to); again on it: closes it.
-struct ToggleReview {};
-struct ReviewPick { int index = 0; };                               ///< a file chosen in the review tab
-struct ReviewKey { mayag::Key key; mayag::Mods mods; };
-/// The diff of one file, between two trees (unified hunks, parsed).
-struct ReviewDiff { SessionId sid; std::string key; std::vector<mayag::dsl::DiffLine> lines; };
-using AgentMsg = std::variant<AgentBaseline, AgentChanges, AgentPoll, ToggleReview, ReviewPick, ReviewKey, ReviewDiff>;
-
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app
 /// itself names every change (tests/layering.cmake rejects E{...} in src/app
 /// and src/view).
 using Edit = mayag::Edit<Model>;
 using AnyBase = std::variant<ShellMsg, TabMsg, ClockMsg, TextMsg, SearchMsg, ScrollMsg, SelectMsg, PointerMsg, KeyboardMsg,
-                             ModeMsg, DialogMsg, WindowMsg, SshMsg, ManagerMsg, PaneMsg, EditorMsg, AgentMsg, Edit>;
+                             ModeMsg, DialogMsg, WindowMsg, SshMsg, ManagerMsg, PaneMsg, EditorMsg, Edit>;
 /// The message. Derived (not an alias) so it is one nominal type in errors and
 /// forward declarations. A leaf converts straight in -- `Any m = NewTab{}` --
 /// because std::variant's converting constructor finds the one domain that

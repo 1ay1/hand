@@ -31,7 +31,6 @@ Node App::view(const Model& m) {
     const Ctx& c = ctx();
     view::overlays(c, m);
     Node body = m.tab().settings ? view::settings_page(c, m) : m.tab().hosts ? view::hosts_page(c, m)
-              : m.tab().review ? view::review_page(c, m)
               : m.tab().file ? view::editor(c, m) : view::terminal(c, m);
     // The tabs switch what is in the content column, so the strip spans it and
     // nothing else; the file pane is the window's, not a tab's, so it runs the

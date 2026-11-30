@@ -33,7 +33,7 @@ static bool window_chord(const App::Model& m, const KeyEvent& k) {
     const Mods md = k.mods;
     const bool cs = md.ctrl && md.shift && !md.alt && !md.super;
     const bool cmd_only = md.super && !md.ctrl && !md.alt;
-    if (cs && (k.key == Key::t || k.key == Key::w || k.key == Key::e || k.key == Key::s || k.key == Key::h || k.key == Key::d ||
+    if (cs && (k.key == Key::t || k.key == Key::w || k.key == Key::e || k.key == Key::s || k.key == Key::h ||
                k.key == Key::tab || k.key == Key::left || k.key == Key::right || k.key == Key::page_up || k.key == Key::page_down))
         return true;
     if (md.ctrl && !md.alt && !md.super && (k.key == Key::tab || k.key == Key::page_up || k.key == Key::page_down)) return true;
@@ -75,7 +75,6 @@ static std::optional<KeyEvent> mac_chord(const KeyEvent& k) {
         case Key::t: return as(Key::t, cs);                       // new tab
         case Key::w: return as(Key::w, cs);                       // close tab
         case Key::f: return as(Key::f, cs);                       // find
-        case Key::d: if (md.shift) return as(Key::d, cs); break;  // ⌘⇧D: the review tab
         case Key::g: return as(md.shift ? Key::up : Key::enter, {});   // find next / previous (in the find bar)
         case Key::comma: return as(Key::comma, c);                // settings
         case Key::equal: case Key::minus: case Key::n0:
@@ -158,12 +157,6 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         if (!md.ctrl && !md.super && !md.alt) return Swallow{};
     }
     const bool cs = md.ctrl && md.shift && !md.alt;
-    // ctrl+shift+d / ⌘⇧D: the review tab -- what the agent in this terminal changed
-    if (cs && k.key == Key::d && !m.dialog.ask) return ToggleReview{};
-    if (se.review && !m.dialog.ask && !(m.pane.open && m.pane.ui.focused) && !md.ctrl && !md.super && !md.alt) {
-        if (k.key == Key::ctrl || k.key == Key::shift || k.key == Key::alt || k.key == Key::super) return std::nullopt;
-        return ReviewKey{k.key, md};   // a page: the keys are its own
-    }
     // ctrl+shift+h: the hosts in the sidebar, from any tab (the hosts tab too: esc or ctrl+w closes it)
     if (cs && k.key == Key::h) return ToggleManager{};
     if (m.ssh.manager.open && !(m.pane.open && m.pane.ui.focused) && !md.ctrl && !md.super && !md.alt) return Swallow{};   // a page: never a shell
@@ -297,7 +290,6 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
         if (auto op = ssh_manager_text(m.ssh.manager.ui, picker_hosts(m), unix_now(m), t.text)) return Manager{std::move(*op)};
         return Swallow{};
     }
-    if (se.review) return Swallow{};   // a page: its keys are read as keys
     if (se.link.dropped) return Swallow{};
     if (m.dialog.ask.has_value()) return Swallow{};
     if (se.copy && !m.settings.open) return CopyKey{Key::unknown, {}, t.text};

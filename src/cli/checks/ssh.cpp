@@ -352,7 +352,7 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.tick();
         ok(rt.model().ssh.book.hosts.size() == nb + 1 && rt.model().ssh.book.hosts.back().alias == "router" && rt.model().ssh.book.hosts.back().folder == "PuTTY",
            "import adds only the sessions not here yet, in a folder named for the client");
-        // f: a host's files are a terminal's there (docs/VISION.md, rule 8) --
+        // f: a host's files are a terminal's there --
         // a connection opens beside, its panel showing that host
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) { mm.ssh.manager.ui.sel = static_cast<int>(mm.ssh.book.hosts.size()) - 2; }}});
         const std::size_t tabs_f = rt.model().tab_count();

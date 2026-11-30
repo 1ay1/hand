@@ -51,7 +51,7 @@ bool in_strip(const Model& m, float y);
 bool in_strip(const Model& m, mayag::Vec2 p);
 /// The file pane, docked right in an undecorated window, holds its top-right corner.
 bool pane_holds_corner(const Model& m);
-/// The terminal a tab takes its place from (docs/VISION.md, "the parts"): a
+/// The terminal a tab takes its place from: a
 /// terminal tab itself; an editor tab, the terminal it was opened from; null
 /// for a page tab, or a file whose terminal has closed.
 const Session* terminal_of(const Model& m, const Session& se);

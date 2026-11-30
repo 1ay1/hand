@@ -116,10 +116,6 @@ std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
         for (std::size_t i = 0; i < 3; ++i) if (c.node == part_id("ask", i)) return Answer::choose(i);
         if (c.node == part_id("ask", 100)) return RememberToggle{};
     }
-    if (m.tab().review)   // the review tab's file rows
-        if (const auto t = m.tabs.find(m.tab().review_of))
-            for (std::size_t k = 0; k < m.at(*t).agent.files.size(); ++k)
-                if (c.node == part_id("review", k)) return ReviewPick{static_cast<int>(k)};
     if (c.node == node_id("sel.copy")) return Copy{};
     if (c.node == node_id("sel.find")) return SearchToggle{};
     if (c.node == node_id("sel.open")) {

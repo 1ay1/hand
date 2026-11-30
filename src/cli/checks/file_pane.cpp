@@ -17,8 +17,6 @@
 
 #include <chrono>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -434,61 +432,6 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
             for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                 if (rt.model().at(i).file) { rt.send(App::Msg{App::CloseTab{TabIndex{i}, Confirm::given}}); break; }
         for (int i = 0; i < 4; ++i) rt.tick();
-    }
-
-    // ── what an agent changed: a real git repo, watched from its terminal ──
-    if (std::system("git --version >/dev/null 2>&1") == 0) {
-        const fs::path repo = root / "agentrepo";
-        fs::create_directories(repo / "src", ec);
-        std::ofstream(repo / "src" / "main.c") << "int main(void) {\n    return 0;\n}\n";
-        std::ofstream(repo / "README") << "hello\n";
-        const std::string R2 = repo.generic_string();
-        const std::string git = "git -C '" + R2 + "' -c user.email=t@t -c user.name=t ";
-        const bool made = std::system((git + "init -q && " + git + "add -A && " + git + "commit -qm init").c_str()) == 0;
-        const auto wait = [&](auto pred) {
-            for (int i = 0; i < 200 && !pred(); ++i) { rt.settle([](const App::Model&) { return false; }, std::chrono::milliseconds(15)); rt.tick(); }
-        };
-        // the shell is in the repo's src folder
-        rt.send(App::Msg{App::Output{"\x1b]7;file://localhost" + R2 + "/src\a", rt.model().tab().sid}});
-        rt.tick();
-        const SessionId term = rt.model().tab().sid;
-        const std::size_t tabs0 = rt.model().tab_count();
-        rt.press_key(K::d, Mods{.shift = true, .ctrl = true});   // the review tab: watching starts now
-        const auto agent = [&]() -> const Session::AgentWatch& { return rt.model().at(*rt.model().tabs.find(term)).agent; };
-        wait([&] { return !agent().base.empty() || !agent().error.empty(); });
-        ok(made && rt.model().tab().review && rt.model().tab_count() == tabs0 + 1 && !agent().base.empty() && agent().root.size() > 0,
-           ("ctrl+shift+d: a review tab beside the terminal, a snapshot of its git tree taken (" + agent().error + ")").c_str());
-        // "the agent" edits a file and adds one -- one outside the shell's folder
-        std::ofstream(repo / "src" / "main.c") << "int main(void) {\n    puts(\"hi\");\n    return 0;\n}\n";
-        std::ofstream(repo / "NOTES.md") << "new\nfile\n";
-        rt.send(App::Msg{App::AgentPoll{}});
-        wait([&] { return agent().files.size() >= 2; });
-        const auto& fs2 = agent().files;
-        const auto find = [&](const std::string& p) -> const Session::AgentChange* {
-            for (const auto& f : fs2) if (f.path == p) return &f;
-            return nullptr;
-        };
-        const auto* mc = find("src/main.c");
-        const auto* nm = find("NOTES.md");
-        ok(fs2.size() == 2 && mc && mc->status == 'M' && mc->added == 1 && mc->removed == 0 && nm && nm->status == 'A' && nm->added == 2,
-           "the changes since: an edited file (M, +1) and a new one (A, +2) -- across the whole tree, not just the shell's folder");
-        wait([&] { return !rt.model().tab().review_diff.empty(); });
-        bool has_add = false;
-        for (const auto& d : rt.model().tab().review_diff) has_add = has_add || (d.op == DiffLine::Op::add && d.text.find("puts") != std::string::npos);
-        ok(has_add || (nm && rt.model().tab().review_sel == 0), "the selected file's diff shows what was added");
-        rt.send(App::Msg{App::ReviewKey{K::down, {}}});
-        wait([&] { bool p = false; for (const auto& d : rt.model().tab().review_diff) p = p || d.text.find("puts") != std::string::npos; return p; });
-        bool sees_puts = false;
-        for (const auto& d : rt.model().tab().review_diff) sees_puts = sees_puts || (d.op == DiffLine::Op::add && d.text.find("puts") != std::string::npos);
-        ok(sees_puts, "↓ picks the next file; its diff shows the added line");
-        // the user's own git state is untouched: the new file is still untracked
-        std::string st;
-        if (FILE* pp = popen((git + "status --porcelain").c_str(), "r")) { char b[256]; while (fgets(b, sizeof b, pp)) st += b; pclose(pp); }
-        ok(st.find("?? NOTES.md") != std::string::npos && st.find(" M src/main.c") != std::string::npos,
-           ("watching never touches git's index: the new file is still untracked, the edit unstaged (" + st + ")").c_str());
-        rt.press_key(K::escape);
-        rt.tick();
-        ok(!rt.model().tab().review && rt.model().tab_count() == tabs0, "esc closes the review tab");
     }
 
     rt.send(App::Msg{E{[](App::Model& m) { m.cfg.demo = true; }}});

@@ -81,8 +81,6 @@ struct App {
     using FileSaved = msg::FileSaved;   using EditorPasted = msg::EditorPasted;
     using FileWatch = msg::FileWatch;   using FileStat = msg::FileStat;     using QuickOpen = msg::QuickOpen;
     using FileBase = msg::FileBase;
-    using AgentBaseline = msg::AgentBaseline; using AgentChanges = msg::AgentChanges; using AgentPoll = msg::AgentPoll;
-    using ToggleReview = msg::ToggleReview; using ReviewPick = msg::ReviewPick; using ReviewKey = msg::ReviewKey; using ReviewDiff = msg::ReviewDiff;
     using WarmSyntax = msg::WarmSyntax;
     using QuickListed = msg::QuickListed; using QuickKey = msg::QuickKey;   using QuickText = msg::QuickText;
     using QuickPick = msg::QuickPick;
@@ -245,16 +243,6 @@ struct App {
     static Cmd update(Model& m, WarmSyntax);
     static Cmd update(Model& m, FileStat);
     static Cmd update(Model& m, FileBase b);
-    // AgentMsg (src/app/agent.cpp)
-    static Cmd update(Model& m, AgentBaseline b);
-    static Cmd update(Model& m, AgentChanges c);
-    static Cmd update(Model& m, AgentPoll);
-    static Cmd update(Model& m, ToggleReview);
-    static Cmd update(Model& m, ReviewPick p);
-    static Cmd update(Model& m, ReviewKey k);
-    static Cmd update(Model& m, ReviewDiff d);
-    /// Notice agents in terminals (after a process probe): a new one gets a baseline.
-    static Cmd agent_sync(Model& m);
     static Cmd update(Model& m, QuickOpen);
     static Cmd update(Model& m, QuickListed);
     static Cmd update(Model& m, QuickKey);
