@@ -177,6 +177,11 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     return SelectExtend{col, view_row(m, e.position.y), e.position, se.term->alt_screen() ? 0.0f : edge_speed(m, e.position.y)};
 }
 
+std::optional<App::Msg> App::on(const Model& m, const DropEvent& d) {
+    if (d.paths.empty()) return std::nullopt;
+    return Dropped{d.paths, in_pane(m, d.position.x)};
+}
+
 std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
     const Session& se = m.tab();
     if (in_strip(m, e_win.position) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's

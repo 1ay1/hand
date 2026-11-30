@@ -162,7 +162,10 @@ App::Cmd App::update(Model& m, FileLoaded l) {
         // tab that was waiting for it goes away
         const auto i = m.tabs.find(l.sid);
         std::vector<Cmd> cmds;
-        if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::open_path, l.path));
+        if (!m.cfg.demo) {
+            if (d->host) cmds.push_back(Cmd::task(fx::open_remote_external, *d->host, m.ssh.book, l.path));   // fetched, then its app
+            else cmds.push_back(Cmd::run(fx::open_path, l.path));
+        }
         if (i) cmds.push_back(update(m, CloseTab{TabIndex{*i}, Confirm::given}));
         return Cmd::batch(std::move(cmds));
     }

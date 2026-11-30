@@ -71,13 +71,22 @@ void pick_upload(Sink out, std::string alias, std::string dir);
 
 // ── the file pane (src/app/fx/files.cpp) ───────────────────────────────────
 void list_local(Sink out, std::uint64_t token, std::string dir, bool git, bool quiet);
+/// git status -z output as marks on a folder's entries (`prefix`: the
+/// folder's path in the repo, from rev-parse --show-prefix). Shared by the
+/// local and the remote listing.
+void apply_git_marks(std::string prefix, const std::string& status_z, std::vector<mayag::dsl::FileEntry>& es);
 void preview_local(Sink out, std::string path, int lines);
+/// The same preview of a file on `h`: its first 16 KB (or a folder's first
+/// names) over the shared connection.
+void preview_remote(Sink out, Host h, HostBook book, std::string path, int lines);
+/// The first bytes of a file as preview lines (shared by both).
+void text_preview(mayag::dsl::FilePreview& pv, const std::string& head, std::uint64_t size, int max_lines);
 /// A file reference from the terminal (`path` as printed, `base` the
 /// shell's folder, `home` for ~): what it names on disk, as RefResolved.
 void resolve_ref(Sink out, std::string base, std::string home, std::string path, int line, int col);
 /// An expanded tree folder's entries (local; remote: list_remote_children).
 void list_children_local(Sink out, std::string dir, bool git);
-void list_children_remote(Sink out, Host h, HostBook book, std::string dir);
+void list_children_remote(Sink out, Host h, HostBook book, std::string dir, bool git);
 // ── the pane's changes to the files (src/app/fx/pane_ops.cpp) ──────────────
 void pane_change(Sink out, PaneChange c);
 void pane_change_remote(Sink out, Host h, HostBook book, PaneChange c);
@@ -115,16 +124,21 @@ std::optional<App::FileStat> stat_file(SessionId sid, const Host& h, const HostB
 App::FileSaved write_file(SessionId sid, const Host& h, const HostBook& book, const std::string& path, const std::string& text, std::uint64_t point);
 App::QuickListed list_project(const Host& h, const HostBook& book, const std::string& dir);
 App::SearchAllDone search_project(std::uint64_t token, const Host& h, const HostBook& book, const std::string& dir, const std::string& query);
+/// The pane's view of a remote folder (entries with mtimes and git marks), and a row's preview.
+App::PaneChildren list_pane(const Host& h, const HostBook& book, const std::string& dir, bool git);
+App::PanePreview preview(const Host& h, const HostBook& book, const std::string& path, int lines);
 }  // namespace remote_ops
 /// Write `text` to `path` atomically (a sibling temp file, renamed over it,
 /// keeping the file's permissions), then FileSaved{sid, point}.
 void write_file(Sink out, SessionId sid, std::string path, std::string text, std::uint64_t point);
 
 // ── sftp (src/app/fx/remote.cpp) ───────────────────────────────────────────
-void list_remote_pane(Sink out, std::uint64_t token, Host h, HostBook book, std::string dir, bool quiet);
+void list_remote_pane(Sink out, std::uint64_t token, Host h, HostBook book, std::string dir, bool quiet, bool git);
 void list_remote_files(Sink out, Host h, HostBook book, std::string dir);
 void download(Sink out, Host h, HostBook book, std::string remote, std::string name);
 void upload(Sink out, Host h, HostBook book, std::string dir, std::vector<std::string> files);
+/// A remote file in its own app (an image, a PDF): fetched to a cache, then opened.
+void open_remote_external(Sink out, Host h, HostBook book, std::string remote_path);
 /// The host's shared connection and one kept-open channel, ahead of need
 /// (Cmd::task: it blocks on ssh; answers nothing).
 void warm_remote(Sink out, Host h, HostBook book);

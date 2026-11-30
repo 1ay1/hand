@@ -16,7 +16,7 @@
 //        ├─ SshMsg       OpenHosts HostsKey ConnectHost ConnectTyped Reconnect HostsLoaded
 //        ├─ ManagerMsg   ToggleManager Manager FilesListed FilesDone UploadPicked TunnelProbe TunnelScan LinkProbed
 //        ├─ PaneMsg      TogglePane PaneOp PaneListed PaneResize PaneWatch PanePreview
-//        │               PaneChildren PaneDone
+//        │               PaneChildren PaneDone Dropped
 //        ├─ EditorMsg    OpenFile FileLoaded EditorOp FileSaved EditorPasted FileWatch FileStat
 //        │               QuickOpen QuickListed QuickKey QuickText QuickPick     files in tabs, ⌘P
 //        │               SearchAll SearchAllKey SearchAllText SearchAllDone SearchAllPick   ⌘⇧F
@@ -258,7 +258,11 @@ struct PaneDone {
     std::string undo_label;                    ///< "rename"
     bool        undoing = false;               ///< this WAS an undo (nothing to offer back)
 };
-using PaneMsg = std::variant<TogglePane, PaneOp, PaneListed, PaneResize, PaneWatch, PanePreview, PaneChildren, PaneDone>;
+/// Files dragged in from the OS file manager and let go: on the pane they
+/// are copied into its folder (uploaded when it shows a host), on the
+/// terminal their paths are typed at the prompt.
+struct Dropped { std::vector<std::string> paths; bool on_pane = false; };
+using PaneMsg = std::variant<TogglePane, PaneOp, PaneListed, PaneResize, PaneWatch, PanePreview, PaneChildren, PaneDone, Dropped>;
 
 // ── files in tabs: the editor ──────────────────────────────────────────────
 /// Open `path` in an editor tab (or bring its tab to the front); with a

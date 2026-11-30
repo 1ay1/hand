@@ -231,12 +231,13 @@ static App::Cmd pane_list(Model& m, std::string dir, bool quiet = false, Hist hi
     if (m.pane.where.empty())   // read-only, so even demo shots list for real
         return App::Cmd::task(fx::list_local, token, std::move(dir), m.cfg.files_git, quiet);
     if (!m.pane.host || m.cfg.demo) return {};
-    return App::Cmd::task(fx::list_remote_pane, token, *m.pane.host, m.ssh.book, std::move(dir), quiet);
+    return App::Cmd::task(fx::list_remote_pane, token, *m.pane.host, m.ssh.book, std::move(dir), quiet, m.cfg.files_git);
 }
 
 /// The selection's preview: read it (a task) when the selection moved.
 static App::Cmd pane_preview(Model& m) {
-    if (!m.pane.open || !m.cfg.files_preview || !m.pane.where.empty()) {
+    const bool remote = !m.pane.where.empty();
+    if (!m.pane.open || !m.cfg.files_preview || (remote && (!m.pane.host || m.cfg.demo))) {
         m.pane.preview.reset(); m.pane.preview_path.clear();
         return {};
     }
@@ -251,6 +252,9 @@ static App::Cmd pane_preview(Model& m) {
     const std::string path = file_row_path(rows[static_cast<std::size_t>(s)], props.sep);
     if (path == m.pane.preview_path) return {};
     m.pane.preview_path = path;
+    // remote: over the shared connection; one in flight (a newer selection replaces it)
+    if (remote) return App::Cmd::task(TaskKey{"pane.preview"}, fx::preview_remote, *m.pane.host, m.ssh.book, path,
+                                      static_cast<int>(m.cfg.files_preview_lines));
     return App::Cmd::task(fx::preview_local, path, static_cast<int>(m.cfg.files_preview_lines));
 }
 
@@ -407,7 +411,7 @@ static std::string selected_path(const Model& m) {
 static App::Cmd pane_children(Model& m, const std::string& dir) {
     if (m.pane.where.empty()) return App::Cmd::task(fx::list_children_local, dir, m.cfg.files_git);
     if (!m.pane.host || m.cfg.demo) return {};
-    return App::Cmd::task(fx::list_children_remote, *m.pane.host, m.ssh.book, dir);
+    return App::Cmd::task(fx::list_children_remote, *m.pane.host, m.ssh.book, dir, m.cfg.files_git);
 }
 static App::Cmd pane_refresh_tree(Model& m) {
     std::vector<App::Cmd> cmds;
@@ -603,11 +607,17 @@ App::Cmd App::update(Model& m, PaneOp p) {
                 break;
             }
             case A::Kind::new_tab:
-                if (!m.pane.where.empty()) break;
-                cmds.push_back(new_tab_in(m, a.path));
+                if (m.pane.where.empty()) { cmds.push_back(new_tab_in(m, a.path)); break; }
+                if (m.pane.host) {   // on the host: a login shell that starts in that folder
+                    Host h = *m.pane.host;
+                    h.command = cd_line(Dialect::posix, a.path) + " && exec \"$SHELL\" -l";
+                    cmds.push_back(update(m, ConnectHost{h, Where::new_tab}));
+                }
                 break;
             case A::Kind::open_external:
-                if (m.pane.where.empty() && !m.cfg.demo) cmds.push_back(Cmd::run(fx::open_path, a.path));
+                if (m.cfg.demo) break;
+                if (m.pane.where.empty()) cmds.push_back(Cmd::run(fx::open_path, a.path));
+                else if (m.pane.host) cmds.push_back(Cmd::task(fx::open_remote_external, *m.pane.host, m.ssh.book, a.path));   // fetched, then its app
                 break;
             case A::Kind::view:   // the sidebar's switch: another view
                 cmds.push_back(show_side(m, std::atoi(a.path.c_str())));
@@ -681,6 +691,46 @@ App::Cmd App::pane_change(Model& m, const mayag::dsl::FilePaneAction& a) {
     if (m.pane.where.empty()) return Cmd::task(fx::pane_change, c);
     if (!m.pane.host) return {};
     return Cmd::task(fx::pane_change_remote, *m.pane.host, m.ssh.book, c);
+}
+
+/// Files from the OS file manager, let go over the window. On the pane: a
+/// copy into the folder it shows (an sftp upload when that is a host's). On
+/// an editor tab: opened, each in its own tab. On the terminal: their paths,
+/// quoted for its shell, typed at the prompt (as any terminal does).
+App::Cmd App::update(Model& m, Dropped d) {
+    if (d.paths.empty()) return {};
+    const auto toast = [&](std::string title, std::string body) {
+        m.toast.card = Toast{.title = std::move(title), .body = std::move(body), .kind = Toast::Kind::info};
+        ++m.toast.serial;
+    };
+    if (d.on_pane) {
+        if (m.pane.path.empty()) return {};
+        if (m.cfg.demo) return {};
+        if (m.pane.where.empty()) {
+            PaneChange c;
+            c.kind = PaneChange::Kind::copy_into;
+            c.from = d.paths;
+            c.to = m.pane.path;
+            m.pane.busy = "Copying\u2026";
+            return Cmd::task(fx::pane_change, c);
+        }
+        if (!m.pane.host) return {};
+        m.pane.busy = "Uploading " + std::to_string(d.paths.size()) + (d.paths.size() == 1 ? " file\u2026" : " files\u2026");
+        return Cmd::task(fx::pane_transfer, std::optional<Host>{}, m.pane.host, m.ssh.book, d.paths, m.pane.path, false);
+    }
+    if (m.tab().file) {   // the read task refuses a folder or a binary, as for any open
+        std::vector<Cmd> cmds;
+        for (const auto& p : d.paths) cmds.push_back(update(m, OpenFile{.path = p}));
+        return Cmd::batch(std::move(cmds));
+    }
+    if (m.tab().page()) return {};
+    if (!m.tab().pty) return {};
+    if (m.tab().term->alt_screen()) { toast("the shell is busy", "a full-screen program has the terminal"); return {}; }
+    std::string words;
+    for (const auto& s : d.paths) words += shell_quote(m, s) + " ";
+    m.tab().input += words;
+    m.pane.ui.focused = false;
+    return {};
 }
 
 App::Cmd App::update(Model& m, PaneDone d) {

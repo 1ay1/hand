@@ -76,7 +76,7 @@ struct App {
     using TabLinkProbe = msg::TabLinkProbe;
     using TogglePane = msg::TogglePane; using PaneOp = msg::PaneOp;         using PaneListed = msg::PaneListed;
     using PaneResize = msg::PaneResize; using PaneWatch = msg::PaneWatch;   using PanePreview = msg::PanePreview;
-    using PaneChildren = msg::PaneChildren; using PaneDone = msg::PaneDone;
+    using PaneChildren = msg::PaneChildren; using PaneDone = msg::PaneDone; using Dropped = msg::Dropped;
     using OpenFile = msg::OpenFile;     using FileLoaded = msg::FileLoaded; using EditorOp = msg::EditorOp;
     using FileSaved = msg::FileSaved;   using EditorPasted = msg::EditorPasted;
     using FileWatch = msg::FileWatch;   using FileStat = msg::FileStat;     using QuickOpen = msg::QuickOpen;
@@ -229,6 +229,7 @@ struct App {
     static Cmd update(Model& m, PanePreview);
     static Cmd update(Model& m, PaneChildren);
     static Cmd update(Model& m, PaneDone);
+    static Cmd update(Model& m, Dropped);
     /// A change to the files the pane asked for: a task here or on its host.
     static Cmd pane_change(Model& m, const mayag::dsl::FilePaneAction& a);
     /// A terminal tab in `dir` (the pane's "New terminal here").
@@ -276,6 +277,7 @@ struct App {
     static std::optional<Msg> on(const Model& m, const mayag::Clicked& c);
     static std::optional<Msg> on(const Model& m, const mayag::Left& l);
     static std::optional<Msg> on(const Model&, const mayag::CloseRequest&) { return RequestQuit{}; }
+    static std::optional<Msg> on(const Model& m, const mayag::DropEvent& d);
     static std::optional<Msg> on(const Model& m, const mayag::Pressed& p);
     static std::optional<Msg> on(const Model& m, const mayag::Dragged& d);
     static std::optional<Msg> on(const Model& m, const mayag::Released& r);

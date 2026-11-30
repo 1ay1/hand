@@ -59,23 +59,18 @@ std::string when_of(std::int64_t epoch_s) {   // not `unix`: a predefined macro 
     return b;
 }
 
-/// git's view of `dir`'s entries: a file's own status, a folder's the
-/// loudest of what is inside it (conflict > modified > added > deleted >
-/// renamed > untracked). Nothing when `dir` is not in a work tree or git
-/// is not installed.
-void git_marks(const std::string& dir, std::vector<FileEntry>& es) {
-    const auto pre = proc::run({"git", "-C", dir, "rev-parse", "--show-prefix"}, {}, 1500);
-    if (!pre.started || pre.code != 0) return;
-    std::string prefix = pre.out;
+}  // namespace
+
+/// git status -z output (paths relative to the repo top), as marks on `es`
+/// -- the entries of the folder at `prefix` (git rev-parse --show-prefix).
+/// A file's own status, a folder's the loudest of what is inside it.
+void apply_git_marks(std::string prefix, const std::string& o, std::vector<FileEntry>& es) {
     while (!prefix.empty() && (prefix.back() == '\n' || prefix.back() == '\r')) prefix.pop_back();
-    const auto st = proc::run({"git", "-C", dir, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", "."}, {}, 4000);
-    if (!st.started || st.code != 0) return;
     const auto rank = [](char g) {
         switch (g) { case 'U': return 6; case 'M': return 5; case 'A': return 4; case 'D': return 3; case 'R': return 2; case '?': return 1; default: return 0; }
     };
     std::map<std::string, char> mark;
     std::size_t i = 0;
-    const std::string& o = st.out;
     while (i < o.size()) {
         const auto end = o.find('\0', i);
         const std::string rec = o.substr(i, end == std::string::npos ? std::string::npos : end - i);
@@ -104,6 +99,18 @@ void git_marks(const std::string& dir, std::vector<FileEntry>& es) {
     }
     for (auto& e : es)
         if (const auto it = mark.find(e.name); it != mark.end()) e.git = it->second;
+}
+
+namespace {
+
+/// git's view of `dir`'s entries. Nothing when `dir` is not in a work tree
+/// or git is not installed.
+void git_marks(const std::string& dir, std::vector<FileEntry>& es) {
+    const auto pre = proc::run({"git", "-C", dir, "rev-parse", "--show-prefix"}, {}, 1500);
+    if (!pre.started || pre.code != 0) return;
+    const auto st = proc::run({"git", "-C", dir, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", "."}, {}, 4000);
+    if (!st.started || st.code != 0) return;
+    apply_git_marks(pre.out, st.out, es);
 }
 
 App::PaneListed read_dir(std::uint64_t token, const std::string& dir, bool git) {
@@ -169,11 +176,20 @@ std::optional<FilePreview> read_preview(const std::string& path, int max_lines) 
     std::string buf(16384, '\0');
     f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
     buf.resize(static_cast<std::size_t>(f.gcount()));
+    text_preview(pv, buf, ec ? 0 : size, max_lines);
+    return pv;
+}
+
+}  // namespace
+
+/// The first bytes of a file as preview lines ("binary" when they hold a NUL).
+void text_preview(FilePreview& pv, const std::string& buf, std::uint64_t size, int max_lines) {
+    namespace d = file_pane_detail;
     if (buf.find('\0') != std::string::npos) {
-        pv.note = "binary \u00B7 " + d::human(ec ? 0 : size);
-        return pv;
+        pv.note = "binary \u00B7 " + d::human(size);
+        return;
     }
-    pv.note = d::human(ec ? 0 : size);
+    pv.note = d::human(size);
     std::string cur;
     const auto push = [&] {
         if (cur.size() > 180) {   // cut on a character boundary
@@ -191,10 +207,7 @@ std::optional<FilePreview> read_preview(const std::string& path, int max_lines) 
         else if (static_cast<unsigned char>(ch) >= 0x20 || ch < 0) cur.push_back(ch);
     }
     if (!cur.empty() && static_cast<int>(pv.lines.size()) < max_lines) push();
-    return pv;
 }
-
-}  // namespace
 
 void resolve_ref(Sink out, std::string base, std::string home, std::string path, int line, int col) {
     App::RefResolved r{.line = line, .col = col, .asked = path};

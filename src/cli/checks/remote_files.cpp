@@ -170,6 +170,27 @@ void remote_files(Runtime&, mayag::Vec2, Check& ok) {
         for (const auto& e : pl.entries) has = has || e.name == "notes.sh";
         ok(pl.error.empty() && has, "the file pane lists a remote folder");
         std::printf("       pane folder: %.0f ms\n", pane_ms);
+        // ...as the pane shows it: in one request, with ages and git's marks
+        t = std::chrono::steady_clock::now();
+        const auto rich = ro::list_pane(h, book, dir, true);
+        const double rich_ms = ms_since(t);
+        const mayag::dsl::FileEntry* notes = nullptr;
+        for (const auto& e : rich.entries) if (e.name == "notes.sh") notes = &e;
+        const bool rich_ok = rich.error.empty() && notes && notes->mtime > 0 && notes->git == 'M';
+        ok(rich_ok, "...with each entry's age and git mark (notes.sh: staged, then edited: M), like a local folder");
+        if (!rich_ok)
+            std::printf("       got: %zu entries, err '%s', notes.sh mtime %lld git '%c'\n", rich.entries.size(), rich.error.c_str(),
+                        notes ? static_cast<long long>(notes->mtime) : -1LL, notes && notes->git ? notes->git : '-');
+        std::printf("       pane folder, rich: %.0f ms\n", rich_ms);
+        const auto gone = ro::list_pane(h, book, dir + "/nope", true);
+        ok(!gone.error.empty() && gone.entries.empty(), "...and a missing folder says so");
+        const auto pv = ro::preview(h, book, file, 8);
+        ok(pv.preview && pv.preview->lines.size() == 3 && pv.preview->lines[0] == "echo one" && !pv.preview->listing,
+           "the pane previews a remote file's head");
+        const auto pd = ro::preview(h, book, dir, 8);
+        bool lists = false;
+        if (pd.preview) for (const auto& l : pd.preview->lines) lists = lists || l == "notes.sh";
+        ok(pd.preview && pd.preview->listing && lists, "...and a remote folder's names");
     }
 
     // a name the remote shell must not interpret

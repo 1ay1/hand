@@ -222,7 +222,7 @@ Msg ─┬─ ShellMsg    Output Exited Spawned Probe Probed
      ├─ WindowMsg   RequestQuit WindowAct Panel ToggleSettings
      ├─ SshMsg      OpenHosts HostsKey ConnectHost ConnectTyped Reconnect HostsLoaded
      ├─ ManagerMsg  ToggleManager Manager FilesListed FilesDone UploadPicked TunnelProbe TunnelScan
-     ├─ PaneMsg     TogglePane PaneOp PaneListed PaneResize PaneWatch PanePreview
+     ├─ PaneMsg     TogglePane PaneOp PaneListed PaneResize PaneWatch PanePreview PaneChildren PaneDone Dropped
      ├─ EditorMsg   OpenFile FileLoaded EditorOp FileSaved EditorPasted   (a file in a tab)
      └─ Edit        a direct model edit -- the self-test and shots only
 ```

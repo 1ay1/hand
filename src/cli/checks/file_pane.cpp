@@ -265,6 +265,23 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         settled();
         ok(!exists(root / "made" / "made"), "...a folder never into itself");
     }
+    // files dropped from the OS file manager (a DropEvent, through the window)
+    {
+        const fs::path outside = root.parent_path() / ("hand-drop-" + std::to_string(self_pid()) + " x.txt");
+        std::ofstream(outside) << "dropped";
+        const auto& mm = rt.model();
+        const float px = mm.cfg.files_left ? mm.pane.width * 0.5f : mm.win.x - mm.pane.width * 0.5f;
+        rt.window().push(DropEvent{{outside.generic_string()}, Vec2{px, mm.win.y * 0.5f}});
+        rt.tick();
+        settled();
+        ok(exists(root / outside.filename()) && exists(outside), "files dropped from the OS on the pane are copied into its folder");
+        const float tx = mm.cfg.files_left ? mm.pane.width + 40.0f : 40.0f;
+        const auto msg = App::on(rt.model(), DropEvent{{outside.generic_string()}, Vec2{tx, mm.win.y * 0.5f}});
+        const auto* pm = msg ? std::get_if<hand::msg::PaneMsg>(static_cast<const hand::msg::AnyBase*>(&*msg)) : nullptr;
+        const auto* dr = pm ? std::get_if<App::Dropped>(pm) : nullptr;
+        ok(dr && !dr->on_pane && dr->paths.size() == 1, "...dropped on the terminal, they are for the shell, not the pane");
+        fs::remove(outside, ec);
+    }
 
     // ── the Trash ──
     select("b.md");
