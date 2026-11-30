@@ -30,6 +30,8 @@ The shell leads; everything else follows it.
 | **Terminal tab** | A shell on a pty, local or over ssh. The only thing hand opens on its own. | itself (its `cd`, reported by OSC 7) |
 | **File panel** | The sidebar's Files view: a file manager showing one folder of a terminal, as a list that can be opened into a tree. | the terminal it follows |
 | **Editor tab** | One file, open for editing, on the machine it lives on. | the terminal it was opened from |
+| **Agent tab** | A terminal tab whose foreground program is a coding agent (Claude Code, Codex, …). hand never starts or owns the agent; it notices it. | itself, like any terminal tab |
+| **Review tab** | An editor tab showing one terminal's changes against that terminal's baseline, file by file. | the terminal whose changes it shows |
 | **Page tab** | Settings, the host book. Not a place on disk. | nothing: the panel ignores it |
 | **Sidebar** | The one piece of chrome that is not a tab: Files and Hosts views of the same panel. | the tab in front |
 
@@ -72,6 +74,16 @@ notion of location: no workspace, no project, no root.
 10. **Everything else is a tab.** No modal windows, no floating editors, no
     split workspace layout. Overlays are only for things that last seconds:
     a picker, a question, a toast.
+11. **An agent's changes are measured over the git tree holding its
+    terminal's folder.** That is the folder the terminal was in when the
+    agent started. Outside git, it is that folder alone. This is the only
+    place a repo boundary appears in hand, and it is about *what changed*,
+    never *where you are*:
+    - the panel still shows the terminal's folder, and does not move;
+    - ⌘P and ⌘⇧F still search below the terminal's folder;
+    - changed files are marked in the panel only where the panel already is.
+    The baseline, the review tab and checkpoints all belong to that terminal;
+    on an ssh tab they live on its host.
 
 ### What it is not
 
@@ -81,8 +93,8 @@ Each line names a real, popular shape that hand deliberately does not take.
   open a folder and hang everything off it: a tree of the root, search in the
   root, terminals docked under the editor. hand has no "open folder", no
   root, no repo-relative tree. A git repo changes nothing about where the
-  panel is. (Git still matters for *what changed*: agent baselines below are
-  per working tree. That is about reviewing changes, never about location.)
+  panel is. (Git still decides *what an agent changed*, rule 11; that never
+  touches location.)
 - **Not an IDE** (JetBrains, Xcode). No project model, build configuration,
   debugger, test runner or required language server.
 - **Not an editor with a terminal inside** (Neovim + `:term`, Emacs vterm).
@@ -99,7 +111,8 @@ Each line names a real, popular shape that hand deliberately does not take.
 
 ### Tests for a new feature
 
-A feature fits hand only if all four answers are yes:
+A feature fits hand only if every answer is yes. The first four apply to
+everything; the fifth applies to anything about agents.
 
 1. **Is the terminal still the first and last thing you see?** With every
    other tab closed, does hand still look and feel like a plain terminal?
@@ -108,6 +121,9 @@ A feature fits hand only if all four answers are yes:
 3. **Does it leave the panel alone?** Does the panel still move only when a
    terminal moves?
 4. **Is it a tab, or gone in seconds?**
+5. **Does it work with any agent you could run in a terminal?** With nothing
+   installed on the server, and with no model, API key or account in hand
+   itself? If it only works with one vendor's agent, it is not a hand feature.
 
 ## Who it's for
 
@@ -161,8 +177,9 @@ Reliable signals first, guesses last:
 
 ## Baselines with parallel agents
 
-A baseline belongs to a working tree, not a tab. Each agent tab records its
-tree (`git rev-parse --show-toplevel`, so worktrees are separate trees).
+A baseline belongs to a working tree, not a tab (rule 11). Each agent tab
+records the tree holding its terminal's folder (`git rev-parse
+--show-toplevel` run there, so worktrees are separate trees).
 Two agents in the same tree share one baseline and hand says so on both
 tabs, suggesting `git worktree add`. Outside git, the baseline is file
 mtimes under the tab's directory.
