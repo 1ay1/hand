@@ -94,6 +94,22 @@ void editor(Runtime& rt, Vec2, Check& ok) {
         ok(rt.model().toast.serial != serial && !rt.model().tab().file && rt.model().tab_count() == tabs0, "a file that is not there: a note, not an empty tab");
         fs::remove_all(dir, ec);
     }
+    // ── saving: trailing blanks off the lines you changed, one final newline ──
+    {
+        const std::size_t tabs0 = rt.model().tab_count();
+        rt.send(App::Msg{App::OpenFile{"/tmp/hand-tidy.txt"}});
+        rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, "/tmp/hand-tidy.txt", "keep me   \nedit", "", false}});
+        for (int i = 0; i < 3; ++i) rt.tick();
+        rt.send(App::Msg{App::EditorOp{TextEditorOp{[](TextEditorState& s) { s.ed.set_cursor({1, 4}, false); s.ed.insert_text(" this   "); s.ed.set_cursor({1, 0}, false); }}}});
+        rt.press_key(Key::s, primary());
+        for (int i = 0; i < 3; ++i) rt.tick();
+        const auto* fd = rt.model().tab().file ? &*rt.model().tab().file : nullptr;
+        ok(fd && fd->st.ed.text() == "keep me   \nedit this\n",
+           ("saving trims the line you changed, adds the final newline, and leaves untouched lines as they were (" + (fd ? fd->st.ed.text() : std::string{}) + ")").c_str());
+        if (rt.model().tab().file) rt.send(App::Msg{App::CloseTab{TabIndex{rt.model().active()}, Confirm::given}});
+        for (int i = 0; i < 3; ++i) rt.tick();
+        ok(rt.model().tab_count() == tabs0, "...and the tab closes clean");
+    }
 }
 
 namespace {

@@ -242,6 +242,15 @@ const std::vector<Row>& rows() {
          GET(c.files_preview), SET(c.files_preview = v > 0.5f)},
         {"files", "preview_lines", "how many lines the preview shows", Kind::number, 3, 40, 1, 0, "", 1, none,
          GET(c.files_preview_lines), SET(c.files_preview_lines = v)},
+
+        {"editor", "trim_trailing", "saving drops trailing spaces and tabs on the lines you changed", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_trim), SET(c.editor_trim = v > 0.5f)},
+        {"editor", "final_newline", "saving ends the file with exactly one newline", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_final_newline), SET(c.editor_final_newline = v > 0.5f)},
+        {"editor", "minimap", "the file at a glance, beside the code", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_minimap), SET(c.editor_minimap = v > 0.5f)},
+        {"editor", "gutter", "git's added, changed and deleted marks beside the line numbers", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_gutter), SET(c.editor_gutter = v > 0.5f)},
     };
     return r;
 }
@@ -305,6 +314,7 @@ std::string key_words(std::string_view hint, mayag::Keymap k) {
     };
     put("{newtab}", mac ? "\u2318T" : "ctrl+shift+t");
     put("{cmd}", mac ? "\u2318" : "ctrl");
+    put("{alt}", mac ? "\u2325" : "alt+");
     return s;
 }
 
@@ -320,6 +330,8 @@ dsl::SettingSpec spec_of(const Row& r, const Config& c, const Config& d, mayag::
     else if (sec == "scrollback" || sec == "shell") { s.page = "Terminal"; s.page_icon = I::terminal; }
     else if (sec == "tabs") { s.page = "Tabs"; s.page_icon = I::layout; }
     else if (sec == "ssh") { s.page = "SSH"; s.page_icon = I::server; }
+    else if (sec == "editor") { s.page = "Editor"; s.page_icon = I::file_code; }
+    else if (sec == "files") { s.page = "Files"; s.page_icon = I::folder; }
     else { s.page = "Behaviour"; s.page_icon = I::settings; }
     s.key = r.key;
     // clearer names where a key alone is ambiguous or terse (the file keys stay)

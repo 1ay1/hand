@@ -49,6 +49,8 @@ Node editor(const Ctx& c, const Model& m) {
     props.motion = m.cfg.motion;
     props.saving = d.saving.has_value();
     props.error = d.save_error;
+    props.minimap = m.cfg.editor_minimap;
+    props.gutter_marks = m.cfg.editor_gutter;
     return (node(text_editor(c, "doc", d.st, props, [](TextEditorOp op) -> App::Msg { return App::EditorOp{std::move(op)}; }))
             | size(m.size.x, m.size.y)).build();
 }

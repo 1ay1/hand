@@ -154,6 +154,11 @@ struct Config {
     bool  files_watch = true;       ///< re-read the folder while open; new and changed files glow
     bool  files_preview = true;     ///< the selected file's first lines under the list
     float files_preview_lines = 12.0f;
+    // the editor (editor tabs)
+    bool  editor_trim = true;           ///< saving drops trailing spaces and tabs (the lines you edited)
+    bool  editor_final_newline = true;  ///< saving ends the file with exactly one newline
+    bool  editor_minimap = true;        ///< the file at a glance, beside the code
+    bool  editor_gutter = true;         ///< git's added / changed / deleted marks beside the line numbers
 
     // not settings: launch options
     std::string shell;          ///< [main] shell (from the file)

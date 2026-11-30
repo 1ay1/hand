@@ -223,6 +223,9 @@ App::Cmd App::save_file(Model& m, std::size_t i) {
     // (over the channel both start within a millisecond). The newest text is
     // written as soon as this one lands.
     if (d.saving && !m.cfg.demo) { d.save_again = true; return {}; }
+    // editor.trim_trailing / editor.final_newline: tidied in the buffer (one
+    // undo step), so what is on screen is what is written
+    (void)text_editor_ops::tidy_for_save(d.st, m.cfg.editor_trim, m.cfg.editor_final_newline);
     const std::uint64_t point = d.st.ed.save_point();
     d.saving = point;
     d.save_error.clear();
