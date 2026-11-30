@@ -39,7 +39,7 @@ terminal.
 | `alt+1` … `alt+9` | go to tab N |
 | `ctrl+shift+pgup/pgdn` | move the tab |
 | `ctrl+shift+s` / `h` | SSH picker / the hosts in the sidebar (`e` edits one in the hosts tab) |
-| `ctrl+shift+e` | the file pane (follows the shell's directory) |
+| `ctrl+shift+e` | the file pane (follows the shell; in a git repo, the tree from its root with the shell's folder open) |
 | `ctrl+shift+f` | search the scrollback |
 | `ctrl+shift+space` | hints: pick a URL / path / hash on screen |
 | `ctrl+shift+m` | copy mode (vim keys through the scrollback) |
