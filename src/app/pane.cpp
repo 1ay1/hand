@@ -281,6 +281,7 @@ static bool swap_tab_view(Model& m) {
 
 App::Cmd App::pane_sync(Model& m) {
     if (!m.pane.open) return {};
+    if (m.tab().settings) return {};   // a settings tab has no folder: the pane keeps showing what it showed
     const bool restored = swap_tab_view(m);
     const Place p = place_of(m);
     const bool moved_machine = p.where != m.pane.where;

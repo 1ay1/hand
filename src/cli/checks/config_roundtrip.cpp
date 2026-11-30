@@ -67,7 +67,6 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     if (rt.model().fonts && rt.model().cfg.fonts.size() > 1) {   // every installed family offered, each loaded when needed
         const auto& cfg = rt.model().cfg;
         ok(cfg.ui_fonts.size() >= cfg.fonts.size(), "the interface menu offers every family installed");
-        using E = mayag::Edit<hand::App::Model>;
         // choosing another terminal face: it is loaded (off the UI thread in a
         // window; inline here) into the terminal's role, and the cell re-measured
         const std::string want = cfg.fonts.back();
@@ -80,7 +79,7 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
         for (int i = 0; i < 4; ++i) rt.tick();
         ok(rt.model().fonts->family_name(hand::kTermRole) == want, "font.family loads the chosen family into the terminal's role");
         // the open menu's rows on screen get their faces; nothing else is loaded
-        rt.send(hand::App::Msg{E{[](hand::App::Model& mm) { mm.settings.open = true; }}});
+        rt.send(hand::App::Msg{hand::App::ToggleSettings{}});   // the settings tab, in front
         rt.send(hand::App::Msg{hand::App::Panel{mayag::dsl::SettingsOp{[row, sp = std::make_shared<std::vector<mayag::dsl::SettingSpec>>(specs)](mayag::dsl::SettingsPanelState& s) {
             mayag::dsl::settings_ops::open_menu(s, *sp, row);
         }}}});

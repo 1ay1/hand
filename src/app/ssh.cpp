@@ -31,7 +31,7 @@ App::Cmd probe_selected(Model& m);   // below: the selected host's link
 
 App::Cmd App::update(Model& m, OpenHosts) {
     if (m.ssh.picker.open) { m.ssh.picker.open = false; return {}; }
-    if (m.dialog.ask.has_value() || m.settings.open) return {};
+    if (m.dialog.ask.has_value()) return {};
     m.ssh.picker.open = true;
     m.ssh.picker.query = {};
     m.ssh.picker.sel = 0;
@@ -139,7 +139,6 @@ App::Cmd App::update(Model& m, ConnectTyped) {
 App::Cmd App::update(Model& m, ToggleManager) {
     if (m.ssh.manager.open) { m.ssh.manager.open = false; m.ssh.manager.ui.editing = false; return {}; }
     if (m.dialog.ask.has_value()) return {};
-    m.settings.open = false;
     m.ssh.picker.open = false;
     // the files may have changed since launch (or since the picker read them):
     // re-read with PuTTY's and MobaXterm's sessions; they land a moment later

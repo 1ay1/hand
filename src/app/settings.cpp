@@ -22,16 +22,47 @@ using namespace mayag;
 using namespace mayag::dsl;
 using namespace hand::detail;
 
+/// The settings tab, if there is one.
+static std::optional<std::size_t> settings_tab(const Model& m) {
+    for (std::size_t i = 0; i < m.tab_count(); ++i) if (m.at(i).settings) return i;
+    return std::nullopt;
+}
+
+/// ctrl+, / ⌘,: the settings tab -- opened beside you, brought to the front
+/// if it is open elsewhere, closed when you are on it. Changes apply as you
+/// make them; leaving the tab (closing it) saves them.
 App::Cmd App::update(Model& m, ToggleSettings) {
     const Config start = m.cfg;
     const bool was_browsing = m.settings.ui.menu >= 0;
-    m.settings.open = !m.settings.open;
     m.settings.ui.filtering = false;
     if (m.settings.ui.menu >= 0) dsl::settings_ops::close_menu(m.settings.ui, true);
     for (auto& e : std::exchange(m.settings.ui.out, {})) { const Config before = m.cfg; if (setting_apply(m.cfg, e)) apply(m, before); }
     Cmd fonts = Cmd::batch(sync_fonts(m, start, was_browsing), sync_font_previews(m));
-    if (!m.settings.open && !m.cfg.demo) return Cmd::batch(std::move(fonts), Cmd::run(fx::save_config, m.cfg, m.env.config_path));   // closing is "done"
-    return fonts;
+    if (const auto i = settings_tab(m)) {
+        if (*i != m.active()) {   // open behind: to the front
+            m.strip.switch_dir = *i > m.active() ? 1 : -1;
+            activate(m, *i);
+            m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+            fit(m);
+            return Cmd::batch(std::move(fonts), SetTitle{"Settings"});
+        }
+        return Cmd::batch(std::move(fonts), update(m, CloseTab{TabIndex{*i}, Confirm::given}));   // on it: closing is "done"
+    }
+    Session se;
+    se.sid = m.session_ids.next();
+    se.opened_at = m.time;
+    se.term = std::make_shared<Term>(2, 1, m.palette, 0, m.env.entropy ^ se.sid.get());   // a blank screen for every "active tab" query
+    se.title = "Settings";
+    se.settings = true;
+    const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
+    const std::size_t at = m.tabs.insert(m.active() + 1, std::move(se));
+    m.strip.switch_dir = 1;
+    activate(m, at);
+    m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+    if (first_split && !m.cfg.motion) m.strip.t = 1.0f;
+    m.pane.ui.focused = false;
+    fit(m);
+    return Cmd::batch(std::move(fonts), SetTitle{"Settings"});
 }
 
 App::Cmd App::update(Model& m, Panel p) {

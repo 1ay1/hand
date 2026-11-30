@@ -1163,9 +1163,13 @@ if (shot == "select" || shot == "copymode" || shot == "paste" || shot == "quit")
 }
 if (shot == "resize")
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.hud_up = true; }}});
+if (shot == "settings" || shot == "settings-panel" || shot == "settings-ui-font" || shot == "settings-menu" || shot == "font-menu") {   // the settings are a tab
+    rt.send(hand::App::Msg{hand::App::ToggleSettings{}});
+    rt.tick();
+}
 if (shot == "settings") {
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
-        m.settings.open = true; m.settings.t = 1.0f; m.settings.ui.selected = 1;
+        m.settings.ui.selected = 1;
         if (const char* v = std::getenv("HAND_SETTINGS")) {   // "row[,query]": another page, or a search
             const std::string s = v;
             m.settings.ui.selected = std::atoi(s.c_str());
@@ -1175,10 +1179,10 @@ if (shot == "settings") {
     }}});
 }
 if (shot == "settings-panel")
-    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.settings.open = true; m.settings.t = 1.0f; m.settings.ui.selected = 1; }}});
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.settings.ui.selected = 1; }}});
 if (shot == "settings-ui-font") {   // the interface font switched live, its menu open
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
-        m.settings.open = true; m.settings.t = 1.0f;
+        
         if (m.cfg.ui_fonts.size() > 1) m.cfg.ui_font = 1;
     }}});
     rt.tick();
@@ -1186,7 +1190,6 @@ if (shot == "settings-ui-font") {   // the interface font switched live, its men
     rt.press_key(mayag::Key::enter);
 }
 if (shot == "settings-menu") {
-    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.settings.open = true; m.settings.t = 1.0f; }}});
     rt.tick();
     for (int i = 0; i < 3; ++i) rt.press_key(mayag::Key::down);
     rt.press_key(mayag::Key::enter);
@@ -1194,7 +1197,6 @@ if (shot == "settings-menu") {
 }
 if (shot == "font-menu") {   // a typeface menu open and browsed: rows in their faces, the terminal in the hot one
     if (!rt.model().cfg.demo) rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[2J\x1b[HThe quick brown fox 0123456789 {}[]()=>!= -> ~/src/main.cpp\r\n"}}});
-    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.settings.open = true; m.settings.t = 1.0f; }}});
     rt.tick();
     const char* row = std::getenv("HAND_MENU_ROW");   // "family" (default) or "ui"
     const auto specs = hand::setting_specs(rt.model().cfg);

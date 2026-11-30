@@ -1,7 +1,7 @@
 // hand::App — the keyboard into messages: chords, text, the input method.
 //
 // The order of the checks is the order of who owns the keyboard: the settings
-// panel, the host manager, the picker, the file pane, the dialog, copy mode,
+// tab, the host manager, the picker, the file pane, the dialog, copy mode,
 // hints, search -- and only then the shell. A key that a layer above takes
 // never reaches the one below; one it does not want falls through.
 
@@ -91,7 +91,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     // is open it has the keyboard -- arrows move, enter opens, esc closes.
     // Which convention is the key's own (Mods.keymap), not the build's: one
     // implementation, and the self-test presses both on every machine.
-    if (!m.settings.open && !m.ssh.picker.open && !m.ssh.manager.open && !m.dialog.ask) {
+    if (!m.ssh.picker.open && !m.ssh.manager.open && !m.dialog.ask) {
         const Mods q = k_in.mods;
         // on the PC, in a shell, ctrl+P / ctrl+shift+F are the shell's (history,
         // scrollback search): only an editor tab takes them
@@ -127,9 +127,10 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     const KeyEvent k = mac.value_or(k_in);
     const Mods md = k.mods;
     if (md.ctrl && !md.shift && !md.alt && k.key == Key::comma) return ToggleSettings{};
-    if (m.settings.open) {
+    if (m.settings.open && !(m.pane.open && m.pane.ui.focused) && !m.ssh.picker.open && !m.ssh.manager.open && !m.dialog.ask) {
         if (auto op = settings_panel_key(m.settings.ui, setting_specs(m.cfg), k.key, md)) return Panel{std::move(*op)};
-        return std::nullopt;
+        // a tab like any other: the window's chords (tabs, the file pane, hosts) still work; nothing reaches a shell
+        if (!md.ctrl && !md.super && !md.alt) return Swallow{};
     }
     const bool cs = md.ctrl && md.shift && !md.alt;
     if (cs && k.key == Key::h) return ToggleManager{};
@@ -194,7 +195,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     }
     if (md.ctrl && !md.alt && (k.key == Key::equal || k.key == Key::minus || k.key == Key::n0))
         return FontZoom{k.key == Key::equal ? Zoom::in : k.key == Key::minus ? Zoom::out : Zoom::reset, md.shift};
-    if (se.file) return Swallow{};   // an editor tab: the rest are the terminal's (hints, search, prompts)
+    if (se.file || se.settings) return Swallow{};   // an editor / settings tab: the rest are the terminal's (hints, search, prompts)
     if (se.hint) {
         if (k.key == Key::escape || (cs && k.key == Key::space))
             return CloseHints{};
@@ -272,9 +273,9 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
             if (se.hint->labels[i] == typed) return HintPick{i, upper ? HintUse::insert : HintUse::act};
         return HintTyped{std::move(typed)};
     }
-    if (m.settings.open) {
+    if (m.settings.open && !(m.pane.open && m.pane.ui.focused) && !m.ssh.picker.open && !m.ssh.manager.open) {
         if (auto op = settings_panel_text(m.settings.ui, setting_specs(m.cfg), t.text)) return Panel{std::move(*op)};
-        return std::nullopt;
+        return Swallow{};
     }
     if (se.file) {   // an editor tab: the text is typed into the file
         if (auto op = text_editor_text(se.file->st, t.text)) return EditorOp{std::move(*op)};

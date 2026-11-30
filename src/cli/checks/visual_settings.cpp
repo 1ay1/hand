@@ -1,6 +1,7 @@
 // hand::cli::checks — visual settings, checked on actual pixels.
 
 #include "suites.hpp"
+#include "../../app/detail.hpp"
 
 #include <algorithm>
 #include <array>
@@ -29,7 +30,9 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
         const auto i = (static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)) * 4;
         return std::array<int, 4>{px[i], px[i + 1], px[i + 2], px[i + 3]};
     };
-    const float bx = size.x - 4.0f, by = size.y - 4.0f;   // bare background, bottom-right
+    // bare paper, bottom-right -- left of the minimap's strip, which is chrome
+    // (it is neither dimmed nor flashed, by design)
+    const float bx = size.x - 4.0f - hand::detail::minimap_w(rt.model()) - 4.0f, by = size.y - 4.0f;
     const auto opaque = px_at(bx, by);
     rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.cfg.opacity = 0.5f; }}});
     const auto half = px_at(bx, by);
@@ -52,14 +55,19 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
 
     {   // colors.min_contrast: a pale yellow on white is lifted to readable,
         // keeping its hue; off, the pixels are the program's own
-        const auto darkest = [&]() {   // the darkest pixel in the window's top half (the one text row)
+        const auto darkest = [&]() {   // the darkest pixel in the text's own row (not the tab strip's text above it)
             rt.tick();
             const auto px = rt.window().read_pixels();
-            const int W = static_cast<int>(rt.window().size().x * rt.window().dpi_scale());
-            const int H = static_cast<int>(rt.window().size().y * rt.window().dpi_scale());
+            const float s = rt.window().dpi_scale();
+            const int W = static_cast<int>(rt.window().size().x * s);
+            const auto& mm = rt.model();
+            const int y0 = static_cast<int>((hand::detail::term_top(mm) + mm.metrics.origin_y) * s);
+            const int y1 = y0 + static_cast<int>(mm.metrics.cell_h * s);
+            const int x0 = static_cast<int>((hand::detail::term_left(mm) + mm.metrics.origin_x) * s);
+            const int x1 = x0 + static_cast<int>(20.0f * mm.metrics.cell_w * s);
             int best = 255 * 3;
-            for (int y = 0; y < H / 2; ++y)
-                for (int x = 8; x < W / 2; ++x) {
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1 && x < W; ++x) {
                     const auto i = (static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)) * 4;
                     best = std::min(best, px[i] + px[i + 1] + px[i + 2]);
                 }

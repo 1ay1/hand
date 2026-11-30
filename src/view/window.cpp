@@ -7,6 +7,7 @@
 //       ├── tab_strip            one TermTabInfo per session         (view/tabs.cpp)
 //       └── the active tab       a terminal: terminal_view + overlays (view/terminal.cpp)
 //                                a file: text_editor               (view/editor.cpp)
+//                                the settings: settings_panel      (view/settings_page.cpp)
 //
 // Plus what floats over the whole window -- dialog, toasts, host picker,
 // search, resize readout (view/overlays.cpp) -- and the settings window
@@ -27,7 +28,7 @@ using namespace mayag::dsl;
 Node App::view(const Model& m) {
     const Ctx& c = ctx();
     view::overlays(c, m);
-    Node body = m.tab().file ? view::editor(c, m) : view::terminal(c, m);
+    Node body = m.tab().settings ? view::settings_page(c, m) : m.tab().file ? view::editor(c, m) : view::terminal(c, m);
     // The tabs switch what is in the content column, so the strip spans it and
     // nothing else; the file pane is the window's, not a tab's, so it runs the
     // window's full height beside them (VS Code, Zed), its title band level

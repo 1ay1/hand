@@ -202,6 +202,8 @@ struct Session {
     PtyRef                  pty;
     /// Engaged: this tab is a file in the editor, not a shell.
     std::optional<FileDoc>  file;
+    /// This tab is the settings (there is at most one; m.settings holds its state).
+    bool                    settings = false;
     // What this tab wants of its pty. update only SAYS it (append bytes, ask
     // for a program, resize the term); App's root update turns the difference
     // into effects after every step (App::drain, src/app/fx/ performs them),

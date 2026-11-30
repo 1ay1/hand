@@ -43,6 +43,12 @@ std::string title_of(const Model& m, const Session& se, const std::string& proc,
 TermTabInfo tab_info(const Model& m, std::size_t i) {
     const Session& se = m.at(i);
     TermTabInfo ti;
+    if (se.settings) {   // the settings: ⚙, and where they are kept
+        ti.title = "Settings";
+        ti.cwd = short_path(m, m.env.config_path);
+        ti.process = "settings";
+        return ti;
+    }
     if (se.file) {   // a file: its name, where it lives, ✎ for an editor, ● while unsaved
         const std::string& p = se.file->path;
         const auto slash = p.find_last_of("/\\");

@@ -44,17 +44,26 @@ void settings_panel([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
     ok(rt.model().tab().term->search_current() != cur, "enter steps to the next match");
     rt.press_key(K::escape);
     ok(!rt.model().tab().search_open && rt.model().tab().term->search_count() == 0, "esc closes and clears it");
+    const std::size_t tabs0 = rt.model().tab_count();
+    const std::size_t shell_tab = rt.model().active();
     rt.press_key(K::comma, Mods{.ctrl = true});
-    ok(rt.model().settings.open, "ctrl+, opens settings");
+    ok(rt.model().settings.open && rt.model().tab().settings && rt.model().tab_count() == tabs0 + 1,
+       "ctrl+, opens settings as a tab, in front");
     ok(rt.node_rect(dsl::node_id("settings.rows")).has_value(), "the mayag settings_panel is on screen");
+    {
+        const auto rows = rt.node_rect(dsl::node_id("settings"));
+        const auto strip = rt.node_rect(dsl::node_id("tabs"));
+        ok(rows && strip && rows->top() >= strip->bottom() - 1.0f && std::fabs(rows->width() - rt.model().size.x) < 2.0f,
+           "...filling the content column under the tab strip (no card, no scrim)");
+    }
     rt.type("j");   // vi keys: font.family -> font.size
     ok(rt.model().settings.ui.selected == 1, "j selects the next setting");
     const float before = rt.model().font_size;
-    const int cols = rt.model().tab().term->cols();
+    const int cols = rt.model().at(shell_tab).term->cols();
     rt.press_key(K::right, Mods{.shift = true});
     ok(rt.model().cfg.font_size == before + 5.0f && rt.model().font_size == before + 5.0f,
        "shift+right steps font.size ×10, live");
-    ok(rt.model().tab().term->cols() < cols, "and the grid refits to the bigger cells");
+    ok(rt.model().at(shell_tab).term->cols() < cols, "and the shell's grid refits to the bigger cells");
     rt.type("r");
     ok(rt.model().cfg.font_size == hand::Config{}.font_size, "r resets it");
     rt.type("/");
@@ -81,22 +90,20 @@ void settings_panel([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
     ok(rt.model().palette.bg != 0x282A36, "→ steps to the next scheme without the menu");
     rt.press_key(K::escape);   // clears the filter
     rt.press_key(K::escape);   // closes
-    ok(!rt.model().settings.open, "esc clears the filter, then closes");
+    ok(!rt.model().settings.open && rt.model().tab_count() == tabs0 && !rt.model().tab().settings,
+       "esc clears the filter, then closes the settings tab");
     {
-        // motion: the panel fades out (still drawn a moment), the blink fades
-        rt.window().drive_frames(true);
+        // one settings tab: ctrl+, from another tab brings it to the front
         rt.press_key(K::comma, Mods{.ctrl = true});
-        rt.tick();
-        ok(rt.model().settings.t > 0.0f && rt.model().settings.t < 1.0f, "the settings panel fades in");
-        for (int i = 0; i < 30; ++i) rt.tick();
-        ok(rt.model().settings.t == 1.0f, "...and settles");
-        rt.press_key(K::escape);
-        rt.tick();
-        ok(!rt.model().settings.open && rt.model().settings.t > 0.0f, "closing, it fades out instead of vanishing");
-        for (int i = 0; i < 30; ++i) rt.tick();
-        ok(rt.model().settings.t == 0.0f, "...and is gone");
-        // the real blink timer must not flip it back mid-check (a loaded machine
-        // can fire it in the same step): park it far away while we look
+        rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{shell_tab}}});
+        ok(!rt.model().settings.open, "on another tab, the settings let go of the keyboard");
+        rt.press_key(K::comma, Mods{.ctrl = true});
+        ok(rt.model().settings.open && rt.model().tab().settings && rt.model().tab_count() == tabs0 + 1,
+           "ctrl+, again brings the same settings tab to the front (never a second)");
+        rt.press_key(K::comma, Mods{.ctrl = true});
+        ok(rt.model().tab_count() == tabs0 && !rt.model().settings.open, "...and on it, ctrl+, closes it");
+        // the blink fades, not snaps (the real blink timer parked far away while we look)
+        rt.window().drive_frames(true);
         const float blink_ms = rt.model().cfg.blink_ms;
         rt.send(hand::App::Msg{hand::msg::Edit{[](hand::App::Model& mm) { mm.cfg.blink_ms = 60000.0f; mm.cursor_on = true; mm.tab().cur_a = 1.0f; }}});
         rt.send(hand::App::Msg{hand::App::Blink{}});
@@ -135,9 +142,13 @@ void settings_panel([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
         const bool was_open = rt.model().settings.open;
         rt.click(dsl::node_id("settings.close"));
         rt.tick();
-        ok(was_open && !rt.model().settings.open, "the settings panel's close button closes it");
+        ok(was_open && !rt.model().settings.open && rt.model().tab_count() == tabs0, "the settings' close button closes the tab");
         if (rt.model().settings.open) rt.press_key(K::escape);
     }
+    // the tab switches above slide in on frames: let them land before the next suite looks at pixels
+    rt.window().drive_frames(true);
+    for (int i = 0; i < 40 && rt.model().strip.switch_t < 1.0f; ++i) rt.tick();
+    rt.window().drive_frames(false);
 }
 
 }  // namespace hand::cli::checks
