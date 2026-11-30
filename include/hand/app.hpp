@@ -39,11 +39,12 @@ struct App {
     // every leaf message under its own name (App::NewTab{} reads well at call sites)
     using Output = msg::Output;         using Exited = msg::Exited;
     using NewTab = msg::NewTab;         using CloseTab = msg::CloseTab;     using SelectTab = msg::SelectTab;
-    using StepTab = msg::StepTab;       using MoveTab = msg::MoveTab;
+    using StepTab = msg::StepTab;       using MoveTab = msg::MoveTab;       using ToggleShell = msg::ToggleShell;
     using Blink = msg::Blink;           using Tick = msg::Tick;             using Second = msg::Clock;
     using ToastExpired = msg::ToastExpired; using HudExpired = msg::HudExpired;
     using Copy = msg::Copy;             using PasteReq = msg::PasteReq;     using Pasted = msg::Pasted;
     using CopyOutput = msg::CopyOutput; using CopyKey = msg::CopyKey;       using OpenUrl = msg::OpenUrl;
+    using OpenRef = msg::OpenRef;       using RefResolved = msg::RefResolved;
     using HintPick = msg::HintPick;     using HintUse = msg::HintUse;
     using SearchToggle = msg::SearchToggle; using SearchStep = msg::SearchStep;
     using SearchKey = msg::SearchKey;   using SearchText = msg::SearchText;
@@ -72,6 +73,7 @@ struct App {
     using ToggleManager = msg::ToggleManager; using Manager = msg::Manager; using OpenManager = msg::OpenManager; using HostsOp = msg::HostsOp;
     using FilesListed = msg::FilesListed; using FilesDone = msg::FilesDone; using UploadPicked = msg::UploadPicked;
     using TunnelProbe = msg::TunnelProbe; using TunnelScan = msg::TunnelScan; using LinkProbed = msg::LinkProbed;
+    using TabLinkProbe = msg::TabLinkProbe;
     using TogglePane = msg::TogglePane; using PaneOp = msg::PaneOp;         using PaneListed = msg::PaneListed;
     using PaneResize = msg::PaneResize; using PaneWatch = msg::PaneWatch;   using PanePreview = msg::PanePreview;
     using PaneChildren = msg::PaneChildren; using PaneDone = msg::PaneDone;
@@ -137,6 +139,7 @@ struct App {
     static Cmd update(Model& m, SelectTab s);
     static Cmd update(Model& m, StepTab s);
     static Cmd update(Model& m, MoveTab s);
+    static Cmd update(Model& m, ToggleShell);
     static Cmd update(Model& m, TabPress p);
     static Cmd update(Model& m, TabDrag d);
     static Cmd update(Model& m, TabRelease);
@@ -147,6 +150,8 @@ struct App {
     static Cmd update(Model& m, CopyOutput);
     static Cmd update(Model& m, CopyKey k);
     static Cmd update(Model& m, OpenUrl u);
+    static Cmd update(Model& m, OpenRef r);
+    static Cmd update(Model& m, RefResolved r);
     static Cmd update(Model& m, HintPick h);
     static Cmd update(Model& m, SearchToggle);
     static Cmd update(Model& m, SearchStep s);
@@ -213,6 +218,7 @@ struct App {
     static Cmd update(Model& m, TunnelProbe);
     static Cmd update(Model& m, TunnelScan);
     static Cmd update(Model& m, LinkProbed p);
+    static Cmd update(Model& m, TabLinkProbe);
     // PaneMsg (src/app/pane.cpp)
     static Cmd update(Model& m, TogglePane);
     static Cmd update(Model& m, PaneOp);

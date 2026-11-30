@@ -217,6 +217,27 @@ std::string project_root(const std::string& dir, const std::string& home) {
     return {};
 }
 
+void resolve_ref(Sink out, std::string base, std::string home, std::string path, int line, int col) {
+    App::RefResolved r{.line = line, .col = col, .asked = path};
+    std::error_code ec;
+    fs::path p;
+    if (path.rfind("~/", 0) == 0 || path == "~") p = fs::path{home} / path.substr(path.size() > 1 ? 2 : 1);
+    else if (fs::path{path}.is_absolute()) p = fs::path{path};
+    else p = fs::path{base} / path;
+    // a/ b/ prefixes: git diff's names for the two sides
+    if (!fs::exists(p, ec) && (path.rfind("a/", 0) == 0 || path.rfind("b/", 0) == 0)) {
+        const fs::path q = fs::path{base} / path.substr(2);
+        if (fs::exists(q, ec)) p = q;
+    }
+    p = p.lexically_normal();
+    if (fs::is_directory(p, ec)) r.kind = App::RefResolved::Kind::dir;
+    else if (fs::is_regular_file(p, ec)) r.kind = App::RefResolved::Kind::file;
+    std::string s = p.generic_string();
+    while (s.size() > 1 && s.back() == '/') s.pop_back();
+    r.path = std::move(s);
+    out.send(App::Msg{std::move(r)});
+}
+
 void list_local(Sink out, std::uint64_t token, std::string dir, bool git, bool quiet, bool project, std::string home) {
     const std::string root = project ? project_root(dir, home) : std::string{};
     std::string want = fs::path{dir}.lexically_normal().generic_string();

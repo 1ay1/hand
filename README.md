@@ -40,6 +40,8 @@ terminal.
 | `ctrl+shift+pgup/pgdn` | move the tab |
 | `ctrl+shift+s` / `h` | SSH picker / the hosts in the sidebar (`e` edits one in the hosts tab) |
 | `ctrl+shift+e` | the file pane (follows the shell; in a git repo, the tree from its root with the shell's folder open) |
+| `⌘`/`ctrl`+click a path | open the file the output names (`src/x.cpp:42:5`) in an editor tab, at that line |
+| `` ctrl+` `` | from an editor tab to the shell it came from, and back |
 | `ctrl+shift+f` | search the scrollback |
 | `ctrl+shift+space` | hints: pick a URL / path / hash on screen |
 | `ctrl+shift+m` | copy mode (vim keys through the scrollback) |

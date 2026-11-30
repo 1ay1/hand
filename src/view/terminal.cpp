@@ -135,7 +135,11 @@ void remote(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermB
                                                        .retry_in = m.tab().link.retry_at >= 0.0 ? m.tab().link.retry_at - m.time : -1.0,
                                                        .attempt = m.tab().link.attempts}));
     } else if (m.cfg.ssh_prod_guard && remote_env(m, *r) == HostEnv::prod) {
-        push_all(layers, remote_guard(c, "ssh.prod", b, {.who = (r->user.empty() ? "" : r->user + "@") + r->alias}));
+        std::string who = (r->user.empty() ? "" : r->user + "@") + r->alias;
+        if (const auto l = m.ssh.manager.links.find(r->alias); m.tab().link.answered && l != m.ssh.manager.links.end() &&
+            l->second.state == SshHost::Link::up && l->second.rtt_ms >= 0)
+            who += " \u00B7 " + std::to_string(l->second.rtt_ms) + " ms";
+        push_all(layers, remote_guard(c, "ssh.prod", b, {.who = std::move(who)}));
     }
 }
 
@@ -155,7 +159,8 @@ void selection(std::vector<Node>& layers, const Ctx& c, const Model& m, const Te
     if (cfg.sel_toolbar && si.any && si.chars > 0 && !se.selecting && !se.copy && !se.term->alt_screen()) {
         const std::string text = si.lines == 1 ? se.term->selection_text() : std::string{};
         const bool openable = !text.empty() && text.find(' ') == std::string::npos &&
-                              (text.find("://") != std::string::npos || text.rfind("www.", 0) == 0 || text[0] == '/' || text[0] == '~');
+                              (text.find("://") != std::string::npos || text.rfind("www.", 0) == 0 || text[0] == '/' || text[0] == '~' ||
+                               text.find('/') != std::string::npos);   // src/x.cpp: opens in an editor tab
         const auto end_line = se.term->line(si.r1);
         int used = static_cast<int>(end_line.size());
         while (used > 0 && (end_line[static_cast<std::size_t>(used - 1)] == U' ' || end_line[static_cast<std::size_t>(used - 1)] == U'\0')) --used;
@@ -281,12 +286,14 @@ Node terminal(const Ctx& c, const Model& m) {
     const TermGrid& grid = snapshot(m, above);
     const TermViewOptions o = term_options(m, frac, above);
     const TermBox b = box_of(m, o);
-    const auto shape = !se.hover_url.empty() ? mayag::CursorShape::pointer
+    const auto shape = !se.hover_url.empty() || se.hover_ref.row >= 0 ? mayag::CursorShape::pointer
                      : se.term->mouse_reporting() ? mayag::CursorShape::arrow : mayag::CursorShape::text;
     Node grid_node = (node(terminal_view(c, "term", grid, term_theme(m), o)) | size(m.size.x, m.size.y) | cursor(shape)).build();
     std::vector<Node> layers;
     layers.push_back(m.cfg.bell_shake && se.bell_at >= 0.0 ? bell_shake(std::move(grid_node), static_cast<float>(m.time - se.bell_at))
                                                           : std::move(grid_node));
+    if (se.hover_ref.row >= 0 && m.ctrl_held)   // ⌘ over a file the output names: it reads as a link
+        layers.push_back(link_underline(c, b, se.hover_ref.row + (above ? 1 : 0), se.hover_ref.c0, se.hover_ref.c1));
     if (!m.settings.open) remote(layers, c, m, b);
     cursor_motion(layers, m);
     std::vector<Node> history_layers;

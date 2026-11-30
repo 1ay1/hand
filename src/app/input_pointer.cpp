@@ -81,6 +81,10 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
     if (btn == 1) return PasteReq{};   // middle click pastes, as everywhere on Linux
     if (btn == 0 && e.click_count == 1 && (e.mods.primary() || !m.cfg.links_need_ctrl)) {   // ⌘-click on the Mac, ctrl+click on the PC
         if (auto url = se.term->link_at(col, row); !url.empty()) return OpenUrl{std::move(url)};
+        // a file the output names (src/x.cpp:42, ~/notes, /etc/hosts): an
+        // editor tab on it, at that line -- always behind the accelerator
+        if (e.mods.primary() && !se.term->alt_screen())
+            if (auto ref = se.term->path_at(col, row)) return OpenRef{std::move(ref->path), ref->line, ref->col};
     }
     if (btn == 0) {
         const int vr = view_row(m, e.position.y);
@@ -125,7 +129,7 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     if (se.file || se.page()) return std::nullopt;   // no links, minimap or reporting over an editor or a page
     if (in_pane(m, e_win.position.x) && se.mouse_button < 0 && !se.selecting) {   // the file pane's
         // the pointer left the terminal: the scrollback map and its peek fold away
-        if (m.minimap.open || m.minimap.hover_y >= 0.0f || !se.hover_url.empty())
+        if (m.minimap.open || m.minimap.hover_y >= 0.0f || !se.hover_url.empty() || se.hover_ref.row >= 0)
             return PointerLeft{};
         return std::nullopt;
     }
@@ -160,8 +164,13 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
         const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
         const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows());
         std::string url = armed ? se.term->link_at(col, row) : std::string{};
-        if (url == se.hover_url && armed == m.ctrl_held) return std::nullopt;
-        return HoverLink{col, row, armed, std::move(url)};
+        std::optional<Term::PathRef> ref;
+        if (url.empty() && e.mods.primary() && !se.term->alt_screen()) ref = se.term->path_at(col, row);
+        const bool same_ref = ref ? (se.hover_ref.row == row && se.hover_ref.c0 == ref->c0 && se.hover_ref.c1 == ref->c1) : se.hover_ref.row < 0;
+        if (url == se.hover_url && armed == m.ctrl_held && same_ref) return std::nullopt;
+        HoverLink h{col, row, armed, std::move(url)};
+        if (ref) { h.ref = true; h.c0 = ref->c0; h.c1 = ref->c1; }
+        return h;
     }
     const int col = cell_of(e.position.x + m.metrics.cell_w * 0.5f, m.metrics.origin_x, m.metrics.cell_w, se.term->cols() + 1);
     if (se.mouse_button >= 0) return std::nullopt;   // a held button with reporting off (shift): nothing to send

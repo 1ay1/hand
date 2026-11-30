@@ -66,10 +66,13 @@ struct CloseTab { TabIndex tab; Confirm confirm = Confirm::asking; };
 struct SelectTab { TabIndex tab; };
 struct StepTab { Step step; };                                     ///< focus the neighbour
 struct MoveTab { Step step; };                                     ///< reorder the active tab
+/// ctrl+`: from an editor tab to the terminal it was opened from, and from
+/// that terminal back to the file it opened last.
+struct ToggleShell {};
 struct TabPress { TabIndex tab; };                                 ///< pressed on the strip: select it, start a drag
 struct TabDrag { mayag::DragTravel travel; };                     ///< the pressed tab, dragged this far since the press
 struct TabRelease {};                                              ///< the drag ends
-using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, TabPress, TabDrag, TabRelease>;
+using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, ToggleShell, TabPress, TabDrag, TabRelease>;
 
 // ── clocks ─────────────────────────────────────────────────────────────────
 struct Blink {};
@@ -90,8 +93,14 @@ struct Pasted { std::string text; Confirm confirm = Confirm::asking; };
 struct CopyOutput {};                                              ///< the last command's output to the clipboard
 struct CopyKey { mayag::Key key; mayag::Mods mods; std::string text; };   ///< a key in copy mode
 struct OpenUrl { std::string url; };
+/// A file reference from the terminal's text (⌘-click, a hint, the
+/// selection's open): `path` as printed -- relative to the shell's folder,
+/// on the shell's machine -- with its 1-based line / column (0 none).
+struct OpenRef { std::string path; int line = 0, col = 0; };
+/// ...resolved on disk: a file to edit, a folder to show, or nothing there.
+struct RefResolved { std::string path; int line = 0, col = 0; enum class Kind : std::uint8_t { file, dir, missing } kind = Kind::missing; std::string asked; };
 struct HintPick { std::size_t hint = 0; HintUse use = HintUse::act; };
-using TextMsg = std::variant<Copy, PasteReq, Pasted, CopyOutput, CopyKey, OpenUrl, HintPick>;
+using TextMsg = std::variant<Copy, PasteReq, Pasted, CopyOutput, CopyKey, OpenUrl, OpenRef, RefResolved, HintPick>;
 
 // ── search ─────────────────────────────────────────────────────────────────
 struct SearchToggle {};                                            ///< open (seeded with the selection) / close
@@ -135,7 +144,9 @@ using SelectMsg = std::variant<SelectBegin, SelectExtend, SelectOutput, SelectEn
 struct ReportPress { int button = 0; std::string bytes; };
 struct ReportMotion { int col = 0, row = 0; std::string bytes; };
 struct ReportRelease { std::string bytes; };
-struct HoverLink { int col = 0, row = 0; bool armed = false; std::string url; };   ///< url empty: none under the pointer
+/// url empty: none under the pointer. `ref`: a file reference there instead
+/// (cells c0..c1 of the row), ⌘-clickable into an editor tab.
+struct HoverLink { int col = 0, row = 0; bool armed = false; std::string url; bool ref = false; int c0 = 0, c1 = 0; };
 struct MinimapHover { bool open = false; std::optional<float> y; };             ///< y: the pointer over it
 struct PointerLeft {};                                             ///< left the terminal: hovers end
 using PointerMsg = std::variant<ReportPress, ReportMotion, ReportRelease, HoverLink, MinimapHover, PointerLeft>;
@@ -219,7 +230,10 @@ struct TunnelProbe {};                                             ///< 1 Hz whi
 struct TunnelScan { std::vector<int> ports; std::vector<std::string> owners; bool known = true; };
 /// A host's link, probed (up: its round trip; down: why).
 struct LinkProbed { std::string alias; bool up = false; int rtt_ms = -1; std::string error; };
-using ManagerMsg = std::variant<ToggleManager, OpenManager, HostsOp, Manager, FilesListed, FilesDone, UploadPicked, TunnelProbe, TunnelScan, LinkProbed>;
+/// Every 20 s while a connected ssh tab is in front: its host's round trip,
+/// over the shared connection (the tab shows it beside the address).
+struct TabLinkProbe {};
+using ManagerMsg = std::variant<ToggleManager, OpenManager, HostsOp, Manager, FilesListed, FilesDone, UploadPicked, TunnelProbe, TunnelScan, LinkProbed, TabLinkProbe>;
 
 // ── the file pane ──────────────────────────────────────────────────────────
 /// Whether a listing should announce itself (a watch re-read is quiet).

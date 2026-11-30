@@ -51,6 +51,10 @@ App::Cmd App::update(Model& m, HintPick h) {
         return {};
     }
     if (hint.kind == Term::Hint::Kind::url) return update(m, OpenUrl{hint.text});
+    if (hint.kind == Term::Hint::Kind::path) {   // a file the output names: an editor tab on it, at its :line if printed
+        if (auto ref = m.tab().term->path_at(hint.col, hint.row)) return update(m, OpenRef{std::move(ref->path), ref->line, ref->col});
+        return update(m, OpenRef{hint.text});
+    }
     m.toast.card = Toast{.title = "copied", .body = hint.text, .kind = Toast::Kind::info};
     ++m.toast.serial;
     return WriteClipboard{hint.text};
@@ -195,6 +199,41 @@ App::Cmd App::update(Model& m, OpenUrl u) {
     if (url.rfind("www.", 0) == 0) url = "https://" + url;
     if (m.cfg.demo) return {};
     return Cmd::run(fx::open_url, m.cfg.url_launcher, url);
+}
+
+/// A file reference from the terminal's text: relative to the shell's
+/// folder, on the shell's machine. Over ssh it opens on that host (a remote
+/// editor tab; the read says if nothing is there); here it is looked up
+/// first, so a folder goes to the file pane and a typo is a toast, not an
+/// empty tab.
+App::Cmd App::update(Model& m, OpenRef r) {
+    if (r.path.empty()) return {};
+    const Session& se = m.tab();
+    const std::string cwd = se.term ? se.term->cwd() : std::string{};
+    if (const auto& rh = remote_of(se); rh && !se.link.dropped) {
+        const Host h = m.ssh.book.find(rh->alias) ? *m.ssh.book.find(rh->alias) : *rh;
+        std::string p = r.path;
+        const std::string host_of_cwd = se.term ? se.term->cwd_host() : std::string{};
+        const bool remote_cwd = !cwd.empty() && !host_of_cwd.empty() && host_of_cwd != "localhost" && host_of_cwd != m.env.host_name;
+        if (p[0] != '/' && p[0] != '~' && remote_cwd) p = cwd + (cwd.back() == '/' ? "" : "/") + p;
+        return update(m, OpenFile{.path = std::move(p), .line = r.line > 0 ? r.line - 1 : -1, .col = std::max(r.col - 1, 0), .host = h});
+    }
+    const std::string base = cwd.empty() ? m.env.cwd : cwd;
+    return Cmd::task(fx::resolve_ref, base, m.env.home, std::move(r.path), r.line, r.col);
+}
+
+App::Cmd App::update(Model& m, RefResolved r) {
+    using K = RefResolved::Kind;
+    if (r.kind == K::file) return update(m, OpenFile{.path = std::move(r.path), .line = r.line > 0 ? r.line - 1 : -1, .col = std::max(r.col - 1, 0)});
+    if (r.kind == K::dir) {   // a folder: the file pane, on it
+        Cmd side = show_side(m, 0, false);
+        m.pane.follow = false;
+        Cmd go = update(m, PaneOp{FilePaneOp{[p = std::move(r.path)](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::list, p}); }}});
+        return Cmd::batch(std::move(side), std::move(go));
+    }
+    m.toast.card = Toast{.title = "no such file", .body = r.asked, .kind = Toast::Kind::info};
+    ++m.toast.serial;
+    return {};
 }
 
 App::Cmd App::update(Model&, PasteReq) {

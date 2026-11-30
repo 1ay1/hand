@@ -118,7 +118,11 @@ std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
     }
     if (c.node == node_id("sel.copy")) return Copy{};
     if (c.node == node_id("sel.find")) return SearchToggle{};
-    if (c.node == node_id("sel.open")) return OpenUrl{m.tab().term->selection_text()};
+    if (c.node == node_id("sel.open")) {
+        std::string t = m.tab().term->selection_text();
+        if (t.find("://") != std::string::npos || t.rfind("www.", 0) == 0) return OpenUrl{std::move(t)};
+        return OpenRef{std::move(t)};   // a path: an editor tab (a folder: the file pane)
+    }
     if (c.node == node_id("sel.clear")) return SelectClear{};
     if (!m.tab().search_open) return std::nullopt;
     if (c.node == part_id("search", 5)) return SearchStep{Step::backward};

@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace hand::cli::checks {
@@ -40,6 +42,58 @@ void editor(Runtime& rt, Vec2, Check& ok) {
         editor_in(rt, ok);
     }
     g_km = native_keymap();
+    // ── from the terminal to the editor: ⌘-click a file the output names ──
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const fs::path dir = fs::temp_directory_path(ec) / ("hand-ref-" + std::to_string(rt.model().env.entropy & 0xffff));
+        fs::create_directories(dir / "src", ec);
+        { std::ofstream f(dir / "src" / "main.cpp"); for (int i = 1; i <= 30; ++i) f << "line " << i << "\n"; }
+        const std::string D = dir.generic_string();
+        const std::size_t tabs0 = rt.model().tab_count();
+        // the shell is in D and a compiler said where it broke
+        rt.send(App::Msg{App::Output{"\x1b]7;file://localhost" + D + "\a\x1b[2J\x1b[Hsrc/main.cpp:12:5: error: expected ';'\r\n", rt.model().tab().sid}});
+        for (int i = 0; i < 3; ++i) rt.tick();
+        const auto ref = rt.model().tab().term->path_at(3, 0);
+        ok(ref && ref->path == "src/main.cpp" && ref->line == 12 && ref->col == 5 && ref->c0 == 0 && ref->c1 == 17,
+           "a compiler's file:line:col in the output is a file reference, its cells and position");
+        ok(!rt.model().tab().term->path_at(25, 0), "...the message after it is not");
+        const auto& mt = rt.model().metrics;
+        const float top = hand::detail::term_top(rt.model()), left = hand::detail::term_left(rt.model());
+        const Vec2 at{left + mt.origin_x + mt.cell_w * 4.5f, top + mt.origin_y + mt.cell_h * 0.5f};
+        const Mods cmd = Mods::cmd(false, native_keymap());
+        rt.window().push(MouseMove{at, Vec2{1.0f, 0.0f}, cmd});
+        rt.tick();
+        ok(rt.model().tab().hover_ref.row == 0 && rt.model().tab().hover_ref.c1 == 17, "⌘ over it: it reads as a link (underlined, pointer)");
+        rt.window().push(MouseDown{at, MouseButton::left, cmd, 1});
+        rt.window().push(MouseUp{at, MouseButton::left, cmd});
+        rt.tick();
+        rt.settle([&](const App::Model& m) { return m.tab().file.has_value(); }, std::chrono::milliseconds(2000));
+        if (rt.model().tab().file && rt.model().tab().file->loading) {   // the demo reads nothing: the bytes a real read sends
+            std::string text;
+            for (int i = 1; i <= 30; ++i) text += "line " + std::to_string(i) + "\n";
+            rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, rt.model().tab().file->path, std::move(text), "", false}});
+        }
+        for (int i = 0; i < 3; ++i) rt.tick();
+        const auto* fd = rt.model().tab().file ? &*rt.model().tab().file : nullptr;
+        ok(fd && fd->path == D + "/src/main.cpp" && rt.model().tab_count() == tabs0 + 1 && fd->st.ed.cursor().line == 11,
+           "⌘-click opens it in an editor tab, at that line");
+        {
+            const SessionId shell_sid = rt.model().at(rt.model().active() - 1).sid, file_sid = rt.model().tab().sid;
+            rt.press_key(Key::grave, Mods{.ctrl = true});
+            ok(rt.model().tab().sid == shell_sid, "ctrl+` from the editor: back to the shell it came from");
+            rt.press_key(Key::grave, Mods{.ctrl = true});
+            ok(rt.model().tab().sid == file_sid && rt.model().tab().input.empty(), "...and again: back to the file (nothing typed into the shell)");
+        }
+        if (rt.model().tab().file) rt.send(App::Msg{App::CloseTab{TabIndex{rt.model().active()}, Confirm::given}});
+        rt.send(App::Msg{App::Output{"nope/missing.txt:3\r\n", rt.model().tab().sid}});
+        rt.tick();
+        const auto serial = rt.model().toast.serial;
+        rt.send(App::Msg{App::OpenRef{"nope/missing.txt", 3}});
+        rt.settle([&](const App::Model& m) { return m.toast.serial != serial; }, std::chrono::milliseconds(2000));
+        ok(rt.model().toast.serial != serial && !rt.model().tab().file && rt.model().tab_count() == tabs0, "a file that is not there: a note, not an empty tab");
+        fs::remove_all(dir, ec);
+    }
 }
 
 namespace {

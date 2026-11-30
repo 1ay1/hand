@@ -279,6 +279,10 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         for (int i = 0; i < 10; ++i) rt.tick();
         ok(!rt.model().ssh.manager.open && rt.model().tab_count() == t0 + 1 && rt.model().tab().remote && rt.model().tab().remote->alias == "gpu-box",
            "filter + enter connects to the host in a new tab, the hosts tab left behind it");
+        ok(rt.model().tab().link.launched && !rt.model().tab().link.answered, "a new ssh tab is connecting until the server says something");
+        rt.send(hand::App::Msg{hand::App::Output{"Welcome\r\n", rt.model().tab().sid}});
+        rt.tick();
+        ok(rt.model().tab().link.answered, "...its first bytes: connected");
         rt.send(hand::App::Msg{hand::App::Exited{0, rt.model().tab().sid}});
         for (int i = 0; i < 10; ++i) rt.tick();
         {

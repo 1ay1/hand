@@ -793,6 +793,20 @@ if (shot == "corner") {   // tabs.always off: the window's buttons alone in the 
         for (int i = 0; i < 4; ++i) rt.tick();
     }
 }
+if (shot == "ref-hover") {   // ⌘ over a compiler's file:line -- it reads as a link into the editor
+    std::string s = "\x1b[2J\x1b[H\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\amake\r\n\x1b]133;C\a"
+                    "[ 42%] Building CXX object src/app/pane.cpp.o\r\n"
+                    "\x1b[1msrc/app/pane.cpp:412:17: \x1b[31merror:\x1b[0m\x1b[1m use of undeclared identifier 'reveal'\x1b[0m\r\n"
+                    "  412 |     m.pane.reveal = target;\r\n"
+                    "      |            \x1b[32m^\x1b[0m\r\n1 error generated.\r\n\x1b]133;D;1\a"
+                    "\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\a";
+    rt.send(hand::App::Msg{hand::App::Output{std::move(s)}});
+    rt.tick();
+    const auto& mt = rt.model().metrics;
+    const mayag::Vec2 at{hand::detail::term_left(rt.model()) + mt.origin_x + mt.cell_w * 8.5f, hand::detail::term_top(rt.model()) + mt.origin_y + mt.cell_h * 2.5f};
+    rt.window().push(mayag::MouseMove{at, mayag::Vec2{1.0f, 0.0f}, mayag::Mods::cmd(false, mayag::native_keymap())});
+    for (int i = 0; i < 3; ++i) rt.tick();
+}
 if (shot == "cool" || shot == "hints") {
     std::string s = "\x1b[2J\x1b[H";
     const char* cmds[][3] = {{"cargo build --release", "   Compiling hand v0.1.0\r\n    Finished release in 41.2s", "0"},
@@ -1178,6 +1192,11 @@ if (shot == "hosts" || shot == "sidebar-hosts" || shot == "ssh" || shot == "ssh-
                 "\x1b[1;31mdeploy@prod-db\x1b[0m:\x1b[1;34m~\x1b[0m$ "}, hand::kNoSession}});
             rt.tick();
         }
+        rt.send(hand::App::Msg{E7{[](hand::App::Model& m) {   // their round trips, as the tab's probe found them
+            m.ssh.manager.links["prod-db"] = {mayag::dsl::SshHost::Link::up, 23, ""};
+            m.ssh.manager.links["gpu-box"] = {mayag::dsl::SshHost::Link::up, 4, ""};
+        }}});
+        rt.tick();
         if (shot == "ssh-drop" || shot == "ssh-retry")
             rt.send(hand::App::Msg{E7{[shot](hand::App::Model& m) {
                 m.tab().link.connected_at = m.time - 120.0;   // it was up for a while

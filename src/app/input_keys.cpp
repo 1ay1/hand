@@ -45,6 +45,7 @@ static bool window_chord(const App::Model& m, const KeyEvent& k) {
         return true;
     if (md.super && md.shift && !md.ctrl && (k.key == Key::bracket_left || k.key == Key::bracket_right)) return true;   // ⌘⇧[ ]
     if (k.key == Key::alt && m.tab_count() > 1) return true;   // hold alt: the tab numbers
+    if (md.ctrl && !md.shift && !md.alt && !md.super && k.key == Key::grave) return true;   // ctrl+`: the editor <-> its shell
     return false;
 }
 
@@ -144,6 +145,12 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     const KeyEvent k = mac.value_or(k_in);
     const Mods md = k.mods;
     if (md.ctrl && !md.shift && !md.alt && k.key == Key::comma) return ToggleSettings{};
+    // ctrl+`: an editor tab to the shell it came from, and that shell back to
+    // it. In a shell only while it has an editor to go to (else the key is
+    // the shell's: ctrl+` is NUL, emacs' set-mark).
+    if (md.ctrl && !md.shift && !md.alt && !md.super && k.key == Key::grave && !m.dialog.ask && !m.ssh.picker.open &&
+        (se.file || (!se.page() && m.tabs.find(se.last_file))))
+        return ToggleShell{};
     if (m.settings.open && !(m.pane.open && m.pane.ui.focused) && !m.ssh.picker.open && !m.dialog.ask) {
         if (auto op = settings_panel_key(m.settings.ui, setting_specs(m.cfg), k.key, md)) return Panel{std::move(*op)};
         // a tab like any other: the window's chords (tabs, the file pane, hosts) still work; nothing reaches a shell

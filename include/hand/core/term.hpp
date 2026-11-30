@@ -122,6 +122,12 @@ class Term {
     // ── links ───────────────────────────────────────────────────────────────
     /// The link under a cell: an OSC 8 hyperlink, else a URL in the text.
     [[nodiscard]] std::string link_at(int col, int row) const;
+    /// A file reference under a cell -- a path (`src/app/x.cpp`, `~/notes`,
+    /// `/etc/hosts`) or a file name with a line (`x.cpp:42`), each optionally
+    /// followed by `:line[:col]` the way compilers, grep and stack traces
+    /// print them. Lines and columns are 1-based as printed; 0 = none.
+    struct PathRef { std::string path; int line = 0, col = 0; int c0 = 0, c1 = 0; };   ///< c0..c1: its cells
+    [[nodiscard]] std::optional<PathRef> path_at(int col, int row) const;
     /// Underline the OSC 8 link under a cell (-1,-1 clears). True if it changed.
     bool hover(int col, int row);
 

@@ -294,6 +294,7 @@ float cell_width(const Model& m, float size) {
 void start_ssh(Model& m, Session& se, const Host& h) {
     se.link.connected_at = m.time;
     se.link.dropped = false;
+    se.link.answered = false;
     if (m.cfg.demo) return;
     // the drain after this step runs it (fx::spawn builds ssh's argv)
     se.launch = Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows},

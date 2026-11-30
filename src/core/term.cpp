@@ -408,6 +408,64 @@ std::string Term::link_at(int col, int row) const {
     return std::string{s.url_at(row, col)};
 }
 
+std::optional<Term::PathRef> Term::path_at(int col, int row) const {
+    const auto& s = p_->m.screen;
+    if (col < 0 || row < 0 || col >= cols() || row >= rows()) return std::nullopt;
+    // the row as text, with each byte's column
+    const auto cells = s.row(toe::Row{row});
+    std::string line;
+    std::vector<int> col_of;
+    for (int c = 0; c < static_cast<int>(cells.size()); ++c) {
+        const auto& cell = cells[static_cast<std::size_t>(c)];
+        if (cell.spacer()) continue;
+        const std::size_t before = line.size();
+        put_utf8(line, cell.cp == 0 ? U' ' : cell.cp);
+        col_of.insert(col_of.end(), line.size() - before, c);
+    }
+    const auto digits = [&](std::size_t& p) {   // a run of digits at p -> its value (0: none)
+        int v = 0; std::size_t q = p;
+        while (q < line.size() && q - p < 7 && line[q] >= '0' && line[q] <= '9') v = v * 10 + (line[q++] - '0');
+        if (q == p) return 0;
+        p = q;
+        return v;
+    };
+    const auto name_ch = [&](std::size_t e) {
+        const char ch = line[e];
+        return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '.' || ch == '@' || ch == '+' || ch == '-';
+    };
+    const auto bare_end = [&](std::size_t i) {   // a file name: [\w.@+-]+ with a dot inside
+        std::size_t e = i;
+        bool dot = false;
+        while (e < line.size() && name_ch(e)) { dot = dot || (line[e] == '.' && e > i); ++e; }
+        return dot ? e : hint_scan::npos;
+    };
+    // Walk the line as hints() does, and take the match that covers the cell.
+    for (std::size_t i = 0; i < line.size();) {
+        if (i > 0 && (std::isalnum(static_cast<unsigned char>(line[i - 1])) || line[i - 1] == '_')) { ++i; continue; }   // only at a word's start
+        if (const auto u = hint_scan::scan_url(line, i); u != hint_scan::npos) { i = u; continue; }   // a URL is a link, not a path
+        std::size_t e = hint_scan::scan_path(line, i);
+        const bool slash = e != hint_scan::npos && line.find('/', i) < e;
+        if (!slash) e = bare_end(i);
+        if (e == hint_scan::npos) { ++i; continue; }
+        std::size_t end = e;
+        int ln = 0, cn = 0;
+        if (end < line.size() && line[end] == ':') {   // :line[:col]
+            std::size_t p = end + 1;
+            if ((ln = digits(p)) > 0) {
+                end = p;
+                if (end < line.size() && line[end] == ':') { std::size_t q = end + 1; if ((cn = digits(q)) > 0) end = q; }
+            }
+        }
+        if (!slash && ln == 0) { i = e; continue; }   // a bare name counts only with a line ("x.cpp:42", not every word with a dot)
+        std::string path = line.substr(i, e - i);
+        while (path.size() > 1 && (path.back() == '.' || path.back() == ',')) path.pop_back();   // sentence punctuation
+        const int c0 = col_of[i], c1 = col_of[end - 1] + 1;
+        if (col >= c0 && col < c1) return PathRef{std::move(path), ln, cn, c0, c1};
+        i = end;
+    }
+    return std::nullopt;
+}
+
 bool Term::hover(int col, int row) {
     const bool changed = p_->m.screen.set_hover(row, col);
     if (changed) ++epoch_;

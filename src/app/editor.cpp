@@ -85,6 +85,7 @@ App::Cmd App::update(Model& m, OpenFile o) {
     for (std::size_t i = 0; i < m.tab_count(); ++i)
         if (m.at(i).file && m.at(i).file->path == o.path &&
             (m.at(i).file->host ? m.at(i).file->host->alias : std::string{}) == (o.host ? o.host->alias : std::string{})) {
+            if (!m.tab().file && !m.tab().page()) { m.at(i).file->from = m.tab().sid; m.tab().last_file = m.at(i).sid; }
             activate(m, i);
             m.pane.ui.focused = false;
             if (jump) {
@@ -103,6 +104,9 @@ App::Cmd App::update(Model& m, OpenFile o) {
     se.file = FileDoc{.path = o.path, .host = o.host};
     se.file->jump = jump;
     const SessionId sid = se.sid;
+    // opened from a terminal: ctrl+` goes back and forth between the two
+    if (!m.tab().file && !m.tab().page()) { se.file->from = m.tab().sid; m.tab().last_file = sid; }
+    else if (m.tab().file) se.file->from = m.tab().file->from;   // from another file: the same shell
     const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
     const std::size_t at = m.tabs.insert(m.active() + 1, std::move(se));   // beside the tab it came from
     m.strip.switch_dir = 1;

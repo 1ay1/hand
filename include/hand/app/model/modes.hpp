@@ -33,6 +33,9 @@ struct Remote {
     bool   dropped = false;         ///< it ended badly: the tab stays, offering reconnect
     double dropped_at = -10.0;
     double connected_at = -10.0;
+    /// The server has sent something since ssh started (its banner, a
+    /// password prompt, a shell): until then the tab says "connecting".
+    bool   answered = false;
     // reconnecting by itself: 1 2 4 8 15 30 30 ... s apart (a sleep, a Wi-Fi
     // switch, a server reboot); enter tries now, esc gives up
     int    attempts = 0;            ///< tries since the link was last up

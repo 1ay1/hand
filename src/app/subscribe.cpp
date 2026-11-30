@@ -35,6 +35,10 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
         s.push_back(Sub::every(std::chrono::milliseconds(250), Msg{RetryTick{}}));
     // the host manager's live tunnel status: who listens on each -L / -D port
     if (m.ssh.manager.open) s.push_back(Sub::every(std::chrono::milliseconds(900), Msg{TunnelProbe{}}));
+    // the connected ssh tab in front: its round trip, every 20 s, over the
+    // shared connection (without multiplexing each probe would be a login)
+    if (const auto& r = remote_of(m.tab()); r && m.cfg.ssh_multiplex && m.tab().link.launched && m.tab().link.answered && !m.tab().link.dropped)
+        s.push_back(Sub::every(std::chrono::milliseconds(20000), Msg{TabLinkProbe{}}));
     // the file pane: re-read its folder (new and changed files glow), and follow `ssh` started in a tab
     if (m.pane.open && m.cfg.files_watch) s.push_back(Sub::every(std::chrono::milliseconds(m.pane.where.empty() ? 1500 : 5000), Msg{PaneWatch{}}));
     // the file in front: did someone else change it? (a formatter, git checkout, another editor)

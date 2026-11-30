@@ -85,7 +85,12 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
     if (const auto& r = remote_of(se)) {   // a remote tab: named for the machine, its second line the address
         if (se.name.empty() && m.cfg.tab_title != TabTitle::shell) ti.title = r->alias;
         const bool retrying = se.link.dropped && se.link.retry_at >= 0.0;
-        ti.host = retrying ? "reconnecting" : se.link.dropped ? "disconnected" : (r->user.empty() ? "" : r->user + "@") + r->hostname;
+        const bool connecting = se.link.launched && !se.link.dropped && !se.link.answered;
+        ti.host = retrying ? "reconnecting" : se.link.dropped ? "disconnected" : connecting ? "connecting\u2026"
+                : (r->user.empty() ? "" : r->user + "@") + r->hostname;
+        if (!retrying && !se.link.dropped && !connecting)   // its round trip, as last measured (a slow link says so)
+            if (const auto l = m.ssh.manager.links.find(r->alias); l != m.ssh.manager.links.end() && l->second.state == SshHost::Link::up && l->second.rtt_ms >= 0)
+                ti.host += " \u00B7 " + std::to_string(l->second.rtt_ms) + " ms";
         ti.host_danger = se.link.dropped || (m.cfg.ssh_prod_guard && remote_env(m, *r) == HostEnv::prod);
         if (se.link.launched) ti.process = "ssh";
     }
@@ -102,6 +107,7 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         }
     }
     if (const auto& r = remote_of(se); r && se.link.dropped && se.link.retry_at >= 0.0) ti.running = true;   // reconnecting: the ring turns
+    if (const auto& r = remote_of(se); r && se.link.launched && !se.link.dropped && !se.link.answered) ti.running = true;   // connecting: so does it
     return ti;
 }
 

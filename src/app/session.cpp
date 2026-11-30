@@ -307,9 +307,14 @@ App::Cmd App::update(Model& m, Output o) {
         ~GiveBack() { if (c) (*c)->give_back(); }
     } give_back{o.credit};
     if (o.sid != kNoSession && o.sid != m.tab().sid) {   // a background tab (or a shell already gone)
-        if (const auto i = m.tabs.find(o.sid)) feed_background(m, *i, o.bytes);
+        if (const auto i = m.tabs.find(o.sid)) {
+            if (m.at(*i).link.launched && !o.bytes.empty()) m.at(*i).link.answered = true;   // the server spoke: connected
+            feed_background(m, *i, o.bytes);
+        }
         return probe_soon(m);
     }
+    const bool first_word = m.tab().link.launched && !m.tab().link.answered && !o.bytes.empty();
+    if (m.tab().link.launched && !o.bytes.empty()) m.tab().link.answered = true;   // the server spoke (a banner, a password prompt, a shell): connected
     m.tab().bytes += o.bytes.size();
     m.blinks_idle = 0;   // output wakes a resting cursor blink
     const int off0 = m.tab().term->scroll_offset(), hist0 = m.tab().term->history();
@@ -353,6 +358,7 @@ App::Cmd App::update(Model& m, Output o) {
     m.tab().cur_a = 1.0f;
     m.tab().active_at = m.time;
     std::vector<Cmd> cmds;
+    if (first_word && m.cfg.ssh_multiplex) cmds.push_back(update(m, TabLinkProbe{}));   // connected: its round trip, on the tab, now
     if (fx.title_set) { m.tab().title = fx.title.empty() ? "hand" : fx.title; cmds.push_back(SetTitle{m.tab().title}); }
     if (fx.bell) m.tab().bell = false;   // seen: it is the tab you are looking at
     if (fx.clipboard_set) cmds.push_back(WriteClipboard{fx.clipboard});

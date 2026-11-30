@@ -77,6 +77,9 @@ void list_local(Sink out, std::uint64_t token, std::string dir, bool git, bool q
 /// the filesystem root: a dotfiles repo is not your project).
 std::string project_root(const std::string& dir, const std::string& home);
 void preview_local(Sink out, std::string path, int lines);
+/// A file reference from the terminal (`path` as printed, `base` the
+/// shell's folder, `home` for ~): what it names on disk, as RefResolved.
+void resolve_ref(Sink out, std::string base, std::string home, std::string path, int line, int col);
 /// An expanded tree folder's entries (local; remote: list_remote_children).
 void list_children_local(Sink out, std::string dir, bool git);
 void list_children_remote(Sink out, Host h, HostBook book, std::string dir);

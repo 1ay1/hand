@@ -89,6 +89,7 @@ App::Cmd App::update(Model& m, HoverLink h) {
     m.ctrl_held = h.armed;
     const bool none = h.url.empty();
     m.tab().hover_url = std::move(h.url);
+    m.tab().hover_ref = h.ref ? Session::HoverRef{h.row, h.c0, h.c1} : Session::HoverRef{};
     (void)m.tab().term->hover(none ? -1 : h.col, none ? -1 : h.row);
     return {};
 }
@@ -103,6 +104,7 @@ App::Cmd App::update(Model& m, PointerLeft) {
     m.minimap.open = false;
     m.minimap.hover_y = -1.0f;
     m.tab().hover_url.clear();
+    m.tab().hover_ref = {};
     return {};
 }
 

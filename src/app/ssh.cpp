@@ -445,6 +445,16 @@ App::Cmd App::update(Model& m, LinkProbed p) {
     return {};
 }
 
+/// The connected ssh tab in front: one round trip over its shared
+/// connection (no new login; an exec of `true`), shown on the tab.
+App::Cmd App::update(Model& m, TabLinkProbe) {
+    const Session& se = m.tab();
+    const auto& r = remote_of(se);
+    if (m.cfg.demo || !r || !se.link.launched || se.link.dropped || !se.link.answered) return {};
+    const Host h = m.ssh.book.find(r->alias) ? *m.ssh.book.find(r->alias) : *r;
+    return Cmd::task(TaskKey{"ssh.tabprobe"}, fx::probe_link, h, m.ssh.book);
+}
+
 App::Cmd App::update(Model& m, HostsLoaded h) {
     m.ssh.book = std::move(h.book);
     if (h.imports) m.ssh.manager.imports = std::move(*h.imports);

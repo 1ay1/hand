@@ -103,6 +103,27 @@ App::Cmd App::update(Model& m, SelectTab st) {
     return Cmd::batch(std::move(cmds));
 }
 
+/// ctrl+`: the editor and the terminal it came from, one key apart. From a
+/// file: its shell (or, if that tab is gone, the nearest terminal); from a
+/// terminal: the file it opened last, if still open.
+App::Cmd App::update(Model& m, ToggleShell) {
+    const Session& se = m.tab();
+    std::optional<std::size_t> to;
+    if (se.file) {
+        to = m.tabs.find(se.file->from);
+        for (std::size_t d = 1; !to && d < m.tab_count(); ++d)   // the nearest terminal, left first
+            for (const std::ptrdiff_t k : {-static_cast<std::ptrdiff_t>(d), static_cast<std::ptrdiff_t>(d)}) {
+                const std::ptrdiff_t j = static_cast<std::ptrdiff_t>(m.active()) + k;
+                if (j >= 0 && j < static_cast<std::ptrdiff_t>(m.tab_count()) && !m.at(static_cast<std::size_t>(j)).file &&
+                    !m.at(static_cast<std::size_t>(j)).page()) { to = static_cast<std::size_t>(j); break; }
+            }
+    } else if (!se.page()) {
+        to = m.tabs.find(se.last_file);
+    }
+    if (!to) return {};
+    return update(m, SelectTab{TabIndex{*to}});
+}
+
 App::Cmd App::update(Model& m, StepTab st) {
     if (m.tab_count() < 2) return {};
     return update(m, SelectTab{TabIndex{wrap(m.active(), st.step, m.tab_count())}});

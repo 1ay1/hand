@@ -67,6 +67,7 @@ struct Launch {
 struct FileDoc {
     std::string                    path;          ///< absolute, on `host` (local when none)
     std::optional<Host>            host;          ///< the machine it lives on: read and saved over its shared ssh connection
+    SessionId                      from = kNoSession;   ///< the terminal tab it was opened from (ctrl+` goes back)
     mayag::dsl::TextEditorState    st;            ///< the text, cursors, find
     bool                           loading = true;
     std::string                    error;         ///< could not open it (the tab says why, and edits nothing)
@@ -230,6 +231,11 @@ struct Session {
     bool                    search_open = false;
     mayag::TextEditState    search_query;
     std::string             hover_url;
+    /// A file reference under the pointer while ⌘ is held (row -1: none):
+    /// underlined, and ⌘-click opens it in an editor tab.
+    struct HoverRef { int row = -1, c0 = 0, c1 = 0; } hover_ref;
+    /// The editor tab last opened from this terminal (ctrl+` goes to it).
+    SessionId               last_file = kNoSession;
     // smooth scrollback: the offset DRAWN (rows above live, fractional),
     // where it is heading, and the whole-row offset toe was last given
     float                   scroll_d = 0.0f, scroll_goal = 0.0f;
