@@ -52,6 +52,10 @@ struct PaneModel {
     std::string                            path;           ///< the folder shown
     std::string                            followed;       ///< the shell's directory it last followed
     bool                                   follow = true;
+    /// files.project: the git work tree whose root `path` is ("" a plain
+    /// folder). The shell's folder inside it is opened and selected, not listed.
+    std::string                            project;
+    std::string                            reveal;         ///< a folder being opened down to (its parents' listings in flight)
     std::vector<mayag::dsl::FileEntry>     entries;
     bool                                   loading = false;
     std::string                            error, busy, note;
@@ -83,7 +87,7 @@ struct PaneModel {
     /// folders, selection, scroll and history -- at once, then re-read quietly.
     struct TabView {
         std::string where; std::optional<Host> host;
-        std::string path, followed; bool follow = true;
+        std::string path, followed, project; bool follow = true;
         std::vector<mayag::dsl::FileEntry> entries;
         std::shared_ptr<std::map<std::string, std::vector<mayag::dsl::FileEntry>>> children;
         int sel = 0; float scroll = 0.0f;

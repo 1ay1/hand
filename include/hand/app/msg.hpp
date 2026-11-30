@@ -226,7 +226,10 @@ using ManagerMsg = std::variant<ToggleManager, OpenManager, HostsOp, Manager, Fi
 enum class Notice : std::uint8_t { loud, quiet };
 struct TogglePane {};                                              ///< ctrl+shift+e
 struct PaneOp { mayag::dsl::FilePaneOp op; };
-struct PaneListed { std::uint64_t token = 0; std::string path; std::vector<mayag::dsl::FileEntry> entries; std::string error; Notice notice = Notice::loud; };
+/// `project`: the git work tree's root this listing belongs to ("" none;
+/// files.project). `reveal`: the listing is that root, and this is the
+/// shell's folder inside it -- opened down to and selected.
+struct PaneListed { std::uint64_t token = 0; std::string path; std::vector<mayag::dsl::FileEntry> entries; std::string error; Notice notice = Notice::loud; std::string project, reveal; };
 /// The pane's edge, dragged. `begin`: pressed (the width now is the base);
 /// then `grow`: the pointer's travel since the press (px wider than the base).
 struct PaneResize { bool begin = false; float grow = 0.0f; bool end = false; };

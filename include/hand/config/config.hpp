@@ -142,6 +142,7 @@ struct Config {
     float files_width = 300.0f;     ///< px; dragging its edge sets this
     bool  files_open = false;       ///< open when hand starts
     bool  files_follow = true;      ///< move with the shell's cd
+    bool  files_project = true;     ///< in a git repo: the tree from its root, the shell's folder opened and selected
     bool  files_hidden = false;     ///< show dotfiles
     bool  files_dirs_first = true;
     int   files_sort = 0;           ///< name / modified / size / type

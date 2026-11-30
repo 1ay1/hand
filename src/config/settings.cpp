@@ -221,6 +221,8 @@ const std::vector<Row>& rows() {
          GET(c.files_open), SET(c.files_open = v > 0.5f)},
         {"files", "follow", "move with the shell's cd (f brings it back after you browse away)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.files_follow), SET(c.files_follow = v > 0.5f)},
+        {"files", "project", "in a git repo, show the tree from its root with the shell's folder opened (off: just the folder)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.files_project), SET(c.files_project = v > 0.5f)},
         {"files", "sort", "the order of the list (s cycles it)", Kind::choice, 0, 3, 1, 0, "", 1,
          [](const Config&) { return std::vector<std::string>{"name", "modified", "size", "type"}; },
          GET(c.files_sort), SET(c.files_sort = std::clamp(static_cast<int>(v + 0.5f), 0, 3))},

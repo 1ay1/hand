@@ -70,7 +70,12 @@ void tunnel_scan(Sink out);
 void pick_upload(Sink out, std::string alias, std::string dir);
 
 // ── the file pane (src/app/fx/files.cpp) ───────────────────────────────────
-void list_local(Sink out, std::uint64_t token, std::string dir, bool git, bool quiet);
+/// `project`: when `dir` is inside a git work tree (not one at `home` or /),
+/// list its root instead, with `dir` as the folder to reveal.
+void list_local(Sink out, std::uint64_t token, std::string dir, bool git, bool quiet, bool project, std::string home);
+/// The root of the git work tree holding `dir` ("" none, or one at home or
+/// the filesystem root: a dotfiles repo is not your project).
+std::string project_root(const std::string& dir, const std::string& home);
 void preview_local(Sink out, std::string path, int lines);
 /// An expanded tree folder's entries (local; remote: list_remote_children).
 void list_children_local(Sink out, std::string dir, bool git);

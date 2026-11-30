@@ -368,6 +368,49 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         for (int i = 0; i < 60; ++i) rt.tick();
     }
 
+    // ── files.project: in a repo, the tree from its root, the shell's folder opened ──
+    {
+        const fs::path proj = root / "proj";
+        fs::create_directories(proj / ".git", ec);
+        fs::create_directories(proj / "src" / "deep", ec);
+        fs::create_directories(proj / "docs", ec);
+        std::ofstream(proj / "src" / "deep" / "x.cpp") << "x";
+        const std::string P = proj.generic_string();
+        const auto shell_in = [&](const std::string& d, bool project = true) {   // the shell cds there: its OSC 7, as a real one says it
+            rt.send(App::Msg{E{[project](App::Model& m) { m.pane.follow = true; m.cfg.files_project = project; }}});
+            rt.send(App::Msg{App::Output{"\x1b]7;file://localhost" + d + "\a", rt.model().tab().sid}});
+        };
+        const auto sel_path = [&]() -> std::string {
+            const auto& p = props_of();
+            const auto rows = file_pane_rows(p, rt.model().pane.ui);
+            const int s = rt.model().pane.ui.sel;
+            if (s < 0 || s >= static_cast<int>(rows.size()) || !rows[static_cast<std::size_t>(s)].e) return {};
+            return file_row_path(rows[static_cast<std::size_t>(s)], p.sep);
+        };
+        const auto landed = [&] {
+            rt.settle([](const App::Model& m) { return !m.pane.loading && m.pane.reveal.empty(); }, std::chrono::milliseconds(3000));
+            for (int i = 0; i < 6; ++i) { rt.settle([](const App::Model&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
+        };
+        shell_in(P + "/src/deep");
+        landed();
+        ok(rt.model().pane.path == P && rt.model().pane.project == P && rt.model().pane.ui.expanded.count(P + "/src") &&
+               rt.model().pane.ui.expanded.count(P + "/src/deep") && sel_path() == P + "/src/deep",
+           ("project mode: the tree is the repo's from its root, the shell's folder opened and selected (" + rt.model().pane.path + " / " + sel_path() + ")").c_str());
+        const std::uint64_t tok = rt.model().pane.token;
+        shell_in(P + "/docs");
+        landed();
+        ok(rt.model().pane.path == P && rt.model().pane.token == tok && sel_path() == P + "/docs",
+           "a cd inside the project keeps the tree (no re-list) and selects where the shell went");
+        shell_in(R + "/beta");
+        landed();
+        ok(rt.model().pane.path == R + "/beta" && rt.model().pane.project.empty(), "outside any repo: just the folder");
+        shell_in(P + "/src", false);
+        landed();
+        ok(rt.model().pane.path == P + "/src" && rt.model().pane.project.empty(),
+           ("files.project off: the shell's folder itself, even in a repo (" + rt.model().pane.path + " | " + rt.model().pane.project + ")").c_str());
+        rt.send(App::Msg{E{[](App::Model& m) { m.cfg.files_project = true; }}});
+    }
+
     rt.send(App::Msg{E{[](App::Model& m) { m.cfg.demo = true; }}});
     rt.send(App::Msg{App::TogglePane{}});
     if (rt.model().pane.open) rt.send(App::Msg{App::TogglePane{}});
