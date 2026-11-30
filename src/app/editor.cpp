@@ -92,7 +92,7 @@ App::Cmd App::update(Model& m, OpenFile o) {
                 if (m.at(i).file->loading) m.at(i).file->jump = jump;
                 else text_editor_ops::jump_to(m.at(i).file->st, *jump);
             }
-            return SetTitle{name_of(o.path)};
+            return Cmd::batch(SetTitle{name_of(o.path)}, pane_sync(m));
         }
     Session se;
     se.sid = m.session_ids.next();
@@ -128,8 +128,8 @@ App::Cmd App::update(Model& m, OpenFile o) {
             return Cmd::batch(Cmd::task(fx::stat_remote_file, sid, *o.host, m.ssh.book, o.path), Cmd{SetTitle{shown_name(o.path, o.host)}});
         }
     }
-    if (m.cfg.demo) return SetTitle{name_of(o.path)};
-    return Cmd::batch(read_doc(m, sid, *m.tab().file, false), Cmd{SetTitle{shown_name(o.path, o.host)}});
+    if (m.cfg.demo) return Cmd::batch(SetTitle{name_of(o.path)}, pane_sync(m));
+    return Cmd::batch(read_doc(m, sid, *m.tab().file, false), Cmd{SetTitle{shown_name(o.path, o.host)}}, pane_sync(m));
 }
 
 App::Cmd App::update(Model& m, FileLoaded l) {

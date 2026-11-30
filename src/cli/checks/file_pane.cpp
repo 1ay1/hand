@@ -401,6 +401,23 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         landed();
         ok(rt.model().pane.path == P && rt.model().pane.token == tok && sel_path() == P + "/docs",
            "a cd inside the project keeps the tree (no re-list) and selects where the shell went");
+        {   // the editor and the tree are one place: opening a file opens the tree down to it
+            const std::size_t shell_at = rt.model().active();
+            rt.send(App::Msg{App::OpenFile{P + "/src/deep/x.cpp"}});
+            rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, P + "/src/deep/x.cpp", "x\n", "", false}});
+            landed();
+            const auto pp = props_of();
+            ok(rt.model().tab().file && rt.model().pane.path == P && sel_path() == P + "/src/deep/x.cpp" &&
+                   pp.active_file == P + "/src/deep/x.cpp" && std::count(pp.open_files.begin(), pp.open_files.end(), P + "/src/deep/x.cpp") == 1,
+               ("an editor tab in front: the project tree stays and opens down to its file, marked open (" + sel_path() + ")").c_str());
+            rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
+            landed();
+            const auto open_now = [&] { const auto v = hand::detail::pane_props(rt.model()).open_files; return std::count(v.begin(), v.end(), P + "/src/deep/x.cpp"); };
+            ok(!rt.model().tab().file && open_now() == 1, "back on the shell, the file still shows as open in its tree");
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                if (rt.model().at(i).file) { rt.send(App::Msg{App::CloseTab{TabIndex{i}, Confirm::given}}); break; }
+            for (int i = 0; i < 4; ++i) rt.tick();
+        }
         shell_in(R + "/beta");
         landed();
         ok(rt.model().pane.path == R + "/beta" && rt.model().pane.project.empty(), "outside any repo: just the folder");

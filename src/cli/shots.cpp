@@ -1005,6 +1005,7 @@ if (shot == "editor" || shot == "editor-find" || shot == "editor-deep" || shot =
     for (int i = 0; i < 40; ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
     rt.send(hand::App::Msg{hand::App::OpenFile{path}});
     rt.send(hand::App::Msg{hand::App::FileLoaded{rt.model().tab().sid, path, std::move(text), "", false}});
+    for (int i = 0; i < 40 && !rt.model().pane.reveal.empty(); ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(15)); rt.tick(); }   // the tree opens down to it
     for (int i = 0; i < 30; ++i) rt.press_key(mayag::Key::down, {});   // into the code, the caret in an update()
     if (shot == "editor-deep") for (int i = 0; i < 230; ++i) rt.press_key(mayag::Key::down, {});   // deep inside text_editor_ops::key
     rt.press_key(mayag::Key::end, {});

@@ -132,7 +132,17 @@ FilePaneProps pane_props(const Model& m) {
     p.window_controls = pane_holds_corner(m);
     p.views = side_views();
     p.view = 0;
-    if (m.cfg.files_preview && m.pane.preview && !m.pane.preview_path.empty()) p.preview = m.pane.preview;
+    // the editor tabs on this pane's machine: their rows say so
+    for (std::size_t i = 0; i < m.tab_count(); ++i) {
+        const auto& f = m.at(i).file;
+        if (!f || (f->host ? f->host->alias : std::string{}) != m.pane.where) continue;
+        p.open_files.push_back(f->path);
+        if (!f->loading && f->st.ed.dirty()) p.dirty_files.push_back(f->path);
+        if (i == m.active()) p.active_file = f->path;
+    }
+    // the preview is for browsing: while the pane has the keyboard (with an
+    // editor or a shell in use it was a stale peek at something else)
+    if (m.cfg.files_preview && m.pane.ui.focused && m.pane.preview && !m.pane.preview_path.empty()) p.preview = m.pane.preview;
     std::string shown = m.pane.path;
     if (m.pane.where.empty()) {   // ~ for home, as the shell writes it
         std::string home = m.env.home;
@@ -260,6 +270,8 @@ App::Cmd App::update(Model& m, PaneWatch) {
 /// re-reads it quietly, or follows the shell if it moved).
 static App::Cmd pane_refresh_tree(Model& m);
 static App::Cmd pane_follow(Model& m, const std::string& dir);
+static App::Cmd pane_reveal(Model& m, const std::string& target, bool file);
+static std::string selected_path(const Model& m);
 static bool swap_tab_view(Model& m) {
     const std::uint64_t now = m.tab().sid.get();
     if (now == m.pane.shown_for) return false;
@@ -296,6 +308,17 @@ App::Cmd App::pane_sync(Model& m) {
     if (!m.pane.open || m.pane.view != PaneModel::View::files) return {};   // the hosts view: files catch up when shown
     if (m.pane.browsing) return {};   // a host's files you chose: they stay until you follow the shell again
     if (m.tab().page()) return {};   // a settings / hosts tab has no folder: the pane keeps showing what it showed
+    // An editor tab whose file is inside the tree already on screen: the tree
+    // stays (it is the terminal's, the project you are in) and opens down to
+    // the file -- the editor and the files are one place, not two views.
+    if (const auto& f = m.tab().file; f && (f->host ? f->host->alias : std::string{}) == m.pane.where && !m.pane.path.empty() &&
+                                       f->path.size() > m.pane.path.size() && f->path.compare(0, m.pane.path.size(), m.pane.path) == 0 &&
+                                       f->path[m.pane.path.size()] == '/') {
+        if (std::exchange(m.pane.revealed_for, m.tab().sid.get()) == m.tab().sid.get()) return {};   // once per arrival: then the tree is yours to browse
+        if (selected_path(m) == f->path) return {};
+        return pane_reveal(m, f->path, true);
+    }
+    if (!m.tab().file) m.pane.revealed_for = 0;
     const bool restored = swap_tab_view(m);
     const Place p = place_of(m);
     const bool moved_machine = p.where != m.pane.where;
@@ -405,14 +428,16 @@ static App::Cmd pane_refresh_tree(Model& m) {
 /// files.project: open the tree down to `target` (a folder inside the root
 /// shown) and select it -- each folder on the way expanded, those not read
 /// yet asked for; the selection lands when the last one arrives.
-static App::Cmd pane_reveal(Model& m, const std::string& target) {
+static App::Cmd pane_reveal(Model& m, const std::string& target, bool file) {
     const std::string& root = m.pane.path;
     m.pane.reveal.clear();
     if (target.size() <= root.size() || target.compare(0, root.size(), root) != 0 || target[root.size()] != '/') return {};   // the root itself
+    // a file: open the folders above it (its own name is a row, not a folder)
+    const std::string last_dir = file ? target.substr(0, target.find_last_of('/')) : target;
     std::vector<App::Cmd> cmds;
-    for (std::size_t at = root.size(); at != std::string::npos;) {
-        const std::size_t next = target.find('/', at + 1);
-        const std::string dir = target.substr(0, next);
+    for (std::size_t at = root.size(); at != std::string::npos && at < last_dir.size();) {
+        const std::size_t next = last_dir.find('/', at + 1);
+        const std::string dir = last_dir.substr(0, next);
         if (m.pane.ui.expanded.insert(dir).second || !m.pane.children->count(dir)) cmds.push_back(pane_children(m, dir));
         at = next;
     }
@@ -426,7 +451,7 @@ static App::Cmd pane_follow(Model& m, const std::string& dir) {
     while (d.size() > 1 && d.back() == '/') d.pop_back();
     const std::string& root = m.pane.project;
     const bool inside = !root.empty() && (d == root || (d.size() > root.size() && d.compare(0, root.size(), root) == 0 && d[root.size()] == '/'));
-    if (m.pane.where.empty() && m.cfg.files_project && inside && m.pane.path == root && !m.pane.loading) return pane_reveal(m, d);
+    if (m.pane.where.empty() && m.cfg.files_project && inside && m.pane.path == root && !m.pane.loading) return pane_reveal(m, d, false);
     return pane_list(m, dir);
 }
 /// A listing or a folder's children arrived: the pending reveal may land.
@@ -435,9 +460,12 @@ static void pane_reveal_land(Model& m) {
     const std::string want = m.pane.reveal;
     for (std::size_t at = m.pane.path.size(); at != std::string::npos;) {   // every folder on the way read?
         const std::size_t next = want.find('/', at + 1);
+        if (next == std::string::npos) break;   // the target's own name: a row in its folder, read or not
         if (!m.pane.children->count(want.substr(0, next))) return;
         at = next;
     }
+    // a folder target also waits for its own listing (it is opened)
+    if (m.pane.ui.expanded.count(want) && !m.pane.children->count(want)) return;
     if (select_path(m, want)) m.pane.reveal.clear();
 }
 
@@ -492,7 +520,7 @@ App::Cmd App::update(Model& m, PaneListed r) {
     m.pane.project = r.project;
     m.pane.reveal.clear();
     Cmd tree = pane_refresh_tree(m);
-    Cmd reveal = r.reveal.empty() ? Cmd{} : pane_reveal(m, r.reveal);   // the shell's folder, opened inside its project
+    Cmd reveal = r.reveal.empty() ? Cmd{} : pane_reveal(m, r.reveal, false);   // the shell's folder, opened inside its project
     return Cmd::batch(pane_preview(m), std::move(tree), std::move(reveal));
 }
 
