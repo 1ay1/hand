@@ -18,41 +18,96 @@ without leaving the terminal.
 
 ## A terminal above all
 
-hand is a **terminal**. Around it, everything is a tab: a **file manager**
-and an **editor** as good as the best standalone ones, and the settings and
-the host book. The terminal is the center; everything else serves the shell
-you are typing into and follows it.
+**One sentence:** hand is a terminal emulator whose tabs can also hold a
+file manager and an editor, both of which take their place from a shell.
 
-**What it is**
+The shell leads; everything else follows it.
 
-- **A terminal first.** It opens to a shell, nothing else. Close every other
-  tab and you have foot. The shell's directory is "where you are" -- for the
-  whole window.
-- **The file panel is the shell's.** It shows the folder the terminal is in
-  and moves when the shell `cd`s. It is that terminal's view of the disk, not
-  a project tree: no workspace, no root you opened, no "project" to set up.
-  Each terminal keeps its own panel; switching terminals switches it.
-- **An editor tab is the shell's work.** A file opened from the terminal (a
-  ⌘-click on `src/x.cpp:42`, a row in the panel, `ctrl+\``) is a tab beside
-  that shell. In front of it the panel does **not** move -- it stays on its
-  terminal's folder, with the file's row marked open. `ctrl+\`` goes back.
-- **Everything is a tab.** Files, settings, the host book. No modal
-  windows, no docks, no split "workspace" layout; the sidebar is the only
-  chrome that is not a tab.
-- **Local and remote are the same.** Over ssh the shell, its panel and its
-  editor tabs are on that host.
+### The parts, defined
 
-**What it is not**
+| Part | What it is | Its place comes from |
+|---|---|---|
+| **Terminal tab** | A shell on a pty, local or over ssh. The only thing hand opens on its own. | itself (its `cd`, reported by OSC 7) |
+| **File panel** | The sidebar's Files view: a file manager showing one folder of a terminal, as a list that can be opened into a tree. | the terminal it follows |
+| **Editor tab** | One file, open for editing, on the machine it lives on. | the terminal it was opened from |
+| **Page tab** | Settings, the host book. Not a place on disk. | nothing: the panel ignores it |
+| **Sidebar** | The one piece of chrome that is not a tab: Files and Hosts views of the same panel. | the tab in front |
 
-- **Not a project-workspace editor** (VS Code, Zed, Cursor). There is no
-  "open folder", no project root, no file tree that is the app's spine. The
-  editor never decides where the panel is; the terminal does.
-- **Not an agentic terminal** (Warp). No AI in the shell, no chat box.
-- **Not an IDE.** No build system, no debugger, no language server setup to
-  get right before it is useful.
+"Where you are" always means **the folder of a terminal**. hand has no other
+notion of location: no workspace, no project, no root.
 
-When a feature would make the panel or the editor the thing that leads, it is
-wrong for hand: the shell leads, everything else follows it.
+### The rules
+
+1. **hand opens to a shell.** No welcome screen, no file picker, no sidebar
+   unless you asked for it (`files.open_at_start`). Close every tab but the
+   first and what is left is a plain terminal.
+2. **The panel shows the folder of the terminal it follows, and only that.**
+   It follows the terminal tab in front; with an editor tab in front, the
+   terminal that tab came from.
+3. **The panel moves only when its terminal moves.** That means a `cd` in the
+   shell, or switching to another terminal tab. It does not move for:
+   - switching to an editor tab;
+   - opening, saving or closing a file;
+   - anything a page tab does.
+4. **Each terminal has its own panel state.** Its folder, open folders,
+   selection, scroll and back/forward history come back when you return to
+   that terminal.
+5. **Browsing in the panel never moves the shell.** Going into another folder
+   detaches the panel from the shell ("follow" is off). `f` re-attaches it;
+   `tab` ("cd here in the shell") moves the shell there instead.
+6. **Every editor tab belongs to a terminal.** It is opened from one:
+   - a ⌘-click on `path:line` in its output;
+   - a row in its panel;
+   - ⌘P / ⌘⇧F in its folder.
+   `ctrl+\`` toggles between the two. If that terminal closes, the editor tab
+   stays open, and the panel keeps what it last showed.
+7. **Paths resolve against the terminal.** A relative path in output, in ⌘P
+   or in a search is relative to that shell's folder, on that shell's
+   machine.
+8. **The terminal's machine is everyone's machine.** In an ssh tab, the
+   panel lists that host and editor tabs read and save on it. hand never
+   mixes a local panel with a remote shell.
+9. **State shows where you look.** Open, unsaved and git status appear on
+   the file's row in the panel as well as on its tab.
+10. **Everything else is a tab.** No modal windows, no floating editors, no
+    split workspace layout. Overlays are only for things that last seconds:
+    a picker, a question, a toast.
+
+### What it is not
+
+Each line names a real, popular shape that hand deliberately does not take.
+
+- **Not a project-workspace editor** (VS Code, Zed, Cursor, Sublime). Those
+  open a folder and hang everything off it: a tree of the root, search in the
+  root, terminals docked under the editor. hand has no "open folder", no
+  root, no repo-relative tree. A git repo changes nothing about where the
+  panel is. (Git still matters for *what changed*: agent baselines below are
+  per working tree. That is about reviewing changes, never about location.)
+- **Not an IDE** (JetBrains, Xcode). No project model, build configuration,
+  debugger, test runner or required language server.
+- **Not an editor with a terminal inside** (Neovim + `:term`, Emacs vterm).
+  In those, the editor is the application and the terminal is a buffer. In
+  hand it is the other way round.
+- **Not an agentic terminal** (Warp). No AI in the shell, no command blocks
+  replacing the prompt, no chat box, no account.
+- **Not a multiplexer** (tmux, zellij). No panes inside a tab, no sessions to
+  manage. Keeping a remote program alive across a dropped link is tmux's job
+  on the server; hand at most reattaches it.
+- **Not a dual-pane file manager** (Midnight Commander, ranger as an app).
+  The panel is one folder of one shell, not an independent browser you
+  navigate the machine with.
+
+### Tests for a new feature
+
+A feature fits hand only if all four answers are yes:
+
+1. **Is the terminal still the first and last thing you see?** With every
+   other tab closed, does hand still look and feel like a plain terminal?
+2. **Does its place come from a terminal?** Are its folder and machine those
+   of the terminal it serves, never a root or a setting of its own?
+3. **Does it leave the panel alone?** Does the panel still move only when a
+   terminal moves?
+4. **Is it a tab, or gone in seconds?**
 
 ## Who it's for
 
@@ -129,7 +184,7 @@ mtimes under the tab's directory.
    ◆ needs you (bell, OSC 9/777, or idle at a prompt), ✓ done. When hand is
    not focused, "needs you" is a system notification. A small count on the
    tab says how many files it changed.
-3. **Review.** `⌘⇧D` opens the editor as a split beside the agent, on the
+3. **Review.** `⌘⇧D` opens a review tab beside the agent's tab, on the
    tab's machine: the changed files, each as a diff against the baseline.
    `]c`/`[c` walk hunks; keep, revert (writes the file back), or just edit.
    Files you already have open reload as the agent writes them, the touched
@@ -151,8 +206,9 @@ until an agent runs or you call it.
 Every step above works on an SSH host through the shared connection
 (`hand::remote`): baseline, diffs and checkpoints are `git` commands over the
 ControlMaster, files read and save through the same path as ⌘P. Nothing is
-installed on the server. A dropped link reconnects on its own, and with
-`ssh.tmux` the agent keeps running on the server and is reattached.
+installed on the server. A dropped link reconnects on its own, and an agent
+you started inside tmux on the server keeps running there; on reconnect hand
+reattaches it (planned, opt-in). hand runs tmux, it never becomes one.
 
 ## What hand will not do
 
@@ -174,7 +230,7 @@ installed on the server. A dropped link reconnects on its own, and with
 3. **Baseline and changes list**: per-tree baseline (worktree-aware), live
    changed-file count, shared-tree warning, local and remote. Test: real-ssh
    suite covers remote baseline.
-4. **Review split**: `⌘⇧D` diff editor beside the agent, hunk walk, keep /
+4. **Review tab**: `⌘⇧D` diff editor beside the agent, hunk walk, keep /
    revert, live reload with touched-line glow. Shots: `review`, `review-ssh`.
 5. **Steer**: `⌘L` send selection, ⌘-click `path:line`.
 6. **Checkpoints**: per-turn snapshots and "revert last turn".
