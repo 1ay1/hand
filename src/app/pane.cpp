@@ -47,17 +47,28 @@ struct Place {
     std::string note;
 };
 
-/// Where the active tab's shell is.
-Place place_of(const Model& m) {
+/// The terminal the file panel follows: the tab in front when it is a
+/// terminal; for an editor tab, the terminal it was opened from (the file is
+/// that shell's work); null when there is none (its shell closed, or a page).
+const Session* pane_anchor(const Model& m) {
     const Session& se = m.tab();
+    if (se.page()) return nullptr;
+    if (!se.file) return &se;
+    if (const auto i = m.tabs.find(se.file->from)) return &m.at(*i);
+    return nullptr;
+}
+
+/// Where the terminal the panel follows is: its shell's folder, on its
+/// machine. (An editor tab never moves the panel; its terminal does.)
+Place place_of(const Model& m) {
     Place p;
-    if (se.file) {   // a file tab: the pane stays on the file's folder, on its machine
-        const auto s = se.file->path.find_last_of("/\\");
-        p.dir = s == std::string::npos ? m.env.cwd : se.file->path.substr(0, s == 0 ? 1 : s);
-        if (se.file->host) { p.where = se.file->host->alias; p.host = se.file->host; }
+    const Session* anchor = pane_anchor(m);
+    if (!anchor) {   // no terminal behind this tab (a file opened from the panel, its shell gone): where hand started
+        p.dir = m.env.cwd;
         return p;
     }
-    const auto& r = remote_of(m.tab());
+    const Session& se = *anchor;
+    const auto& r = remote_of(se);
     const std::string osc_host = se.term ? se.term->cwd_host() : std::string{};
     const std::string osc_dir = se.term ? se.term->cwd() : std::string{};
     if (r && !se.link.dropped) {
@@ -224,11 +235,8 @@ static App::Cmd pane_list(Model& m, std::string dir, bool quiet = false, Hist hi
         m.pane.error.clear();
     }
     const std::uint64_t token = ++m.pane.token;
-    if (m.pane.where.empty()) {   // read-only, so even demo shots list for real
-        // following the shell in a repo: its root, the shell's folder opened (files.project)
-        const bool project = m.cfg.files_project && m.pane.follow && !m.pane.browsing;
-        return App::Cmd::task(fx::list_local, token, std::move(dir), m.cfg.files_git, quiet, project, m.env.home);
-    }
+    if (m.pane.where.empty())   // read-only, so even demo shots list for real
+        return App::Cmd::task(fx::list_local, token, std::move(dir), m.cfg.files_git, quiet);
     if (!m.pane.host || m.cfg.demo) return {};
     return App::Cmd::task(fx::list_remote_pane, token, *m.pane.host, m.ssh.book, std::move(dir), quiet);
 }
@@ -265,36 +273,31 @@ App::Cmd App::update(Model& m, PaneWatch) {
     return pane_list(m, m.pane.path, true);
 }
 
-/// The pane shows a different tab now: keep what it showed for the old one,
-/// bring back what it showed for this one (shown at once; pane_sync then
+/// The panel follows another terminal now: keep what it showed for the old
+/// one, bring back what it showed for this one (shown at once; pane_sync then
 /// re-reads it quietly, or follows the shell if it moved).
 static App::Cmd pane_refresh_tree(Model& m);
-static App::Cmd pane_follow(Model& m, const std::string& dir);
-static App::Cmd pane_reveal(Model& m, const std::string& target, bool file);
-static std::string selected_path(const Model& m);
-static bool swap_tab_view(Model& m) {
-    const std::uint64_t now = m.tab().sid.get();
+static bool swap_tab_view(Model& m, std::uint64_t now) {
     if (now == m.pane.shown_for) return false;
     auto& pn = m.pane;
     if (pn.shown_for != 0 && !pn.path.empty())
-        pn.by_tab[pn.shown_for] = {pn.where, pn.host, pn.path, pn.followed, pn.project, pn.follow, pn.entries, pn.children,
+        pn.by_tab[pn.shown_for] = {pn.where, pn.host, pn.path, pn.followed, pn.follow, pn.entries, pn.children,
                                    pn.ui.sel, pn.ui.scroll.offset.y, pn.ui.expanded, pn.ui.marked, pn.ui.filter,
                                    pn.back, pn.forward, pn.spots};
     pn.shown_for = now;
     pn.ui.naming.reset(); pn.ui.menu.reset(); pn.ui.drag.reset(); pn.ui.filtering = false; pn.ui.anchor = -1;
-    pn.preview_path.clear(); pn.reveal.clear();
+    pn.preview_path.clear();
     const auto it = pn.by_tab.find(now);
-    if (it == pn.by_tab.end()) {   // a tab the pane never showed: a fresh start where its shell is
+    if (it == pn.by_tab.end()) {   // a terminal the pane never showed: a fresh start where its shell is
         pn.back.clear(); pn.forward.clear(); pn.spots.clear();
         pn.ui.expanded.clear(); pn.ui.marked.clear(); pn.ui.filter.clear();
         pn.children = std::make_shared<std::map<std::string, std::vector<FileEntry>>>();
         pn.follow = true;
-        pn.project.clear();
         return false;
     }
     auto v = std::move(it->second);
     pn.by_tab.erase(it);
-    pn.where = v.where; pn.host = v.host; pn.path = v.path; pn.followed = v.followed; pn.project = v.project; pn.follow = v.follow;
+    pn.where = v.where; pn.host = v.host; pn.path = v.path; pn.followed = v.followed; pn.follow = v.follow;
     pn.entries = std::move(v.entries);
     pn.children = v.children ? v.children : std::make_shared<std::map<std::string, std::vector<FileEntry>>>();
     pn.ui.sel = v.sel; pn.ui.scroll.offset.y = v.scroll;
@@ -304,58 +307,35 @@ static bool swap_tab_view(Model& m) {
     return true;
 }
 
+/// The file panel follows the TERMINAL. hand is a terminal first: the panel
+/// is where the shell is, and moves when the shell cds. An editor tab is that
+/// shell's work -- in front of it the panel stays on its terminal's folder
+/// (the file's row is marked open), so switching between a shell and the
+/// files it opened never moves the tree. Each terminal keeps its own panel.
 App::Cmd App::pane_sync(Model& m) {
     if (!m.pane.open || m.pane.view != PaneModel::View::files) return {};   // the hosts view: files catch up when shown
     if (m.pane.browsing) return {};   // a host's files you chose: they stay until you follow the shell again
-    if (m.tab().page()) return {};   // a settings / hosts tab has no folder: the pane keeps showing what it showed
-    // Every tab has its own panel: an editor tab's is built around its FILE
-    // (that file's project or folder, the file selected), a terminal's around
-    // its shell's FOLDER. Switching tabs brings back that tab's panel as it was
-    // left -- its open folders, selection, scroll -- never another tab's tree.
-    // Arriving puts the selection back on the tab's file / folder once; after
-    // that the tree is yours to browse (until the shell's next cd).
-    const std::uint64_t now = m.tab().sid.get();
-    const bool arrived = std::exchange(m.pane.revealed_for, now) != now;
-    const auto inside_tree = [&](const std::string& path, const std::string& where) {
-        return where == m.pane.where && !m.pane.path.empty() && !m.pane.loading && path.size() > m.pane.path.size() &&
-               path.compare(0, m.pane.path.size(), m.pane.path) == 0 && path[m.pane.path.size()] == '/';
-    };
-    const bool new_view = m.pane.shown_for != now;
-    const bool restored = swap_tab_view(m);   // this tab's own panel (or a fresh one)
-    const bool fresh = new_view && !restored;
-    if (const auto& f = m.tab().file; f && arrived) m.pane.reveal_file = f->path;   // selected once its folder is on screen
-    else if (!m.tab().file) m.pane.reveal_file.clear();
+    const Session* anchor = pane_anchor(m);
+    if (!anchor) return {};   // a page, or a file whose shell is gone: the panel keeps what it showed
+    const bool restored = swap_tab_view(m, anchor->sid.get());
     const Place p = place_of(m);
     const bool moved_machine = p.where != m.pane.where;
     if (moved_machine) {
         m.pane.where = p.where;
         m.pane.host = p.host;
         m.pane.follow = true;   // a new machine: start at its shell's directory
-        m.pane.project.clear();
         m.pane.entries.clear();
         m.pane.ui.sel = 0;
         m.pane.ui.scroll.offset.y = 0.0f;
     }
     m.pane.note = p.note;
     if (!moved_machine && (!m.pane.follow || !m.cfg.files_follow || p.dir == m.pane.followed)) {
-        // back on a tab: what it showed is on screen already; look again,
-        // quietly -- and select where this tab is (its file, its shell's folder)
-        std::vector<Cmd> cmds;
-        if (restored) { cmds.push_back(pane_list(m, m.pane.path, true)); cmds.push_back(pane_refresh_tree(m)); cmds.push_back(pane_preview(m)); }
-        if (arrived && m.pane.follow) {
-            const std::string target = m.tab().file ? std::exchange(m.pane.reveal_file, {}) : p.dir;
-            std::string t = target;
-            while (t.size() > 1 && t.back() == '/') t.pop_back();
-            if (inside_tree(t, p.where) && selected_path(m) != t) cmds.push_back(pane_reveal(m, t, m.tab().file.has_value()));
-            else if (!m.tab().file || inside_tree(t, p.where)) m.pane.reveal_file.clear();
-            else if (m.tab().file) { m.pane.reveal_file = t; m.pane.followed = p.dir; cmds.push_back(pane_follow(m, p.dir)); }   // its file is not in this view: list its place
-        }
-        return Cmd::batch(std::move(cmds));
+        // back on a terminal: what it showed is on screen already; look again, quietly
+        if (restored) return Cmd::batch(pane_list(m, m.pane.path, true), pane_refresh_tree(m), pane_preview(m));
+        return {};
     }
     m.pane.followed = p.dir;
-    Cmd go = pane_follow(m, p.dir);
-    if (fresh) { m.pane.back.clear(); m.pane.forward.clear(); }   // a new tab's panel: its own history, from here
-    return go;
+    return pane_list(m, p.dir);
 }
 
 App::Cmd App::update(Model& m, TogglePane) { return show_side(m, 0, true); }
@@ -442,52 +422,6 @@ static App::Cmd pane_refresh_tree(Model& m) {
     for (const auto& d : m.pane.ui.expanded) cmds.push_back(pane_children(m, d));
     return App::Cmd::batch(std::move(cmds));
 }
-/// files.project: open the tree down to `target` (a folder inside the root
-/// shown) and select it -- each folder on the way expanded, those not read
-/// yet asked for; the selection lands when the last one arrives.
-static App::Cmd pane_reveal(Model& m, const std::string& target, bool file) {
-    const std::string& root = m.pane.path;
-    m.pane.reveal.clear();
-    if (target.size() <= root.size() || target.compare(0, root.size(), root) != 0 || target[root.size()] != '/') return {};   // the root itself
-    // a file: open the folders above it (its own name is a row, not a folder)
-    const std::string last_dir = file ? target.substr(0, target.find_last_of('/')) : target;
-    std::vector<App::Cmd> cmds;
-    for (std::size_t at = root.size(); at != std::string::npos && at < last_dir.size();) {
-        const std::size_t next = last_dir.find('/', at + 1);
-        const std::string dir = last_dir.substr(0, next);
-        if (m.pane.ui.expanded.insert(dir).second || !m.pane.children->count(dir)) cmds.push_back(pane_children(m, dir));
-        at = next;
-    }
-    if (!select_path(m, target)) m.pane.reveal = target;   // rows still in flight
-    return App::Cmd::batch(std::move(cmds));
-}
-/// The shell is in `dir`: show it. Inside the project already shown, the
-/// tree stays and opens down to it; anywhere else, list it (or its project).
-static App::Cmd pane_follow(Model& m, const std::string& dir) {
-    std::string d = dir;
-    while (d.size() > 1 && d.back() == '/') d.pop_back();
-    const std::string& root = m.pane.project;
-    const bool inside = !root.empty() && (d == root || (d.size() > root.size() && d.compare(0, root.size(), root) == 0 && d[root.size()] == '/'));
-    if (m.pane.where.empty() && m.cfg.files_project && inside && m.pane.path == root && !m.pane.loading) {
-        if (!m.pane.reveal_file.empty()) return pane_reveal(m, std::exchange(m.pane.reveal_file, {}), true);   // an editor tab: its file
-        return pane_reveal(m, d, false);
-    }
-    return pane_list(m, dir);
-}
-/// A listing or a folder's children arrived: the pending reveal may land.
-static void pane_reveal_land(Model& m) {
-    if (m.pane.reveal.empty()) return;
-    const std::string want = m.pane.reveal;
-    for (std::size_t at = m.pane.path.size(); at != std::string::npos;) {   // every folder on the way read?
-        const std::size_t next = want.find('/', at + 1);
-        if (next == std::string::npos) break;   // the target's own name: a row in its folder, read or not
-        if (!m.pane.children->count(want.substr(0, next))) return;
-        at = next;
-    }
-    // a folder target also waits for its own listing (it is opened)
-    if (m.pane.ui.expanded.count(want) && !m.pane.children->count(want)) return;
-    if (select_path(m, want)) m.pane.reveal.clear();
-}
 
 App::Cmd App::update(Model& m, PaneChildren c) {
     if (!m.pane.ui.expanded.count(c.path)) return {};   // closed again meanwhile
@@ -502,7 +436,6 @@ App::Cmd App::update(Model& m, PaneChildren c) {
     (*next)[c.path] = std::move(c.entries);
     m.pane.children = std::move(next);
     (void)select_path(m, keep);   // rows came in above it: stay on the same file
-    pane_reveal_land(m);          // ...unless this was the last folder on the way to the shell's
     return pane_preview(m);       // (a no-op while the selected path is the one previewed)
 }
 
@@ -537,17 +470,7 @@ App::Cmd App::update(Model& m, PaneListed r) {
     m.pane.ui.sel = std::clamp(m.pane.ui.sel, 0, std::max(static_cast<int>(m.pane.entries.size()) - 1, 0));
     if (const std::string want = std::exchange(m.pane.land_on, {}); !want.empty()) (void)select_path(m, want);
     m.pane.preview_path.clear();
-    m.pane.project = r.project;
-    m.pane.reveal.clear();
-    Cmd tree = pane_refresh_tree(m);
-    Cmd reveal;
-    // an editor tab's file, inside what just arrived: opened down to and selected
-    if (const std::string f = std::exchange(m.pane.reveal_file, {}); !f.empty() && m.tab().file && m.tab().file->path == f &&
-        f.size() > r.path.size() && f.compare(0, r.path.size(), r.path) == 0 && f[r.path.size()] == '/')
-        reveal = pane_reveal(m, f, true);
-    else if (!r.reveal.empty())
-        reveal = pane_reveal(m, r.reveal, false);   // the shell's folder, opened inside its project
-    return Cmd::batch(pane_preview(m), std::move(tree), std::move(reveal));
+    return Cmd::batch(pane_preview(m), pane_refresh_tree(m));
 }
 
 App::Cmd App::update(Model& m, PaneOp p) {
@@ -577,14 +500,14 @@ App::Cmd App::update(Model& m, PaneOp p) {
         switch (a.kind) {
             case A::Kind::list:
                 m.pane.follow = a.path == m.pane.followed;
-                cmds.push_back(m.pane.follow ? pane_follow(m, a.path) : pane_list(m, a.path));
+                cmds.push_back(m.pane.follow ? pane_list(m, a.path) : pane_list(m, a.path));
                 break;
             case A::Kind::follow: {
                 m.pane.follow = true;
                 if (std::exchange(m.pane.browsing, false)) { m.pane.where = "\x01"; cmds.push_back(pane_sync(m)); break; }   // back to the tab's machine
                 const Place pl = place_of(m);
                 m.pane.followed = pl.dir;
-                cmds.push_back(pane_follow(m, pl.dir));
+                cmds.push_back(pane_list(m, pl.dir));
                 break;
             }
             case A::Kind::cd:
@@ -592,7 +515,7 @@ App::Cmd App::update(Model& m, PaneOp p) {
                 m.tab().input += cd_command(m, a.path) + "\r";
                 m.pane.follow = true;   // the shell goes there; the pane goes with it
                 m.pane.followed = a.path;
-                if (m.pane.path != a.path) cmds.push_back(pane_follow(m, a.path));
+                if (m.pane.path != a.path) cmds.push_back(pane_list(m, a.path));
                 m.pane.ui.focused = false;
                 break;
             case A::Kind::paste:

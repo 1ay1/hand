@@ -368,100 +368,54 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         for (int i = 0; i < 60; ++i) rt.tick();
     }
 
-    // ── files.project: in a repo, the tree from its root, the shell's folder opened ──
+    // ── the panel follows the terminal: hand is a terminal first ──────────────
+    // The panel is where the shell is. An editor tab is that shell's work: in
+    // front of it the panel does not move (the file's row is marked open).
     {
         const fs::path proj = root / "proj";
         fs::create_directories(proj / ".git", ec);
         fs::create_directories(proj / "src" / "deep", ec);
-        fs::create_directories(proj / "docs", ec);
         std::ofstream(proj / "src" / "deep" / "x.cpp") << "x";
         const std::string P = proj.generic_string();
-        const auto shell_in = [&](const std::string& d, bool project = true) {   // the shell cds there: its OSC 7, as a real one says it
-            rt.send(App::Msg{E{[project](App::Model& m) { m.pane.follow = true; m.cfg.files_project = project; }}});
+        const auto shell_in = [&](const std::string& d) {   // the shell cds there: its OSC 7, as a real one says it
+            rt.send(App::Msg{E{[](App::Model& m) { m.pane.follow = true; }}});
             rt.send(App::Msg{App::Output{"\x1b]7;file://localhost" + d + "\a", rt.model().tab().sid}});
         };
-        const auto sel_path = [&]() -> std::string {
-            const auto& p = props_of();
-            const auto rows = file_pane_rows(p, rt.model().pane.ui);
-            const int s = rt.model().pane.ui.sel;
-            if (s < 0 || s >= static_cast<int>(rows.size()) || !rows[static_cast<std::size_t>(s)].e) return {};
-            return file_row_path(rows[static_cast<std::size_t>(s)], p.sep);
-        };
         const auto landed = [&] {
-            rt.settle([](const App::Model& m) { return !m.pane.loading && m.pane.reveal.empty(); }, std::chrono::milliseconds(3000));
+            rt.settle([](const App::Model& m) { return !m.pane.loading; }, std::chrono::milliseconds(3000));
             for (int i = 0; i < 6; ++i) { rt.settle([](const App::Model&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
         };
         shell_in(P + "/src/deep");
         landed();
-        ok(rt.model().pane.path == P && rt.model().pane.project == P && rt.model().pane.ui.expanded.count(P + "/src") &&
-               rt.model().pane.ui.expanded.count(P + "/src/deep") && sel_path() == P + "/src/deep",
-           ("project mode: the tree is the repo's from its root, the shell's folder opened and selected (" + rt.model().pane.path + " / " + sel_path() + ")").c_str());
+        ok(rt.model().pane.path == P + "/src/deep", "the panel is where the shell is -- its folder, not a project root above it (a repo or not)");
+        shell_in(P + "/src");
+        landed();
+        ok(rt.model().pane.path == P + "/src", "...and goes where the shell cds");
+        const std::size_t shell_at = rt.model().active();
         const std::uint64_t tok = rt.model().pane.token;
-        shell_in(P + "/docs");
+        // a file the shell opened, in another folder: the panel stays the shell's
+        rt.send(App::Msg{App::OpenFile{R + "/alpha/one.txt"}});
+        rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, R + "/alpha/one.txt", "1\n", "", false}});
         landed();
-        ok(rt.model().pane.path == P && rt.model().pane.token == tok && sel_path() == P + "/docs",
-           "a cd inside the project keeps the tree (no re-list) and selects where the shell went");
-        {   // the editor and the tree are one place: opening a file opens the tree down to it
-            const std::size_t shell_at = rt.model().active();
-            rt.send(App::Msg{App::OpenFile{P + "/src/deep/x.cpp"}});
-            rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, P + "/src/deep/x.cpp", "x\n", "", false}});
-            landed();
-            const auto pp = props_of();
-            ok(rt.model().tab().file && rt.model().pane.path == P && sel_path() == P + "/src/deep/x.cpp" &&
-                   pp.active_file == P + "/src/deep/x.cpp" && std::count(pp.open_files.begin(), pp.open_files.end(), P + "/src/deep/x.cpp") == 1,
-               ("an editor tab in front: the project tree stays and opens down to its file, marked open (" + sel_path() + ")").c_str());
-            rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
-            landed();
-            const auto open_now = [&] { const auto v = hand::detail::pane_props(rt.model()).open_files; return std::count(v.begin(), v.end(), P + "/src/deep/x.cpp"); };
-            ok(!rt.model().tab().file && open_now() == 1, "back on the shell, the file still shows as open in its tree");
-            ok(sel_path() == P + "/docs", ("...and the tree selects the shell's folder again (" + sel_path() + ")").c_str());
-            {   // each tab's panel is its own: what the editor's panel opens is not the shell's
-                std::error_code ec2;
-                fs::create_directories(proj / "lib", ec2);
-                const std::string lib = P + "/lib";
-                rt.send(App::Msg{App::SelectTab{TabIndex{shell_at + 1}}});
-                landed();
-                rt.send(App::Msg{App::PaneOp{FilePaneOp{[lib](FilePaneState& s) { s.expanded.insert(lib); }}}});
-                const bool editor_lib = rt.model().pane.ui.expanded.count(lib) > 0;
-                rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
-                landed();
-                const bool shell_lib = rt.model().pane.ui.expanded.count(lib) > 0;
-                rt.send(App::Msg{App::SelectTab{TabIndex{shell_at + 1}}});
-                landed();
-                ok(editor_lib && !shell_lib && rt.model().pane.ui.expanded.count(lib) > 0,
-                   "each tab's panel is its own: a folder opened beside the editor is not open in the shell's, and is still open back on the editor");
-                rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
-                landed();
-            }
-            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
-                if (rt.model().at(i).file) { rt.send(App::Msg{App::CloseTab{TabIndex{i}, Confirm::given}}); break; }
-            for (int i = 0; i < 4; ++i) rt.tick();
-            // a file somewhere else entirely: the panel goes there, the file selected
-            rt.send(App::Msg{App::OpenFile{R + "/alpha/one.txt"}});
-            rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, R + "/alpha/one.txt", "1\n", "", false}});
-            landed();
-            ok(rt.model().tab().file && rt.model().pane.path == R + "/alpha" && sel_path() == R + "/alpha/one.txt",
-               ("an editor tab outside the tree: the panel moves to its folder, the file selected (" + rt.model().pane.path + " / " + sel_path() + ")").c_str());
-            rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
-            landed();
-            ok(rt.model().pane.path == P && sel_path() == P + "/docs", ("back on the terminal: its project, its folder selected (" + rt.model().pane.path + " / " + sel_path() + ")").c_str());
-            rt.send(App::Msg{App::SelectTab{TabIndex{shell_at + 1}}});
-            landed();
-            ok(rt.model().pane.path == R + "/alpha" && sel_path() == R + "/alpha/one.txt", "...and to the editor again: its file");
-            rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
-            landed();
-            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
-                if (rt.model().at(i).file) { rt.send(App::Msg{App::CloseTab{TabIndex{i}, Confirm::given}}); break; }
-            for (int i = 0; i < 4; ++i) rt.tick();
+        ok(rt.model().tab().file && rt.model().pane.path == P + "/src" && rt.model().pane.token == tok,
+           "an editor tab in front: the panel stays on its terminal's folder (it never jumps to the file's)");
+        rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
+        landed();
+        ok(rt.model().pane.path == P + "/src" && rt.model().pane.token == tok, "...and back on the terminal nothing moved either");
+        rt.send(App::Msg{App::OpenFile{P + "/src/deep/x.cpp"}});
+        rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, P + "/src/deep/x.cpp", "x\n", "", false}});
+        landed();
+        rt.send(App::Msg{App::PaneOp{FilePaneOp{[d = P + "/src/deep"](FilePaneState& s) { s.expanded.insert(d); }}}});
+        landed();
+        {
+            const auto pp = hand::detail::pane_props(rt.model());
+            ok(pp.active_file == P + "/src/deep/x.cpp" && std::count(pp.open_files.begin(), pp.open_files.end(), P + "/src/deep/x.cpp") == 1,
+               "a file open in a tab is marked in its terminal's tree, the one in front with an edge");
         }
-        shell_in(R + "/beta");
-        landed();
-        ok(rt.model().pane.path == R + "/beta" && rt.model().pane.project.empty(), "outside any repo: just the folder");
-        shell_in(P + "/src", false);
-        landed();
-        ok(rt.model().pane.path == P + "/src" && rt.model().pane.project.empty(),
-           ("files.project off: the shell's folder itself, even in a repo (" + rt.model().pane.path + " | " + rt.model().pane.project + ")").c_str());
-        rt.send(App::Msg{E{[](App::Model& m) { m.cfg.files_project = true; }}});
+        for (int k = 0; k < 2; ++k)
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                if (rt.model().at(i).file) { rt.send(App::Msg{App::CloseTab{TabIndex{i}, Confirm::given}}); break; }
+        for (int i = 0; i < 4; ++i) rt.tick();
     }
 
     rt.send(App::Msg{E{[](App::Model& m) { m.cfg.demo = true; }}});

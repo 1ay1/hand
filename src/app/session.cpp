@@ -96,9 +96,9 @@ void App::apply(Model& m, const Config& before) {
         if (c.files_width != before.files_width) m.pane.width = c.files_width;
         if (c.files_sort != before.files_sort) m.pane.ui.sort = static_cast<mayag::dsl::FileSort>(std::clamp(c.files_sort, 0, 3));
         if (c.files_hidden != before.files_hidden) m.pane.ui.show_hidden = c.files_hidden;
-        if (c.files_git != before.files_git || c.files_preview_lines != before.files_preview_lines || c.files_project != before.files_project) {
+        if (c.files_git != before.files_git || c.files_preview_lines != before.files_preview_lines) {
             m.pane.preview_path.clear();
-            m.pane.where = "\x01";   // re-list (git marks, the project's root or not) on the next sync
+            m.pane.where = "\x01";   // re-list (git marks) on the next sync
         }
     }
     if (c.scheme != before.scheme) { m.palette = palette_of(c); se.term->set_palette(m.palette); }

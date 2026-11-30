@@ -52,12 +52,7 @@ struct PaneModel {
     std::string                            path;           ///< the folder shown
     std::string                            followed;       ///< the shell's directory it last followed
     bool                                   follow = true;
-    /// files.project: the git work tree whose root `path` is ("" a plain
-    /// folder). The shell's folder inside it is opened and selected, not listed.
-    std::string                            project;
-    std::string                            reveal;         ///< a folder being opened down to (its parents' listings in flight)
-    std::uint64_t                          revealed_for = 0;   ///< the tab the panel last moved to (it follows each arrival once)
-    std::string                            reveal_file;    ///< an editor tab's file to select once its folder's listing lands
+    std::uint64_t                          shown_for = 0;  ///< the terminal tab the panel follows now (switching tabs: it follows that one)
     std::vector<mayag::dsl::FileEntry>     entries;
     bool                                   loading = false;
     std::string                            error, busy, note;
@@ -83,13 +78,15 @@ struct PaneModel {
     std::string                            undo_label, undo_where;
     std::vector<std::string>               ask_delete;     ///< remote delete waiting on a yes
 
-    // ── each tab's pane ──
-    /// The panel is the window's (it stays put across tabs); what it showed for
-    /// each tab is that tab's: switching back brings back its folder, open tree
+    // ── each terminal's pane ──
+    /// The panel is the window's (it stays put across tabs) and always shows a
+    /// TERMINAL's place: the tab in front if it is one, else the terminal the
+    /// front tab came from (an editor tab is that shell's). What it showed for
+    /// each terminal is kept: switching back brings back its folder, open tree
     /// folders, selection, scroll and history -- at once, then re-read quietly.
     struct TabView {
         std::string where; std::optional<Host> host;
-        std::string path, followed, project; bool follow = true;
+        std::string path, followed; bool follow = true;
         std::vector<mayag::dsl::FileEntry> entries;
         std::shared_ptr<std::map<std::string, std::vector<mayag::dsl::FileEntry>>> children;
         int sel = 0; float scroll = 0.0f;
@@ -98,8 +95,7 @@ struct PaneModel {
         std::vector<std::string> back, forward;
         std::map<std::string, Spot> spots;
     };
-    std::map<std::uint64_t, TabView>       by_tab;         ///< by SessionId
-    std::uint64_t                          shown_for = 0;  ///< the session the pane shows now
+    std::map<std::uint64_t, TabView>       by_tab;         ///< by the terminal's SessionId
 };
 
 }  // namespace hand

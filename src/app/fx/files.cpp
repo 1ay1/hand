@@ -196,27 +196,6 @@ std::optional<FilePreview> read_preview(const std::string& path, int max_lines) 
 
 }  // namespace
 
-std::string project_root(const std::string& dir, const std::string& home) {
-    if (dir.empty()) return {};
-    std::error_code ec;
-    const fs::path h = home.empty() ? fs::path{} : fs::weakly_canonical(fs::path{home}, ec).lexically_normal();
-    fs::path p = fs::path{dir}.lexically_normal();
-    for (int depth = 0; depth < 64 && !p.empty(); ++depth) {
-        // .git: a folder, or a file (a worktree, a submodule)
-        if (fs::exists(p / ".git", ec)) {
-            const bool at_home = !h.empty() && fs::equivalent(p, h, ec);
-            if (at_home || p == p.root_path()) return {};
-            std::string s = p.generic_string();
-            while (s.size() > 1 && s.back() == '/') s.pop_back();
-            return s;
-        }
-        const fs::path up = p.parent_path();
-        if (up == p) break;
-        p = up;
-    }
-    return {};
-}
-
 void resolve_ref(Sink out, std::string base, std::string home, std::string path, int line, int col) {
     App::RefResolved r{.line = line, .col = col, .asked = path};
     std::error_code ec;
@@ -238,14 +217,8 @@ void resolve_ref(Sink out, std::string base, std::string home, std::string path,
     out.send(App::Msg{std::move(r)});
 }
 
-void list_local(Sink out, std::uint64_t token, std::string dir, bool git, bool quiet, bool project, std::string home) {
-    const std::string root = project ? project_root(dir, home) : std::string{};
-    std::string want = fs::path{dir}.lexically_normal().generic_string();
-    while (want.size() > 1 && want.back() == '/') want.pop_back();
-    const bool at_root = root.empty() || root == want;   // the shell is at the root (or no project): a plain listing
-    auto r = read_dir(token, at_root ? dir : root, git);
-    if (!at_root && !r.error.empty()) r = read_dir(token, dir, git);   // the root unreadable: where the shell is
-    else if (!root.empty()) { r.project = root; if (!at_root) r.reveal = want; }
+void list_local(Sink out, std::uint64_t token, std::string dir, bool git, bool quiet) {
+    auto r = read_dir(token, dir, git);
     r.notice = quiet ? App::Notice::quiet : App::Notice::loud;
     out.send(App::Msg{std::move(r)});
 }

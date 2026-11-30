@@ -16,6 +16,44 @@ agent is any TUI. What hand adds is everything *around* it: knowing what the
 agent is doing, seeing what it changed, and fixing or rejecting that change
 without leaving the terminal.
 
+## A terminal above all
+
+hand is a **terminal**. Around it, everything is a tab: a **file manager**
+and an **editor** as good as the best standalone ones, and the settings and
+the host book. The terminal is the center; everything else serves the shell
+you are typing into and follows it.
+
+**What it is**
+
+- **A terminal first.** It opens to a shell, nothing else. Close every other
+  tab and you have foot. The shell's directory is "where you are" -- for the
+  whole window.
+- **The file panel is the shell's.** It shows the folder the terminal is in
+  and moves when the shell `cd`s. It is that terminal's view of the disk, not
+  a project tree: no workspace, no root you opened, no "project" to set up.
+  Each terminal keeps its own panel; switching terminals switches it.
+- **An editor tab is the shell's work.** A file opened from the terminal (a
+  ⌘-click on `src/x.cpp:42`, a row in the panel, `ctrl+\``) is a tab beside
+  that shell. In front of it the panel does **not** move -- it stays on its
+  terminal's folder, with the file's row marked open. `ctrl+\`` goes back.
+- **Everything is a tab.** Files, settings, the host book. No modal
+  windows, no docks, no split "workspace" layout; the sidebar is the only
+  chrome that is not a tab.
+- **Local and remote are the same.** Over ssh the shell, its panel and its
+  editor tabs are on that host.
+
+**What it is not**
+
+- **Not a project-workspace editor** (VS Code, Zed, Cursor). There is no
+  "open folder", no project root, no file tree that is the app's spine. The
+  editor never decides where the panel is; the terminal does.
+- **Not an agentic terminal** (Warp). No AI in the shell, no chat box.
+- **Not an IDE.** No build system, no debugger, no language server setup to
+  get right before it is useful.
+
+When a feature would make the panel or the editor the thing that leads, it is
+wrong for hand: the shell leads, everything else follows it.
+
 ## Who it's for
 
 Developers who live in the terminal and run coding agents, often several at

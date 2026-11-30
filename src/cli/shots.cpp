@@ -929,7 +929,6 @@ if (shot.rfind("files", 0) == 0) {   // the file pane beside a shell in this rep
     std::string here = std::filesystem::current_path(ec).generic_string();
     if (!here.empty() && here[0] != '/') here = "/" + here;
     if (shot == "files-right") rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.files_left = false; }}});
-    if (shot == "files-project") here += "/src/app";   // deep in the repo: the tree from its root, opened down to here
     rt.send(hand::App::Msg{hand::App::Output{"\x1b]7;file://localhost" + here + "\a\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\agit status -s\r\n\x1b]133;C\a"
         " M src/app/input_keys.cpp\r\n M src/view/window.cpp\r\n?? src/app/pane.cpp\r\n\x1b]133;D;0\a"
         "\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\a"}});
@@ -939,14 +938,9 @@ if (shot.rfind("files", 0) == 0) {   // the file pane beside a shell in this rep
         rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(20));
         rt.tick();
     }
-    if (shot == "files-project") {
-        for (int i = 0; i < 60 && !rt.model().pane.reveal.empty(); ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(20)); rt.tick(); }
-    } else {
     rt.press_key(mayag::Key::down, {});
     rt.press_key(mayag::Key::down, {});
-    }
-    if (shot == "files-project") {
-    } else if (shot == "files-filter") {
+    if (shot == "files-filter") {
         rt.press_key(mayag::Key::slash, {});
         rt.type("cmk");
     } else if (shot == "files-tree" || shot == "files-menu" || shot == "files-rename") {
@@ -1005,7 +999,6 @@ if (shot == "editor" || shot == "editor-find" || shot == "editor-deep" || shot =
     for (int i = 0; i < 40; ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
     rt.send(hand::App::Msg{hand::App::OpenFile{path}});
     rt.send(hand::App::Msg{hand::App::FileLoaded{rt.model().tab().sid, path, std::move(text), "", false}});
-    for (int i = 0; i < 40 && !rt.model().pane.reveal.empty(); ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(15)); rt.tick(); }   // the tree opens down to it
     for (int i = 0; i < 30; ++i) rt.press_key(mayag::Key::down, {});   // into the code, the caret in an update()
     if (shot == "editor-deep") for (int i = 0; i < 230; ++i) rt.press_key(mayag::Key::down, {});   // deep inside text_editor_ops::key
     rt.press_key(mayag::Key::end, {});
