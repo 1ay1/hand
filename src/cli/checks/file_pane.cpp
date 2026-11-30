@@ -414,6 +414,24 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
             landed();
             const auto open_now = [&] { const auto v = hand::detail::pane_props(rt.model()).open_files; return std::count(v.begin(), v.end(), P + "/src/deep/x.cpp"); };
             ok(!rt.model().tab().file && open_now() == 1, "back on the shell, the file still shows as open in its tree");
+            ok(sel_path() == P + "/docs", ("...and the tree selects the shell's folder again (" + sel_path() + ")").c_str());
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                if (rt.model().at(i).file) { rt.send(App::Msg{App::CloseTab{TabIndex{i}, Confirm::given}}); break; }
+            for (int i = 0; i < 4; ++i) rt.tick();
+            // a file somewhere else entirely: the panel goes there, the file selected
+            rt.send(App::Msg{App::OpenFile{R + "/alpha/one.txt"}});
+            rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, R + "/alpha/one.txt", "1\n", "", false}});
+            landed();
+            ok(rt.model().tab().file && rt.model().pane.path == R + "/alpha" && sel_path() == R + "/alpha/one.txt",
+               ("an editor tab outside the tree: the panel moves to its folder, the file selected (" + rt.model().pane.path + " / " + sel_path() + ")").c_str());
+            rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
+            landed();
+            ok(rt.model().pane.path == P && sel_path() == P + "/docs", ("back on the terminal: its project, its folder selected (" + rt.model().pane.path + " / " + sel_path() + ")").c_str());
+            rt.send(App::Msg{App::SelectTab{TabIndex{shell_at + 1}}});
+            landed();
+            ok(rt.model().pane.path == R + "/alpha" && sel_path() == R + "/alpha/one.txt", "...and to the editor again: its file");
+            rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
+            landed();
             for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                 if (rt.model().at(i).file) { rt.send(App::Msg{App::CloseTab{TabIndex{i}, Confirm::given}}); break; }
             for (int i = 0; i < 4; ++i) rt.tick();

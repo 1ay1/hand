@@ -56,7 +56,8 @@ struct PaneModel {
     /// folder). The shell's folder inside it is opened and selected, not listed.
     std::string                            project;
     std::string                            reveal;         ///< a folder being opened down to (its parents' listings in flight)
-    std::uint64_t                          revealed_for = 0;   ///< the editor tab whose file the tree last opened down to (once per arrival)
+    std::uint64_t                          revealed_for = 0;   ///< the tab the panel last moved to (it follows each arrival once)
+    std::string                            reveal_file;    ///< an editor tab's file to select once its folder's listing lands
     std::vector<mayag::dsl::FileEntry>     entries;
     bool                                   loading = false;
     std::string                            error, busy, note;
