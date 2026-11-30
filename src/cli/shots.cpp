@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <map>
 #include <cmath>
 #include <cstdio>
@@ -412,6 +413,67 @@ if (shot == "scrollback") {   // an agent's session: history full to the limit, 
     }
     std::printf("  peak rss %.0f MB\n", static_cast<double>(hand::plat::peak_rss()) / (1024.0 * 1024.0));
     return 0;
+}
+if (shot == "shake") {   // at every width, a still window must lay out the same frame twice: list any node that moves at rest
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.cursor_blink = false; }}});
+    const int ntabs = std::getenv("HAND_SHAKE_TABS") ? std::atoi(std::getenv("HAND_SHAKE_TABS")) : 4;
+    for (int i = 1; i < ntabs; ++i) rt.send(hand::App::Msg{hand::App::NewTab{}});
+    rt.send(hand::App::Msg{hand::App::TogglePane{}});
+    rt.window().drive_frames(true);
+    for (int i = 0; i < 120; ++i) rt.tick();
+    const auto collect = [&]() {
+        std::map<std::uint64_t, std::pair<mayag::Rect, std::string>> out;
+        const std::function<void(const mayag::Node&, int)> walk = [&](const mayag::Node& n, int depth) {
+            if (n.id() != 0) out[n.id()] = {n.frame(), n.kind() == mayag::NodeKind::text ? std::string{n.text()} : std::to_string(depth)};
+            for (const auto& k : n.children()) walk(k, depth + 1);
+        };
+        walk(rt.tree(), 0);
+        return out;
+    };
+    int bad = 0;
+    const char* views[] = {"files", "hosts", "none", "settings"};
+    const float dpi = std::getenv("HAND_SHAKE_DPI") ? static_cast<float>(std::atof(std::getenv("HAND_SHAKE_DPI"))) : 2.0f;
+    const int step = std::getenv("HAND_SHAKE_STEP") ? std::atoi(std::getenv("HAND_SHAKE_STEP")) : 1;
+    for (const char* view : views) {
+        if (std::string{view} == "hosts") rt.send(hand::App::Msg{hand::App::ToggleManager{}});
+        if (std::string{view} == "none") { rt.send(hand::App::Msg{hand::App::ToggleManager{}}); }
+        if (std::string{view} == "settings") { rt.send(hand::App::Msg{hand::App::ToggleSettings{}}); }
+        if (const char* only = std::getenv("HAND_SHAKE_VIEW"); only && std::string{only} != view) continue;
+        const int w_lo = std::getenv("HAND_SHAKE_LO") ? std::atoi(std::getenv("HAND_SHAKE_LO")) : 420;
+        const int w_hi = std::getenv("HAND_SHAKE_HI") ? std::atoi(std::getenv("HAND_SHAKE_HI")) : 3200;
+        for (int w = w_lo; w <= w_hi; w += step) {
+            rt.window().resize(mayag::Vec2{static_cast<float>(w) + 0.5f * static_cast<float>(w % 2), 600.0f}, dpi);
+            for (int i = 0; i < 40; ++i) rt.tick();   // settle every slide and spring
+            auto a = collect();
+            auto pa = rt.window().read_pixels();
+            int moved = 0, px_changed = 0;
+            std::string first, why;
+            for (int f = 0; f < 6; ++f) {
+                rt.tick();
+                const auto b = collect();
+                const auto pb = rt.window().read_pixels();
+                if (pb != pa) { ++px_changed; why = hand::frames_wanted_by(rt.model()); }
+                pa = pb;
+                for (const auto& [id, ra] : a) {
+                    const auto it = b.find(id);
+                    if (it == b.end()) continue;
+                    const auto& x = ra.first; const auto& y = it->second.first;
+                    if (std::fabs(x.left() - y.left()) > 0.01f || std::fabs(x.top() - y.top()) > 0.01f ||
+                        std::fabs(x.width() - y.width()) > 0.01f || std::fabs(x.height() - y.height()) > 0.01f) {
+                        if (first.empty()) { char buf[200]; std::snprintf(buf, sizeof buf, "%llx %.2f,%.2f %.2fx%.2f -> %.2f,%.2f %.2fx%.2f", (unsigned long long)id, x.left(), x.top(), x.width(), x.height(), y.left(), y.top(), y.width(), y.height()); first = buf; }
+                        ++moved;
+                    }
+                }
+                a = b;
+            }
+            if (moved || px_changed) {
+                ++bad;
+                std::printf("shake: view=%s w=%d  %d moves, %d frames repainted (%s) %s\n", view, w, moved, px_changed, why.c_str(), first.c_str());
+            }
+        }
+    }
+    std::printf(bad ? "FAIL: the layout moves at rest at %d widths\n" : "PASS: nothing moves at rest at any width\n", bad);
+    return bad ? 1 : 0;
 }
 if (shot == "motion") {   // every animation on its own: how long it moves, what a frame of it costs, what it repaints
     std::string s;
