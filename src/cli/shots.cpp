@@ -1096,6 +1096,7 @@ if (shot == "hosts" || shot == "sidebar-hosts" || shot == "ssh" || shot == "ssh-
             m.ssh.manager.links["pi"] = {mayag::dsl::SshHost::Link::down, -1, "timed out"};
             m.ssh.book.hosts[3].folder = "Work/EU"; m.ssh.book.hosts[5].folder = "Work/CI"; m.ssh.book.hosts[6].folder = "Work/CI";
             m.pane.hosts.sel = 3;
+            if (const char* w = std::getenv("HAND_PANE_W")) m.pane.width = static_cast<float>(std::atof(w));   // a narrow sidebar
         }}});
         rt.tick();
     } else if (shot.rfind("manager", 0) == 0) {
