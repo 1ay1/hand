@@ -415,6 +415,24 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
             const auto open_now = [&] { const auto v = hand::detail::pane_props(rt.model()).open_files; return std::count(v.begin(), v.end(), P + "/src/deep/x.cpp"); };
             ok(!rt.model().tab().file && open_now() == 1, "back on the shell, the file still shows as open in its tree");
             ok(sel_path() == P + "/docs", ("...and the tree selects the shell's folder again (" + sel_path() + ")").c_str());
+            {   // each tab's panel is its own: what the editor's panel opens is not the shell's
+                std::error_code ec2;
+                fs::create_directories(proj / "lib", ec2);
+                const std::string lib = P + "/lib";
+                rt.send(App::Msg{App::SelectTab{TabIndex{shell_at + 1}}});
+                landed();
+                rt.send(App::Msg{App::PaneOp{FilePaneOp{[lib](FilePaneState& s) { s.expanded.insert(lib); }}}});
+                const bool editor_lib = rt.model().pane.ui.expanded.count(lib) > 0;
+                rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
+                landed();
+                const bool shell_lib = rt.model().pane.ui.expanded.count(lib) > 0;
+                rt.send(App::Msg{App::SelectTab{TabIndex{shell_at + 1}}});
+                landed();
+                ok(editor_lib && !shell_lib && rt.model().pane.ui.expanded.count(lib) > 0,
+                   "each tab's panel is its own: a folder opened beside the editor is not open in the shell's, and is still open back on the editor");
+                rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
+                landed();
+            }
             for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                 if (rt.model().at(i).file) { rt.send(App::Msg{App::CloseTab{TabIndex{i}, Confirm::given}}); break; }
             for (int i = 0; i < 4; ++i) rt.tick();
