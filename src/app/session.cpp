@@ -556,6 +556,7 @@ App::Cmd App::update(Model& m, Probed p) {
         se.remote = std::move(t.remote);
         if (reached && !m.cfg.demo) cmds.push_back(Cmd::task(fx::warm_remote, *se.remote, m.ssh.book));
     }
+    cmds.push_back(agent_sync(m));   // a coding agent started in a tab: count its changes from now
     return Cmd::batch(std::move(cmds));
 }
 

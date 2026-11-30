@@ -793,6 +793,27 @@ if (shot == "corner") {   // tabs.always off: the window's buttons alone in the 
         for (int i = 0; i < 4; ++i) rt.tick();
     }
 }
+if (shot == "review") {   // an agent at work in a terminal, its changes in a review tab beside it
+    rt.send(hand::App::Msg{hand::App::Output{"\x1b[2J\x1b[H\x1b[38;5;208m\u2733\x1b[0m claude  \x1b[2m\u00B7 editing src/app/pane.cpp\x1b[0m\r\n"}});
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
+        auto& a = m.tab().agent;
+        a.name = "claude"; a.root = "~/src/hand"; a.base = "b"; a.now = "n"; a.last = "src/app/pane.cpp";
+        a.files = {{"src/app/pane.cpp", 'M', 24, 9}, {"src/app/agent.cpp", 'A', 212, 0}, {"include/hand/app/msg.hpp", 'M', 15, 1}, {"docs/OLD.md", 'D', 0, 40}};
+    }}});
+    rt.press_key(mayag::Key::d, mayag::Mods{.shift = true, .ctrl = true});
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
+        using O = mayag::dsl::DiffLine::Op;
+        m.tab().review_diff = {{O::same, "App::Cmd App::pane_sync(Model& m) {", 307, 307},
+                               {O::same, "    if (!m.pane.open) return {};", 308, 308},
+                               {O::del, "    if (m.pane.browsing) return {};", 309, 0},
+                               {O::add, "    const Session* anchor = pane_anchor(m);", 0, 309},
+                               {O::add, "    if (!anchor) return {};   // a page: the panel keeps what it showed", 0, 310},
+                               {O::same, "    const Place p = place_of(m);", 310, 311},
+                               {O::same, "    const bool moved = p.where != m.pane.where;", 311, 312}};
+        m.strip.switch_t = 1.0f; hand::App::fit(m);
+    }}});
+    for (int i = 0; i < 4; ++i) rt.tick();
+}
 if (shot == "ref-hover") {   // ⌘ over a compiler's file:line -- it reads as a link into the editor
     std::string s = "\x1b[2J\x1b[H\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\amake\r\n\x1b]133;C\a"
                     "[ 42%] Building CXX object src/app/pane.cpp.o\r\n"

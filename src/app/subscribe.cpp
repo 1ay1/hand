@@ -35,6 +35,9 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
         s.push_back(Sub::every(std::chrono::milliseconds(250), Msg{RetryTick{}}));
     // the host manager's live tunnel status: who listens on each -L / -D port
     if (m.ssh.manager.open) s.push_back(Sub::every(std::chrono::milliseconds(900), Msg{TunnelProbe{}}));
+    // a coding agent's changes: counted about once a second while it runs (or its review is open)
+    if (std::any_of(m.tabs.begin(), m.tabs.end(), [](const Session& se) { return !se.agent.base.empty(); }))
+        s.push_back(Sub::every(std::chrono::milliseconds(1200), Msg{AgentPoll{}}));
     // the connected ssh tab in front: its round trip, every 20 s, over the
     // shared connection (without multiplexing each probe would be a login)
     if (const auto& r = remote_of(m.tab()); r && m.cfg.ssh_multiplex && m.tab().link.launched && m.tab().link.answered && !m.tab().link.dropped)

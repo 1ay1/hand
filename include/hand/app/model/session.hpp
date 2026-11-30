@@ -10,6 +10,7 @@
 
 #include <mayag/mayag.hpp>
 #include <mayag/widget/file_pane.hpp>
+#include <mayag/widget/diff_view.hpp>
 #include <mayag/widget/fuzzy.hpp>
 #include <mayag/widget/text_editor.hpp>
 #include <mayag/widget/terminal_view.hpp>
@@ -210,7 +211,7 @@ struct Session {
     bool                    hosts = false;
     /// A page of widgets (the settings, the hosts), not a terminal: its
     /// blank term only answers "the active tab" queries.
-    [[nodiscard]] bool page() const noexcept { return settings || hosts; }
+    [[nodiscard]] bool page() const noexcept { return settings || hosts || review; }
     // What this tab wants of its pty. update only SAYS it (append bytes, ask
     // for a program, resize the term); App's root update turns the difference
     // into effects after every step (App::drain, src/app/fx/ performs them),
@@ -236,6 +237,25 @@ struct Session {
     struct HoverRef { int row = -1, c0 = 0, c1 = 0; } hover_ref;
     /// The editor tab last opened from this terminal (ctrl+` goes to it).
     SessionId               last_file = kNoSession;
+    /// A coding agent in this terminal, and what it has changed since it
+    /// started (docs/VISION.md, rule 11): measured over the git tree holding
+    /// the terminal's folder, against a snapshot taken when the agent appeared.
+    struct AgentChange { std::string path; char status = 'M'; int added = 0, removed = 0; };
+    struct AgentWatch {
+        std::string name;                 ///< the agent seen running here ("" none yet)
+        std::string root;                 ///< the git tree's top
+        std::string base, now;            ///< tree ids: the baseline, the latest snapshot
+        std::vector<AgentChange> files;   ///< changed since the baseline, by path
+        std::string last;                 ///< the file it changed most recently
+        bool        asking = false;       ///< a baseline / poll in flight
+        std::string error;                ///< why there is no baseline (not a git tree, ...)
+    } agent;
+    /// A review tab: this terminal's agent changes, file by file (one per terminal).
+    bool                    review = false;
+    SessionId               review_of = kNoSession;
+    int                     review_sel = 0;
+    std::vector<mayag::dsl::DiffLine> review_diff;   ///< the selected file's diff
+    std::string             review_diff_key;          ///< path + tree id it was read for
     // smooth scrollback: the offset DRAWN (rows above live, fractional),
     // where it is heading, and the whole-row offset toe was last given
     float                   scroll_d = 0.0f, scroll_goal = 0.0f;

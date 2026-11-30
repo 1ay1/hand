@@ -20,6 +20,7 @@ void overlays(const mayag::Ctx& c, const Model& m);
 /// widgets, so they compile in parallel).
 mayag::Node settings_page(const mayag::Ctx& c, const Model& m);   ///< settings_page.cpp: the settings tab
 mayag::Node hosts_page(const mayag::Ctx& c, const Model& m);      ///< ssh_overlay.cpp: the hosts tab (the host manager)
+mayag::Node review_page(const mayag::Ctx& c, const Model& m);     ///< review_page.cpp: an agent's changes
 void ssh_overlays(const mayag::Ctx& c, const Model& m);       ///< ssh_overlay.cpp
 void dialog(const mayag::Ctx& c, const Model& m);             ///< dialog.cpp
 /// The settings panel's props.

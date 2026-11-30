@@ -55,6 +55,14 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         ti.process = "ssh";
         return ti;
     }
+    if (se.review) {   // an agent's changes: whose, and how many
+        const auto t = m.tabs.find(se.review_of);
+        const auto* a = t ? &m.at(*t).agent : nullptr;
+        ti.title = "Review" + (a && !a->files.empty() ? "  \u00B1" + std::to_string(a->files.size()) : std::string{});
+        ti.cwd = a ? a->root : std::string{};
+        ti.process = "edit";
+        return ti;
+    }
     if (se.file) {   // a file: its name, where it lives, ✎ for an editor, ● while unsaved
         const std::string& p = se.file->path;
         const auto slash = p.find_last_of("/\\");
@@ -94,6 +102,8 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         ti.host_danger = se.link.dropped || (m.cfg.ssh_prod_guard && remote_env(m, *r) == HostEnv::prod);
         if (se.link.launched) ti.process = "ssh";
     }
+    // an agent at work here: how many files it changed since it started
+    if (!se.agent.base.empty() && !se.agent.files.empty()) ti.title += "  \u00B1" + std::to_string(se.agent.files.size());
     ti.unread = se.unread && i != m.active();
     ti.bell = se.bell && i != m.active();
     ti.activity = se.activity;
