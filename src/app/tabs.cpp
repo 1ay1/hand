@@ -66,6 +66,7 @@ App::Cmd App::update(Model& m, CloseTab c) {
     }
     // the closing session's pty dies with its Session (SIGHUP to the shell)
     const bool closing_settings = m.at(i).settings;
+    const bool closing_hosts = m.at(i).hosts;
     // A remote file closed clean: its text as last saved is what reopening
     // it shows (one stat then confirms it). Edited and discarded: forgotten,
     // so a reopen never shows a version the host does not have.
@@ -78,6 +79,11 @@ App::Cmd App::update(Model& m, CloseTab c) {
     m.tabs.erase(i);   // the active tab stays in front
     if (m.tab_count() == 1 && !m.cfg.strip_always() && !m.cfg.motion) m.strip.t = 0.0f;
     fit(m);
+    if (closing_hosts) {   // a draft not saved goes with the tab (saving is ⏎ / ⌘S)
+        m.ssh.manager.open = m.tab().hosts;
+        m.ssh.manager.t = m.ssh.manager.open ? 1.0f : 0.0f;
+        m.ssh.manager.ui.editing = m.ssh.manager.ui.confirm_delete = m.ssh.manager.ui.import_open = false;
+    }
     if (closing_settings) {   // done with them: what was changed is kept
         m.settings.open = m.tab().settings;
         if (!m.cfg.demo) return Cmd::batch(SetTitle{m.tab().title}, Cmd::run(fx::save_config, m.cfg, m.env.config_path));

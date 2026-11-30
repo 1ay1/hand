@@ -203,7 +203,7 @@ bool is_shell(const std::string& p) {
 
 /// What a tab is busy with ("" = just a prompt), and for how long.
 std::string busy_of(const Model& m, const Session& se, std::string* elapsed) {
-    if (se.settings) return {};
+    if (se.page()) return {};
     if (se.file) return !se.file->loading && se.file->st.ed.dirty() ? "unsaved changes" : std::string{};
     if (!se.term || se.link.dropped) return {};
     std::string what;
@@ -314,6 +314,8 @@ void activate(Model& m, std::size_t i) {
     m.tab().cur_a = 1.0f;
     m.settings.open = m.tab().settings;   // the settings have the keyboard exactly while their tab is in front
     if (m.settings.open) m.settings.t = 1.0f;
+    m.ssh.manager.open = m.tab().hosts;   // so do the hosts, while theirs is
+    m.ssh.manager.t = m.ssh.manager.open ? 1.0f : 0.0f;
 }
 
 std::optional<App::Msg> send(std::string bytes) {

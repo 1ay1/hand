@@ -529,8 +529,8 @@ if (shot == "motion") {   // every animation on its own: how long it moves, what
     run("settings close", [&] { rt.send(Msg{hand::App::ToggleSettings{}}); });
     run("hosts sidebar open", [&] { rt.send(Msg{hand::App::ToggleManager{}}); });
     run("hosts sidebar close", [&] { rt.send(Msg{hand::App::ToggleManager{}}); });
-    run("host manager open", [&] { rt.send(Msg{hand::App::OpenManager{}}); });
-    run("host manager close", [&] { rt.send(Msg{hand::App::OpenManager{}}); });
+    run("hosts tab open", [&] { rt.send(Msg{hand::App::OpenManager{}}); });
+    run("hosts tab close", [&] { rt.send(Msg{hand::App::OpenManager{}}); });
     run("file pane open", [&] { rt.send(Msg{hand::App::TogglePane{}}); });
     run("file pane close", [&] { rt.send(Msg{hand::App::TogglePane{}}); });
     run("toast (copy output)", [&] { rt.send(Msg{hand::App::CopyOutput{}}); });
@@ -1100,7 +1100,9 @@ if (shot == "hosts" || shot == "sidebar-hosts" || shot == "ssh" || shot == "ssh-
         }}});
         rt.tick();
     } else if (shot.rfind("manager", 0) == 0) {
-        // the host manager: a detail view, editing a config host, a new host
+        // the host manager (the hosts tab): a detail view, editing a config host, a new host
+        rt.send(hand::App::Msg{E7{[](hand::App::Model& m) { m.cfg.demo = true; }}});   // no file reads from the shot
+        rt.send(hand::App::Msg{hand::App::OpenManager{}});
         rt.send(hand::App::Msg{E7{[shot](hand::App::Model& m) {
             {   // a reference into hosts dies at the push_back below: use it only here
                 auto& db = m.ssh.book.hosts[0];
@@ -1124,7 +1126,7 @@ if (shot == "hosts" || shot == "sidebar-hosts" || shot == "ssh" || shot == "ssh-
             hand::ImportSource ps{"PuTTY", "HKCU\\Software\\SimonTatham\\PuTTY\\Sessions", {}};
             for (const char* a : {"router", "nas-old", "vpn-gw"}) { hand::Host h; h.alias = a; h.hostname = a; ps.hosts.push_back(h); }
             m.ssh.manager.imports = {ps, hand::ImportSource{"MobaXterm", "%APPDATA%\\MobaXterm\\MobaXterm.ini", {m.ssh.book.hosts[1]}}};
-            m.ssh.manager.open = true; m.ssh.manager.t = 1.0f; m.ssh.manager.ui.sel = 0;
+            m.ssh.manager.ui.sel = 0;
             const auto hosts = hand::detail::picker_hosts(m);
             if (shot == "manager-import") m.ssh.manager.ui.import_open = true;
             if (shot == "manager-folder") {
@@ -1154,6 +1156,8 @@ if (shot == "hosts" || shot == "sidebar-hosts" || shot == "ssh" || shot == "ssh-
                 m.ssh.manager.ui.detail_scroll.offset.y = 330.0f;
             }
         }}});
+        rt.send(hand::App::Msg{E7{[](hand::App::Model& m) { m.strip.switch_t = 1.0f; hand::App::fit(m); }}});   // the tab switch, landed
+        for (int i = 0; i < 4; ++i) rt.tick();
     } else {
         // connect to gpu-box and prod-db; prod-db is the one in view
         for (const char* a : {"gpu-box", "prod-db"}) {

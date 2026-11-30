@@ -34,8 +34,8 @@ float term_left(const Model& m);
 bool in_pane(const Model& m, float x);
 /// Something in the file pane is still glowing (it changed a moment ago).
 bool pane_glowing(const Model& m);
-/// A modal over the terminal has the keys: settings, the host manager, a
-/// question, ⌘P, ⌘⇧F.
+/// Something other than a terminal has the keys: a page tab (settings,
+/// hosts), a question, ⌘P, ⌘⇧F -- no cursor of a shell shows or blinks.
 inline bool modal_open(const Model& m) {
     return m.settings.open || m.ssh.manager.open || m.dialog.ask.has_value() || m.quick.open || m.search_all.open;
 }

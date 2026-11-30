@@ -26,29 +26,35 @@ using namespace mayag;
 using namespace mayag::dsl;
 using namespace hand::detail;
 
-/// A key in an EDITOR tab. The window keeps its own chords -- tabs (new,
-/// close, switch, move), settings, the file pane, the host picker and
-/// manager, zoom -- and the editor gets every other key, ⌘ shortcuts
-/// included. (They are the editor's: ⌘F finds in the file, ⌘C copies its
-/// selection, ⌘Z undoes an edit.) Returns nothing to fall through to the
-/// window's handling.
-static std::optional<App::Msg> editor_key(const App::Model& m, const KeyEvent& k) {
+/// The window's own chords -- tabs (new, close, switch, move), settings, the
+/// file pane, the host picker and manager, zoom. A tab that takes the
+/// keyboard (an editor, the hosts) lets these through and keeps the rest.
+static bool window_chord(const App::Model& m, const KeyEvent& k) {
     const Mods md = k.mods;
     const bool cs = md.ctrl && md.shift && !md.alt && !md.super;
     const bool cmd_only = md.super && !md.ctrl && !md.alt;
-    // the window's
     if (cs && (k.key == Key::t || k.key == Key::w || k.key == Key::e || k.key == Key::s || k.key == Key::h ||
                k.key == Key::tab || k.key == Key::left || k.key == Key::right || k.key == Key::page_up || k.key == Key::page_down))
-        return std::nullopt;
-    if (md.ctrl && !md.alt && !md.super && (k.key == Key::tab || k.key == Key::page_up || k.key == Key::page_down)) return std::nullopt;
-    if (md.ctrl && !md.shift && !md.alt && k.key == Key::comma) return std::nullopt;                  // settings
-    if (md.ctrl && !md.alt && (k.key == Key::equal || k.key == Key::minus || k.key == Key::n0)) return std::nullopt;   // zoom
-    if (md.alt && !md.ctrl && !md.shift && !md.super && k.key >= Key::n1 && k.key <= Key::n9 && m.tab_count() > 1) return std::nullopt;
+        return true;
+    if (md.ctrl && !md.alt && !md.super && (k.key == Key::tab || k.key == Key::page_up || k.key == Key::page_down)) return true;
+    if (md.ctrl && !md.shift && !md.alt && k.key == Key::comma) return true;                  // settings
+    if (md.ctrl && !md.alt && (k.key == Key::equal || k.key == Key::minus || k.key == Key::n0)) return true;   // zoom
+    if (md.alt && !md.ctrl && !md.shift && !md.super && k.key >= Key::n1 && k.key <= Key::n9 && m.tab_count() > 1) return true;
     if (cmd_only && (k.key == Key::t || k.key == Key::w || k.key == Key::comma || k.key == Key::equal || k.key == Key::minus ||
                      k.key == Key::n0 || (k.key >= Key::n1 && k.key <= Key::n9)))
-        return std::nullopt;
-    if (md.super && md.shift && !md.ctrl && (k.key == Key::bracket_left || k.key == Key::bracket_right)) return std::nullopt;   // ⌘⇧[ ]
-    if (k.key == Key::alt && m.tab_count() > 1) return std::nullopt;   // hold alt: the tab numbers
+        return true;
+    if (md.super && md.shift && !md.ctrl && (k.key == Key::bracket_left || k.key == Key::bracket_right)) return true;   // ⌘⇧[ ]
+    if (k.key == Key::alt && m.tab_count() > 1) return true;   // hold alt: the tab numbers
+    return false;
+}
+
+/// A key in an EDITOR tab. The window keeps its own chords (window_chord)
+/// and the editor gets every other key, ⌘ shortcuts included. (They are the
+/// editor's: ⌘F finds in the file, ⌘C copies its selection, ⌘Z undoes an
+/// edit.) Returns nothing to fall through to the window's handling.
+static std::optional<App::Msg> editor_key(const App::Model& m, const KeyEvent& k) {
+    if (window_chord(m, k)) return std::nullopt;
+    const Mods md = k.mods;
     // the editor's
     if (auto op = text_editor_key(m.tab().file->st, k.key, md)) return App::EditorOp{std::move(*op)};
     return App::Swallow{};
@@ -91,7 +97,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     // is open it has the keyboard -- arrows move, enter opens, esc closes.
     // Which convention is the key's own (Mods.keymap), not the build's: one
     // implementation, and the self-test presses both on every machine.
-    if (!m.ssh.picker.open && !m.ssh.manager.open && !m.dialog.ask) {
+    if (!m.ssh.picker.open && !m.dialog.ask) {
         const Mods q = k_in.mods;
         // on the PC, in a shell, ctrl+P / ctrl+shift+F are the shell's (history,
         // scrollback search): only an editor tab takes them
@@ -110,6 +116,17 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     if (se.file && !m.settings.open && !m.ssh.picker.open && !m.ssh.manager.open && !m.dialog.ask &&
         !(m.pane.open && m.pane.ui.focused))
         if (auto msg = editor_key(m, k_in)) return msg;
+    // the hosts tab: a tab like an editor -- the window's chords pass, every
+    // other key is the manager's, read as pressed (⌘S saves a draft; mac_chord
+    // would make it the host picker's ctrl+shift+S)
+    if (m.ssh.manager.open && !m.ssh.picker.open && !m.dialog.ask && !m.quick.open && !m.search_all.open &&
+        !(m.pane.open && m.pane.ui.focused) && !window_chord(m, k_in)) {
+        const Key kk = k_in.key;
+        if (kk == Key::ctrl || kk == Key::shift || kk == Key::alt || kk == Key::super) return std::nullopt;
+        if (auto op = ssh_manager_key(m.ssh.manager.ui, picker_hosts(m), unix_now(m), kk, k_in.mods, &m.ssh.manager.files))
+            return Manager{std::move(*op)};
+        return Swallow{};   // a page, not a shell: nothing types anywhere
+    }
     if (k_in.mods.super && !k_in.mods.ctrl && !k_in.mods.alt && !m.settings.open && !m.ssh.picker.open && !m.dialog.ask) {
         // ⌘K: clear screen and history (Terminal.app, iTerm), and the shell redraws its prompt
         if (k_in.key == Key::k)
@@ -119,7 +136,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     }
     // the focused file pane reads the key as pressed -- before mac_chord turns
     // ⌘C into the terminal's ctrl+shift+C -- so ⌘C ⌘V ⌘Z ⌘D ⌘⌫ are the files'
-    if (files_focused(m) && !m.dialog.ask && !m.ssh.manager.open && !m.ssh.picker.open &&
+    if (files_focused(m) && !m.dialog.ask && !m.ssh.picker.open &&
         k_in.mods.primary() && !k_in.mods.shift)
         if (auto op = file_pane_key(m.pane.ui, pane_props(m), k_in.key, k_in.mods)) return PaneOp{std::move(*op)};
     const auto mac = mac_chord(k_in);
@@ -127,18 +144,15 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     const KeyEvent k = mac.value_or(k_in);
     const Mods md = k.mods;
     if (md.ctrl && !md.shift && !md.alt && k.key == Key::comma) return ToggleSettings{};
-    if (m.settings.open && !(m.pane.open && m.pane.ui.focused) && !m.ssh.picker.open && !m.ssh.manager.open && !m.dialog.ask) {
+    if (m.settings.open && !(m.pane.open && m.pane.ui.focused) && !m.ssh.picker.open && !m.dialog.ask) {
         if (auto op = settings_panel_key(m.settings.ui, setting_specs(m.cfg), k.key, md)) return Panel{std::move(*op)};
         // a tab like any other: the window's chords (tabs, the file pane, hosts) still work; nothing reaches a shell
         if (!md.ctrl && !md.super && !md.alt) return Swallow{};
     }
     const bool cs = md.ctrl && md.shift && !md.alt;
-    if (cs && k.key == Key::h) return m.ssh.manager.open ? App::Msg{OpenManager{}} : App::Msg{ToggleManager{}};   // the manager over the window: closed
-    if (m.ssh.manager.open) {   // the host manager has the keyboard
-        if (k.key == Key::ctrl || k.key == Key::shift || k.key == Key::alt || k.key == Key::super) return std::nullopt;
-        if (auto op = ssh_manager_key(m.ssh.manager.ui, picker_hosts(m), unix_now(m), k.key, md, &m.ssh.manager.files)) return Manager{std::move(*op)};
-        return Swallow{};   // never to the shell underneath
-    }
+    // ctrl+shift+h: the hosts in the sidebar, from any tab (the hosts tab too: esc or ctrl+w closes it)
+    if (cs && k.key == Key::h) return ToggleManager{};
+    if (m.ssh.manager.open && !(m.pane.open && m.pane.ui.focused) && !md.ctrl && !md.super && !md.alt) return Swallow{};   // a page: never a shell
     if (m.ssh.picker.open) {   // the host picker has the keyboard
         if (k.key == Key::ctrl || k.key == Key::shift || k.key == Key::alt || k.key == Key::super) return std::nullopt;
         if (cs && k.key == Key::s) return OpenHosts{};
@@ -201,7 +215,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     }
     if (md.ctrl && !md.alt && (k.key == Key::equal || k.key == Key::minus || k.key == Key::n0))
         return FontZoom{k.key == Key::equal ? Zoom::in : k.key == Key::minus ? Zoom::out : Zoom::reset, md.shift};
-    if (se.file || se.settings) return Swallow{};   // an editor / settings tab: the rest are the terminal's (hints, search, prompts)
+    if (se.file || se.page()) return Swallow{};   // an editor / settings / hosts tab: the rest are the terminal's (hints, search, prompts)
     if (se.hint) {
         if (k.key == Key::escape || (cs && k.key == Key::space))
             return CloseHints{};
@@ -252,10 +266,6 @@ std::optional<App::Msg> App::on(const Model& m, const ComposeEndEvent&) {
 
 std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
     const Session& se = m.tab();
-    if (m.ssh.manager.open) {
-        if (auto op = ssh_manager_text(m.ssh.manager.ui, picker_hosts(m), unix_now(m), t.text)) return Manager{std::move(*op)};
-        return Swallow{};
-    }
     if (m.ssh.picker.open)
         return PickerText{t.text};
     if (m.dialog.ask.has_value()) return Swallow{};
@@ -267,6 +277,10 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
     }
     if (m.pane.open && m.pane.ui.focused) {   // the pane reads keys; text only while filtering
         if (auto op = file_pane_text(m.pane.ui, t.text)) return PaneOp{std::move(*op)};
+        return Swallow{};
+    }
+    if (m.ssh.manager.open) {   // the hosts tab: its filter, its editor's fields
+        if (auto op = ssh_manager_text(m.ssh.manager.ui, picker_hosts(m), unix_now(m), t.text)) return Manager{std::move(*op)};
         return Swallow{};
     }
     if (se.link.dropped) return Swallow{};

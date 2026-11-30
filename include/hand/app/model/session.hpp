@@ -204,6 +204,12 @@ struct Session {
     std::optional<FileDoc>  file;
     /// This tab is the settings (there is at most one; m.settings holds its state).
     bool                    settings = false;
+    /// This tab is the host manager -- the host book, its editor, import,
+    /// files, tunnels (at most one; m.ssh.manager holds its state).
+    bool                    hosts = false;
+    /// A page of widgets (the settings, the hosts), not a terminal: its
+    /// blank term only answers "the active tab" queries.
+    [[nodiscard]] bool page() const noexcept { return settings || hosts; }
     // What this tab wants of its pty. update only SAYS it (append bytes, ask
     // for a program, resize the term); App's root update turns the difference
     // into effects after every step (App::drain, src/app/fx/ performs them),

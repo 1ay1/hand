@@ -49,6 +49,12 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         ti.process = "settings";
         return ti;
     }
+    if (se.hosts) {   // the host manager: ⇄, and where the hosts come from
+        ti.title = "Hosts";
+        ti.cwd = m.ssh.book.config_label.empty() ? "~/.ssh/config" : m.ssh.book.config_label;
+        ti.process = "ssh";
+        return ti;
+    }
     if (se.file) {   // a file: its name, where it lives, ✎ for an editor, ● while unsaved
         const std::string& p = se.file->path;
         const auto slash = p.find_last_of("/\\");

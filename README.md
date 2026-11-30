@@ -16,11 +16,11 @@ and Windows.
 - **Asks before it hurts.** A multi-line or risky paste (`sudo`, `rm -rf`,
   `curl | sh`, control characters) shows every line first, flagged. Closing
   a tab or the window while something runs asks too. Both are configurable.
-- **SSH without leaving.** A picker and a full host manager read
-  `~/.ssh/config` the way ssh does. They show folders, live tunnels and
-  remote files, and a dropped connection keeps its tab.
-- **Everything is a setting.** `ctrl+,` edits all of them live, from a table
-  that also writes `hand.vibe`.
+- **SSH without leaving.** A picker, a hosts sidebar and a full host manager
+  (a tab, like the settings) read `~/.ssh/config` the way ssh does. They show
+  folders, live tunnels and remote files, and a dropped connection keeps its tab.
+- **Everything is a setting.** `ctrl+,` opens the settings tab: every setting,
+  edited live, from a table that also writes `hand.vibe`.
 
 | | |
 |---|---|
@@ -38,7 +38,7 @@ terminal.
 | `ctrl+tab`, `ctrl+pgup/pgdn`, `ctrl+shift+←/→` | previous / next tab |
 | `alt+1` … `alt+9` | go to tab N |
 | `ctrl+shift+pgup/pgdn` | move the tab |
-| `ctrl+shift+s` / `h` | SSH picker / host manager |
+| `ctrl+shift+s` / `h` | SSH picker / the hosts in the sidebar (`e` edits one in the hosts tab) |
 | `ctrl+shift+e` | the file pane (follows the shell's directory) |
 | `ctrl+shift+f` | search the scrollback |
 | `ctrl+shift+space` | hints: pick a URL / path / hash on screen |

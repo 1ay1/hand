@@ -141,18 +141,29 @@ App::Cmd App::update(Model& m, ConnectTyped) {
 
 App::Cmd App::update(Model& m, ToggleManager) { return show_side(m, 1, true); }
 
-/// The host manager over the window: what editing and importing use until
-/// the host editor is a tab of its own.
+/// The host manager as a tab of its own (editing, import, files, tunnels):
+/// opened beside you, brought to the front if it is open elsewhere, closed
+/// when you are on it -- like the settings.
 App::Cmd App::update(Model& m, OpenManager) {
-    if (m.ssh.manager.open) { m.ssh.manager.open = false; m.ssh.manager.ui.editing = false; return {}; }
     if (m.dialog.ask.has_value()) return {};
     m.ssh.picker.open = false;
+    std::optional<std::size_t> at;
+    for (std::size_t i = 0; i < m.tab_count(); ++i) if (m.at(i).hosts) at = i;
+    if (at && *at == m.active()) return update(m, CloseTab{TabIndex{*at}, Confirm::given});   // on it: done
+    if (at) {   // open behind: to the front, as you left it
+        m.strip.switch_dir = *at > m.active() ? 1 : -1;
+        activate(m, *at);
+        m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+        m.pane.ui.focused = m.pane.hosts.focused = false;
+        fit(m);
+        m.ssh.manager.probed.clear();
+        return Cmd::batch(SetTitle{"Hosts"}, update(m, TunnelProbe{}), probe_selected(m));
+    }
     // the files may have changed since launch (or since the picker read them):
     // re-read with PuTTY's and MobaXterm's sessions; they land a moment later
     m.ssh.sources = detail::host_sources(m);
     m.ssh.manager.ui.import_open = false;
     m.ssh.manager.ui.tab = 0;
-    m.ssh.manager.open = true;
     m.ssh.manager.ui.close = false;
     m.ssh.manager.ui.out.clear();
     m.ssh.manager.ui.filter.clear();
@@ -169,9 +180,23 @@ App::Cmd App::update(Model& m, OpenManager) {
         const auto r = rank_hosts(hosts, "", unix_now(m));
         m.ssh.manager.ui.sel = r.empty() ? 0 : r.front();
     }
+    Session se;
+    se.sid = m.session_ids.next();
+    se.opened_at = m.time;
+    se.term = std::make_shared<Term>(2, 1, m.palette, 0, m.env.entropy ^ se.sid.get());   // a blank screen for every "active tab" query
+    se.title = "Hosts";
+    se.hosts = true;
+    const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
+    const std::size_t idx = m.tabs.insert(m.active() + 1, std::move(se));
+    m.strip.switch_dir = 1;
+    activate(m, idx);
+    m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+    if (first_split && !m.cfg.motion) m.strip.t = 1.0f;
+    m.pane.ui.focused = m.pane.hosts.focused = false;
+    fit(m);
     Cmd load = m.cfg.demo ? Cmd{} : Cmd::run(fx::load_hosts, m.ssh.sources, true);
     m.ssh.manager.probed.clear();   // each opening asks afresh
-    return Cmd::batch(std::move(load), update(m, TunnelProbe{}), probe_selected(m));   // tunnel status and the host's link from the first frame
+    return Cmd::batch(std::move(load), SetTitle{"Hosts"}, update(m, TunnelProbe{}), probe_selected(m));   // tunnel status and the host's link from the first frame
 }
 
 namespace {
@@ -226,7 +251,7 @@ App::Cmd App::update(Model& m, Manager p) {
             case A::Kind::connect:
             case A::Kind::connect_here:
                 if (!known) break;
-                m.ssh.manager.open = false;
+                // a new tab beside the hosts tab (it has no shell to type into); the hosts stay open behind
                 cmds.push_back(update(m, ConnectHost{m.ssh.book.hosts[static_cast<std::size_t>(a.host)], a.kind == A::Kind::connect_here ? Where::this_tab : Where::new_tab}));
                 break;
             case A::Kind::pin: {
@@ -340,7 +365,6 @@ App::Cmd App::update(Model& m, Manager p) {
                 // a tab that starts in that directory: cd, then the login shell
                 Host h = m.ssh.book.hosts[static_cast<std::size_t>(a.host)];
                 h.command = cd_line(Dialect::posix, a.path) + " && exec \"$SHELL\" -l";   // the remote shell
-                m.ssh.manager.open = false;
                 cmds.push_back(update(m, ConnectHost{h, Where::new_tab}));
                 break;
             }
@@ -360,7 +384,9 @@ App::Cmd App::update(Model& m, Manager p) {
                 break;   // not offered yet
         }
     }
-    if (std::exchange(m.ssh.manager.ui.close, false)) { m.ssh.manager.open = false; m.ssh.manager.ui.editing = false; }
+    if (std::exchange(m.ssh.manager.ui.close, false))   // esc on the list: done with the hosts tab
+        for (std::size_t i = 0; i < m.tab_count(); ++i)
+            if (m.at(i).hosts) { cmds.push_back(update(m, CloseTab{TabIndex{i}, Confirm::given})); break; }
     return Cmd::batch(std::move(cmds));
 }
 
@@ -587,8 +613,10 @@ App::Cmd App::update(Model& m, HostsOp o) {
                 break;
             }
             case A::Kind::edit: case A::Kind::remove: case A::Kind::add: case A::Kind::import: {
-                // the manager does these for now (the host editor becomes a tab next)
-                cmds.push_back(update(m, OpenManager{}));
+                // the hosts tab does these: brought up (never toggled away), on that host
+                if (!m.tab().hosts) cmds.push_back(update(m, OpenManager{}));
+                if (!m.tab().hosts) break;   // a question is open
+                m.pane.ui.focused = m.pane.hosts.focused = false;   // the tab has the keyboard
                 auto& ui = m.ssh.manager.ui;
                 const auto hosts = picker_hosts(m);
                 if (a.kind == A::Kind::add) ssh_manager_ops::begin_edit(ui, hosts, -1);

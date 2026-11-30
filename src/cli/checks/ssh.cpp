@@ -194,11 +194,19 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         ok(!rt.model().pane.open, "ctrl+shift+h on the hosts with the keyboard hides the sidebar");
         rt.send(hand::App::Msg{hand::App::Exited{0, rt.model().at(gpu_tab).sid}});
         for (int i = 0; i < 10; ++i) rt.tick();
-        // ── the host manager (editing and import, until the host editor is a tab) ──
+        // ── the hosts tab: the host manager, a tab like any other ─────────────
+        const std::size_t tabs_m = rt.model().tab_count();
         rt.send(hand::App::Msg{hand::App::OpenManager{}});
         rt.tick();
-        ok(rt.model().ssh.manager.open && rt.node_rect(dsl::node_id("mgr.connect")).has_value(),
-           "the host manager opens on a host, ready to connect");
+        ok(rt.model().ssh.manager.open && rt.model().tab().hosts && rt.model().tab_count() == tabs_m + 1 &&
+               rt.node_rect(dsl::node_id("mgr.connect")).has_value() && rt.host().overlays().items().empty(),
+           "the host manager opens as a tab (no overlay), on a host, ready to connect");
+        {
+            const auto r = rt.node_rect(dsl::node_id("mgr"));
+            const auto strip = rt.node_rect(dsl::node_id("tabs"));
+            ok(r && strip && r->top() >= strip->bottom() - 1.0f && std::fabs(r->width() - rt.model().size.x) < 2.0f,
+               "...filling the content column under the tab strip (no card, no scrim)");
+        }
         {   // the link: what a probe found shows on the row and in the detail
             const auto& sel = rt.model().ssh.book.hosts[static_cast<std::size_t>(rt.model().ssh.manager.ui.sel)];
             rt.send(hand::App::Msg{hand::App::LinkProbed{sel.alias, true, 23, ""}});
@@ -266,14 +274,31 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.type("/gpu");
         rt.press_key(K::enter);
         const std::size_t t0 = rt.model().tab_count();
+        const auto hosts_sid = rt.model().tab().sid;
         rt.press_key(K::enter);
         for (int i = 0; i < 10; ++i) rt.tick();
         ok(!rt.model().ssh.manager.open && rt.model().tab_count() == t0 + 1 && rt.model().tab().remote && rt.model().tab().remote->alias == "gpu-box",
-           "filter + enter connects to the host in a new tab");
+           "filter + enter connects to the host in a new tab, the hosts tab left behind it");
         rt.send(hand::App::Msg{hand::App::Exited{0, rt.model().tab().sid}});
         for (int i = 0; i < 10; ++i) rt.tick();
+        {
+            std::size_t hi = 0;
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i) if (rt.model().at(i).sid == hosts_sid) hi = i;
+            rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{hi}}});
+            rt.tick();
+            ok(rt.model().tab().hosts && rt.model().ssh.manager.open && rt.model().ssh.manager.ui.filter.text == "gpu",
+               "back on the hosts tab, it is as you left it");
+            rt.press_key(K::t, Mods{.shift = true, .ctrl = true});
+            ok(!rt.model().tab().hosts && !rt.model().ssh.manager.open, "the window's chords still work on it (ctrl+shift+t: a new tab)");
+            rt.send(hand::App::Msg{hand::App::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+            rt.tick();
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                if (rt.model().at(i).sid == hosts_sid) rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{i}}});
+            rt.tick();
+            ok(rt.model().tab().hosts && rt.model().ssh.manager.open, "switching back to the hosts tab gives it the keyboard again");
+        }
         // ── folders, import, files, tunnels ────────────────────────────────────
-        rt.send(hand::App::Msg{hand::App::OpenManager{}});
+        if (!rt.model().tab().hosts) rt.send(hand::App::Msg{hand::App::OpenManager{}});
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) {
             hand::Host h; h.alias = "ci-1"; h.hostname = "ci-1.internal"; h.source = hand::HostSource::saved; h.folder = "Work/CI";
             h.forwards = {"L5432:localhost:5432", "L8080:localhost:80"};
@@ -335,10 +360,12 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.press_key(K::enter);
         rt.tick();
         ok(rt.model().ssh.manager.files.loading, "enter on a directory lists it");
+        const std::size_t tabs_e = rt.model().tab_count();
         rt.press_key(K::escape);
         rt.press_key(K::escape);
         rt.tick();
-        ok(!rt.model().ssh.manager.open, "esc leaves the files, then the manager");
+        ok(!rt.model().ssh.manager.open && rt.model().tab_count() == tabs_e - 1 && !rt.model().tab().hosts,
+           "esc leaves the files, then closes the hosts tab");
         {
             const auto l = hand::sftp::parse_listing(
                 "Remote working directory: /srv\n"
