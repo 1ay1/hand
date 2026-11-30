@@ -286,7 +286,7 @@ void editor_in(Runtime& rt, Check& ok) {
 
     // ⌘⇧F: text across the project, landing on the line
     rt.press_key(Key::f, primary(true));
-    ok(rt.model().search_all.open, "the project-search key opens the search");
+    ok(rt.model().search_all.open, "the search-text key opens the search");
     rt.window().type("needle");
     rt.tick();
     const std::uint64_t tok = rt.model().search_all.token;

@@ -303,7 +303,7 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
     key(K::slash);
     type("zzqq");
     key(K::enter);
-    ok(rt.model().quick.open && rt.model().quick.q.text == "zzqq", "no match here: Enter searches the project for it (\u2318P, typed in)");
+    ok(rt.model().quick.open && rt.model().quick.q.text == "zzqq", "no match here: Enter searches below here for it (\u2318P, typed in)");
     rt.send(App::Msg{App::QuickOpen{}});   // closed again
 
     // ── put things back for the suites after ──
@@ -402,6 +402,22 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
         landed();
         ok(rt.model().pane.path == P + "/src" && rt.model().pane.token == tok, "...and back on the terminal nothing moved either");
+        {   // rules 6 and 7: an editor tab belongs to its terminal; ⌘P from it looks where the shell is
+            const SessionId shell_sid = rt.model().tab().sid;
+            rt.send(App::Msg{App::SelectTab{TabIndex{shell_at + 1}}});
+            rt.tick();
+            rt.send(App::Msg{App::QuickOpen{}});
+            rt.tick();
+            ok(rt.model().tab().file && rt.model().tab().file->from == shell_sid && rt.model().quick.open && rt.model().quick.root == P + "/src",
+               ("⌘P from an editor tab searches its terminal's folder, not the file's (" + rt.model().quick.root + ")").c_str());
+            rt.send(App::Msg{App::QuickKey{Key::escape, {}}});
+            rt.send(App::Msg{App::OpenFile{R + "/beta/../a.txt"}});   // a file opened from an editor tab: still the same shell's
+            rt.tick();
+            ok(rt.model().tab().file && rt.model().tab().file->from == shell_sid, "a file opened from an editor tab belongs to the same terminal");
+            rt.send(App::Msg{App::CloseTab{TabIndex{rt.model().active()}, Confirm::given}});
+            rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
+            landed();
+        }
         rt.send(App::Msg{App::OpenFile{P + "/src/deep/x.cpp"}});
         rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, P + "/src/deep/x.cpp", "x\n", "", false}});
         landed();

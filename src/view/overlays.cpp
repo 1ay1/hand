@@ -87,7 +87,7 @@ void overlays(const Ctx& c, const Model& m) {
         // how many files the hits are in
         std::size_t files = 0;
         for (std::size_t i = 0; i < s.hits.size(); ++i) files += i == 0 || s.hits[i].file != s.hits[i - 1].file ? 1 : 0;
-        const std::string where = (s.root.empty() || s.root == "." ? std::string{"the project"} : s.root.substr(s.root.find_last_of('/') + 1)) +
+        const std::string where = (s.root.empty() || s.root == "." ? std::string{"the shell's folder"} : s.root.substr(s.root.find_last_of('/') + 1)) +
                                   (s.host ? " on " + s.host->alias : std::string{});
         picker(c, "search_all", s.q, PickerCount{static_cast<int>(s.hits.size()), s.hits.size()}, row, s.sel,
                PickerStyle{.placeholder = "Search the text of every file in " + where,

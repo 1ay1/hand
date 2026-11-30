@@ -96,8 +96,9 @@ App::FileSaved write_file(SessionId sid, const Host& h, const HostBook& book, co
 App::QuickListed list_project(const Host& h, const HostBook& book, const std::string& dir) {
     App::QuickListed r{.root = dir};
     const std::string script =
-        "cd \"$1\" 2>/dev/null || exit 3; top=$(git rev-parse --show-toplevel 2>/dev/null) && cd \"$top\"; pwd; "
-        "if [ -n \"$top\" ]; then git ls-files --cached --others --exclude-standard | head -50000; "
+        // below the shell's folder, never the repo's top (docs/VISION.md, rule 7)
+        "cd \"$1\" 2>/dev/null || exit 3; pwd; "
+        "if git rev-parse --git-dir >/dev/null 2>&1; then git ls-files --cached --others --exclude-standard -- . | head -50000; "
         "else find . -type f ! -path '*/.git/*' ! -path '*/node_modules/*' ! -path '*/build/*' ! -path '*/target/*' 2>/dev/null "
         "| sed 's|^[.]/||' | head -50000; fi";
     const auto x = remote::exec_sh(h, book, script, {dir}, {}, 20000);
@@ -115,8 +116,8 @@ App::SearchAllDone search_project(std::uint64_t token, const Host& h, const Host
     App::SearchAllDone r{.token = token, .root = dir};
     const bool fold = std::none_of(query.begin(), query.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
     const std::string script =
-        "cd \"$1\" 2>/dev/null || exit 3; top=$(git rev-parse --show-toplevel 2>/dev/null) && cd \"$top\"; pwd; "
-        "if [ -n \"$top\" ]; then git grep -n -I --no-color -F $3 -e \"$2\" -- | head -2000; "
+        "cd \"$1\" 2>/dev/null || exit 3; pwd; "
+        "if git rev-parse --git-dir >/dev/null 2>&1; then git grep -n -I --no-color -F $3 -e \"$2\" -- . | head -2000; "
         "else grep -rnIF $3 --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=build -e \"$2\" . 2>/dev/null | head -2000; fi";
     const auto x = remote::exec_sh(h, book, script, {dir, query, fold ? "-i" : ""}, {}, 20000);
     if (!x.started || (x.code != 0 && x.code != 1)) {

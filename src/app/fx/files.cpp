@@ -297,17 +297,12 @@ void stat_file(Sink out, SessionId sid, std::string path) {
 }
 
 void list_project(Sink out, std::string root) {
+    // what is below the shell's folder (docs/VISION.md, rule 7) -- never the
+    // repo's top above it. In a repo, git says which files count (ignored
+    // build output stays out); elsewhere, a walk skipping what is never source.
     App::QuickListed r{.root = root};
     constexpr std::size_t kMax = 50000;
-    // a git repo: list from its top (⌘P in src/app still finds README.md),
-    // and git knows exactly which files are the project's
-    const auto top = proc::run({"git", "-C", root, "rev-parse", "--show-toplevel"}, {}, 1500);
-    if (top.started && top.code == 0) {
-        std::string t = top.out;
-        while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
-        if (!t.empty()) { root = t; r.root = t; }
-    }
-    const auto g = proc::run({"git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"}, {}, 4000);
+    const auto g = proc::run({"git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."}, {}, 4000);
     if (g.started && g.code == 0) {
         std::size_t a = 0;
         for (std::size_t i = 0; i < g.out.size(); ++i)
@@ -330,17 +325,6 @@ void list_project(Sink out, std::string root) {
     r.truncated = r.files.size() >= kMax;
     out.send(App::Msg{std::move(r)});
 }
-
-namespace {
-/// The repo's top above `dir`, or `dir` when it is not in one.
-std::string repo_top(const std::string& dir) {
-    const auto top = proc::run({"git", "-C", dir, "rev-parse", "--show-toplevel"}, {}, 1500);
-    if (!top.started || top.code != 0) return dir;
-    std::string t = top.out;
-    while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
-    return t.empty() ? dir : t;
-}
-}  // namespace
 
 /// git grep / grep output (path:line:text) -> hits, the match located on
 /// each line (smart case, as searched). Shared by the local and remote search.
@@ -376,14 +360,13 @@ void parse_grep(const std::string& out, const std::string& root, const std::stri
 }
 
 void search_project(Sink out, std::uint64_t token, std::string root, std::string query) {
-    App::SearchAllDone r{.token = token};
-    root = repo_top(root);
+    App::SearchAllDone r{.token = token};   // below the shell's folder, like list_project
     r.root = root;
     // smart case, like ripgrep: lowercase searches ignore case
     const bool fold = std::none_of(query.begin(), query.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
     std::vector<std::string> argv = {"git", "-C", root, "grep", "-n", "-I", "--no-color", "-F", "--untracked", "--exclude-standard"};
     if (fold) argv.push_back("-i");
-    argv.insert(argv.end(), {"-e", query, "--"});
+    argv.insert(argv.end(), {"-e", query, "--", "."});
     auto g = proc::run(argv, {}, 4000);
     if (!g.started || (g.code != 0 && g.code != 1)) {   // not a repo: grep, skipping what is never source
         std::vector<std::string> a = {"grep", "-rnIF", "--exclude-dir=.git", "--exclude-dir=node_modules", "--exclude-dir=build",

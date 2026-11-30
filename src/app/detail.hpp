@@ -51,6 +51,10 @@ bool in_strip(const Model& m, float y);
 bool in_strip(const Model& m, mayag::Vec2 p);
 /// The file pane, docked right in an undecorated window, holds its top-right corner.
 bool pane_holds_corner(const Model& m);
+/// The terminal a tab takes its place from (docs/VISION.md, "the parts"): a
+/// terminal tab itself; an editor tab, the terminal it was opened from; null
+/// for a page tab, or a file whose terminal has closed.
+const Session* terminal_of(const Model& m, const Session& se);
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se);
 /// The machine a tab talks to: the host hand launched it on, else the

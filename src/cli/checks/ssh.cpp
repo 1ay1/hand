@@ -352,24 +352,27 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.tick();
         ok(rt.model().ssh.book.hosts.size() == nb + 1 && rt.model().ssh.book.hosts.back().alias == "router" && rt.model().ssh.book.hosts.back().folder == "PuTTY",
            "import adds only the sessions not here yet, in a folder named for the client");
-        // the Files tab: f lists, a listing arrives, enter goes into a directory
+        // f: a host's files are a terminal's there (docs/VISION.md, rule 8) --
+        // a connection opens beside, its panel showing that host
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) { mm.ssh.manager.ui.sel = static_cast<int>(mm.ssh.book.hosts.size()) - 2; }}});
+        const std::size_t tabs_f = rt.model().tab_count();
         rt.press_key(K::f);
+        for (int i = 0; i < 4; ++i) rt.tick();
+        ok(rt.model().tab_count() == tabs_f + 1 && rt.model().tab().remote && rt.model().tab().remote->alias == "ci-1" &&
+               rt.model().pane.open && rt.model().pane.view == hand::PaneModel::View::files && rt.model().pane.where == "ci-1",
+           "f: the host's files are a terminal's there -- one opens, its panel on that host");
+        rt.send(hand::App::Msg{hand::App::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+        for (int i = 0; i < 4; ++i) rt.tick();
+        if (!rt.model().tab().hosts)
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                if (rt.model().at(i).hosts) { rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{i}}}); break; }
+        rt.send(hand::App::Msg{hand::App::PaneBlur{}});   // the tab has the keyboard again (as a click on it gives)
         rt.tick();
-        ok(rt.model().ssh.manager.ui.tab == 1 && rt.model().ssh.manager.files.alias == "ci-1" && rt.model().ssh.manager.files.loading, "f opens the host's files and starts listing");
-        rt.send(hand::App::Msg{hand::App::FilesListed{"ci-1", "/home/ci", {{"logs", "Nov 20 09:12", "", true, false, 0}, {"a.txt", "Nov 1 10:00", "", false, false, 12}}, ""}});
-        rt.tick();
-        ok(!rt.model().ssh.manager.files.loading && rt.model().ssh.manager.files.entries.size() == 2 && rt.node_rect(dsl::part_id("mgr.file", 1)).has_value(),
-           "the listing shows, directories first");
-        rt.press_key(K::enter);
-        rt.tick();
-        ok(rt.model().ssh.manager.files.loading, "enter on a directory lists it");
         const std::size_t tabs_e = rt.model().tab_count();
-        rt.press_key(K::escape);
         rt.press_key(K::escape);
         rt.tick();
         ok(!rt.model().ssh.manager.open && rt.model().tab_count() == tabs_e - 1 && !rt.model().tab().hosts,
-           "esc leaves the files, then closes the hosts tab");
+           "esc closes the hosts tab");
         {
             const auto l = hand::sftp::parse_listing(
                 "Remote working directory: /srv\n"

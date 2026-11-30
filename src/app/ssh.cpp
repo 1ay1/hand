@@ -220,6 +220,20 @@ std::string base_name(const std::string& p) {
     while (s.size() > 1 && s.back() == '/') s.pop_back();
     return s.substr(s.rfind('/') == std::string::npos ? 0 : s.rfind('/') + 1);
 }
+/// A host's files, the hand way (docs/VISION.md, rule 8): a terminal on it --
+/// the one open already, else a new connection -- with its panel showing.
+/// Files never float free of a shell.
+App::Cmd files_on(Model& m, const Host& h) {
+    std::vector<App::Cmd> cmds;
+    std::optional<std::size_t> on;
+    for (std::size_t i = 0; i < m.tab_count(); ++i)
+        if (const auto& r = remote_of(m.at(i)); r && r->alias == h.alias && !m.at(i).link.dropped && !m.at(i).file) { on = i; break; }
+    if (on) cmds.push_back(App::update(m, App::SelectTab{TabIndex{*on}}));
+    else cmds.push_back(App::update(m, App::ConnectHost{h, App::Where::new_tab}));
+    cmds.push_back(App::show_side(m, 0, false));
+    m.pane.ui.focused = true; m.pane.hosts.focused = false;   // the files have the keyboard
+    return App::Cmd::batch(std::move(cmds));
+}
 
 /// The selected host's link, probed once per selection: picking a host (the
 /// keyboard, a click, opening the manager on it) shows whether it answers and
@@ -352,8 +366,11 @@ App::Cmd App::update(Model& m, Manager p) {
             case A::Kind::open_url:
                 cmds.push_back(update(m, OpenUrl{a.path}));
                 break;
-            case A::Kind::files_open:
-                if (known) cmds.push_back(list_files(m, m.ssh.book.hosts[static_cast<std::size_t>(a.host)], a.path));
+            case A::Kind::files_open:   // the Files tab: the host's files are a terminal's there, not a second browser
+                if (known) {
+                    m.ssh.manager.ui.tab = 0;
+                    cmds.push_back(files_on(m, m.ssh.book.hosts[static_cast<std::size_t>(a.host)]));
+                }
                 break;
             case A::Kind::files_copy_path:
                 m.toast.card = Toast{.title = "copied", .body = a.path, .kind = Toast::Kind::info};
@@ -593,19 +610,9 @@ App::Cmd App::update(Model& m, HostsOp o) {
                 cmds.push_back(update(m, ConnectHost{*h, Where::this_tab}));
                 m.pane.ui.focused = m.pane.hosts.focused = false;
                 break;
-            case A::Kind::browse: {   // the host's files, in the sidebar's other view
+            case A::Kind::browse: {   // its files: those of a terminal on it (docs/VISION.md, rule 8)
                 if (!h) break;
-                m.pane.browsing = true;
-                m.pane.where = h->alias;
-                m.pane.host = effective_host(*h, m.ssh.book);
-                m.pane.follow = false;
-                m.pane.followed = "\x02";   // nothing a listing equals: it does not follow
-                m.pane.entries.clear();
-                m.pane.back.clear(); m.pane.forward.clear(); m.pane.ui.expanded.clear();
-                m.pane.view = PaneModel::View::files;
-                m.pane.ui.focused = true; m.pane.hosts.focused = false;
-                m.pane.path.clear();
-                cmds.push_back(update(m, PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::list, ""}); }}}));
+                cmds.push_back(files_on(m, *h));
                 break;
             }
             case A::Kind::pin:

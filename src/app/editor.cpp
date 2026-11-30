@@ -41,16 +41,21 @@ App::Cmd read_doc(const Model& m, SessionId sid, const FileDoc& d, bool reload) 
     return reload ? App::Cmd::task(fx::reread_file, sid, d.path) : App::Cmd::task(fx::read_file, sid, d.path);
 }
 
-/// Where ⌘P and ⌘⇧F look: the machine and folder you are working in -- the
-/// front file's, the remote pane's, or the front shell's (over ssh: its host).
+/// Where ⌘P and ⌘⇧F look: the folder of the terminal the front tab takes
+/// its place from, on that terminal's machine (docs/VISION.md, rule 7). An
+/// editor tab searches where its shell is, not its file's folder; a file
+/// with no terminal behind it, beside itself.
 struct Site { std::optional<Host> host; std::string dir; };
 Site where_now(const Model& m) {
-    const Session& se = m.tab();
-    if (se.file) {
-        const auto s = se.file->path.find_last_of('/');
-        return {se.file->host, s == std::string::npos ? std::string{"."} : se.file->path.substr(0, std::max<std::size_t>(s, 1))};
+    const Session* t = terminal_of(m, m.tab());
+    if (!t) {
+        if (const auto& f = m.tab().file) {
+            const auto s = f->path.find_last_of('/');
+            return {f->host, s == std::string::npos ? std::string{"."} : f->path.substr(0, std::max<std::size_t>(s, 1))};
+        }
+        return {std::nullopt, m.env.cwd};
     }
-    if (m.pane.open && !m.pane.where.empty() && m.pane.host) return {m.pane.host, m.pane.path.empty() ? "." : m.pane.path};
+    const Session& se = *t;
     if (const auto& r = remote_of(se); r && !se.link.dropped) {
         const Host h = m.ssh.book.find(r->alias) ? *m.ssh.book.find(r->alias) : *r;
         // the remote shell's OSC 7 names its directory; else its login dir
@@ -85,7 +90,7 @@ App::Cmd App::update(Model& m, OpenFile o) {
     for (std::size_t i = 0; i < m.tab_count(); ++i)
         if (m.at(i).file && m.at(i).file->path == o.path &&
             (m.at(i).file->host ? m.at(i).file->host->alias : std::string{}) == (o.host ? o.host->alias : std::string{})) {
-            if (!m.tab().file && !m.tab().page()) { m.at(i).file->from = m.tab().sid; m.tab().last_file = m.at(i).sid; }
+            if (Session* t = const_cast<Session*>(terminal_of(m, m.tab())); t && !m.tab().file) { m.at(i).file->from = t->sid; t->last_file = m.at(i).sid; }
             activate(m, i);
             m.pane.ui.focused = false;
             if (jump) {
@@ -104,9 +109,9 @@ App::Cmd App::update(Model& m, OpenFile o) {
     se.file = FileDoc{.path = o.path, .host = o.host};
     se.file->jump = jump;
     const SessionId sid = se.sid;
-    // opened from a terminal: ctrl+` goes back and forth between the two
-    if (!m.tab().file && !m.tab().page()) { se.file->from = m.tab().sid; m.tab().last_file = sid; }
-    else if (m.tab().file) se.file->from = m.tab().file->from;   // from another file: the same shell
+    // every editor tab belongs to a terminal (docs/VISION.md, rule 6): the one
+    // the front tab takes its place from; ctrl+` goes back and forth
+    if (Session* t = const_cast<Session*>(terminal_of(m, m.tab()))) { se.file->from = t->sid; t->last_file = sid; }
     const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
     const std::size_t at = m.tabs.insert(m.active() + 1, std::move(se));   // beside the tab it came from
     m.strip.switch_dir = 1;
@@ -338,7 +343,7 @@ App::Cmd App::update(Model& m, QuickOpen) {
 
 App::Cmd App::update(Model& m, QuickListed l) {
     m.quick.loading = false;
-    m.quick.root = l.root;   // the repo's top when it is one: paths are relative to it
+    m.quick.root = l.root;   // the shell's folder, resolved: paths are relative to it
     m.quick.files = std::make_shared<const std::vector<std::string>>(std::move(l.files));
     m.quick.truncated = l.truncated;
     return {};

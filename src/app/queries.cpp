@@ -48,6 +48,13 @@ bool pane_holds_corner(const Model& m) { return m.pane.open && !m.cfg.files_left
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se) { return se.proc; }
 
+const Session* terminal_of(const Model& m, const Session& se) {
+    if (se.page()) return nullptr;
+    if (!se.file) return &se;
+    if (const auto i = m.tabs.find(se.file->from)) return &m.at(*i);
+    return nullptr;
+}
+
 /// The machine a tab talks to: the host hand launched it on, else the
 /// destination of an `ssh ...` you typed at its shell (cached ~1 s).
 const std::optional<Host>& remote_of(const Session& se) { return se.remote; }

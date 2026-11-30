@@ -47,16 +47,9 @@ struct Place {
     std::string note;
 };
 
-/// The terminal the file panel follows: the tab in front when it is a
-/// terminal; for an editor tab, the terminal it was opened from (the file is
-/// that shell's work); null when there is none (its shell closed, or a page).
-const Session* pane_anchor(const Model& m) {
-    const Session& se = m.tab();
-    if (se.page()) return nullptr;
-    if (!se.file) return &se;
-    if (const auto i = m.tabs.find(se.file->from)) return &m.at(*i);
-    return nullptr;
-}
+/// The terminal the file panel follows: the one the tab in front takes its
+/// place from (null: a page, or a file whose shell is gone).
+const Session* pane_anchor(const Model& m) { return terminal_of(m, m.tab()); }
 
 /// Where the terminal the panel follows is: its shell's folder, on its
 /// machine. (An editor tab never moves the panel; its terminal does.)
@@ -314,7 +307,6 @@ static bool swap_tab_view(Model& m, std::uint64_t now) {
 /// files it opened never moves the tree. Each terminal keeps its own panel.
 App::Cmd App::pane_sync(Model& m) {
     if (!m.pane.open || m.pane.view != PaneModel::View::files) return {};   // the hosts view: files catch up when shown
-    if (m.pane.browsing) return {};   // a host's files you chose: they stay until you follow the shell again
     const Session* anchor = pane_anchor(m);
     if (!anchor) return {};   // a page, or a file whose shell is gone: the panel keeps what it showed
     const bool restored = swap_tab_view(m, anchor->sid.get());
@@ -504,7 +496,6 @@ App::Cmd App::update(Model& m, PaneOp p) {
                 break;
             case A::Kind::follow: {
                 m.pane.follow = true;
-                if (std::exchange(m.pane.browsing, false)) { m.pane.where = "\x01"; cmds.push_back(pane_sync(m)); break; }   // back to the tab's machine
                 const Place pl = place_of(m);
                 m.pane.followed = pl.dir;
                 cmds.push_back(pane_list(m, pl.dir));
