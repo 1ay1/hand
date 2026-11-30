@@ -80,6 +80,7 @@ struct App {
     using OpenFile = msg::OpenFile;     using FileLoaded = msg::FileLoaded; using EditorOp = msg::EditorOp;
     using FileSaved = msg::FileSaved;   using EditorPasted = msg::EditorPasted;
     using FileWatch = msg::FileWatch;   using FileStat = msg::FileStat;     using QuickOpen = msg::QuickOpen;
+    using FileBase = msg::FileBase;
     using WarmSyntax = msg::WarmSyntax;
     using QuickListed = msg::QuickListed; using QuickKey = msg::QuickKey;   using QuickText = msg::QuickText;
     using QuickPick = msg::QuickPick;
@@ -241,6 +242,7 @@ struct App {
     static Cmd update(Model& m, FileWatch);
     static Cmd update(Model& m, WarmSyntax);
     static Cmd update(Model& m, FileStat);
+    static Cmd update(Model& m, FileBase b);
     static Cmd update(Model& m, QuickOpen);
     static Cmd update(Model& m, QuickListed);
     static Cmd update(Model& m, QuickKey);

@@ -281,6 +281,9 @@ struct FileWatch {};
 struct WarmSyntax {};
 /// What the disk says about a file now (mtime 0: it is gone).
 struct FileStat { SessionId sid; std::int64_t mtime = 0; };
+/// The file as git last committed it (`tracked` false: not in a repo, or new
+/// to it -- the gutter compares against the text as opened instead).
+struct FileBase { SessionId sid; std::string path; bool tracked = false; std::string text; };
 /// ⌘P: open (or close) the quick-open list of the project's files.
 struct QuickOpen {};
 /// The project's files, listed (relative to `root`).
@@ -297,7 +300,7 @@ using hand::SearchHit;
 /// A search finished (`token`: which query it answers; older ones are dropped).
 struct SearchAllDone { std::uint64_t token = 0; std::string root; std::vector<SearchHit> hits; bool truncated = false; std::string error; };
 struct SearchAllPick { int index = 0; };
-using EditorMsg = std::variant<OpenFile, FileLoaded, EditorOp, FileSaved, EditorPasted, FileWatch, FileStat,
+using EditorMsg = std::variant<OpenFile, FileLoaded, EditorOp, FileSaved, EditorPasted, FileWatch, FileStat, FileBase,
                                QuickOpen, QuickListed, WarmSyntax, QuickKey, QuickText, QuickPick,
                                SearchAll, SearchAllKey, SearchAllText, SearchAllDone, SearchAllPick>;
 

@@ -296,6 +296,15 @@ void stat_file(Sink out, SessionId sid, std::string path) {
     out.send(App::Msg{App::FileStat{sid, mtime_ticks(path)}});
 }
 
+void base_file(Sink out, SessionId sid, std::string path) {
+    App::FileBase r{.sid = sid, .path = path};
+    const fs::path p{path};
+    // `git show HEAD:./name` from the file's folder: no repo-root arithmetic
+    const auto g = proc::run({"git", "-C", p.parent_path().string(), "--no-optional-locks", "show", "HEAD:./" + p.filename().string()}, {}, 3000);
+    if (g.started && g.code == 0 && g.out.size() <= 32u * 1024u * 1024u) { r.tracked = true; r.text = g.out; }
+    out.send(App::Msg{std::move(r)});
+}
+
 void list_project(Sink out, std::string root) {
     // what is below the shell's folder (docs/VISION.md, rule 7) -- never the
     // repo's top above it. In a repo, git says which files count (ignored

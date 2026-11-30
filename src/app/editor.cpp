@@ -40,6 +40,12 @@ App::Cmd read_doc(const Model& m, SessionId sid, const FileDoc& d, bool reload) 
                               : App::Cmd::task(fx::read_remote_file, sid, *d.host, m.ssh.book, d.path);
     return reload ? App::Cmd::task(fx::reread_file, sid, d.path) : App::Cmd::task(fx::read_file, sid, d.path);
 }
+/// The gutter's base: the file as git last committed it.
+App::Cmd read_base(const Model& m, SessionId sid, const FileDoc& d) {
+    if (m.cfg.demo) return {};
+    if (d.host) return App::Cmd::task(fx::base_remote_file, sid, *d.host, m.ssh.book, d.path);
+    return App::Cmd::task(fx::base_file, sid, d.path);
+}
 
 /// Where ⌘P and ⌘⇧F look: the folder of the terminal the front tab takes
 /// its place from, on that terminal's machine (docs/VISION.md, rule 7). An
@@ -148,7 +154,7 @@ App::Cmd App::update(Model& m, FileLoaded l) {
         text_editor_ops::disk_text(d->st, l.text);
         m.toast.card = Toast{.title = "reloaded", .body = name_of(d->path) + " changed on disk", .kind = Toast::Kind::info};
         ++m.toast.serial;
-        return {};
+        return read_base(m, l.sid, *d);   // a checkout, a commit: what HEAD has may have moved too
     }
     d->loading = false;
     if (l.binary) {
@@ -166,8 +172,13 @@ App::Cmd App::update(Model& m, FileLoaded l) {
     }
     d->st = text_editor_ops::open(l.text, l.path);
     d->disk_mtime = l.mtime;
+    // until git answers (or when it is not git's): changes since it was opened
+    {
+        auto lines = mayag::editor::split_lines(l.text);
+        d->st.base = std::make_shared<const std::vector<std::string>>(std::move(lines));
+    }
     if (d->jump) text_editor_ops::jump_to(d->st, *std::exchange(d->jump, std::nullopt));
-    return {};
+    return read_base(m, l.sid, *d);
 }
 
 App::Cmd App::update(Model& m, EditorOp e) {
@@ -280,6 +291,14 @@ App::Cmd App::update(Model& m, FileStat s) {
     if (!d->st.ed.dirty()) return read_doc(m, s.sid, *d, true);
     d->disk_mtime = s.mtime;   // asked once per change, not every poll
     d->st.disk_changed = true;
+    return {};
+}
+
+App::Cmd App::update(Model& m, FileBase b) {
+    FileDoc* d = doc_of(m, b.sid);
+    if (d == nullptr || d->path != b.path || !b.tracked) return {};   // not git's: keep "since it was opened"
+    auto lines = mayag::editor::split_lines(b.text);
+    d->st.base = std::make_shared<const std::vector<std::string>>(std::move(lines));
     return {};
 }
 

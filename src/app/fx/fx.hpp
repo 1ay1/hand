@@ -90,6 +90,8 @@ void read_file(Sink out, SessionId sid, std::string path);
 void reread_file(Sink out, SessionId sid, std::string path);
 /// The file's mtime now (0: gone), as FileStat.
 void stat_file(Sink out, SessionId sid, std::string path);
+/// The file as git's HEAD has it (FileBase; untracked or no repo: tracked=false).
+void base_file(Sink out, SessionId sid, std::string path);
 /// Every file under `root` worth opening (git's list when it is a repo:
 /// ignored files stay out; else a bounded walk skipping build trees).
 void list_project(Sink out, std::string root);
@@ -101,6 +103,7 @@ void search_project(Sink out, std::uint64_t token, std::string root, std::string
 void read_remote_file(Sink out, SessionId sid, Host h, HostBook book, std::string path);
 void reread_remote_file(Sink out, SessionId sid, Host h, HostBook book, std::string path);
 void stat_remote_file(Sink out, SessionId sid, Host h, HostBook book, std::string path);
+void base_remote_file(Sink out, SessionId sid, Host h, HostBook book, std::string path);
 void write_remote_file(Sink out, SessionId sid, Host h, HostBook book, std::string path, std::string text, std::uint64_t point);
 void list_remote_project(Sink out, Host h, HostBook book, std::string dir);
 void search_remote_project(Sink out, std::uint64_t token, Host h, HostBook book, std::string dir, std::string query);

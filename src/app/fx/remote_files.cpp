@@ -148,6 +148,13 @@ void reread_remote_file(Sink out, SessionId sid, Host h, HostBook book, std::str
 void stat_remote_file(Sink out, SessionId sid, Host h, HostBook book, std::string path) {
     if (auto r = remote_ops::stat_file(sid, h, book, path)) out.send(App::Msg{std::move(*r)});
 }
+void base_remote_file(Sink out, SessionId sid, Host h, HostBook book, std::string path) {
+    App::FileBase r{.sid = sid, .path = path};
+    const auto x = remote::exec_sh(h, book, "cd \"$(dirname -- \"$1\")\" 2>/dev/null && exec git --no-optional-locks show \"HEAD:./$(basename -- \"$1\")\"",
+                                   {path}, {}, 10000);
+    if (x.started && x.code == 0 && x.out.size() <= 32u * 1024u * 1024u) { r.tracked = true; r.text = x.out; }
+    out.send(App::Msg{std::move(r)});
+}
 void write_remote_file(Sink out, SessionId sid, Host h, HostBook book, std::string path, std::string text, std::uint64_t point) {
     out.send(App::Msg{remote_ops::write_file(sid, h, book, path, text, point)});
 }

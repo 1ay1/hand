@@ -100,6 +100,10 @@ App::Cmd App::update(Model& m, SelectTab st) {
     std::vector<Cmd> cmds;
     cmds.push_back(SetTitle{m.tab().title});
     cmds.push_back(pane_sync(m));
+    // back on an editor: the shell may have committed meanwhile -- what HEAD has, again
+    if (const auto& f = m.tab().file; f && !f->loading && f->error.empty() && !m.cfg.demo)
+        cmds.push_back(f->host ? Cmd::task(fx::base_remote_file, m.tab().sid, *f->host, m.ssh.book, f->path)
+                               : Cmd::task(fx::base_file, m.tab().sid, f->path));
     return Cmd::batch(std::move(cmds));
 }
 
