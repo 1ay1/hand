@@ -109,6 +109,13 @@ void activate(Model& m, std::size_t i);
 std::optional<App::Msg> send(std::string bytes);
 /// The file pane's props, from the model (input and view both read them).
 mayag::dsl::FilePaneProps pane_props(const Model& m);
+/// The sidebar's hosts view's props.
+mayag::dsl::HostListProps hosts_props(const Model& m);
+/// The sidebar's views, as its switch shows them: Files, Hosts.
+std::vector<mayag::dsl::SideTab> side_views();
+/// The sidebar has the keyboard in its hosts view / its files view.
+inline bool hosts_focused(const Model& m) { return m.pane.open && m.pane.view == PaneModel::View::hosts && m.pane.ui.focused; }
+inline bool files_focused(const Model& m) { return m.pane.open && m.pane.view == PaneModel::View::files && m.pane.ui.focused; }
 
 }  // namespace hand::detail
 

@@ -465,8 +465,10 @@ if (shot == "motion") {   // every animation on its own: how long it moves, what
     run("switch tab", [&] { rt.send(Msg{hand::App::StepTab{hand::Step::backward}}); });
     run("settings open", [&] { rt.send(Msg{hand::App::ToggleSettings{}}); });
     run("settings close", [&] { rt.send(Msg{hand::App::ToggleSettings{}}); });
-    run("host manager open", [&] { rt.send(Msg{hand::App::ToggleManager{}}); });
-    run("host manager close", [&] { rt.send(Msg{hand::App::ToggleManager{}}); });
+    run("hosts sidebar open", [&] { rt.send(Msg{hand::App::ToggleManager{}}); });
+    run("hosts sidebar close", [&] { rt.send(Msg{hand::App::ToggleManager{}}); });
+    run("host manager open", [&] { rt.send(Msg{hand::App::OpenManager{}}); });
+    run("host manager close", [&] { rt.send(Msg{hand::App::OpenManager{}}); });
     run("file pane open", [&] { rt.send(Msg{hand::App::TogglePane{}}); });
     run("file pane close", [&] { rt.send(Msg{hand::App::TogglePane{}}); });
     run("toast (copy output)", [&] { rt.send(Msg{hand::App::CopyOutput{}}); });
@@ -999,7 +1001,7 @@ if (shot == "tabs") {
         for (int i = 0; i < 30; ++i) rt.tick();
     }
 }
-if (shot == "hosts" || shot == "ssh" || shot == "ssh-drop" || shot == "ssh-retry" || shot == "ssh-edit" || shot == "ssh-files" || shot.rfind("manager", 0) == 0) {
+if (shot == "hosts" || shot == "sidebar-hosts" || shot == "ssh" || shot == "ssh-drop" || shot == "ssh-retry" || shot == "ssh-edit" || shot == "ssh-files" || shot.rfind("manager", 0) == 0) {
     using E7 = mayag::Edit<hand::App::Model>;
     rt.send(hand::App::Msg{E7{[](hand::App::Model& m) {
         const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
@@ -1025,6 +1027,15 @@ if (shot == "hosts" || shot == "ssh" || shot == "ssh-drop" || shot == "ssh-retry
     rt.tick();
     if (shot == "hosts") {
         rt.send(hand::App::Msg{E7{[](hand::App::Model& m) { m.ssh.picker.open = true; m.ssh.picker.sel = 0; }}});
+    } else if (shot == "sidebar-hosts") {   // the hosts as a sidebar view: one connected, one answering, one refusing
+        rt.send(hand::App::Msg{hand::App::ToggleManager{}});
+        rt.send(hand::App::Msg{E7{[](hand::App::Model& m) {
+            m.ssh.manager.links["bastion"] = {mayag::dsl::SshHost::Link::up, 18, ""};
+            m.ssh.manager.links["pi"] = {mayag::dsl::SshHost::Link::down, -1, "timed out"};
+            m.ssh.book.hosts[3].folder = "Work/EU"; m.ssh.book.hosts[5].folder = "Work/CI"; m.ssh.book.hosts[6].folder = "Work/CI";
+            m.pane.hosts.sel = 3;
+        }}});
+        rt.tick();
     } else if (shot.rfind("manager", 0) == 0) {
         // the host manager: a detail view, editing a config host, a new host
         rt.send(hand::App::Msg{E7{[shot](hand::App::Model& m) {

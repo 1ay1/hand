@@ -8,7 +8,9 @@
 #include <hand/core/proc.hpp>
 #include <hand/ssh/sftp.hpp>
 
+#include <mayag/widget/host_list.hpp>
 #include <mayag/widget/ssh.hpp>
+#include <mayag/widget/ssh_manager.hpp>
 #include <mayag/widget/term_dialog.hpp>
 #include <mayag/widget/toast.hpp>
 
@@ -16,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 
@@ -136,7 +139,11 @@ App::Cmd App::update(Model& m, ConnectTyped) {
     return update(m, ConnectHost{*h});
 }
 
-App::Cmd App::update(Model& m, ToggleManager) {
+App::Cmd App::update(Model& m, ToggleManager) { return show_side(m, 1, true); }
+
+/// The host manager over the window: what editing and importing use until
+/// the host editor is a tab of its own.
+App::Cmd App::update(Model& m, OpenManager) {
     if (m.ssh.manager.open) { m.ssh.manager.open = false; m.ssh.manager.ui.editing = false; return {}; }
     if (m.dialog.ask.has_value()) return {};
     m.ssh.picker.open = false;
@@ -445,6 +452,168 @@ App::Cmd App::update(Model& m, RetryTick) {
         Session& se = m.at(i);
         if (se.link.dropped && se.link.retry_at >= 0.0 && m.time >= se.link.retry_at && !se.pty && !se.launch && !se.starting)
             cmds.push_back(update(m, Reconnect{se.sid}));
+    }
+    return Cmd::batch(std::move(cmds));
+}
+
+
+// ── the sidebar's hosts ─────────────────────────────────────────────────────
+
+namespace detail {
+std::vector<SideTab> side_views() {
+    return {{Icon::files, "Files (ctrl+shift+e)"}, {Icon::server, "Hosts (ctrl+shift+h)"}};
+}
+HostListProps hosts_props(const Model& m) {
+    HostListProps p;
+    p.hosts = picker_hosts(m);
+    p.now = unix_now(m);
+    p.width = m.pane.width;
+    p.left = m.cfg.files_left;
+    p.title_h = std::clamp(m.cfg.tab_height, 22.0f, 60.0f);
+    p.window_controls = pane_holds_corner(m);
+    p.views = side_views();
+    p.view = 1;
+    p.text_size = m.font_size;
+    return p;
+}
+}  // namespace detail
+
+namespace {
+/// The book's index of `alias` (-1: not in it).
+int book_index(const Model& m, const std::string& alias) {
+    for (std::size_t i = 0; i < m.ssh.book.hosts.size(); ++i) if (m.ssh.book.hosts[i].alias == alias) return static_cast<int>(i);
+    return -1;
+}
+/// The host under the list's selection ("" none).
+std::string hosts_selected(const Model& m) {
+    const auto p = hosts_props(m);
+    const auto rows = host_list_rows(p, m.pane.hosts);
+    const int s = m.pane.hosts.sel;
+    if (s < 0 || s >= static_cast<int>(rows.size()) || rows[static_cast<std::size_t>(s)].header) return {};
+    return p.hosts[static_cast<std::size_t>(rows[static_cast<std::size_t>(s)].host)].alias;
+}
+/// The selected host's link, probed once per selection (as the manager does):
+/// whether it answers and in how many ms -- and its shared connection comes
+/// up, so connecting after that is instant. Never the whole book.
+App::Cmd probe_hosts_selected(Model& m) {
+    if (m.cfg.demo || !m.pane.open || m.pane.view != PaneModel::View::hosts) return {};
+    const std::string a = hosts_selected(m);
+    const int i = book_index(m, a);
+    if (i < 0 || a == m.pane.hosts_probed) return {};
+    m.pane.hosts_probed = a;
+    auto& l = m.ssh.manager.links[a];
+    if (l.state != SshHost::Link::up) l.state = SshHost::Link::probing;
+    return App::Cmd::task(TaskKey{"ssh.probe"}, fx::probe_link, m.ssh.book.hosts[static_cast<std::size_t>(i)], m.ssh.book);
+}
+}  // namespace
+
+App::Cmd App::hosts_shown(Model& m) {
+    // the files may have changed since the picker read them: re-read
+    m.ssh.sources = detail::host_sources(m);
+    Cmd load = m.cfg.demo ? Cmd{} : Cmd::run(fx::load_hosts, m.ssh.sources, false);
+    // start on the host this tab talks to
+    if (const auto& r = remote_of(m.tab())) {
+        const auto p = hosts_props(m);
+        const auto rows = host_list_rows(p, m.pane.hosts);
+        for (std::size_t q = 0; q < rows.size(); ++q)
+            if (!rows[q].header && p.hosts[static_cast<std::size_t>(rows[q].host)].alias == r->alias) m.pane.hosts.sel = static_cast<int>(q);
+    }
+    m.pane.hosts_probed.clear();   // each showing asks afresh
+    return Cmd::batch(std::move(load), update(m, TunnelProbe{}), probe_hosts_selected(m));
+}
+
+App::Cmd App::update(Model& m, HostsOp o) {
+    using A = HostListAction;
+    o.op(m.pane.hosts);
+    m.pane.ui.focused = m.pane.hosts.focused;   // the sidebar's keyboard: one flag, either view
+    std::vector<Cmd> cmds;
+    cmds.push_back(probe_hosts_selected(m));
+    for (auto& a : std::exchange(m.pane.hosts.out, {})) {
+        const int i = book_index(m, a.alias);
+        const Host* h = i >= 0 ? &m.ssh.book.hosts[static_cast<std::size_t>(i)] : nullptr;
+        switch (a.kind) {
+            case A::Kind::connect: {
+                if (!h) break;
+                // already connected: its tab, not a second login (⌥ for another)
+                for (std::size_t t = 0; t < m.tab_count(); ++t) {
+                    const auto& r = m.at(t).remote;
+                    if (r && r->alias == h->alias && !m.at(t).link.dropped) {
+                        cmds.push_back(update(m, SelectTab{TabIndex{t}}));
+                        m.pane.ui.focused = m.pane.hosts.focused = false;
+                        h = nullptr;
+                        break;
+                    }
+                }
+                if (!h) break;
+                [[fallthrough]];
+            }
+            case A::Kind::connect_new:
+                if (!h) break;
+                cmds.push_back(update(m, ConnectHost{*h, Where::new_tab}));
+                m.pane.ui.focused = m.pane.hosts.focused = false;   // the new tab has the keyboard
+                break;
+            case A::Kind::connect_here:
+                if (!h) break;
+                cmds.push_back(update(m, ConnectHost{*h, Where::this_tab}));
+                m.pane.ui.focused = m.pane.hosts.focused = false;
+                break;
+            case A::Kind::browse: {   // the host's files, in the sidebar's other view
+                if (!h) break;
+                m.pane.browsing = true;
+                m.pane.where = h->alias;
+                m.pane.host = effective_host(*h, m.ssh.book);
+                m.pane.follow = false;
+                m.pane.followed = "\x02";   // nothing a listing equals: it does not follow
+                m.pane.entries.clear();
+                m.pane.back.clear(); m.pane.forward.clear(); m.pane.ui.expanded.clear();
+                m.pane.view = PaneModel::View::files;
+                m.pane.ui.focused = true; m.pane.hosts.focused = false;
+                m.pane.path.clear();
+                cmds.push_back(update(m, PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::list, ""}); }}}));
+                break;
+            }
+            case A::Kind::pin:
+                if (!h) break;
+                m.ssh.book.hosts[static_cast<std::size_t>(i)].pinned = !h->pinned;
+                if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::set_pinned, m.ssh.sources, m.ssh.book.hosts[static_cast<std::size_t>(i)],
+                                                         m.ssh.book.hosts[static_cast<std::size_t>(i)].pinned));
+                break;
+            case A::Kind::copy_command: {
+                if (!h) break;
+                const std::string cmd = ssh_command(*h);
+                m.toast.card = Toast{.title = "copied", .body = cmd, .kind = Toast::Kind::info};
+                ++m.toast.serial;
+                cmds.push_back(WriteClipboard{cmd});
+                break;
+            }
+            case A::Kind::edit: case A::Kind::remove: case A::Kind::add: case A::Kind::import: {
+                // the manager does these for now (the host editor becomes a tab next)
+                cmds.push_back(update(m, OpenManager{}));
+                auto& ui = m.ssh.manager.ui;
+                const auto hosts = picker_hosts(m);
+                if (a.kind == A::Kind::add) ssh_manager_ops::begin_edit(ui, hosts, -1);
+                else if (a.kind == A::Kind::import) ui.import_open = true;
+                else if (i >= 0) {
+                    ui.sel = i;
+                    if (a.kind == A::Kind::edit) ssh_manager_ops::begin_edit(ui, hosts, i);
+                    else ui.confirm_delete = true;
+                }
+                break;
+            }
+            case A::Kind::reload:
+                m.ssh.sources = detail::host_sources(m);
+                if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::load_hosts, m.ssh.sources, false));
+                m.pane.hosts_probed.clear();
+                break;
+            case A::Kind::close:
+                m.pane.open = false;
+                m.pane.ui.focused = m.pane.hosts.focused = false;
+                fit(m);
+                break;
+            case A::Kind::view:
+                cmds.push_back(show_side(m, std::atoi(a.alias.c_str())));
+                break;
+        }
     }
     return Cmd::batch(std::move(cmds));
 }

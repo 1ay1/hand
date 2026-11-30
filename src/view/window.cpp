@@ -1,8 +1,8 @@
 // hand::view — the window's widget tree: the file pane beside the tabs.
 //
 //   row
-//   ├── file_pane                the window's, full height, when open (ctrl+shift+e);
-//   │                            its title band level with the strip
+//   ├── the sidebar              the window's, full height, when open: file_pane (ctrl+shift+e)
+//   │                            or host_list (ctrl+shift+h); its band level with the strip
 //   └── tabbed_window
 //       ├── tab_strip            one TermTabInfo per session         (view/tabs.cpp)
 //       └── the active tab       a terminal: terminal_view + overlays (view/terminal.cpp)
@@ -18,6 +18,7 @@
 
 #include <mayag/widget/terminal/window.hpp>
 #include <mayag/widget/file_pane.hpp>
+#include <mayag/widget/host_list.hpp>
 #include <mayag/widget/tab_strip.hpp>
 
 namespace hand {
@@ -42,13 +43,21 @@ Node App::view(const Model& m) {
     if (detail::corner_buttons(m)) corner_controls(c, "corner", detail::corner_props(m));
     Node content = tabbed_window(c, wp, std::move(strip), std::move(body));
     if (!m.pane.open) return content;
-    FilePaneProps pp = detail::pane_props(m);
+    // the sidebar: Files or Hosts, wearing the strip's paper in its band
     const auto paper = tab_strip_paper(c.theme, m.cfg.tab_style);
-    pp.title_bg = paper.paper;
-    pp.title_line = paper.hairline;
-    Node pane = file_pane(c, "files", m.pane.ui, pp,
-                          [](FilePaneOp op) -> App::Msg { return App::PaneOp{std::move(op)}; },
-                          [](FilePaneResize r) -> App::Msg { return App::PaneResize{r.begin, r.grow, r.end}; });
+    const auto resize = [](SidePanelResize r) -> App::Msg { return App::PaneResize{r.begin, r.grow, r.end}; };
+    Node pane;
+    if (m.pane.view == PaneModel::View::hosts) {
+        HostListProps hp = detail::hosts_props(m);
+        hp.title_bg = paper.paper;
+        hp.title_line = paper.hairline;
+        pane = host_list(c, "sidehosts", m.pane.hosts, hp, [](HostListOp op) -> App::Msg { return App::HostsOp{std::move(op)}; }, resize);
+    } else {
+        FilePaneProps pp = detail::pane_props(m);
+        pp.title_bg = paper.paper;
+        pp.title_line = paper.hairline;
+        pane = file_pane(c, "files", m.pane.ui, pp, [](FilePaneOp op) -> App::Msg { return App::PaneOp{std::move(op)}; }, resize);
+    }
     return (m.cfg.files_left ? h(node(std::move(pane)), node(std::move(content))) : h(node(std::move(content)), node(std::move(pane))))
            | size(m.win.x, m.win.y);
 }

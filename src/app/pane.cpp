@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 
 namespace hand {
 
@@ -129,6 +130,8 @@ FilePaneProps pane_props(const Model& m) {
     // is hidden, so the band never jumps when a second tab opens)
     p.title_h = std::clamp(m.cfg.tab_height, 22.0f, 60.0f);
     p.window_controls = pane_holds_corner(m);
+    p.views = side_views();
+    p.view = 0;
     if (m.cfg.files_preview && m.pane.preview && !m.pane.preview_path.empty()) p.preview = m.pane.preview;
     std::string shown = m.pane.path;
     if (m.pane.where.empty()) {   // ~ for home, as the shell writes it
@@ -280,7 +283,8 @@ static bool swap_tab_view(Model& m) {
 }
 
 App::Cmd App::pane_sync(Model& m) {
-    if (!m.pane.open) return {};
+    if (!m.pane.open || m.pane.view != PaneModel::View::files) return {};   // the hosts view: files catch up when shown
+    if (m.pane.browsing) return {};   // a host's files you chose: they stay until you follow the shell again
     if (m.tab().settings) return {};   // a settings tab has no folder: the pane keeps showing what it showed
     const bool restored = swap_tab_view(m);
     const Place p = place_of(m);
@@ -303,23 +307,37 @@ App::Cmd App::pane_sync(Model& m) {
     return pane_list(m, p.dir);
 }
 
-App::Cmd App::update(Model& m, TogglePane) {
-    if (m.pane.open && m.pane.ui.focused) {   // open and in use: close it
+App::Cmd App::update(Model& m, TogglePane) { return show_side(m, 0, true); }
+
+/// The sidebar: Files or Hosts in one panel (one width, one side). Opening
+/// it, or switching what it shows, gives it the keyboard; asking again for
+/// the view it already shows, while it has the keyboard, hides it.
+App::Cmd App::show_side(Model& m, int view, bool toggle) {
+    using V = PaneModel::View;
+    const V want = view == 1 ? V::hosts : V::files;
+    const auto focus = [&](bool on) { m.pane.ui.focused = on; m.pane.hosts.focused = on; };
+    if (toggle && m.pane.open && m.pane.ui.focused && m.pane.view == want) {   // open and in use: hide it
         m.pane.open = false;
-        m.pane.ui.focused = false;
+        focus(false);
         fit(m);
         return {};
     }
-    if (m.pane.open) { m.pane.ui.focused = true; return pane_preview(m); }
-    m.pane.open = true;
-    m.pane.ui.focused = true;
-    m.pane.width = m.cfg.files_width;
-    m.pane.ui.show_hidden = m.cfg.files_hidden;
-    m.pane.ui.sort = static_cast<FileSort>(std::clamp(m.cfg.files_sort, 0, 3));
-    m.pane.follow = m.cfg.files_follow || m.pane.path.empty();
-    m.pane.where = "\x01";   // force a fresh look at where the shell is
-    fit(m);
-    return pane_sync(m);
+    const bool was_open = m.pane.open;
+    m.pane.view = want;
+    focus(true);
+    m.pane.hosts.menu.reset();
+    m.pane.ui.menu.reset();
+    if (!was_open) {
+        m.pane.open = true;
+        m.pane.width = m.cfg.files_width;
+        m.pane.ui.show_hidden = m.cfg.files_hidden;
+        m.pane.ui.sort = static_cast<FileSort>(std::clamp(m.cfg.files_sort, 0, 3));
+        m.pane.follow = m.cfg.files_follow || m.pane.path.empty();
+        m.pane.where = "\x01";   // force a fresh look at where the shell is
+        fit(m);
+    }
+    if (want == V::hosts) return hosts_shown(m);
+    return Cmd::batch(pane_sync(m), pane_preview(m));
 }
 
 App::Cmd App::update(Model& m, PaneResize r) {
@@ -455,6 +473,7 @@ App::Cmd App::update(Model& m, PaneOp p) {
                 break;
             case A::Kind::follow: {
                 m.pane.follow = true;
+                if (std::exchange(m.pane.browsing, false)) { m.pane.where = "\x01"; cmds.push_back(pane_sync(m)); break; }   // back to the tab's machine
                 const Place pl = place_of(m);
                 m.pane.followed = pl.dir;
                 cmds.push_back(pane_list(m, pl.dir));
@@ -567,6 +586,9 @@ App::Cmd App::update(Model& m, PaneOp p) {
                 break;
             case A::Kind::open_external:
                 if (m.pane.where.empty() && !m.cfg.demo) cmds.push_back(Cmd::run(fx::open_path, a.path));
+                break;
+            case A::Kind::view:   // the sidebar's switch: another view
+                cmds.push_back(show_side(m, std::atoi(a.path.c_str())));
                 break;
             case A::Kind::search:   // nothing here matched: ⌘P across the project, with the query typed
                 m.pane.ui.filter.clear();

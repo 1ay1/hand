@@ -205,7 +205,9 @@ struct HostsLoaded { HostBook book; std::optional<std::vector<ImportSource>> imp
 using SshMsg = std::variant<OpenHosts, HostsKey, ConnectHost, ConnectTyped, Reconnect, RetryTick, HostsLoaded>;
 
 // ── ssh: the host manager ──────────────────────────────────────────────────
-struct ToggleManager {};                                           ///< ctrl+shift+h
+struct ToggleManager {};                                           ///< ctrl+shift+h: the sidebar's hosts
+struct OpenManager {};                                             ///< the host manager over the window (editing, import)
+struct HostsOp { mayag::dsl::HostListOp op; };                    ///< an interaction in the sidebar's hosts
 struct Manager { mayag::dsl::SshManagerOp op; };                  ///< an interaction in it
 /// A remote listing came back (a task ran sftp).
 struct FilesListed { std::string alias; std::string path; std::vector<mayag::dsl::SshRemoteEntry> entries; std::string error; };
@@ -217,7 +219,7 @@ struct TunnelProbe {};                                             ///< 1 Hz whi
 struct TunnelScan { std::vector<int> ports; std::vector<std::string> owners; bool known = true; };
 /// A host's link, probed (up: its round trip; down: why).
 struct LinkProbed { std::string alias; bool up = false; int rtt_ms = -1; std::string error; };
-using ManagerMsg = std::variant<ToggleManager, Manager, FilesListed, FilesDone, UploadPicked, TunnelProbe, TunnelScan, LinkProbed>;
+using ManagerMsg = std::variant<ToggleManager, OpenManager, HostsOp, Manager, FilesListed, FilesDone, UploadPicked, TunnelProbe, TunnelScan, LinkProbed>;
 
 // ── the file pane ──────────────────────────────────────────────────────────
 /// Whether a listing should announce itself (a watch re-read is quiet).

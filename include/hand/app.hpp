@@ -69,7 +69,7 @@ struct App {
     using Panel = msg::Panel;           using ToggleSettings = msg::ToggleSettings;  using FontIn = msg::FontIn;
     using OpenHosts = msg::OpenHosts;   using HostsKey = msg::HostsKey;     using ConnectHost = msg::ConnectHost;
     using ConnectTyped = msg::ConnectTyped; using Reconnect = msg::Reconnect; using RetryTick = msg::RetryTick; using Where = msg::Where;
-    using ToggleManager = msg::ToggleManager; using Manager = msg::Manager;
+    using ToggleManager = msg::ToggleManager; using Manager = msg::Manager; using OpenManager = msg::OpenManager; using HostsOp = msg::HostsOp;
     using FilesListed = msg::FilesListed; using FilesDone = msg::FilesDone; using UploadPicked = msg::UploadPicked;
     using TunnelProbe = msg::TunnelProbe; using TunnelScan = msg::TunnelScan; using LinkProbed = msg::LinkProbed;
     using TogglePane = msg::TogglePane; using PaneOp = msg::PaneOp;         using PaneListed = msg::PaneListed;
@@ -199,6 +199,13 @@ struct App {
     static Cmd update(Model& m, RetryTick);
     static Cmd update(Model& m, HostsLoaded h);
     static Cmd update(Model& m, ToggleManager);
+    static Cmd update(Model& m, OpenManager);
+    static Cmd update(Model& m, HostsOp);
+    /// The sidebar shows `view` (0 files, 1 hosts), opened and given the
+    /// keyboard; `toggle`: already showing it with the keyboard -- hide it.
+    static Cmd show_side(Model& m, int view, bool toggle = false);
+    /// The hosts view came into sight: the book re-read, the selected host probed.
+    static Cmd hosts_shown(Model& m);
     static Cmd update(Model& m, Manager);
     static Cmd update(Model& m, FilesListed);
     static Cmd update(Model& m, FilesDone);

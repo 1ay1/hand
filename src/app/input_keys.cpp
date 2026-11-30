@@ -119,7 +119,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     }
     // the focused file pane reads the key as pressed -- before mac_chord turns
     // ⌘C into the terminal's ctrl+shift+C -- so ⌘C ⌘V ⌘Z ⌘D ⌘⌫ are the files'
-    if (m.pane.open && m.pane.ui.focused && !m.dialog.ask && !m.settings.open && !m.ssh.manager.open && !m.ssh.picker.open &&
+    if (files_focused(m) && !m.dialog.ask && !m.ssh.manager.open && !m.ssh.picker.open &&
         k_in.mods.primary() && !k_in.mods.shift)
         if (auto op = file_pane_key(m.pane.ui, pane_props(m), k_in.key, k_in.mods)) return PaneOp{std::move(*op)};
     const auto mac = mac_chord(k_in);
@@ -133,7 +133,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         if (!md.ctrl && !md.super && !md.alt) return Swallow{};
     }
     const bool cs = md.ctrl && md.shift && !md.alt;
-    if (cs && k.key == Key::h) return ToggleManager{};
+    if (cs && k.key == Key::h) return m.ssh.manager.open ? App::Msg{OpenManager{}} : App::Msg{ToggleManager{}};   // the manager over the window: closed
     if (m.ssh.manager.open) {   // the host manager has the keyboard
         if (k.key == Key::ctrl || k.key == Key::shift || k.key == Key::alt || k.key == Key::super) return std::nullopt;
         if (auto op = ssh_manager_key(m.ssh.manager.ui, picker_hosts(m), unix_now(m), k.key, md, &m.ssh.manager.files)) return Manager{std::move(*op)};
@@ -145,7 +145,13 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         return HostsKey{k.key, md};
     }
     if (cs && k.key == Key::e && !m.dialog.ask) return TogglePane{};
-    if (m.pane.open && m.pane.ui.focused && !m.dialog.ask) {   // the file pane has the keyboard
+    if (hosts_focused(m) && !m.dialog.ask) {   // the sidebar's hosts have the keyboard
+        if (k.key == Key::ctrl || k.key == Key::shift || k.key == Key::alt || k.key == Key::super) return std::nullopt;
+        if (!md.ctrl && !md.super)
+            if (auto op = host_list_key(m.pane.hosts, hosts_props(m), k.key, md)) return HostsOp{std::move(*op)};
+        if (!md.ctrl && !md.super) return Swallow{};
+    }
+    if (files_focused(m) && !m.dialog.ask) {   // the file pane has the keyboard
         if (k.key == Key::ctrl || k.key == Key::shift || k.key == Key::alt || k.key == Key::super) return std::nullopt;
         if (!md.ctrl && !md.super)
             if (auto op = file_pane_key(m.pane.ui, pane_props(m), k.key, md)) return PaneOp{std::move(*op)};
@@ -255,6 +261,10 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
     if (m.dialog.ask.has_value()) return Swallow{};
     if (m.quick.open) return QuickText{t.text};
     if (m.search_all.open) return SearchAllText{t.text};
+    if (hosts_focused(m)) {   // the hosts read keys; text only while filtering (or a / that starts it)
+        if (auto op = host_list_text(m.pane.hosts, t.text)) return HostsOp{std::move(*op)};
+        return Swallow{};
+    }
     if (m.pane.open && m.pane.ui.focused) {   // the pane reads keys; text only while filtering
         if (auto op = file_pane_text(m.pane.ui, t.text)) return PaneOp{std::move(*op)};
         return Swallow{};

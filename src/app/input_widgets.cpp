@@ -34,6 +34,8 @@ std::optional<App::Msg> App::on(const Model& m, const FocusEvent& f) {
 std::optional<App::Msg> App::on(const Model& m, const Left& l) {
     if (m.pane.open && m.pane.ui.menu && file_pane_menu_left("files", l.node))   // a click outside: the menu goes
         return PaneOp{FilePaneOp{[](FilePaneState& s) { s.menu.reset(); }}};
+    if (m.pane.open && m.pane.hosts.menu && host_list_menu_left("sidehosts", l.node))
+        return HostsOp{HostListOp{[](HostListState& s) { s.menu.reset(); }}};
     if (m.ssh.picker.open && l.node == part_id("hosts", part_menu)) return PickerClose{};
     if (m.quick.open && l.node == part_id("quick", part_menu)) return QuickOpen{};   // a click outside: close
     if (m.search_all.open && l.node == part_id("search_all", part_menu)) return SearchAll{};
@@ -51,7 +53,7 @@ std::optional<App::Msg> App::on(const Model& m, const Pressed& p) {
     if (!m.cfg.decorations && p.node == node_id("tabs") && p.button == MouseButton::left)
         return WindowAct{p.count >= 2 ? WindowAction::Kind::toggle_maximize : WindowAction::Kind::move};
     // ...and so is the file pane's title band, level with it
-    if (!m.cfg.decorations && p.node == node_id("files.titlebar") && p.button == MouseButton::left)
+    if (!m.cfg.decorations && (p.node == node_id("files.titlebar") || p.node == node_id("sidehosts.titlebar")) && p.button == MouseButton::left)
         return WindowAct{p.count >= 2 ? WindowAction::Kind::toggle_maximize : WindowAction::Kind::move};
     for (std::size_t i = 0; i < m.tab_count(); ++i)
         if (p.node == part_id("tabs", i) && p.button == MouseButton::left)
@@ -73,6 +75,8 @@ std::optional<App::Msg> App::on(const Model& m, const Released&) {
 std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
     if (m.pane.open && m.pane.ui.menu)   // the pane's menu: an overlay, outside the rows' handlers
         if (auto op = file_pane_menu_clicked(m.pane.ui, pane_props(m), "files", c.node)) return PaneOp{std::move(*op)};
+    if (m.pane.open && m.pane.hosts.menu)
+        if (auto op = host_list_menu_clicked(m.pane.hosts, hosts_props(m), "sidehosts", c.node)) return HostsOp{std::move(*op)};
     // the toast's [undo]: the pane's last change, taken back; the card itself waves it away
     if (c.node == part_id("toasts", toast_part_action) && m.toast.card && m.toast.card->action == "undo")
         return PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::undo, {}}); }}};
@@ -101,7 +105,7 @@ std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
         if (c.node == part_id("tabs", i) && c.count == 2) return NewTab{};   // double-click a tab: a new one beside it
     }
     // the window's own buttons (no system title bar)
-    for (const char* bar : {"tabs", "corner", "files"}) {
+    for (const char* bar : {"tabs", "corner", "files", "sidehosts"}) {
         if (c.node == part_id(bar, tab_part_window + 0)) return WindowAct{WindowAction::Kind::minimize};
         if (c.node == part_id(bar, tab_part_window + 1)) return WindowAct{WindowAction::Kind::toggle_maximize};
         if (c.node == part_id(bar, tab_part_window + 2)) return RequestQuit{};

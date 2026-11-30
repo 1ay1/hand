@@ -75,6 +75,8 @@ App::Cmd App::update(Model& m, PickerClose) {
 
 App::Cmd App::update(Model& m, PaneBlur) {
     m.pane.ui.focused = false;
+    m.pane.hosts.focused = false;
+    m.pane.hosts.menu.reset();
     return {};
 }
 

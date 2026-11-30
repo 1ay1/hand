@@ -154,11 +154,51 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
     rt.press_key(K::escape);
     rt.tick();
     {
-        // ── the host manager ─────────────────────────────────────────────
+        // ── the hosts, in the sidebar ────────────────────────────────────
+        using HE = mayag::Edit<hand::App::Model>;
+        const std::size_t tabs_h = rt.model().tab_count();
         rt.press_key(K::h, Mods{.shift = true, .ctrl = true});
         rt.tick();
+        ok(rt.model().pane.open && rt.model().pane.view == hand::PaneModel::View::hosts && rt.model().pane.ui.focused &&
+               rt.node_rect(dsl::node_id("sidehosts")).has_value() && !rt.model().ssh.manager.open,
+           "ctrl+shift+h shows the hosts in the sidebar, with the keyboard (no overlay)");
+        {
+            const auto props = hand::detail::hosts_props(rt.model());
+            const auto rows = dsl::host_list_rows(props, rt.model().pane.hosts);
+            bool sections = false;
+            for (const auto& r : rows) sections = sections || r.header;
+            ok(sections && rows.size() > props.hosts.size(), "...in sections (pinned, folders, recent, ~/.ssh/config...)");
+            ok(rt.node_rect(dsl::part_id("files.side", 0)).has_value() || rt.node_rect(dsl::part_id("sidehosts.side", 0)).has_value(),
+               "the band leads with the sidebar's views: Files, Hosts");
+        }
+        rt.type("/gpu");
+        rt.press_key(K::enter);
+        for (int i = 0; i < 10; ++i) rt.tick();
+        ok(rt.model().tab_count() == tabs_h + 1 && rt.model().tab().remote && rt.model().tab().remote->alias == "gpu-box" && !rt.model().pane.ui.focused,
+           "/ filters, enter connects in a new tab (which takes the keyboard)");
+        const std::size_t gpu_tab = rt.model().active();
+        rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{0}}});
+        rt.send(hand::App::Msg{HE{[](hand::App::Model& mm) { mm.pane.ui.focused = mm.pane.hosts.focused = true; }}});
+        rt.type("/gpu");
+        rt.press_key(K::enter);
+        for (int i = 0; i < 4; ++i) rt.tick();
+        ok(rt.model().tab_count() == tabs_h + 1 && rt.model().active() == gpu_tab, "connected already: enter goes to its tab, not a second login");
+        rt.send(hand::App::Msg{HE{[](hand::App::Model& mm) { mm.pane.ui.focused = mm.pane.hosts.focused = true; }}});
+        rt.press_key(K::m);
+        ok(rt.model().pane.hosts.menu.has_value(), "m opens the host's menu");
+        rt.press_key(K::escape);
+        rt.press_key(K::e, Mods{.shift = true, .ctrl = true});
+        ok(rt.model().pane.open && rt.model().pane.view == hand::PaneModel::View::files, "ctrl+shift+e switches the sidebar to the files, same panel");
+        rt.press_key(K::h, Mods{.shift = true, .ctrl = true});
+        rt.press_key(K::h, Mods{.shift = true, .ctrl = true});
+        ok(!rt.model().pane.open, "ctrl+shift+h on the hosts with the keyboard hides the sidebar");
+        rt.send(hand::App::Msg{hand::App::Exited{0, rt.model().at(gpu_tab).sid}});
+        for (int i = 0; i < 10; ++i) rt.tick();
+        // ── the host manager (editing and import, until the host editor is a tab) ──
+        rt.send(hand::App::Msg{hand::App::OpenManager{}});
+        rt.tick();
         ok(rt.model().ssh.manager.open && rt.node_rect(dsl::node_id("mgr.connect")).has_value(),
-           "ctrl+shift+h opens the host manager on a host, ready to connect");
+           "the host manager opens on a host, ready to connect");
         {   // the link: what a probe found shows on the row and in the detail
             const auto& sel = rt.model().ssh.book.hosts[static_cast<std::size_t>(rt.model().ssh.manager.ui.sel)];
             rt.send(hand::App::Msg{hand::App::LinkProbed{sel.alias, true, 23, ""}});
@@ -233,7 +273,7 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.send(hand::App::Msg{hand::App::Exited{0, rt.model().tab().sid}});
         for (int i = 0; i < 10; ++i) rt.tick();
         // ── folders, import, files, tunnels ────────────────────────────────────
-        rt.press_key(K::h, Mods{.shift = true, .ctrl = true});
+        rt.send(hand::App::Msg{hand::App::OpenManager{}});
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) {
             hand::Host h; h.alias = "ci-1"; h.hostname = "ci-1.internal"; h.source = hand::HostSource::saved; h.folder = "Work/CI";
             h.forwards = {"L5432:localhost:5432", "L8080:localhost:80"};

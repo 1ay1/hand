@@ -60,8 +60,10 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
     e.position.x -= term_left(m);
     if (m.ssh.manager.open) return std::nullopt;
     if (in_pane(m, e_win.position.x)) {   // the file pane's (a right-click: where its menu opens)
-        if (e_win.button == MouseButton::right)
+        if (e_win.button == MouseButton::right) {
+            if (m.pane.view == PaneModel::View::hosts) return HostsOp{HostListOp{[at = e_win.position](HostListState& s) { s.menu_point = at; }}};
             return PaneOp{FilePaneOp{[at = e_win.position](FilePaneState& s) { s.menu_point = at; }}};
+        }
         return std::nullopt;
     }
     if (m.pane.open && m.pane.ui.focused)   // a click on the tab takes the keyboard back

@@ -5,6 +5,7 @@
 #include <hand/ssh/hosts.hpp>
 
 #include <mayag/widget/file_pane.hpp>
+#include <mayag/widget/host_list.hpp>
 
 #include <cstdint>
 #include <map>
@@ -34,6 +35,14 @@ struct PaneChange {
 
 struct PaneModel {
     bool                                   open = false;
+    /// What the sidebar shows: the files, or the hosts. One panel, one width,
+    /// one side; `ui.focused` is "the sidebar has the keyboard", either view.
+    enum class View : std::uint8_t { files, hosts } view = View::files;
+    mayag::dsl::HostListState              hosts;
+    /// The files are a host's you chose to browse (Hosts → Browse files), not
+    /// the tab's: they stay on it until "follow the shell" brings them back.
+    bool                                   browsing = false;
+    std::string                            hosts_probed;   ///< the host the hosts view last probed (one per selection)
     float                                  width = 300.0f;
     float                                  grab_width = 300.0f;   ///< the width when its edge was pressed
     bool                                   dragging = false;      ///< its edge is held: grids wait (fit())
