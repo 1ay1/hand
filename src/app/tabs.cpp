@@ -24,6 +24,10 @@ using namespace hand::detail;
 
 App::Cmd App::update(Model& m, NewTab) {
     const std::string cwd = m.tab().term ? m.tab().term->cwd() : std::string{};   // the new tab opens where you are
+    return new_tab_in(m, cwd);
+}
+
+App::Cmd App::new_tab_in(Model& m, const std::string& cwd) {
     const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
     const std::size_t i = m.tabs.push_back(spawn_session(m, cwd));
     m.strip.switch_dir = 1;
@@ -113,7 +117,7 @@ App::Cmd App::update(Model& m, TabDrag d) {
     if (m.strip.drag_tab < 0) return {};
     // by position: the pointer's travel since the press, less the slots the
     // tab has already moved (so the tab stays under the pointer)
-    const float tab_w = std::clamp(m.win.x / static_cast<float>(m.tab_count()), 96.0f, 236.0f);
+    const float tab_w = std::clamp(m.size.x / static_cast<float>(m.tab_count()), 34.0f, std::max(34.0f, m.cfg.tab_width));
     m.strip.drag_dx = d.travel.x() - m.strip.drag_shift;
     // past half a tab: swap with the neighbour (the pill slides after it)
     while (m.strip.drag_dx > tab_w * 0.5f && m.active() + 1 < m.tab_count()) {

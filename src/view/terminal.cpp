@@ -1,8 +1,8 @@
 // hand::view — the terminal and everything drawn over its cells.
 //
 //   z
-//   ├── terminal_view            the grid (cached snapshot), the cursor's motion
-//   ├── cursor trail, particles  (cursor_fx)
+//   ├── terminal_view            the grid (cached snapshot), the cursor + its trail
+//   ├── cursor particles         (cursor_fx)
 //   ├── remote_guard / connection_lost   (an ssh tab)
 //   ├── copy_flash, copy_cursor, selection_chip
 //   ├── live_tail, sticky_command, history_chip   (reading the scrollback)
@@ -89,11 +89,16 @@ TermViewOptions term_options(const Model& m, float frac, bool above) {
         const auto cur = se.term->cursor();
         o.cursor_dx = se.cur_x - static_cast<float>(cur.col);
         o.cursor_dy = se.cur_y - static_cast<float>(cur.row);
-        o.cursor_trail = false;   // the trail is cursor_fx's, drawn over it
+    }
+    if (se.trail.moving && se.trail.opacity > 0.0f && !above) {   // kitty's trail, mid-flight
+        for (int i = 0; i < 4; ++i) { o.cursor_trail_x[i] = se.trail.x[i]; o.cursor_trail_y[i] = se.trail.y[i]; }
+        o.cursor_trail_a = se.trail.opacity;
     }
     o.cursor_glow = cfg.cursor_glow ? 1.0f : 0.0f;
     o.y_offset = above ? (frac - 1.0f) * m.metrics.cell_h : 0.0f;   // row 0 is the one above: start a row up, slide down by frac
-    o.cursor_alpha = std::max(cursor_alpha(m), (o.cursor_dx != 0.0f || o.cursor_dy != 0.0f) ? 1.0f : 0.0f);
+    // a cursor on the move is solid: it is where the eye is following
+    const bool travelling = o.cursor_dx != 0.0f || o.cursor_dy != 0.0f || o.cursor_trail_a > 0.0f;
+    o.cursor_alpha = std::max(cursor_alpha(m), travelling ? 1.0f : 0.0f);
     return o;
 }
 
@@ -115,20 +120,10 @@ void push_all(std::vector<Node>& to, std::vector<Node>&& from) {
 
 // ── branches ─────────────────────────────────────────────────────────────
 
+/// The particles of a cursor effect (the trail itself is terminal_view's,
+/// drawn under the cursor).
 void cursor_motion(std::vector<Node>& layers, const Model& m) {
-    const Session& se = m.tab();
-    const Config& cfg = m.cfg;
-    if (cfg.cursor_anim != CursorAnim::none && cfg.cursor_trail > 0.0f && se.cur_known && m.focused &&
-        se.term->scroll_offset() == 0 && se.term->cursor().visible) {
-        const auto cur = se.term->cursor();
-        const float cw = m.metrics.cell_w, ch = m.metrics.cell_h, ox = m.metrics.origin_x, oy = m.metrics.origin_y;
-        const float tailx = ox + se.fx.tx * cw, taily = oy + se.fx.ty * ch;
-        push_all(layers, cfg.cursor_anim == CursorAnim::smear
-                             ? motion::smear(tailx, taily, ox + static_cast<float>(cur.col) * cw, oy + static_cast<float>(cur.row) * ch, cw, ch, m.palette.cursor)
-                             : motion::comet(ox + se.cur_x * cw, oy + se.cur_y * ch, tailx, taily, cw, ch, m.palette.cursor,
-                                             0.55f + 0.15f * cfg.cursor_trail));
-    }
-    push_all(layers, motion::draw(se.fx));
+    push_all(layers, motion::draw(m.tab().fx));
 }
 
 void remote(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermBox& b) {

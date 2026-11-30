@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -219,6 +220,77 @@ void open_path(const std::string& path) {
 #else
     (void)run({"xdg-open", path}, {}, 5000);
 #endif
+}
+
+namespace {
+namespace tfs = std::filesystem;
+/// `dir/name`, or `dir/name 2.ext`, `dir/name 3.ext`... -- the first that
+/// isn't there (Finder's own spelling for a second of a name in the Trash).
+tfs::path unique_in(const tfs::path& dir, const tfs::path& name) {
+    std::error_code ec;
+    tfs::path p = dir / name;
+    const std::string stem = name.stem().string(), ext = name.extension().string();
+    for (int k = 2; tfs::exists(tfs::symlink_status(p, ec)) && k < 100000; ++k)
+        p = dir / (stem + " " + std::to_string(k) + ext);
+    return p;
+}
+/// rename(2), and across file systems a copy then a remove.
+std::string move_path(const tfs::path& from, const tfs::path& to) {
+    std::error_code ec;
+    tfs::rename(from, to, ec);
+    if (!ec) return {};
+    if (ec != std::errc::cross_device_link) return ec.message();
+    tfs::copy(from, to, tfs::copy_options::recursive | tfs::copy_options::copy_symlinks, ec);
+    if (ec) return ec.message();
+    tfs::remove_all(from, ec);
+    return ec ? ec.message() : std::string{};
+}
+}  // namespace
+
+Trashed trash(const std::vector<std::string>& paths) {
+    Trashed out;
+    std::error_code ec;
+    const char* home = std::getenv("HOME");
+#if MAYAG_OS_APPLE
+    // ~/.Trash, the Finder's own: a file moved there by name is in the Trash
+    // as surely as one Finder put there (it lists the folder). A volume's
+    // own .Trashes would need its uid folder; files there are rare enough
+    // that the home Trash (a copy across volumes) serves them.
+    const tfs::path bin = home ? tfs::path{home} / ".Trash" : tfs::path{};
+#else
+    // the freedesktop.org Trash: files/ beside info/<name>.trashinfo saying
+    // where it was, so every desktop's "Restore" knows
+    const char* xdg = std::getenv("XDG_DATA_HOME");
+    const tfs::path root = xdg && *xdg ? tfs::path{xdg} / "Trash" : home ? tfs::path{home} / ".local/share/Trash" : tfs::path{};
+    const tfs::path bin = root / "files";
+    tfs::create_directories(root / "info", ec);
+#endif
+    if (bin.empty()) { out.error = "no home folder to find the Trash in"; return out; }
+    tfs::create_directories(bin, ec);
+    for (const auto& p : paths) {
+        const tfs::path src{p};
+        const tfs::path to = unique_in(bin, src.filename());
+#if !MAYAG_OS_APPLE
+        {
+            std::ofstream info(root / "info" / (to.filename().string() + ".trashinfo"));
+            const std::time_t now = std::time(nullptr);
+            char when[32];
+            std::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%S", std::localtime(&now));
+            info << "[Trash Info]\nPath=" << tfs::absolute(src, ec).string() << "\nDeletionDate=" << when << "\n";
+        }
+#endif
+        const std::string err = move_path(src, to);
+        if (!err.empty()) {
+            if (out.error.empty()) out.error = src.filename().string() + ": " + err;
+            out.to.push_back({});
+#if !MAYAG_OS_APPLE
+            tfs::remove(root / "info" / (to.filename().string() + ".trashinfo"), ec);
+#endif
+            continue;
+        }
+        out.to.push_back(to.string());
+    }
+    return out;
 }
 
 void open_url(const std::string& url) {

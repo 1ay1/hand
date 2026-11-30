@@ -105,9 +105,16 @@ Node tabs(const Ctx& c, const Model& m, float height) {
     // argument, and hand once passed m.time -- a model clock that moves only
     // while a frame subscription runs, so the spinner froze whenever nothing
     // else animated. The parameter is gone, so that cannot happen again.
+    // Every tab stays on the strip: the floor is 96 px until there are more
+    // tabs than that fits (the column is narrower beside the file pane), then
+    // they share what there is -- down to an icon's width -- instead of the
+    // last ones (the active one, even) being clipped off the end.
+    const float reserve = (cfg.tab_new_button ? 40.0f : 0.0f) + (!cfg.decorations && !pane_holds_corner(m) ? 3.0f * std::round(height * 1.55f) : 0.0f) + 16.0f;
+    const float fit = (m.size.x - reserve) / static_cast<float>(std::max<std::size_t>(m.tab_count(), 1)) - 4.0f;
+    const float floor = std::clamp(fit, 34.0f, std::min(96.0f, cfg.tab_width));
     return tab_strip(c, "tabs", infos, static_cast<int>(m.active()), &m.strip.motion,
                      {.show_numbers = m.strip.show_numbers,
-                      .max_tab = cfg.tab_width, .min_tab = std::min(96.0f, cfg.tab_width),
+                      .max_tab = cfg.tab_width, .min_tab = floor,
                       .height = height,
                       .style = cfg.tab_style,
                       .radius = cfg.tab_radius >= 0.0f ? cfg.tab_radius : 3.0f * cfg.roundness,
@@ -115,7 +122,7 @@ Node tabs(const Ctx& c, const Model& m, float height) {
                       .activity = cfg.tab_activity, .hue = cfg.tab_colors, .new_button = cfg.tab_new_button,
                       .close = cfg.tab_close, .motion = cfg.tab_anim,
                       .number_prefix = m.env.keymap == mayag::Keymap::mac ? "\u2318" : "alt+",   // ⌘1..9 / alt+1..9: the key that works
-                      .bottom = cfg.tab_bottom, .window_controls = !cfg.decorations});
+                      .bottom = cfg.tab_bottom, .window_controls = !cfg.decorations && !pane_holds_corner(m)});
 }
 
 }  // namespace hand::view

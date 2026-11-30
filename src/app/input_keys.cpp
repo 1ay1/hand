@@ -117,6 +117,11 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         if (k_in.key == Key::g && !se.search_open) return std::nullopt;   // nothing to step through
         if (k_in.key >= Key::n1 && k_in.key <= Key::n9 && m.tab_count() < 2) return std::nullopt;
     }
+    // the focused file pane reads the key as pressed -- before mac_chord turns
+    // ⌘C into the terminal's ctrl+shift+C -- so ⌘C ⌘V ⌘Z ⌘D ⌘⌫ are the files'
+    if (m.pane.open && m.pane.ui.focused && !m.dialog.ask && !m.settings.open && !m.ssh.manager.open && !m.ssh.picker.open &&
+        k_in.mods.primary() && !k_in.mods.shift)
+        if (auto op = file_pane_key(m.pane.ui, pane_props(m), k_in.key, k_in.mods)) return PaneOp{std::move(*op)};
     const auto mac = mac_chord(k_in);
     if (mac && mac->key == Key::unknown) return std::nullopt;
     const KeyEvent k = mac.value_or(k_in);

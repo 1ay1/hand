@@ -74,6 +74,7 @@ struct App {
     using TunnelProbe = msg::TunnelProbe; using TunnelScan = msg::TunnelScan; using LinkProbed = msg::LinkProbed;
     using TogglePane = msg::TogglePane; using PaneOp = msg::PaneOp;         using PaneListed = msg::PaneListed;
     using PaneResize = msg::PaneResize; using PaneWatch = msg::PaneWatch;   using PanePreview = msg::PanePreview;
+    using PaneChildren = msg::PaneChildren; using PaneDone = msg::PaneDone;
     using OpenFile = msg::OpenFile;     using FileLoaded = msg::FileLoaded; using EditorOp = msg::EditorOp;
     using FileSaved = msg::FileSaved;   using EditorPasted = msg::EditorPasted;
     using FileWatch = msg::FileWatch;   using FileStat = msg::FileStat;     using QuickOpen = msg::QuickOpen;
@@ -212,6 +213,12 @@ struct App {
     static Cmd update(Model& m, PaneResize);
     static Cmd update(Model& m, PaneWatch);
     static Cmd update(Model& m, PanePreview);
+    static Cmd update(Model& m, PaneChildren);
+    static Cmd update(Model& m, PaneDone);
+    /// A change to the files the pane asked for: a task here or on its host.
+    static Cmd pane_change(Model& m, const mayag::dsl::FilePaneAction& a);
+    /// A terminal tab in `dir` (the pane's "New terminal here").
+    static Cmd new_tab_in(Model& m, const std::string& dir);
     // EditorMsg (src/app/editor.cpp): files open in tabs
     static Cmd update(Model& m, OpenFile);
     static Cmd update(Model& m, FileLoaded);

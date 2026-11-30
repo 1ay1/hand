@@ -260,6 +260,27 @@ void open_path(const std::string& path) {
     shell_open(widen(path).c_str(), nullptr);
 }
 
+Trashed trash(const std::vector<std::string>& paths) {
+    // the Recycle Bin: Explorer's own operation, with its undo. It does not
+    // say where each file went, so hand cannot put one back itself (the Bin's
+    // Restore can).
+    Trashed out;
+    for (const auto& p : paths) {
+        std::wstring from = widen(p);
+        from.push_back(L'\0');   // a double-NUL-terminated list
+        SHFILEOPSTRUCTW op{};
+        op.wFunc = FO_DELETE;
+        op.pFrom = from.c_str();
+        op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+        const int rc = ::SHFileOperationW(&op);
+        if (rc != 0 || op.fAnyOperationsAborted) {
+            if (out.error.empty()) out.error = p + ": could not move it to the Recycle Bin (" + std::to_string(rc) + ")";
+        }
+        out.to.push_back({});
+    }
+    return out;
+}
+
 void open_url(const std::string& url) {
     // the registered handler for the scheme (the default browser for http)
     shell_open(widen(url).c_str(), nullptr);

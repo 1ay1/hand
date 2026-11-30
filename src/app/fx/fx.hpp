@@ -72,6 +72,14 @@ void pick_upload(Sink out, std::string alias, std::string dir);
 // ── the file pane (src/app/fx/files.cpp) ───────────────────────────────────
 void list_local(Sink out, std::uint64_t token, std::string dir, bool git, bool quiet);
 void preview_local(Sink out, std::string path, int lines);
+/// An expanded tree folder's entries (local; remote: list_remote_children).
+void list_children_local(Sink out, std::string dir, bool git);
+void list_children_remote(Sink out, Host h, HostBook book, std::string dir);
+// ── the pane's changes to the files (src/app/fx/pane_ops.cpp) ──────────────
+void pane_change(Sink out, PaneChange c);
+void pane_change_remote(Sink out, Host h, HostBook book, PaneChange c);
+void pane_transfer(Sink out, std::optional<Host> from_host, std::optional<Host> to_host, HostBook book,
+                   std::vector<std::string> paths, std::string to, bool move);
 // ── files in editor tabs (src/app/fx/files.cpp) ────────────────────────────
 /// Read a file for the editor (refuses binaries and anything over 32 MB).
 void read_file(Sink out, SessionId sid, std::string path);

@@ -89,6 +89,11 @@ App::Cmd App::update(Model& m, Answer a) {
         }
         return {};
     }
+    if (asked.kind == Ask::Kind::delete_remote) {   // 0 cancel, 1 delete
+        if (!yes) { m.pane.ask_delete.clear(); return {}; }
+        // pane_change sees the paths it asked about and goes ahead
+        return pane_change(m, mayag::dsl::FilePaneAction{mayag::dsl::FilePaneAction::Kind::trash, {}, m.pane.ask_delete});
+    }
     // "don't ask again": saved before whatever the answer does (a quit saves anyway)
     Cmd saved = yes && asked.remember && asked.kind != Ask::Kind::quit ? remember(m, asked.kind) : Cmd{};
     if (yes && asked.remember && asked.kind == Ask::Kind::quit) (void)remember(m, asked.kind);
@@ -103,7 +108,7 @@ App::Cmd App::update(Model& m, Answer a) {
             return yes ? Cmd::batch(std::move(saved), update(m, CloseTab{asked.tab, Confirm::given})) : Cmd{};
         case Ask::Kind::quit:
             return yes ? save_and_quit(m) : Cmd{};
-        case Ask::Kind::close_file:
+        case Ask::Kind::close_file: case Ask::Kind::delete_remote:
             return {};
     }
     return {};

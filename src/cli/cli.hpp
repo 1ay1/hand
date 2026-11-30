@@ -41,6 +41,10 @@ struct Shot { std::string name; std::string out; };
 [[nodiscard]] int run_scripted(mayag::AppConfig ac, App::Flags flags, mayag::Vec2 size, std::optional<Shot> shot);
 
 /// Has the cursor's motion (and its particles) come to rest?
-[[nodiscard]] inline bool motion_settled(const App::Model& m) { return motion::tail_settled(m.tab().fx, m.tab().cur_x, m.tab().cur_y, m.metrics.cell_w, m.metrics.cell_h); }
+[[nodiscard]] inline bool motion_settled(const App::Model& m) {
+    const auto cur = m.tab().term->cursor();
+    return !m.tab().trail.moving && motion::cursor_settled(m.tab().fx, m.cfg.cursor_anim, m.tab().cur_x, m.tab().cur_y,
+                                                           static_cast<float>(cur.col), static_cast<float>(cur.row));
+}
 
 }  // namespace hand::cli

@@ -25,7 +25,7 @@ using namespace hand::detail;
 
 std::optional<App::Msg> App::on(const Model& m, const ScrollEvent& s_win) {
     const Session& se = m.tab();
-    if (in_strip(m, s_win.position.y)) return std::nullopt;   // the tab strip's
+    if (in_strip(m, s_win.position)) return std::nullopt;   // the tab strip's
     ScrollEvent s = s_win;
     s.position.y -= term_top(m);   // terminal coordinates from here on
     s.position.x -= term_left(m);
@@ -54,12 +54,16 @@ std::optional<App::Msg> App::on(const Model& m, const ScrollEvent& s_win) {
 
 std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
     const Session& se = m.tab();
-    if (in_strip(m, e_win.position.y) || in_corner(m, e_win.position)) return std::nullopt;   // the tab strip's / the buttons'
+    if (in_strip(m, e_win.position) || in_corner(m, e_win.position)) return std::nullopt;   // the tab strip's / the buttons'
     MouseDown e = e_win;
     e.position.y -= term_top(m);   // terminal coordinates from here on
     e.position.x -= term_left(m);
     if (m.settings.open || m.ssh.manager.open) return std::nullopt;
-    if (in_pane(m, e_win.position.x)) return std::nullopt;   // the file pane's
+    if (in_pane(m, e_win.position.x)) {   // the file pane's (a right-click: where its menu opens)
+        if (e_win.button == MouseButton::right)
+            return PaneOp{FilePaneOp{[at = e_win.position](FilePaneState& s) { s.menu_point = at; }}};
+        return std::nullopt;
+    }
     if (m.pane.open && m.pane.ui.focused)   // a click on the terminal takes the keyboard back
         return PaneBlur{};
     if (se.file) return std::nullopt;   // a file tab: the editor's own press handler
@@ -92,7 +96,11 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
             const std::int64_t abs = se.term->view_to_abs(vr);
             for (const auto& c : se.term->commands()) {
                 if (!c.ran || c.prompt_row < 0) continue;
-                const std::int64_t end = c.finished && c.end_row > c.prompt_row ? c.end_row : se.term->total_rows();
+                // a finished command ends at its D mark -- even one whose output
+                // shared its prompt's row (end == prompt): taking that for still
+                // running made its block reach the bottom and swallow every
+                // later click
+                const std::int64_t end = c.finished && c.end_row >= 0 ? std::max(c.end_row, c.output_row + 1) : se.term->total_rows();
                 const bool hit = gutter ? abs == c.prompt_row : abs >= c.prompt_row && abs < end;
                 if (!hit || c.output_row < 0 || end - 1 < c.output_row) continue;
                 return SelectOutput{c.output_row, end - 1};
@@ -107,7 +115,7 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
 
 std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     const Session& se = m.tab();
-    if (in_strip(m, e_win.position.y) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's
+    if (in_strip(m, e_win.position) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's
     MouseMove e = e_win;
     e.position.y -= term_top(m);   // terminal coordinates from here on
     e.position.x -= term_left(m);
@@ -160,7 +168,7 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
 
 std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
     const Session& se = m.tab();
-    if (in_strip(m, e_win.position.y) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's
+    if (in_strip(m, e_win.position) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's
     MouseUp e = e_win;
     e.position.y -= term_top(m);   // terminal coordinates from here on
     e.position.x -= term_left(m);

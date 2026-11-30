@@ -47,6 +47,10 @@ inline bool cursor_lit(const Model& m) {
     return m.cursor_on || !m.focused || !m.cfg.cursor_blink || blink_resting(m);
 }
 bool in_strip(const Model& m, float y);
+/// Is this window point on the tab strip? (it spans the content column only)
+bool in_strip(const Model& m, mayag::Vec2 p);
+/// The file pane, docked right in an undecorated window, holds its top-right corner.
+bool pane_holds_corner(const Model& m);
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se);
 /// The machine a tab talks to: the host hand launched it on, else the

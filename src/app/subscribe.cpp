@@ -57,10 +57,7 @@ std::string frames_wanted_by(const Model& m) {
                          (!m.tab().cur_known || !motion::cursor_settled(m.tab().fx, m.cfg.cursor_anim, m.tab().cur_x, m.tab().cur_y,
                                                                   static_cast<float>(cur.col), static_cast<float>(cur.row)));
     const bool breathing = m.cfg.blink_style == BlinkStyle::breathe && m.cfg.cursor_blink && m.focused && !blink_resting(m);
-    const bool tailing = m.cfg.cursor_anim != CursorAnim::none && m.cfg.cursor_trail > 0.0f &&
-                         !motion::tail_settled(m.tab().fx, m.cfg.cursor_anim == CursorAnim::smear ? static_cast<float>(cur.col) : m.tab().cur_x,
-                                               m.cfg.cursor_anim == CursorAnim::smear ? static_cast<float>(cur.row) : m.tab().cur_y,
-                                               m.metrics.cell_w, m.metrics.cell_h);
+    const bool tailing = m.tab().trail.moving;
     const bool strip_goal = m.cfg.strip_always() || m.tab_count() > 1;
     const bool editing = m.tab().file && !m.tab().file->loading && text_editor_ops::animating(m.tab().file->st);   // the caret glides, a jump slides
     // Every reason the model needs frames, by name: --motion prints the ones

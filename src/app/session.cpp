@@ -221,8 +221,59 @@ void settle_typed_cursor(const Model& m, Session& se) {
     se.cur_x = tx;
     se.cur_y = ty;
     se.fx.vx = se.fx.vy = 0.0f;
-    se.fx.tx = tx;
-    se.fx.ty = ty;
+}
+
+/// The box the cursor is drawn in, in cells: a block fills its cell, a beam
+/// is a 2 px sliver at its left, an underline one along its foot (as
+/// terminal_view draws them), so the trail ends exactly in the cursor.
+motion::TrailBox cursor_box(const Model& m, const Session& se) {
+    const auto cur = se.term->cursor();
+    const float l = static_cast<float>(cur.col), t = static_cast<float>(cur.row);
+    const float cw = std::max(m.metrics.cell_w, 1.0f), ch = std::max(m.metrics.cell_h, 1.0f);
+    const auto shape = se.grid ? se.grid->cursor_shape
+                     : m.cfg.cursor == CursorShape::beam ? TermCursorShape::beam
+                     : m.cfg.cursor == CursorShape::underline ? TermCursorShape::underscore : TermCursorShape::block;
+    if (shape == TermCursorShape::beam) return {l, t + 1.0f / ch, l + 2.0f / cw, t + 1.0f - 1.0f / ch};
+    if (shape == TermCursorShape::underscore) return {l, t + 1.0f - 3.0f / ch, l + 1.0f, t + 1.0f - 0.5f / ch};
+    return {l, t, l + 1.0f, t + 1.0f};
+}
+
+/// kitty's cursor trail, frame by frame. It plays on a jump of 2+ cells --
+/// an editor's motions, a mouse click, a TUI moving focus -- and snaps where
+/// kitty snaps it (cursor_trail_only_at_prompt and its other rules): output
+/// of a command that is running, the jump to the next prompt when one
+/// finishes, a resize or reflow, a scrolled-back view, a hidden cursor.
+/// Typing moves a cell at a time, so it never trails (and never costs the
+/// echo a frame).
+void step_trail(Model& m, Session& se, float mdt) {
+    const motion::TrailBox to = cursor_box(m, se);
+    const auto cur = se.term->cursor();
+    const float len = m.cfg.cursor_trail;
+    bool animate = m.cfg.motion && m.cfg.cursor_anim != CursorAnim::none && len > 0.0f && cur.visible && m.focused &&
+                   se.term->scroll_offset() == 0 && !modal_open(m);
+    if (animate && !se.term->alt_screen()) {   // the shell's own screen: only moves at its prompt trail
+        const auto& cmds = se.term->commands();
+        if (cmds.empty()) {   // no shell integration to tell a prompt from output: only a move you made trails
+            if (m.time - se.fx.typed_at > 0.5) animate = false;
+        } else {
+            const auto& last = cmds.back();
+            if (last.ran && !last.finished) animate = false;   // a command's output
+            std::uint64_t done = 0;   // the newest command that finished (the newest block is its prompt)
+            for (auto it = cmds.rbegin(); it != cmds.rend(); ++it)
+                if (it->finished) { done = it->id; break; }
+            if (to != se.trail.to && done != se.trail_cmd) {   // the first move since one finished: to its prompt
+                se.trail_cmd = done;
+                animate = false;
+            }
+        }
+    }
+    const std::uint64_t shape = static_cast<std::uint64_t>(se.term->cols()) << 32 | static_cast<std::uint32_t>(se.term->rows());
+    if (shape != se.trail_shape) {   // a resize reflows the screen: its cursor jump is no move
+        se.trail_shape = shape;
+        animate = false;
+    }
+    motion::trail_aim(se.trail, to, animate);
+    motion::trail_step(se.trail, mdt, m.metrics.cell_w, m.metrics.cell_h, 0.1f * len, 0.4f * len, cur.visible);
 }
 
 /// Output for a tab that is not in front: fed and marked unread, and a long
@@ -375,7 +426,8 @@ App::Cmd App::update(Model& m, Msg msg, Time now) {
     // A new toast (any handler bumped the serial) leaves on a timer of its own:
     // one message in 3 s, instead of a frame subscription running until then.
     if (m.toast.serial != toast_before && m.toast.card)
-        cmd = Cmd::batch(std::move(cmd), Cmd::after(std::chrono::milliseconds(ToastModel::kShowMs), Msg{ToastExpired{m.toast.serial}}));
+        cmd = Cmd::batch(std::move(cmd), Cmd::after(std::chrono::milliseconds(m.toast.card->action.empty() ? ToastModel::kShowMs : ToastModel::kActionMs),
+                                                    Msg{ToastExpired{m.toast.serial}}));
     return cmd;
 }
 
@@ -633,16 +685,12 @@ App::Cmd App::update(Model& m, Tick t) {
         se.fx.last_row = cur.row;
     }
     motion::step(se.fx, mdt);
+    step_trail(m, se, mdt);
     if (m.cfg.cursor_anim == CursorAnim::none || !se.cur_known) {
         se.cur_x = tx; se.cur_y = ty; se.cur_known = true;
-        se.fx.tx = tx; se.fx.ty = ty;
         return {};
     }
     motion::move_cursor(se.fx, m.cfg.cursor_anim, se.cur_x, se.cur_y, tx, ty, mdt);
-    {   // the tail follows the head (smear: the head IS the cell)
-        const bool smear = m.cfg.cursor_anim == CursorAnim::smear;
-        motion::move_tail(se.fx, smear ? tx : se.cur_x, smear ? ty : se.cur_y, m.cfg.cursor_trail, mdt, cw, chh);
-    }
     if (!motion::cursor_settled(se.fx, m.cfg.cursor_anim, se.cur_x, se.cur_y, tx, ty) && se.term->scroll_offset() == 0)
         motion::travel(se.fx, m.cfg.cursor_fx, m.metrics.origin_x + (se.cur_x + 0.5f) * cw, m.metrics.origin_y + (se.cur_y + 0.5f) * chh,
                        chh, m.palette);

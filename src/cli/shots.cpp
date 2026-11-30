@@ -813,12 +813,26 @@ if (shot.rfind("fx-", 0) == 0) {
     for (int i = 0; i < 8; ++i) if (shot == std::string{"fx-"} + fxn[i]) k = i;
     const bool smear = shot == "fx-smear" || shot == "fx-comet";
     const bool comet = shot == "fx-comet";
-    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[k, smear, comet](hand::App::Model& m) {
+    if (smear) {   // kitty's trail, caught mid-flight on a real jump at the prompt (comet: a long one)
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[comet](hand::App::Model& m) {
+            m.cfg.cursor_anim = hand::CursorAnim::smear;
+            m.cfg.cursor_trail = comet ? 4.0f : 1.0f;
+            m.cfg.cursor_blink = false;
+            m.focused = true; }}});
+        rt.window().drive_frames(true);   // the frame clock runs, as on screen: Tick steps the trail
+        for (int i = 0; i < 4; ++i) rt.tick();
+        const auto c = rt.model().tab().term->cursor();
+        const std::string home = "\x1b[" + std::to_string(c.row + 1) + ";" + std::to_string(c.col + 1) + "H";
+        rt.send(hand::App::Msg{hand::App::Output{"\x1b[2;64H"}});   // the first move after a command is the jump to its prompt: no trail
+        for (int i = 0; i < 40; ++i) rt.tick();
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.tab().fx.typed_at = m.time; }}});   // a key moved it
+        rt.send(hand::App::Msg{hand::App::Output{home}});         // ...this one, back at the prompt, trails
+        for (int i = 0; i < (comet ? 5 : 2); ++i) rt.tick();
+        rt.window().drive_frames(false);   // frozen mid-flight for the capture
+    }
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[k, smear](hand::App::Model& m) {
+        if (smear) return;
         m.cfg.cursor_fx = static_cast<hand::CursorFx>(k);
-        if (comet) { m.cfg.cursor_anim = hand::CursorAnim::glide; m.cfg.cursor_trail = 4.0f; m.tab().cur_known = true;
-                     const auto cc = m.tab().term->cursor(); m.tab().cur_x = static_cast<float>(cc.col) + 1.5f; m.tab().cur_y = static_cast<float>(cc.row);
-                     m.tab().fx.tx = 38.0f; m.tab().fx.ty = 1.0f; m.focused = true; return; }
-        if (smear) { m.cfg.cursor_anim = hand::CursorAnim::smear; m.tab().cur_known = true; m.tab().fx.tx = 34.0f; m.tab().fx.ty = 2.0f; m.focused = true; return; }
         const float cw = m.metrics.cell_w, ch = m.metrics.cell_h;
         const auto cur = m.tab().term->cursor();
         const float cx = m.metrics.origin_x + (static_cast<float>(cur.col) + 0.5f) * cw;
@@ -851,6 +865,24 @@ if (shot.rfind("files", 0) == 0) {   // the file pane beside a shell in this rep
     if (shot == "files-filter") {
         rt.press_key(mayag::Key::slash, {});
         rt.type("cmk");
+    } else if (shot == "files-tree" || shot == "files-menu" || shot == "files-rename") {
+        // the tree: the first folder ("docs" or so) opened in place, two files marked
+        rt.press_key(mayag::Key::home, {});
+        for (int i = 0; i < 3; ++i) rt.press_key(mayag::Key::down, {});
+        rt.press_key(mayag::Key::right, {});
+        for (int i = 0; i < 50; ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
+        rt.press_key(mayag::Key::down, {});
+        if (shot == "files-tree") {
+            rt.press_key(mayag::Key::space, {});
+            rt.press_key(mayag::Key::space, {});
+        } else if (shot == "files-menu") {
+            rt.press_key(mayag::Key::m, {});
+            rt.press_key(mayag::Key::down, {});
+            rt.press_key(mayag::Key::down, {});
+        } else {
+            rt.press_key(mayag::Key::r, {});
+            rt.type("r");
+        }
     } else {
         for (int i = 0; i < 5; ++i) rt.press_key(mayag::Key::down, {});
     }

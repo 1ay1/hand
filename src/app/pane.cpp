@@ -118,6 +118,17 @@ FilePaneProps pane_props(const Model& m) {
     // the pane's header and toolbar are interface text
     p.text_size = m.font_size;
     p.family = family_of(m.cfg);
+    p.children = m.pane.children;
+    if (m.pane.clip_where == m.pane.where) { p.clip = m.pane.clip; p.clip_cut = m.pane.clip_cut; }
+    else p.clip = m.pane.clip;   // from the other machine: a paste carries it over (never dimmed here)
+    p.undo = m.pane.undo && m.pane.undo_where == m.pane.where ? m.pane.undo_label : std::string{};
+    p.can_back = !m.pane.back.empty();
+    p.can_forward = !m.pane.forward.empty();
+    // the title band sits level with the tab strip and wears its paper: one
+    // line of chrome across the window (the strip's full height even while it
+    // is hidden, so the band never jumps when a second tab opens)
+    p.title_h = std::clamp(m.cfg.tab_height, 22.0f, 60.0f);
+    p.window_controls = pane_holds_corner(m);
     if (m.cfg.files_preview && m.pane.preview && !m.pane.preview_path.empty()) p.preview = m.pane.preview;
     std::string shown = m.pane.path;
     if (m.pane.where.empty()) {   // ~ for home, as the shell writes it
@@ -144,7 +155,43 @@ bool pane_glowing(const Model& m) {
 
 /// List `dir` where the pane looks (a task), and show it. `quiet`: a watch
 /// re-read of the same folder (no spinner; what changed glows).
-static App::Cmd pane_list(Model& m, std::string dir, bool quiet = false) {
+///
+/// Leaving a folder remembers where you were in it (its selected name and
+/// scroll) and arriving at one puts you back there -- or, going up, on the
+/// folder you came out of (ranger, yazi, Finder). `remember`: the move is
+/// one the back/forward history should hold.
+enum class Hist : std::uint8_t { record, keep };
+static std::string selected_name(const Model& m) {
+    const auto props = detail::pane_props(m);
+    const auto rows = file_pane_rows(props, m.pane.ui);
+    const int s = m.pane.ui.sel;
+    if (s < 0 || s >= static_cast<int>(rows.size()) || !rows[static_cast<std::size_t>(s)].e) return {};
+    const auto& r = rows[static_cast<std::size_t>(s)];
+    return r.depth == 0 ? r.e->name : std::string{file_pane_detail::leaf_of(r.dir)};   // a tree row: its top folder
+}
+static App::Cmd pane_list(Model& m, std::string dir, bool quiet = false, Hist hist = Hist::record) {
+    if (!quiet && dir != m.pane.path && !m.pane.path.empty()) {
+        m.pane.spots[m.pane.path] = {selected_name(m), m.pane.ui.scroll.offset.y};
+        if (hist == Hist::record) {
+            m.pane.back.push_back(m.pane.path);
+            if (m.pane.back.size() > 100) m.pane.back.erase(m.pane.back.begin());
+            m.pane.forward.clear();
+        }
+        // where to land: the remembered spot, or the child you came up out of
+        const std::string up_from = m.pane.path.size() > dir.size() && m.pane.path.rfind(dir, 0) == 0
+                                        ? m.pane.path.substr(dir.size() + (dir.back() == '/' ? 0 : 1)) : std::string{};
+        const auto sp = m.pane.spots.find(dir);
+        m.pane.land_on = !up_from.empty() ? up_from.substr(0, up_from.find('/')) : sp != m.pane.spots.end() ? sp->second.name : std::string{};
+        m.pane.ui.scroll.offset.y = up_from.empty() && sp != m.pane.spots.end() ? sp->second.scroll : 0.0f;
+        m.pane.ui.sel = 0;
+        m.pane.ui.marked.clear();
+        m.pane.ui.anchor = -1;
+        m.pane.ui.expanded.clear();
+        m.pane.ui.naming.reset();
+        m.pane.ui.menu.reset();
+    } else if (!quiet && dir == m.pane.path) {
+        m.pane.land_on = selected_name(m);   // a refresh keeps you where you are
+    }
     // A remote folder seen this run: show it now and re-list quietly -- what
     // changed since glows a round trip later, instead of a spinner for one.
     if (!quiet && !m.pane.where.empty() && m.pane.host && !dir.empty())
@@ -197,8 +244,44 @@ App::Cmd App::update(Model& m, PaneWatch) {
     return pane_list(m, m.pane.path, true);
 }
 
+/// The pane shows a different tab now: keep what it showed for the old one,
+/// bring back what it showed for this one (shown at once; pane_sync then
+/// re-reads it quietly, or follows the shell if it moved).
+static App::Cmd pane_refresh_tree(Model& m);
+static bool swap_tab_view(Model& m) {
+    const std::uint64_t now = m.tab().sid.get();
+    if (now == m.pane.shown_for) return false;
+    auto& pn = m.pane;
+    if (pn.shown_for != 0 && !pn.path.empty())
+        pn.by_tab[pn.shown_for] = {pn.where, pn.host, pn.path, pn.followed, pn.follow, pn.entries, pn.children,
+                                   pn.ui.sel, pn.ui.scroll.offset.y, pn.ui.expanded, pn.ui.marked, pn.ui.filter,
+                                   pn.back, pn.forward, pn.spots};
+    pn.shown_for = now;
+    pn.ui.naming.reset(); pn.ui.menu.reset(); pn.ui.drag.reset(); pn.ui.filtering = false; pn.ui.anchor = -1;
+    pn.preview_path.clear();
+    const auto it = pn.by_tab.find(now);
+    if (it == pn.by_tab.end()) {   // a tab the pane never showed: a fresh start where its shell is
+        pn.back.clear(); pn.forward.clear(); pn.spots.clear();
+        pn.ui.expanded.clear(); pn.ui.marked.clear(); pn.ui.filter.clear();
+        pn.children = std::make_shared<std::map<std::string, std::vector<FileEntry>>>();
+        pn.follow = true;
+        return false;
+    }
+    auto v = std::move(it->second);
+    pn.by_tab.erase(it);
+    pn.where = v.where; pn.host = v.host; pn.path = v.path; pn.followed = v.followed; pn.follow = v.follow;
+    pn.entries = std::move(v.entries);
+    pn.children = v.children ? v.children : std::make_shared<std::map<std::string, std::vector<FileEntry>>>();
+    pn.ui.sel = v.sel; pn.ui.scroll.offset.y = v.scroll;
+    pn.ui.expanded = std::move(v.expanded); pn.ui.marked = std::move(v.marked); pn.ui.filter = std::move(v.filter);
+    pn.back = std::move(v.back); pn.forward = std::move(v.forward); pn.spots = std::move(v.spots);
+    pn.loading = false; pn.error.clear(); pn.fresh_at.clear();
+    return true;
+}
+
 App::Cmd App::pane_sync(Model& m) {
     if (!m.pane.open) return {};
+    const bool restored = swap_tab_view(m);
     const Place p = place_of(m);
     const bool moved_machine = p.where != m.pane.where;
     if (moved_machine) {
@@ -210,10 +293,12 @@ App::Cmd App::pane_sync(Model& m) {
         m.pane.ui.scroll.offset.y = 0.0f;
     }
     m.pane.note = p.note;
-    if (!moved_machine && (!m.pane.follow || !m.cfg.files_follow || p.dir == m.pane.followed)) return {};
+    if (!moved_machine && (!m.pane.follow || !m.cfg.files_follow || p.dir == m.pane.followed)) {
+        // back on a tab: what it showed is on screen already; look again, quietly
+        if (restored) return Cmd::batch(pane_list(m, m.pane.path, true), pane_refresh_tree(m), pane_preview(m));
+        return {};
+    }
     m.pane.followed = p.dir;
-    m.pane.ui.sel = 0;
-    m.pane.ui.scroll.offset.y = 0.0f;
     return pane_list(m, p.dir);
 }
 
@@ -252,6 +337,58 @@ App::Cmd App::update(Model& m, PaneResize r) {
     return {};
 }
 
+/// Put the selection on the row whose path (or, top level, name) is `want`;
+/// false when it is not shown.
+static bool select_path(Model& m, const std::string& want) {
+    if (want.empty()) return false;
+    const auto p = detail::pane_props(m);
+    const auto rows = file_pane_rows(p, m.pane.ui);
+    for (std::size_t q = 0; q < rows.size(); ++q) {
+        if (!rows[q].e) continue;
+        if (file_row_path(rows[q], p.sep) == want || (rows[q].depth == 0 && rows[q].e->name == want)) {
+            m.pane.ui.sel = static_cast<int>(q);
+            file_pane_detail::reveal_row(m.pane.ui, static_cast<int>(q), file_pane_detail::row_h(file_pane_detail::name_px(p)));
+            return true;
+        }
+    }
+    return false;
+}
+/// The path of the row selected ("" none).
+static std::string selected_path(const Model& m) {
+    const auto p = detail::pane_props(m);
+    const auto rows = file_pane_rows(p, m.pane.ui);
+    const int s = m.pane.ui.sel;
+    if (s < 0 || s >= static_cast<int>(rows.size()) || !rows[static_cast<std::size_t>(s)].e) return {};
+    return file_row_path(rows[static_cast<std::size_t>(s)], p.sep);
+}
+/// Re-list the open tree folders (a change may have touched them).
+static App::Cmd pane_children(Model& m, const std::string& dir) {
+    if (m.pane.where.empty()) return App::Cmd::task(fx::list_children_local, dir, m.cfg.files_git);
+    if (!m.pane.host || m.cfg.demo) return {};
+    return App::Cmd::task(fx::list_children_remote, *m.pane.host, m.ssh.book, dir);
+}
+static App::Cmd pane_refresh_tree(Model& m) {
+    std::vector<App::Cmd> cmds;
+    for (const auto& d : m.pane.ui.expanded) cmds.push_back(pane_children(m, d));
+    return App::Cmd::batch(std::move(cmds));
+}
+
+App::Cmd App::update(Model& m, PaneChildren c) {
+    if (!m.pane.ui.expanded.count(c.path)) return {};   // closed again meanwhile
+    if (!c.error.empty()) {   // a folder it can't read: closed, and why
+        m.pane.ui.expanded.erase(c.path);
+        m.toast.card = Toast{.title = "Can't open " + std::string{file_pane_detail::leaf_of(c.path)}, .body = c.error, .kind = Toast::Kind::warning};
+        ++m.toast.serial;
+        return {};
+    }
+    const std::string keep = selected_path(m);
+    auto next = std::make_shared<std::map<std::string, std::vector<FileEntry>>>(*m.pane.children);
+    (*next)[c.path] = std::move(c.entries);
+    m.pane.children = std::move(next);
+    (void)select_path(m, keep);   // rows came in above it: stay on the same file
+    return {};
+}
+
 App::Cmd App::update(Model& m, PaneListed r) {
     if (r.token != m.pane.token) return {};   // an older request
     if (!m.pane.where.empty() && m.pane.host && r.error.empty() && !r.path.empty())
@@ -267,17 +404,13 @@ App::Cmd App::update(Model& m, PaneListed r) {
             if (fresh) m.pane.fresh_at[e.name] = m.time;
             changed = changed || fresh || it->second->git != e.git;
         }
-        if (!changed) return {};
-        // keep the selection on the same file as rows come and go
-        const auto vis = file_pane_view(m.pane.entries, m.pane.ui, m.cfg.files_dirs_first);
-        std::string selected;
-        if (!vis.empty()) selected = m.pane.entries[vis[static_cast<std::size_t>(std::clamp(m.pane.ui.sel, 0, static_cast<int>(vis.size()) - 1))].i].name;
+        if (!changed && m.pane.land_on.empty()) return {};
+        // keep the selection on the same file as rows come and go (or land on the one asked for)
+        const std::string selected = !m.pane.land_on.empty() ? std::exchange(m.pane.land_on, {}) : selected_path(m);
         m.pane.entries = std::move(r.entries);
-        const auto now_vis = file_pane_view(m.pane.entries, m.pane.ui, m.cfg.files_dirs_first);
-        for (std::size_t q = 0; q < now_vis.size(); ++q)
-            if (m.pane.entries[now_vis[q].i].name == selected) m.pane.ui.sel = static_cast<int>(q);
-        if (m.pane.fresh_at.count(selected)) m.pane.preview_path.clear();   // re-read its preview
-        return pane_preview(m);
+        (void)select_path(m, selected);
+        if (m.pane.fresh_at.count(std::string{file_pane_detail::leaf_of(selected)})) m.pane.preview_path.clear();   // re-read its preview
+        return Cmd::batch(pane_preview(m), changed ? pane_refresh_tree(m) : Cmd{});
     }
     m.pane.loading = false;
     m.pane.error = r.error;
@@ -285,15 +418,21 @@ App::Cmd App::update(Model& m, PaneListed r) {
     if (r.error.empty() || !r.entries.empty()) m.pane.entries = std::move(r.entries);
     if (m.pane.follow && m.pane.followed.empty()) m.pane.followed = r.path;   // the login dir, resolved
     m.pane.ui.sel = std::clamp(m.pane.ui.sel, 0, std::max(static_cast<int>(m.pane.entries.size()) - 1, 0));
+    if (const std::string want = std::exchange(m.pane.land_on, {}); !want.empty()) (void)select_path(m, want);
     m.pane.preview_path.clear();
-    return pane_preview(m);
+    return Cmd::batch(pane_preview(m), pane_refresh_tree(m));
 }
 
 App::Cmd App::update(Model& m, PaneOp p) {
     using A = FilePaneAction;
     const FileSort sort_before = m.pane.ui.sort;
     const bool hidden_before = m.pane.ui.show_hidden;
+    m.pane.ui.top = m.pane.path;
     p.op(m.pane.ui);
+    if (m.pane.ui.drag && m.pane.ui.drag->release) {   // let go: where the rows go
+        if (m.pane.ui.drag->on) file_pane_drop(m.pane.ui, detail::pane_props(m))(m.pane.ui);
+        else m.pane.ui.drag.reset();
+    }
     if (m.pane.ui.sort != sort_before) m.cfg.files_sort = static_cast<int>(m.pane.ui.sort);
     if (m.pane.ui.show_hidden != hidden_before) m.cfg.files_hidden = m.pane.ui.show_hidden;
     std::vector<Cmd> cmds;
@@ -312,14 +451,11 @@ App::Cmd App::update(Model& m, PaneOp p) {
             case A::Kind::list:
                 m.pane.follow = a.path == m.pane.followed;
                 cmds.push_back(pane_list(m, a.path));
-                m.pane.ui.sel = 0;
-                m.pane.ui.scroll.offset.y = 0.0f;
                 break;
             case A::Kind::follow: {
                 m.pane.follow = true;
                 const Place pl = place_of(m);
                 m.pane.followed = pl.dir;
-                m.pane.ui.sel = 0;
                 cmds.push_back(pane_list(m, pl.dir));
                 break;
             }
@@ -356,9 +492,12 @@ App::Cmd App::update(Model& m, PaneOp p) {
                 [[fallthrough]];
             case A::Kind::download: {
                 if (m.pane.where.empty() || !m.pane.host || m.cfg.demo) break;
-                const std::string name = a.path.substr(a.path.find_last_of('/') + 1);
-                m.pane.busy = "Downloading " + name + "\u2026";
-                cmds.push_back(Cmd::task(fx::download, *m.pane.host, m.ssh.book, a.path, name));
+                const std::vector<std::string> what = a.paths.empty() ? std::vector<std::string>{a.path} : a.paths;
+                for (const auto& f : what) {
+                    const std::string name = f.substr(f.find_last_of('/') + 1);
+                    m.pane.busy = "Downloading " + (what.size() == 1 ? name : std::to_string(what.size()) + " items") + "\u2026";
+                    cmds.push_back(Cmd::task(fx::download, *m.pane.host, m.ssh.book, f, name));
+                }
                 break;
             }
             case A::Kind::upload:
@@ -370,10 +509,172 @@ App::Cmd App::update(Model& m, PaneOp p) {
                 m.pane.ui.focused = false;
                 fit(m);
                 break;
+            // ── where you have been ──
+            case A::Kind::back: case A::Kind::forward: {
+                auto& from = a.kind == A::Kind::back ? m.pane.back : m.pane.forward;
+                auto& to = a.kind == A::Kind::back ? m.pane.forward : m.pane.back;
+                if (from.empty()) break;
+                const std::string dir = from.back();
+                from.pop_back();
+                to.push_back(m.pane.path);
+                m.pane.follow = dir == m.pane.followed;
+                cmds.push_back(pane_list(m, dir, false, Hist::keep));
+                break;
+            }
+            case A::Kind::expand:
+                cmds.push_back(pane_children(m, a.path));
+                break;
+            // ── the files themselves ──
+            case A::Kind::create: case A::Kind::rename: case A::Kind::trash: case A::Kind::duplicate:
+            case A::Kind::move: case A::Kind::undo:
+                cmds.push_back(pane_change(m, a));
+                break;
+            case A::Kind::copy: case A::Kind::cut:
+                if (a.paths.empty()) break;
+                m.pane.clip = a.paths;
+                m.pane.clip_cut = a.kind == A::Kind::cut;
+                m.pane.clip_where = m.pane.where;
+                m.pane.ui.marked.clear();
+                toast(std::string{m.pane.clip_cut ? "Cut " : "Copied "} +
+                          (a.paths.size() == 1 ? std::string{file_pane_detail::leaf_of(a.paths[0])} : std::to_string(a.paths.size()) + " items"),
+                      "p pastes in the folder you pick", Toast::Kind::info);
+                // the paths go on the system clipboard too: paste them into a chat, an editor
+                {
+                    std::string text;
+                    for (const auto& s : a.paths) text += (text.empty() ? "" : "\n") + s;
+                    cmds.push_back(WriteClipboard{text});
+                }
+                break;
+            case A::Kind::paste_into: {
+                if (m.pane.clip.empty()) { toast("Nothing to paste", "y copies, x cuts", Toast::Kind::info); break; }
+                FilePaneAction mv{A::Kind::move, a.path, m.pane.clip, !m.pane.clip_cut};
+                cmds.push_back(pane_change(m, mv));
+                if (m.pane.clip_cut) m.pane.clip.clear();   // a cut moves once
+                break;
+            }
+            case A::Kind::drop_shell: {
+                if (a.paths.empty() || !at_prompt()) break;
+                std::string words;
+                for (const auto& s : a.paths) words += shell_quote(m, s) + " ";
+                m.tab().input += words;
+                m.pane.ui.focused = false;
+                break;
+            }
+            case A::Kind::new_tab:
+                if (!m.pane.where.empty()) break;
+                cmds.push_back(new_tab_in(m, a.path));
+                break;
+            case A::Kind::open_external:
+                if (m.pane.where.empty() && !m.cfg.demo) cmds.push_back(Cmd::run(fx::open_path, a.path));
+                break;
+            case A::Kind::search:   // nothing here matched: ⌘P across the project, with the query typed
+                m.pane.ui.filter.clear();
+                m.pane.ui.filtering = false;
+                m.pane.ui.focused = false;
+                cmds.push_back(update(m, QuickOpen{}));
+                m.quick.q.set(a.path);
+                break;
         }
     }
     cmds.push_back(pane_preview(m));
     return Cmd::batch(std::move(cmds));
 }
+
+// ── the files themselves ──
+
+/// Ask a task to make a change (on this machine or the pane's host), or,
+/// between machines, to carry the files over sftp. Remote deletes ask first:
+/// a server has no Trash.
+App::Cmd App::pane_change(Model& m, const mayag::dsl::FilePaneAction& a) {
+    using A = FilePaneAction;
+    using K = PaneChange::Kind;
+    PaneChange c;
+    c.from = a.paths;
+    c.to = a.path;
+    switch (a.kind) {
+        case A::Kind::create: c.kind = K::create; break;
+        case A::Kind::rename: c.kind = K::rename; break;
+        case A::Kind::trash:
+            c.kind = K::trash;
+            if (!m.pane.where.empty() && m.pane.ask_delete != a.paths) {   // asked first, every time
+                m.pane.ask_delete = a.paths;
+                m.dialog.ask = Ask{.kind = Ask::Kind::delete_remote, .focus = 0};
+                return {};
+            }
+            m.pane.ask_delete.clear();
+            break;
+        case A::Kind::duplicate: c.kind = K::duplicate; break;
+        case A::Kind::move: c.kind = a.copy ? K::copy_into : K::move_into; break;
+        case A::Kind::undo:
+            if (!m.pane.undo) {
+                m.toast.card = Toast{.title = "Nothing to undo", .body = "", .kind = Toast::Kind::info};
+                ++m.toast.serial;
+                return {};
+            }
+            c.kind = K::undo;
+            c.undo = *std::exchange(m.pane.undo, std::nullopt);
+            c.undo_label = m.pane.undo_label;
+            if (m.pane.undo_where != m.pane.where) {   // it was made on the other machine: that is where it goes back
+                m.toast.card = Toast{.title = "Undo where it was done", .body = "open the pane on " + (m.pane.undo_where.empty() ? std::string{"this machine"} : m.pane.undo_where), .kind = Toast::Kind::info};
+                ++m.toast.serial;
+                m.pane.undo = c.undo;
+                return {};
+            }
+            break;
+        default: return {};
+    }
+    if (m.cfg.demo) return {};   // shots and the self-test's demo screen never touch disk
+    m.pane.busy = a.kind == A::Kind::move && !a.copy ? "Moving\u2026" : a.kind == A::Kind::move ? "Copying\u2026" : std::string{};
+    // a paste from the other machine (local <-> host): sftp carries it
+    if (a.kind == A::Kind::move && m.pane.clip_where != m.pane.where && a.paths == m.pane.clip) {
+        std::optional<Host> from_host, to_host;
+        if (!m.pane.clip_where.empty()) if (const auto* h = m.ssh.book.find(m.pane.clip_where)) from_host = *h;
+        if (!m.pane.where.empty()) to_host = m.pane.host;
+        m.pane.busy = "Copying over sftp\u2026";
+        return Cmd::task(fx::pane_transfer, from_host, to_host, m.ssh.book, a.paths, a.path, !a.copy);
+    }
+    if (m.pane.where.empty()) return Cmd::task(fx::pane_change, c);
+    if (!m.pane.host) return {};
+    return Cmd::task(fx::pane_change_remote, *m.pane.host, m.ssh.book, c);
+}
+
+App::Cmd App::update(Model& m, PaneDone d) {
+    m.pane.busy.clear();
+    const bool here = d.where == m.pane.where;
+    if (!d.error.empty()) {
+        m.toast.card = Toast{.title = d.title.empty() ? std::string{"Couldn't do that"} : d.title + ", but not all", .body = d.error,
+                             .kind = Toast::Kind::error};
+        ++m.toast.serial;
+    } else if (!d.title.empty()) {
+        m.toast.card = Toast{.title = d.title, .body = d.undo.kind != PaneUndo::Kind::none ? "\u2318Z takes it back" : "",
+                             .kind = d.undoing ? Toast::Kind::info : Toast::Kind::success,
+                             .action = d.undo.kind != PaneUndo::Kind::none ? "undo" : ""};
+        ++m.toast.serial;
+    }
+    if (d.undo.kind != PaneUndo::Kind::none) {
+        m.pane.undo = d.undo;
+        m.pane.undo_label = d.undo_label;
+        m.pane.undo_where = d.where;
+    } else if (d.undoing) {
+        m.pane.undo.reset();
+    }
+    if (!here || !m.pane.open) return {};
+    // the folder (and the open tree folders) again, landing on what was made
+    if (!d.select.empty()) {
+        const std::string dir{file_pane_detail::parent(d.select)};
+        if (dir != m.pane.path && !m.pane.ui.expanded.count(dir)) {
+            // made deeper than what is open (a/b/c.txt): open the way to it
+            std::string top = d.select;
+            while (!top.empty() && file_pane_detail::parent(top) != m.pane.path && top != m.pane.path) top = file_pane_detail::parent(top);
+            if (!top.empty() && top != d.select) {
+                for (std::string p = file_pane_detail::parent(d.select); p.size() > m.pane.path.size(); p = file_pane_detail::parent(p))
+                    m.pane.ui.expanded.insert(p);
+            }
+        }
+        m.pane.land_on = d.select;
+    }
+    return Cmd::batch(pane_list(m, m.pane.path, true), pane_refresh_tree(m));
+}
+
 
 }  // namespace hand

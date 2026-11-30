@@ -109,20 +109,52 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
         for (int i = 0; i < 60; ++i) { rt.tick(); peak = std::max(peak, rt.model().tab().cur_x); }
         const float goal = static_cast<float>(rt.model().tab().term->cursor().col);
         ok(peak > goal + 0.3f && std::fabs(rt.model().tab().cur_x - goal) < 0.02f, "the spring cursor overshoots, then settles");
-        {   // motion.trail: a longer tail lags further behind the head
-            const auto lag = [&](float len) {
-                rt.send(hand::App::Msg{E2{[len](hand::App::Model& m) {
-                    m.cfg.cursor_anim = hand::CursorAnim::glide; m.cfg.cursor_trail = len; }}});
-                for (int i = 0; i < 60; ++i) rt.tick();
+        {   // kitty's trail: one quad, the corners leading the move arrive first
+            rt.send(hand::App::Msg{E2{[](hand::App::Model& m) {
+                m.cfg.cursor_anim = hand::CursorAnim::smear; m.cfg.cursor_trail = 1.0f; m.focused = true; }}});
+            feed("\x1b[?1049h\x1b[5;1H");   // an editor's screen: its motions trail
+            for (int i = 0; i < 60; ++i) rt.tick();
+            feed("\x1b[5;31H");               // jump 30 cells right
+            for (int i = 0; i < 3; ++i) rt.tick();
+            const auto& tr = rt.model().tab().trail;
+            const float lead = std::fabs(tr.to.r - tr.x[1]), tail = std::fabs(tr.to.l - tr.x[0]);
+            ok(tr.moving && tr.x[0] < tr.to.l - 3.0f && lead < tail * 0.5f,
+               "a 30-cell jump trails: the leading edge is nearly there, the trailing one far behind");
+            ok(rt.model().tab().cur_x == static_cast<float>(rt.model().tab().term->cursor().col),
+               "...while the cursor itself is already at its cell (kitty: the trail travels, not the cursor)");
+            const auto spread = [&](float len) {
+                rt.send(hand::App::Msg{E2{[len](hand::App::Model& m) { m.cfg.cursor_trail = len; }}});
+                for (int i = 0; i < 120; ++i) rt.tick();
                 const int c1 = rt.model().tab().term->cursor().col;
-                feed("\x1b[" + std::to_string(c1 > 20 ? 1 : c1 + 21) + "G");
+                feed("\x1b[" + std::to_string(c1 > 20 ? 1 : c1 + 31) + "G");
                 for (int i = 0; i < 6; ++i) rt.tick();
-                return std::fabs(rt.model().tab().fx.tx - rt.model().tab().cur_x);
+                const auto& t2 = rt.model().tab().trail;
+                return std::max(std::fabs(t2.to.l - t2.x[0]), std::fabs(t2.to.l - t2.x[3]));
             };
-            const float short_ = lag(0.3f), long_ = lag(4.0f);
-            ok(long_ > short_ * 1.5f, "motion.trail sets how far the tail lags (longer = a bigger comet)");
-            for (int i = 0; i < 90; ++i) rt.tick();
-            ok(motion_settled(rt.model()), "...and it always catches up");
+            const float short_ = spread(0.3f), long_ = spread(4.0f);
+            ok(long_ > short_ * 3.0f && long_ > 4.0f, "motion.trail sets how long the trail lingers");
+            for (int i = 0; i < 180; ++i) rt.tick();
+            ok(motion_settled(rt.model()) && !rt.host().frames_on(), "...and it always lands, then asks for no frames");
+            rt.send(hand::App::Msg{E2{[](hand::App::Model& m) { m.cfg.cursor_trail = 1.0f; }}});
+            feed("\x1b[5;32H");
+            rt.tick();
+            ok(!rt.model().tab().trail.moving, "a one-cell move never trails (typing, a TUI redrawing)");
+            feed("\x1b[?1049l");
+            for (int i = 0; i < 60; ++i) rt.tick();
+            // the shell's screen, kitty's cursor_trail_only_at_prompt rules
+            feed("\r\n\x1b]133;A\a$ \x1b]133;B\a\x1b]133;C\a");   // a command runs...
+            for (int i = 0; i < 30; ++i) rt.tick();
+            feed("\x1b[40Gout");                                    // ...and its output moves the cursor
+            rt.tick();
+            ok(!rt.model().tab().trail.moving, "a running command's output does not trail");
+            feed("\x1b]133;D;0\a\r\n\x1b]133;A\a$ \x1b]133;B\a");   // it ends: the jump to the new prompt
+            rt.tick();
+            ok(!rt.model().tab().trail.moving, "...nor the jump to the next prompt");
+            for (int i = 0; i < 30; ++i) rt.tick();
+            feed("\x1b[40G");                                         // at the prompt: end-of-line, a click...
+            rt.tick();
+            ok(rt.model().tab().trail.moving, "...but a jump at the prompt does");
+            for (int i = 0; i < 180; ++i) rt.tick();
         }
         rt.send(hand::App::Msg{E2{[](hand::App::Model& m) { m.cfg.cursor_anim = hand::CursorAnim::glide; m.cfg.bell_shake = true; }}});
         feed("\a");

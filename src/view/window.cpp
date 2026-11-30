@@ -1,10 +1,12 @@
-// hand::view — the window's widget tree: the tab strip over the terminal.
+// hand::view — the window's widget tree: the file pane beside the tabs.
 //
-//   tabbed_window
-//   ├── tab_strip            one TermTabInfo per session         (view/tabs.cpp)
-//   └── the active tab       a terminal: terminal_view + overlays (view/terminal.cpp)
-//       │                    a file: text_editor               (view/editor.cpp)
-//       └── file_pane        the tab's directory, when open (ctrl+shift+e)
+//   row
+//   ├── file_pane                the window's, full height, when open (ctrl+shift+e);
+//   │                            its title band level with the strip
+//   └── tabbed_window
+//       ├── tab_strip            one TermTabInfo per session         (view/tabs.cpp)
+//       └── the active tab       a terminal: terminal_view + overlays (view/terminal.cpp)
+//                                a file: text_editor               (view/editor.cpp)
 //
 // Plus what floats over the whole window -- dialog, toasts, host picker,
 // search, resize readout (view/overlays.cpp) -- and the settings window
@@ -26,20 +28,28 @@ Node App::view(const Model& m) {
     const Ctx& c = ctx();
     view::overlays(c, m);
     Node body = m.tab().file ? view::editor(c, m) : view::terminal(c, m);
-    if (m.pane.open) {   // the active tab's files, beside its terminal
-        Node pane = file_pane(c, "files", m.pane.ui, detail::pane_props(m),
-                              [](FilePaneOp op) -> App::Msg { return App::PaneOp{std::move(op)}; },
-                              [](FilePaneResize r) -> App::Msg { return App::PaneResize{r.begin, r.grow, r.end}; });
-        body = (m.cfg.files_left ? h(node(std::move(pane)), node(std::move(body))) : h(node(std::move(body)), node(std::move(pane))))
-               | width(m.win.x) | height(m.size.y);
-    }
+    // The tabs switch what is in the content column, so the strip spans it and
+    // nothing else; the file pane is the window's, not a tab's, so it runs the
+    // window's full height beside them (VS Code, Zed), its title band level
+    // with the strip.
+    const float side = m.pane.open ? m.pane.width : 0.0f;
     const float full = std::clamp(m.cfg.tab_height, 22.0f, 60.0f);
-    TabbedWindowProps wp{.size = m.win, .strip_full = full, .strip_t = m.strip.t, .bottom = m.cfg.tab_bottom,
+    TabbedWindowProps wp{.size = Vec2{m.win.x - side, m.win.y}, .strip_full = full, .strip_t = m.strip.t, .bottom = m.cfg.tab_bottom,
                          .switch_t = m.strip.switch_t, .switch_dir = m.strip.switch_dir};
     Node strip = m.strip.t > 0.0f ? view::tabs(c, m, full) : Node{};
     // no strip and no system title bar: the window's buttons, small, in the corner
     if (detail::corner_buttons(m)) corner_controls(c, "corner", detail::corner_props(m));
-    return tabbed_window(c, wp, std::move(strip), std::move(body));
+    Node content = tabbed_window(c, wp, std::move(strip), std::move(body));
+    if (!m.pane.open) return content;
+    FilePaneProps pp = detail::pane_props(m);
+    const auto paper = tab_strip_paper(c.theme, m.cfg.tab_style);
+    pp.title_bg = paper.paper;
+    pp.title_line = paper.hairline;
+    Node pane = file_pane(c, "files", m.pane.ui, pp,
+                          [](FilePaneOp op) -> App::Msg { return App::PaneOp{std::move(op)}; },
+                          [](FilePaneResize r) -> App::Msg { return App::PaneResize{r.begin, r.grow, r.end}; });
+    return (m.cfg.files_left ? h(node(std::move(pane)), node(std::move(content))) : h(node(std::move(content)), node(std::move(pane))))
+           | size(m.win.x, m.win.y);
 }
 
 }  // namespace hand

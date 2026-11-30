@@ -119,6 +119,12 @@ struct RawSession {
 void reveal(const std::string& path);
 /// Open a local file in its default app.
 void open_path(const std::string& path);
+/// Move `paths` to the OS's Trash / Recycle Bin, where its own "Put Back"
+/// works. `to`: for each path, where it went ("" when the platform does not
+/// say -- then hand cannot undo it, the Trash can); `error`: the first that
+/// could not go.
+struct Trashed { std::vector<std::string> to; std::string error; };
+[[nodiscard]] Trashed trash(const std::vector<std::string>& paths);
 /// Open a link with the system's opener (`open` on macOS, xdg-open on the
 /// free desktops, the shell's association on Windows). Detached: never waits
 /// for the browser it starts.

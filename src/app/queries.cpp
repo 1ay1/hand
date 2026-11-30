@@ -40,6 +40,10 @@ bool in_pane(const Model& m, float x) {
 bool in_strip(const Model& m, float y) {
     return m.cfg.tab_bottom ? y >= m.win.y - m.strip_h() : y < m.strip_h();
 }
+bool in_strip(const Model& m, Vec2 p) { return !in_pane(m, p.x) && in_strip(m, p.y); }
+/// A file pane on the right of a window with no system title bar holds the
+/// window's top-right corner: the − □ × are in its title band.
+bool pane_holds_corner(const Model& m) { return m.pane.open && !m.cfg.files_left && !m.cfg.decorations; }
 
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se) { return se.proc; }
@@ -217,7 +221,7 @@ bool minimap_on(const Model& m) { return m.cfg.minimap && m.tab().term && !m.tab
 
 float minimap_w(const Model& m) { return minimap_on(m) ? std::max(m.minimap.width, kMinimapRest) : 0.0f; }
 
-bool corner_buttons(const Model& m) { return !m.cfg.decorations && m.strip.t <= 0.0f; }
+bool corner_buttons(const Model& m) { return !m.cfg.decorations && m.strip.t <= 0.0f && !pane_holds_corner(m); }
 
 CornerControlsProps corner_props(const Model& m) {
     const float pane = m.pane.open && !m.cfg.files_left ? m.pane.width : 0.0f;
@@ -302,6 +306,7 @@ void activate(Model& m, std::size_t i) {
     m.tab().unread = m.tab().bell = false;
     m.tab().grid_key = 0;
     m.tab().cur_known = false;              // the cursor appears where it is, no flight across tabs
+    m.tab().trail.known = false;            // ...nor a trail
     m.tab().fx.ps.clear();
     m.minimap.hover_y = -1.0f;
     m.cursor_on = true;

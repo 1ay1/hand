@@ -206,7 +206,7 @@ endif()
 # Which OS: mayag's one answer (MAYAG_SYSTEM: apple | windows | freedesktop |
 # other), never WIN32 / APPLE again here.
 if(MAYAG_SYSTEM STREQUAL "windows")
-    target_link_libraries(hand_core PUBLIC shlwapi)
+    target_link_libraries(hand_core PUBLIC shlwapi shell32)   # shell32: the Recycle Bin (proc::trash)
     # The manifest + version block (res/windows): no stray console from
     # Explorer, per-monitor DPI before the first window, and the UTF-8 code
     # page -- every std::string in hand is UTF-8, and with this so are the

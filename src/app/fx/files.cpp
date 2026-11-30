@@ -202,6 +202,11 @@ void list_local(Sink out, std::uint64_t token, std::string dir, bool git, bool q
     out.send(App::Msg{std::move(r)});
 }
 
+void list_children_local(Sink out, std::string dir, bool git) {
+    auto r = read_dir(0, dir, git);
+    out.send(App::Msg{App::PaneChildren{std::move(dir), std::move(r.entries), std::move(r.error)}});
+}
+
 void preview_local(Sink out, std::string path, int lines) {
     auto pv = read_preview(path, lines);
     out.send(App::Msg{App::PanePreview{std::move(path), std::move(pv)}});

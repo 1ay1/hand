@@ -52,7 +52,7 @@ struct FontPreview {
 
 /// The confirmation dialog: one question at a time.
 struct Ask {
-    enum class Kind : std::uint8_t { paste, close_tab, quit, close_file };
+    enum class Kind : std::uint8_t { paste, close_tab, quit, close_file, delete_remote };
     Kind        kind = Kind::paste;
     TabIndex    tab{0};             ///< close_tab: which
     std::size_t focus = 0;          ///< the focused action (0 = cancel)
@@ -73,6 +73,7 @@ struct ToastModel {
     std::optional<mayag::dsl::Toast> card;
     std::uint64_t                    serial = 0;   ///< bumped by every new toast (++m.toast.serial)
     static constexpr int             kShowMs = 3000;
+    static constexpr int             kActionMs = 6000;   ///< one with a button (undo): time to reach it
 };
 
 }  // namespace hand

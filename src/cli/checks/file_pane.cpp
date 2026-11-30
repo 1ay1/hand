@@ -1,0 +1,378 @@
+// hand::cli::checks — the file pane as a file manager, on a real folder.
+//
+// Everything a person does in it, end to end through hand's own keys and
+// tasks on a scratch folder under the temp dir: going up lands on the folder
+// you left, a refresh keeps your place, each folder remembers where you
+// were, back / forward; the sort turned around; the tree opens in place;
+// marks (space, shift+arrows, ⌘A); new file / folder / a/b/c.txt typed in
+// place, rename with its stem selected, a name already taken refused; copy,
+// cut, paste, duplicate, drop onto a folder; the Trash and undo of every
+// one; the menu by key; no match -> the project search.
+
+#include "suites.hpp"
+#include "../../app/detail.hpp"   // pane_props
+
+#include <hand/app.hpp>
+#include <hand/core/platform.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+namespace hand::cli::checks {
+
+using namespace mayag;
+using namespace mayag::dsl;
+namespace fs = std::filesystem;
+
+void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
+    using E = mayag::Edit<App::Model>;
+    using K = mayag::Key;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path(ec) / ("hand-pane-" + std::to_string(self_pid()));
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "alpha" / "inner", ec);
+    fs::create_directories(root / "beta", ec);
+    for (const char* f : {"a.txt", "b.md", "c.cpp"}) std::ofstream(root / f) << f;
+    std::ofstream(root / "alpha" / "one.txt") << "1";
+    std::ofstream(root / "alpha" / "two.txt") << "22";
+    const std::string R = root.generic_string();
+
+    // the pane on that folder, with real file operations (demo is off just here)
+    rt.send(App::Msg{E{[](App::Model& m) { m.cfg.demo = false; m.cfg.files_watch = false; m.cfg.files_dirs_first = true;
+                                           m.pane.ui.sort = FileSort::name; m.pane.ui.reverse = false; m.pane.undo.reset(); }}});
+    if (!rt.model().pane.open) rt.send(App::Msg{App::TogglePane{}});
+    const auto listed = [&](const std::string& dir) {
+        return rt.settle([dir](const App::Model& m) { return m.pane.path == dir && !m.pane.loading; }, std::chrono::milliseconds(3000));
+    };
+    const auto settled = [&] {   // a change landed and the folder was read again
+        rt.settle([](const App::Model& m) { return m.pane.busy.empty(); }, std::chrono::milliseconds(3000));
+        for (int i = 0; i < 20; ++i) {
+            rt.settle([](const App::Model&) { return false; }, std::chrono::milliseconds(15));
+            rt.tick();
+        }
+    };
+    const auto go = [&](const std::string& p) {
+        rt.send(App::Msg{App::PaneOp{FilePaneOp{[p](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::list, p}); }}}});
+        listed(p);
+        rt.tick();
+    };
+    const auto key = [&](K k, Mods md = {}) {
+        rt.send(App::Msg{E{[](App::Model& m) { m.pane.ui.focused = true; }}});
+        rt.press_key(k, md);
+        rt.tick();
+    };
+    const auto type = [&](std::string_view s) { rt.type(std::string{s}); rt.tick(); };
+    // the rows point into the props: hold them (a fresh copy per call, kept for a few)
+    std::deque<FilePaneProps> held;
+    const auto props_of = [&]() -> const FilePaneProps& {
+        held.push_back(hand::detail::pane_props(rt.model()));
+        if (held.size() > 4) held.pop_front();
+        return held.back();
+    };
+    const auto sel_name = [&]() -> std::string {
+        const auto rows = file_pane_rows(props_of(), rt.model().pane.ui);
+        const int s = rt.model().pane.ui.sel;
+        if (s < 0 || s >= static_cast<int>(rows.size()) || !rows[static_cast<std::size_t>(s)].e) return {};
+        return rows[static_cast<std::size_t>(s)].e->name;
+    };
+    const auto select = [&](const std::string& name) {
+        const auto rows = file_pane_rows(props_of(), rt.model().pane.ui);
+        for (std::size_t q = 0; q < rows.size(); ++q)
+            if (rows[q].e && rows[q].e->name == name)
+                rt.send(App::Msg{E{[q](App::Model& m) { m.pane.ui.sel = static_cast<int>(q); m.pane.ui.marked.clear(); }}});
+        rt.tick();
+    };
+    const Mods cmd = Mods::cmd();
+    const auto exists = [&](const fs::path& p) { std::error_code e2; return fs::exists(p, e2); };
+
+    go(R);
+    ok(rt.model().pane.path == R && rt.model().pane.entries.size() == 5, "the pane lists a real folder (2 folders, 3 files)");
+
+    // ── where you have been ──
+    select("alpha");
+    key(K::enter);
+    listed(R + "/alpha");
+    select("two.txt");
+    key(K::backspace);
+    listed(R);
+    rt.tick();
+    ok(sel_name() == "alpha", "going up lands on the folder you came out of");
+    key(K::enter);
+    listed(R + "/alpha");
+    rt.tick();
+    ok(sel_name() == "two.txt", "...and going back in, on the file you left selected");
+    select("one.txt");
+    key(K::f5);
+    rt.settle([](const App::Model& m) { return !m.pane.loading; }, std::chrono::milliseconds(2000));
+    rt.tick();
+    ok(sel_name() == "one.txt", "a refresh keeps the selection");
+    key(K::left, Mods{.alt = true});
+    listed(R);
+    ok(rt.model().pane.path == R && !rt.model().pane.forward.empty(), "\u2325\u2190 goes back");
+    key(K::right, Mods{.alt = true});
+    listed(R + "/alpha");
+    ok(rt.model().pane.path == R + "/alpha", "...and \u2325\u2192 forward again");
+    key(K::bracket_left);
+    listed(R);
+
+    // ── the order ──
+    {
+        const auto first_file = [&] {
+            const auto rows = file_pane_rows(props_of(), rt.model().pane.ui);
+            for (const auto& r : rows) if (r.e && !r.e->dir) return r.e->name;
+            return std::string{};
+        };
+        const std::string before = first_file();
+        key(K::s, Mods{.shift = true});
+        const std::string after = first_file();
+        ok(before == "a.txt" && after == "c.cpp" && rt.model().pane.ui.reverse, "S turns the sort around (folders stay on top)");
+        key(K::s, Mods{.shift = true});
+    }
+
+    // ── the tree ──
+    select("alpha");
+    key(K::right);
+    rt.settle([&](const App::Model& m) { return m.pane.children->count(R + "/alpha") > 0; }, std::chrono::milliseconds(2000));
+    rt.tick();
+    {
+        const auto rows = file_pane_rows(props_of(), rt.model().pane.ui);
+        bool nested = false;
+        for (const auto& r : rows) nested = nested || (r.e && r.e->name == "one.txt" && r.depth == 1);
+        ok(rt.model().pane.path == R && nested, "\u2192 on a folder opens it in place (its files indented under it)");
+        key(K::right);
+        ok(sel_name() == "inner", "...\u2192 again steps into it");
+        key(K::left);
+        ok(sel_name() == "alpha", "...\u2190 back up to it");
+        key(K::left);
+        ok(!rt.model().pane.ui.expanded.count(R + "/alpha"), "...and \u2190 closes it");
+    }
+
+    // ── new: a file, a folder, a path, a name already taken ──
+    select("a.txt");
+    key(K::a);
+    ok(rt.model().pane.ui.naming.has_value(), "a starts a new name in place");
+    type("new.txt");
+    key(K::enter);
+    settled();
+    ok(exists(root / "new.txt") && sel_name() == "new.txt", "...Enter makes the file, and it is selected");
+    key(K::a, Mods{.shift = true});
+    type("made");
+    key(K::enter);
+    settled();
+    ok(fs::is_directory(root / "made", ec), "A makes a folder");
+    ok(sel_name() == "made", "...and lands on it");
+    key(K::a);
+    type("inside.txt");
+    key(K::enter);
+    settled();
+    ok(exists(root / "made" / "inside.txt") && rt.model().pane.ui.expanded.count(R + "/made"),
+       "a on a folder makes the file inside it, and opens it to show it");
+    select("a.txt");
+    key(K::a);
+    type("deep/er/x.txt");
+    key(K::enter);
+    settled();
+    ok(exists(root / "deep" / "er" / "x.txt"), "a name with slashes makes the folders on its way");
+    select("a.txt");
+    key(K::a);
+    type("b.md");
+    key(K::enter);
+    ok(rt.model().pane.ui.naming && !rt.model().pane.ui.naming->error.empty(), "a name already here is refused, and says why");
+    key(K::escape);
+    ok(!rt.model().pane.ui.naming, "esc lets it go");
+
+    // ── rename ──
+    select("c.cpp");
+    key(K::r);
+    {
+        const auto& n = rt.model().pane.ui.naming;
+        ok(n && n->text.anchor == 0 && n->text.caret == 1, "r renames: the name without its extension is selected");
+    }
+    type("renamed");
+    key(K::enter);
+    settled();
+    ok(exists(root / "renamed.cpp") && !exists(root / "c.cpp") && sel_name() == "renamed.cpp", "...typing replaces it, the extension stays");
+    key(K::z, cmd);
+    settled();
+    ok(exists(root / "c.cpp") && !exists(root / "renamed.cpp"), "\u2318Z takes the rename back");
+
+    // ── marks ──
+    select("a.txt");
+    key(K::space);
+    key(K::space);
+    ok(rt.model().pane.ui.marked.size() == 2, "space marks, then moves on");
+    key(K::escape);
+    ok(rt.model().pane.ui.marked.empty(), "esc unmarks");
+    select("a.txt");
+    key(K::down, Mods{.shift = true});
+    key(K::down, Mods{.shift = true});
+    ok(rt.model().pane.ui.marked.size() == 3, "shift+\u2193 marks a run");
+    key(K::a, cmd);
+    {
+        std::size_t shown = 0;
+        for (const auto& r : file_pane_rows(props_of(), rt.model().pane.ui)) shown += r.e ? 1 : 0;
+        ok(rt.model().pane.ui.marked.size() == shown && shown > 5, "\u2318A marks everything shown (the open folders' rows too)");
+    }
+    key(K::escape);
+
+    // ── duplicate, copy / paste, cut / paste, a drop ──
+    select("a.txt");
+    key(K::d, cmd);
+    settled();
+    ok(exists(root / "a copy.txt"), "\u2318D duplicates beside it, as \u201Ca copy.txt\u201D");
+    key(K::d, cmd);
+    settled();
+    ok(exists(root / "a copy 2.txt") || exists(root / "a copy copy.txt"), "...and again, never over the first copy");
+    select("b.md");
+    key(K::y);
+    ok(rt.model().pane.clip.size() == 1 && !rt.model().pane.clip_cut, "y copies it to the pane's clipboard");
+    select("beta");
+    key(K::right);
+    rt.settle([&](const App::Model& m) { return m.pane.children->count(R + "/beta") > 0; }, std::chrono::milliseconds(2000));
+    select("beta");
+    key(K::p);
+    settled();
+    ok(exists(root / "beta" / "b.md") && exists(root / "b.md"), "p pastes it into the open folder (the original stays)");
+    select("a.txt");
+    key(K::x);
+    select("made");
+    key(K::p);
+    settled();
+    ok(exists(root / "made" / "a.txt") && !exists(root / "a.txt"), "x then p moves it");
+    key(K::z, cmd);
+    settled();
+    ok(exists(root / "a.txt") && !exists(root / "made" / "a.txt"), "\u2318Z moves it back");
+    // a drag onto a folder: the widget's drop, as the release makes it
+    {
+        const std::string src = (root / "c.cpp").generic_string();
+        const auto rows = file_pane_rows(props_of(), rt.model().pane.ui);
+        int to = -1;
+        for (std::size_t q = 0; q < rows.size(); ++q) if (rows[q].e && rows[q].e->name == "made" && rows[q].depth == 0) to = static_cast<int>(q);
+        rt.send(App::Msg{App::PaneOp{FilePaneOp{[src, to](FilePaneState& s) {
+            FileDrag d; d.on = true; d.paths = {src}; d.over = to; d.release = true;
+            s.drag = d;
+        }}}});
+        settled();
+        ok(exists(root / "made" / "c.cpp") && !exists(root / "c.cpp"), "dropping a file on a folder moves it there");
+        rt.send(App::Msg{App::PaneOp{FilePaneOp{[src, to](FilePaneState& s) {
+            FileDrag d; d.on = true; d.paths = {src}; d.over = to; d.release = true;
+            s.drag = d;
+        }}}});
+        settled();
+        ok(!exists(root / "made" / "made"), "...a folder never into itself");
+    }
+
+    // ── the Trash ──
+    select("b.md");
+    key(K::d);
+    settled();
+    ok(!exists(root / "b.md") && rt.model().pane.undo.has_value(), "d moves it to the Trash");
+    ok(rt.model().toast.card && rt.model().toast.card->action == "undo", "...and the toast offers undo");
+    key(K::z, cmd);
+    settled();
+    ok(exists(root / "b.md"), "\u2318Z brings it back from the Trash");
+
+    // ── the menu by key ──
+    select("a.txt");
+    key(K::m);
+    ok(rt.model().pane.ui.menu.has_value() && rt.model().pane.ui.menu->row >= 0, "m opens the row's menu");
+    {
+        const auto items = file_pane_menu(props_of(), rt.model().pane.ui,
+                                          file_pane_rows(props_of(), rt.model().pane.ui), rt.model().pane.ui.menu->row);
+        bool rename = false, trash = false, dup = false;
+        for (const auto& it : items) {
+            rename = rename || it.item.label.rfind("Rename", 0) == 0;
+            trash = trash || it.item.label.find("Trash") != std::string::npos;
+            dup = dup || it.item.label.rfind("Duplicate", 0) == 0;
+        }
+        ok(rename && trash && dup, "...with rename, duplicate and the Trash in it, keys shown");
+    }
+    key(K::down);
+    key(K::enter);   // its first item: Open
+    rt.tick();
+    ok(!rt.model().pane.ui.menu, "\u2193 \u23CE runs an item, and the menu goes");
+    if (rt.model().tab().file) rt.send(App::Msg{App::CloseTab{TabIndex{rt.model().active()}, Confirm::given}});
+    for (int i = 0; i < 4; ++i) rt.tick();
+
+    // ── a filter with no match: the project is one key away ──
+    rt.send(App::Msg{E{[](App::Model& m) { m.pane.ui.focused = true; }}});
+    key(K::slash);
+    type("zzqq");
+    key(K::enter);
+    ok(rt.model().quick.open && rt.model().quick.q.text == "zzqq", "no match here: Enter searches the project for it (\u2318P, typed in)");
+    rt.send(App::Msg{App::QuickOpen{}});   // closed again
+
+    // ── put things back for the suites after ──
+    rt.send(App::Msg{E{[](App::Model& m) { m.pane.ui.expanded.clear(); m.pane.clip.clear(); m.pane.undo.reset(); }}});
+
+    // ── the layout: the panel is the window's, the tabs the content's ──
+    {
+        rt.send(App::Msg{App::NewTab{}});   // two tabs: the strip is there
+        for (int i = 0; i < 60; ++i) rt.tick();
+        const auto pane = rt.node_rect("files");
+        const auto strip = rt.node_rect("tabs");
+        const auto band = rt.node_rect("files.titlebar");
+        const float W = rt.model().win.x, H = rt.model().win.y;
+        ok(pane && pane->top() < 1.0f && std::fabs(pane->height() - H) < 1.0f,
+           "the file pane runs the window's full height (not under the tab strip)");
+        ok(strip && pane && (rt.model().cfg.files_left ? strip->left() >= pane->right() - 1.0f : strip->right() <= pane->left() + 1.0f) &&
+               std::fabs(strip->width() - (W - pane->width())) < 2.0f,
+           "the tab strip spans the content beside it, and nothing else");
+        ok(band && strip && std::fabs(band->top() - strip->top()) < 1.0f && std::fabs(band->height() - strip->height()) < 1.0f,
+           "the pane's title band sits level with the strip: one line of chrome");
+        // a press on the strip's band over the pane's x is the pane's, not a tab's
+        ok(!hand::detail::in_strip(rt.model(), Vec2{pane->center().x, strip->center().y}) &&
+               hand::detail::in_strip(rt.model(), strip->center()),
+           "the strip's hit area is its own column");
+        // docked right, with no system title bar: the window's buttons go with the corner
+        rt.send(App::Msg{E{[](App::Model& m) { m.cfg.files_left = false; m.cfg.decorations = false; App::fit(m); }}});
+        for (int i = 0; i < 6; ++i) rt.tick();
+        const auto pclose = rt.node_rect(dsl::part_id("files", dsl::tab_part_window + 2));
+        ok(pclose && std::fabs(pclose->right() - W) < 1.0f && std::fabs(pclose->top()) < 1.0f &&
+               !rt.node_rect(dsl::part_id("tabs", dsl::tab_part_window + 2)).has_value(),
+           "docked right: the window's \u2212 \u25A1 \u00D7 sit in the pane's band, flush in the corner");
+        rt.send(App::Msg{E{[](App::Model& m) { m.cfg.files_left = true; App::fit(m); }}});
+        for (int i = 0; i < 6; ++i) rt.tick();
+        ok(rt.node_rect(dsl::part_id("tabs", dsl::tab_part_window + 2)).has_value() &&
+               !rt.node_rect(dsl::part_id("files", dsl::tab_part_window + 2)).has_value(),
+           "docked left: they are the strip's again");
+    }
+    // ── each tab's pane ──
+    {
+        const std::size_t second = rt.model().active();
+        rt.send(App::Msg{App::SelectTab{TabIndex{0}}});
+        for (int i = 0; i < 4; ++i) rt.tick();
+        go(R + "/alpha");
+        select("two.txt");
+        const std::string first_path = rt.model().pane.path;
+        rt.send(App::Msg{App::SelectTab{TabIndex{second}}});
+        for (int i = 0; i < 4; ++i) rt.tick();
+        go(R);
+        select("beta");
+        rt.send(App::Msg{App::SelectTab{TabIndex{0}}});
+        for (int i = 0; i < 4; ++i) rt.tick();
+        ok(rt.model().pane.path == first_path && sel_name() == "two.txt",
+           "back on a tab, the pane shows what it showed there (folder and selection), at once");
+        rt.send(App::Msg{App::SelectTab{TabIndex{second}}});
+        for (int i = 0; i < 4; ++i) rt.tick();
+        ok(rt.model().pane.path == R && sel_name() == "beta", "...and the other tab its own");
+        const float pw = rt.model().pane.width;
+        rt.send(App::Msg{App::SelectTab{TabIndex{0}}});
+        for (int i = 0; i < 4; ++i) rt.tick();
+        ok(rt.model().pane.open && rt.model().pane.width == pw, "the panel itself stays put across tabs");
+        rt.send(App::Msg{App::CloseTab{TabIndex{second}, Confirm::given}});
+        for (int i = 0; i < 60; ++i) rt.tick();
+    }
+
+    rt.send(App::Msg{E{[](App::Model& m) { m.cfg.demo = true; }}});
+    rt.send(App::Msg{App::TogglePane{}});
+    if (rt.model().pane.open) rt.send(App::Msg{App::TogglePane{}});
+    for (int i = 0; i < 4; ++i) rt.tick();
+    fs::remove_all(root, ec);
+}
+
+}  // namespace hand::cli::checks

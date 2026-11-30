@@ -24,6 +24,17 @@ void list_remote_pane(Sink out, std::uint64_t token, Host h, HostBook book, std:
     out.send(App::Msg{std::move(r)});
 }
 
+void list_children_remote(Sink out, Host h, HostBook book, std::string dir) {
+    const auto l = sftp::list(h, book, dir);
+    App::PaneChildren r{dir, {}, l.error};
+    for (const auto& e : l.entries) {
+        mayag::dsl::FileEntry f;
+        f.name = e.name; f.dir = e.dir; f.link = e.link; f.size = e.size; f.when = e.when; f.target = e.target;
+        r.entries.push_back(std::move(f));
+    }
+    out.send(App::Msg{std::move(r)});
+}
+
 void list_remote_files(Sink out, Host h, HostBook book, std::string dir) {
     const auto l = sftp::list(h, book, dir);
     App::FilesListed r{h.alias, l.path.empty() ? dir : l.path, {}, l.error};

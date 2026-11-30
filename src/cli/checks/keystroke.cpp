@@ -20,7 +20,7 @@ using namespace mayag;
 
 void keystroke([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
     using E = mayag::Edit<App::Model>;
-    rt.send(App::Msg{E{[](App::Model& m) { m.cfg.cursor_anim = CursorAnim::glide; m.cfg.cursor_trail = 1.0f; m.cfg.cursor_blink = false; }}});
+    rt.send(App::Msg{E{[](App::Model& m) { m.cfg.cursor_anim = CursorAnim::smear; m.cfg.cursor_trail = 1.0f; m.cfg.cursor_blink = false; }}});
     rt.window().drive_frames(true);   // the frame clock runs: Tick moves the cursor
     rt.send(App::Msg{App::Output{"\x1b[2J\x1b[H$ "}});
     for (int i = 0; i < 120; ++i) rt.tick();   // anything from before has settled
@@ -30,10 +30,9 @@ void keystroke([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         rt.send(App::Msg{App::Output{std::string(1, ch)}});                           // ...and its echo came back
         const auto& se = rt.model().tab();
         const auto cur = se.term->cursor();
-        at_cell = at_cell && std::fabs(se.cur_x - static_cast<float>(cur.col)) < 0.001f &&
-                  std::fabs(se.fx.tx - static_cast<float>(cur.col)) < 0.001f;
+        at_cell = at_cell && std::fabs(se.cur_x - static_cast<float>(cur.col)) < 0.001f && !se.trail.moving;
     }
-    ok(at_cell, "a typed key's echo: the cursor (and its tail) is at its cell in the frame that shows it");
+    ok(at_cell, "a typed key's echo: the cursor is at its cell in the frame that shows it, with no trail");
     rt.tick();
     ok(cli::motion_settled(rt.model()) && !rt.host().frames_on(),
        "...and nothing keeps animating after it (an idle surface is shown a refresh sooner)");

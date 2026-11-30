@@ -235,6 +235,9 @@ struct Session {
     float                   sticky_t = 0.0f;      ///< the sticky command header, 0..1 (eased)
     float                   cur_a = 1.0f;         ///< the cursor's opacity: the blink, faded
     motion::State           fx;                   ///< cursor physics + particles
+    motion::Trail           trail;                ///< kitty's cursor trail (corners, cells)
+    std::uint64_t           trail_cmd = 0;        ///< the newest command it last saw finish (a prompt jump)
+    std::uint64_t           trail_shape = 0;      ///< cols, rows it last saw (a resize: no trail)
     double                  active_at = -10.0;    ///< last keystroke / output
     float                   out_shift = 0.0f;     ///< a new line at the live prompt: rows still to glide up
     float                   cur_x = 0.0f, cur_y = 0.0f;   ///< the smooth cursor, in cells

@@ -26,7 +26,7 @@ int selftest(Runtime& rt, Vec2 size) {
         ok(rt.model().tab().term->cols() < g.cols, "a resize reflows the grid");
     }
     // order matters: later suites start from the state earlier ones leave
-    static constexpr std::array<checks::Suite, 22> suites{
+    static constexpr std::array<checks::Suite, 23> suites{
         checks::pty,
         checks::caches_exact,
         checks::keystroke,
@@ -44,16 +44,29 @@ int selftest(Runtime& rt, Vec2 size) {
         checks::tabs,
         checks::tui_mouse,
         checks::pane_drag,
+        checks::file_pane,
         checks::editor,
         checks::remote_files,
         checks::mac,
         checks::ssh,
         checks::config_roundtrip,
     };
-    // HAND_ONLY_SUITE=n: run suite n alone (0-based; iterating on one check)
+    // HAND_ONLY_SUITE=n[,m...]: run those suites alone, in order (0-based;
+    // iterating on one check, or on two that share state)
     const char* only = std::getenv("HAND_ONLY_SUITE");
+    const auto picked = [&](std::size_t si) {
+        if (!only || !*only) return true;
+        for (const char* p = only; *p;) {
+            char* end = nullptr;
+            const long n = std::strtol(p, &end, 10);
+            if (end == p) break;
+            if (n >= 0 && static_cast<std::size_t>(n) == si) return true;
+            p = *end == ',' ? end + 1 : end;
+        }
+        return false;
+    };
     for (std::size_t si = 0; si < suites.size(); ++si) {
-        if (only && *only && static_cast<std::size_t>(std::atoi(only)) != si) continue;
+        if (!picked(si)) continue;
         const auto suite = suites[si];
         suite(rt, size, ok);
         // A toast or the size HUD leaves on a REAL-time timer (no frames while

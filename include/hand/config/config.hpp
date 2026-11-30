@@ -81,11 +81,11 @@ struct Config {
     bool  cursor_blink = true;
     float blink_ms = 500.0f;
     // motion
-    CursorAnim cursor_anim = CursorAnim::glide;   ///< how the cursor travels between cells
+    CursorAnim cursor_anim = CursorAnim::smear;   ///< how the cursor travels; smear = kitty: at its cell, the trail travels
     CursorFx   cursor_fx = CursorFx::none;        ///< a little show at the cursor as you type
     BlinkStyle blink_style = BlinkStyle::fade;
     float      motion_speed = 1.0f;               ///< scales every animation's clock
-    float      cursor_trail = 1.0f;               ///< tail length (× default); 0 = no tail
+    float      cursor_trail = 1.0f;               ///< trail length: scales kitty's decay (0.1 s lead, 0.4 s tail); 0 = none
     bool  cursor_glow = false;
     bool  motion = true;            ///< fades and slides: cursor blink, panels, new lines       ///< a soft light under the cursor
     // window

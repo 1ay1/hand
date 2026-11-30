@@ -16,6 +16,7 @@
 //        ├─ SshMsg       OpenHosts HostsKey ConnectHost ConnectTyped Reconnect HostsLoaded
 //        ├─ ManagerMsg   ToggleManager Manager FilesListed FilesDone UploadPicked TunnelProbe TunnelScan LinkProbed
 //        ├─ PaneMsg      TogglePane PaneOp PaneListed PaneResize PaneWatch PanePreview
+//        │               PaneChildren PaneDone
 //        ├─ EditorMsg    OpenFile FileLoaded EditorOp FileSaved EditorPasted FileWatch FileStat
 //        │               QuickOpen QuickListed QuickKey QuickText QuickPick     files in tabs, ⌘P
 //        │               SearchAll SearchAllKey SearchAllText SearchAllDone SearchAllPick   ⌘⇧F
@@ -229,7 +230,19 @@ struct PaneListed { std::uint64_t token = 0; std::string path; std::vector<mayag
 struct PaneResize { bool begin = false; float grow = 0.0f; bool end = false; };
 struct PaneWatch {};                                               ///< re-read the pane's folder (files.watch)
 struct PanePreview { std::string path; std::optional<mayag::dsl::FilePreview> preview; };
-using PaneMsg = std::variant<TogglePane, PaneOp, PaneListed, PaneResize, PaneWatch, PanePreview>;
+/// An expanded tree folder's entries (the pane's tree), or why not.
+struct PaneChildren { std::string path; std::vector<mayag::dsl::FileEntry> entries; std::string error; };
+/// A change to the files, done. `undo`: how to take it back (empty: it
+/// can't be); `select`: the path to land on once the folder is re-read.
+struct PaneDone {
+    std::string where;                         ///< "" local, else the host's alias it was done on
+    std::string title, error;                  ///< "Renamed a.txt"; error: why not ("" = fine)
+    std::string select;                        ///< the path to put the selection on
+    PaneUndo    undo;
+    std::string undo_label;                    ///< "rename"
+    bool        undoing = false;               ///< this WAS an undo (nothing to offer back)
+};
+using PaneMsg = std::variant<TogglePane, PaneOp, PaneListed, PaneResize, PaneWatch, PanePreview, PaneChildren, PaneDone>;
 
 // ── files in tabs: the editor ──────────────────────────────────────────────
 /// Open `path` in an editor tab (or bring its tab to the front); with a
