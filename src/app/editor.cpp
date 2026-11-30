@@ -171,6 +171,7 @@ App::Cmd App::update(Model& m, FileLoaded l) {
         return {};
     }
     d->st = text_editor_ops::open(l.text, l.path);
+    d->st.ed.soft_wrap = m.cfg.editor_wrap;
     d->disk_mtime = l.mtime;
     // until git answers (or when it is not git's): changes since it was opened
     {

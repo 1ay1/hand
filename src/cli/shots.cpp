@@ -988,7 +988,7 @@ if (shot.rfind("files", 0) == 0) {   // the file pane beside a shell in this rep
     }
 }
 if (shot == "editor" || shot == "editor-find" || shot == "editor-deep" || shot == "editor-complete" || shot == "editor-symbols" ||
-    shot == "editor-changed" || shot == "quick-open" || shot == "search-all") {   // a file from the pane, open in the editor
+    shot == "editor-changed" || shot == "editor-wrap" || shot == "quick-open" || shot == "search-all") {   // a file from the pane, open in the editor
     std::error_code ec;
     const std::string here = std::filesystem::current_path(ec).generic_string();
     const std::string path = here + (shot == "editor-deep" ? "/external/mayag/include/mayag/widget/text_editor.hpp" : "/src/app/editor.cpp");
@@ -999,6 +999,12 @@ if (shot == "editor" || shot == "editor-find" || shot == "editor-deep" || shot =
     for (int i = 0; i < 40; ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
     rt.send(hand::App::Msg{hand::App::OpenFile{path}});
     rt.send(hand::App::Msg{hand::App::FileLoaded{rt.model().tab().sid, path, std::move(text), "", false}});
+    if (shot == "editor-wrap") {   // long comment lines, wrapped at the window's edge
+        rt.press_key(mayag::Key::z, mayag::Mods{.alt = true});
+        for (int i = 0; i < 3; ++i) rt.tick();
+        rt.press_key(mayag::Key::z, mayag::Mods{.alt = true});   // twice: the toggle round-trips
+        rt.press_key(mayag::Key::z, mayag::Mods{.alt = true});
+    }
     for (int i = 0; i < 30; ++i) rt.press_key(mayag::Key::down, {});   // into the code, the caret in an update()
     if (shot == "editor-deep") for (int i = 0; i < 230; ++i) rt.press_key(mayag::Key::down, {});   // deep inside text_editor_ops::key
     rt.press_key(mayag::Key::end, {});

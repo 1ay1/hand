@@ -155,6 +155,7 @@ struct Config {
     bool  files_preview = true;     ///< the selected file's first lines under the list
     float files_preview_lines = 12.0f;
     // the editor (editor tabs)
+    bool  editor_wrap = false;          ///< soft-wrap long lines at the window's edge (alt+z toggles)
     bool  editor_trim = true;           ///< saving drops trailing spaces and tabs (the lines you edited)
     bool  editor_final_newline = true;  ///< saving ends the file with exactly one newline
     bool  editor_minimap = true;        ///< the file at a glance, beside the code

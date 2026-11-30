@@ -243,6 +243,8 @@ const std::vector<Row>& rows() {
         {"files", "preview_lines", "how many lines the preview shows", Kind::number, 3, 40, 1, 0, "", 1, none,
          GET(c.files_preview_lines), SET(c.files_preview_lines = v)},
 
+        {"editor", "wrap", "soft-wrap long lines at the window's edge ({alt}z toggles it for the file in front)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_wrap), SET(c.editor_wrap = v > 0.5f)},
         {"editor", "trim_trailing", "saving drops trailing spaces and tabs on the lines you changed", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.editor_trim), SET(c.editor_trim = v > 0.5f)},
         {"editor", "final_newline", "saving ends the file with exactly one newline", Kind::toggle, 0, 1, 1, 0, "", 1, none,
