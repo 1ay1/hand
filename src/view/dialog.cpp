@@ -48,17 +48,20 @@ TermDialogSpec paste_dialog(const Ctx& c, const Model& m, const Ask& a) {
 TermDialogSpec close_dialog(const Ctx& c, const Model& m, const Ask& a) {
     using T = DialogAction::Tone;
     TermDialogSpec d;
-    if (a.kind == Ask::Kind::delete_remote) {   // a server has no Trash: asked every time, nothing remembered
+    if (a.kind == Ask::Kind::delete_remote) {   // asked every time, nothing remembered
         const auto& ps = m.pane.ask_delete;
-        d.tag = "DELETE";
+        const bool here = m.pane.where.empty();
+        const std::string one = ps.empty() ? std::string{} : ps[0].substr(ps[0].find_last_of("/\\") + 1);
+        d.tag = here ? "TRASH" : "DELETE";
         d.tone = c.theme.danger;
-        d.title = ps.size() == 1 ? "Delete " + ps[0].substr(ps[0].find_last_of('/') + 1) + " on " + m.pane.where + "?"
-                                 : "Delete " + std::to_string(ps.size()) + " items on " + m.pane.where + "?";
-        d.body = "There is no Trash on a server: this can't be undone.";
+        d.title = here ? (ps.size() == 1 ? "Move " + one + " to the Trash?" : "Move " + std::to_string(ps.size()) + " items to the Trash?")
+                       : (ps.size() == 1 ? "Delete " + one + " on " + m.pane.where + "?"
+                                         : "Delete " + std::to_string(ps.size()) + " items on " + m.pane.where + "?");
+        d.body = here ? "You can get them back from the Trash, or with \u2318Z right after." : "There is no Trash on a server: this can't be undone.";
         for (std::size_t i = 0; i < ps.size() && i < 8; ++i) d.preview.push_back({ps[i], false, ""});
         d.preview_more = std::max(static_cast<int>(ps.size()) - 8, 0);
-        d.meta = m.pane.where;
-        d.actions = {{"cancel", "esc", T::normal}, {"delete", "\u23CE", T::danger}};
+        d.meta = here ? std::string{} : m.pane.where;
+        d.actions = {{"cancel", "\u23CE esc", T::normal}, {here ? "move to Trash" : "delete", "\u21E5 then \u23CE", T::danger}};
         return d;
     }
     if (a.kind == Ask::Kind::close_file) {   // unsaved edits: always asked, and saving is offered

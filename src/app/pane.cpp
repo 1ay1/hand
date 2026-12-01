@@ -777,7 +777,8 @@ App::Cmd App::pane_change(Model& m, const mayag::dsl::FilePaneAction& a) {
         case A::Kind::rename: c.kind = K::rename; break;
         case A::Kind::trash:
             c.kind = K::trash;
-            if (!m.pane.where.empty() && m.pane.ask_delete != a.paths) {   // asked first, every time
+            // asked first, every time, here and on a host (cancel is focused: a stray Enter keeps them)
+            if (m.pane.ask_delete != a.paths) {
                 m.pane.ask_delete = a.paths;
                 m.dialog.ask = Ask{.kind = Ask::Kind::delete_remote, .focus = 0};
                 return {};

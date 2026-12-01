@@ -285,11 +285,21 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         fs::remove(outside, ec);
     }
 
-    // ── the Trash ──
+    // ── the Trash: no single key deletes, and it always asks ──
     select("b.md");
     key(K::d);
+    key(K::del);
     settled();
-    ok(!exists(root / "b.md") && rt.model().pane.undo.has_value(), "d moves it to the Trash");
+    ok(exists(root / "b.md") && !rt.model().dialog.ask, "d and Delete alone never delete (no one-key deletes)");
+    key(K::backspace, cmd);
+    const bool asked = rt.model().dialog.ask.has_value();
+    rt.press_key(K::enter);   // Enter is cancel: a stray one keeps the file
+    settled();
+    ok(asked && exists(root / "b.md") && !rt.model().dialog.ask, "\u2318\u232B asks first, and a stray Enter cancels");
+    key(K::backspace, cmd);
+    rt.send(App::Msg{App::Answer::choose(1)});   // the "move to Trash" button
+    settled();
+    ok(!exists(root / "b.md") && rt.model().pane.undo.has_value(), "...only the Trash button moves it to the Trash");
     ok(rt.model().toast.card && rt.model().toast.card->action == "undo", "...and the toast offers undo");
     key(K::z, cmd);
     settled();
