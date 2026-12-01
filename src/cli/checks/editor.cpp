@@ -309,7 +309,6 @@ void editor_in(Runtime& rt, Check& ok) {
             mm.pane.open = true;
             mm.pane.where = "box";
             mm.pane.host = box;
-            mm.pane.follow = false;
         }}});
         const auto go = [&](const std::string& p) {
             rt.send(App::Msg{App::PaneOp{FilePaneOp{[p](FilePaneState& s) { s.out.push_back({A::Kind::list, p}); }}}});

@@ -39,7 +39,7 @@ terminal.
 | `alt+1` … `alt+9` | go to tab N |
 | `ctrl+shift+pgup/pgdn` | move the tab |
 | `ctrl+shift+s` / `h` | SSH picker / the hosts in the sidebar (`e` edits one in the hosts tab) |
-| `ctrl+shift+e` | the file pane: the folder your shell is in, following its `cd` |
+| `ctrl+shift+e` | the file panel: a tree of the terminal's workspace (where its shell began); `cd` reveals the shell's folder in it, marked `>_`; `f` shows it |
 | `⌘`/`ctrl`+click a path | open the file the output names (`src/x.cpp:42:5`) in an editor tab, at that line |
 | `` ctrl+` `` | from an editor tab to the shell it came from, and back |
 | `ctrl+shift+f` | search the scrollback |

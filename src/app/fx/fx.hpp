@@ -142,6 +142,8 @@ void open_remote_external(Sink out, Host h, HostBook book, std::string remote_pa
 /// The host's shared connection and one kept-open channel, ahead of need
 /// (Cmd::task: it blocks on ssh; answers nothing).
 void warm_remote(Sink out, Host h, HostBook book);
+/// Is the host's shared connection up (a socket check, never a login)? PaneLogin{alias, up, answer}.
+void login_check(Sink out, Host h, HostBook book);
 /// The host's link: its shared connection up, then one timed round trip
 /// (LinkProbed: up + rtt, or down + why).
 void probe_link(Sink out, Host h, HostBook book);

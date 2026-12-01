@@ -245,6 +245,9 @@ struct PaneListed { std::uint64_t token = 0; std::string path; std::vector<mayag
 /// then `grow`: the pointer's travel since the press (px wider than the base).
 struct PaneResize { bool begin = false; float grow = 0.0f; bool end = false; };
 struct PaneWatch {};                                               ///< re-read the pane's folder (files.watch)
+/// While the pane waits on a terminal's login: is the host's shared
+/// connection up yet? (`up`: the answer; asked without one, it asks.)
+struct PaneLogin { std::string alias; bool up = false; bool answer = false; };
 struct PanePreview { std::string path; std::optional<mayag::dsl::FilePreview> preview; };
 /// An expanded tree folder's entries (the pane's tree), or why not.
 struct PaneChildren { std::string path; std::vector<mayag::dsl::FileEntry> entries; std::string error; };
@@ -262,7 +265,7 @@ struct PaneDone {
 /// are copied into its folder (uploaded when it shows a host), on the
 /// terminal their paths are typed at the prompt.
 struct Dropped { std::vector<std::string> paths; bool on_pane = false; };
-using PaneMsg = std::variant<TogglePane, PaneOp, PaneListed, PaneResize, PaneWatch, PanePreview, PaneChildren, PaneDone, Dropped>;
+using PaneMsg = std::variant<TogglePane, PaneOp, PaneListed, PaneResize, PaneWatch, PaneLogin, PanePreview, PaneChildren, PaneDone, Dropped>;
 
 // ── files in tabs: the editor ──────────────────────────────────────────────
 /// Open `path` in an editor tab (or bring its tab to the front); with a

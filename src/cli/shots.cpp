@@ -1209,7 +1209,7 @@ if (shot == "hosts" || shot == "sidebar-hosts" || shot == "ssh" || shot == "ssh-
             rt.send(hand::App::Msg{E7{[](hand::App::Model& m) {
                 using FE = mayag::dsl::FileEntry;
                 const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
-                m.pane.open = true; m.pane.follow = false;
+                m.pane.open = true;
                 m.pane.where = "prod-db"; m.pane.host = *m.ssh.book.find("prod-db");
                 m.pane.path = "/etc/nginx"; m.pane.loading = false;
                 m.pane.entries = {FE{.name = "conf.d", .dir = true, .mtime = now - 86400 * 9},

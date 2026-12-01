@@ -227,7 +227,6 @@ App::Cmd App::update(Model& m, RefResolved r) {
     if (r.kind == K::file) return update(m, OpenFile{.path = std::move(r.path), .line = r.line > 0 ? r.line - 1 : -1, .col = std::max(r.col - 1, 0)});
     if (r.kind == K::dir) {   // a folder: the file pane, on it
         Cmd side = show_side(m, 0, false);
-        m.pane.follow = false;
         Cmd go = update(m, PaneOp{FilePaneOp{[p = std::move(r.path)](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::list, p}); }}});
         return Cmd::batch(std::move(side), std::move(go));
     }

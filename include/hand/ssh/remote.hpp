@@ -45,6 +45,11 @@ namespace hand::remote {
 /// Bring the shared connection up ("" fine, else why, for a person).
 /// A live one answers in a few ms; a new one costs one handshake.
 [[nodiscard]] std::string warm(const Host& h, const HostBook& book);
+/// Is the host's shared connection up? Only asks the local socket (a few ms,
+/// never a login attempt, so polling it can't trip a server's fail2ban).
+[[nodiscard]] bool shared_up(const Host& h, const HostBook& book);
+/// An explain()ed error that means "this host needs a password typed".
+[[nodiscard]] bool needs_password(std::string_view explained);
 
 /// Close the host's shared connection (a dead one: the next action reconnects).
 void drop(const Host& h, const HostBook& book);

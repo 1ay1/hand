@@ -46,9 +46,12 @@ struct PaneModel {
     mayag::dsl::FilePaneState              ui;
     std::string                            where;          ///< "" local, else the ssh host's alias
     std::optional<Host>                    host;           ///< the host it lists over SFTP
+    /// The host wants a password and a terminal is logging in to it: the panel
+    /// waits for that login (it polls the shared socket, never the server).
+    bool                                   awaiting_login = false;
     std::string                            path;           ///< the folder shown
-    std::string                            followed;       ///< the shell's directory it last followed
-    bool                                   follow = true;
+    std::string                            followed;       ///< the shell's directory, as last seen (its row is marked >_)
+    std::string                            reveal;         ///< select this row once its folder's contents arrive (a cd revealed it)
     std::uint64_t                          shown_for = 0;  ///< the terminal tab the panel follows now (switching tabs: it follows that one)
     std::vector<mayag::dsl::FileEntry>     entries;
     bool                                   loading = false;
@@ -83,7 +86,7 @@ struct PaneModel {
     /// folders, selection, scroll and history -- at once, then re-read quietly.
     struct TabView {
         std::string where; std::optional<Host> host;
-        std::string path, followed; bool follow = true;
+        std::string path, followed;
         std::vector<mayag::dsl::FileEntry> entries;
         std::shared_ptr<std::map<std::string, std::vector<mayag::dsl::FileEntry>>> children;
         int sel = 0; float scroll = 0.0f;

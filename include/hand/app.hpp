@@ -75,7 +75,7 @@ struct App {
     using TunnelProbe = msg::TunnelProbe; using TunnelScan = msg::TunnelScan; using LinkProbed = msg::LinkProbed;
     using TabLinkProbe = msg::TabLinkProbe;
     using TogglePane = msg::TogglePane; using PaneOp = msg::PaneOp;         using PaneListed = msg::PaneListed;
-    using PaneResize = msg::PaneResize; using PaneWatch = msg::PaneWatch;   using PanePreview = msg::PanePreview;
+    using PaneResize = msg::PaneResize; using PaneWatch = msg::PaneWatch;   using PanePreview = msg::PanePreview; using PaneLogin = msg::PaneLogin;
     using PaneChildren = msg::PaneChildren; using PaneDone = msg::PaneDone; using Dropped = msg::Dropped;
     using OpenFile = msg::OpenFile;     using FileLoaded = msg::FileLoaded; using EditorOp = msg::EditorOp;
     using FileSaved = msg::FileSaved;   using EditorPasted = msg::EditorPasted;
@@ -226,6 +226,7 @@ struct App {
     static Cmd update(Model& m, PaneListed);
     static Cmd update(Model& m, PaneResize);
     static Cmd update(Model& m, PaneWatch);
+    static Cmd update(Model& m, PaneLogin);
     static Cmd update(Model& m, PanePreview);
     static Cmd update(Model& m, PaneChildren);
     static Cmd update(Model& m, PaneDone);

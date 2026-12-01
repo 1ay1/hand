@@ -384,6 +384,26 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
                "sftp listings: dirs first, names with spaces, links with targets");
             ok(hand::sftp::explain("x: Permission denied (publickey,password).", 255).find("wants a password") != std::string::npos,
                "sftp: a password-only host is explained (log in in a terminal, or add a key), not a raw error");
+            {   // the panel on a password host: it waits for the terminal's login, calmly, then lists
+                using A = hand::App;
+                using E = mayag::Edit<A::Model>;
+                hand::Host pw;
+                pw.alias = pw.hostname = "pw.example.invalid";
+                rt.send(A::Msg{E{[pw](A::Model& mm) {
+                    mm.cfg.demo = false; mm.pane.open = true; mm.pane.where = pw.alias; mm.pane.host = pw;
+                    mm.pane.path = ""; mm.pane.entries.clear(); mm.pane.token = 77;
+                }}});
+                rt.send(A::Msg{A::PaneListed{77, "", {}, hand::sftp::explain("x: Permission denied (publickey,password).", 255)}});
+                const auto pp = hand::detail::pane_props(rt.model());
+                ok(rt.model().pane.awaiting_login && pp.error.empty() && pp.waiting.find("password") != std::string::npos,
+                   "a password host: the panel waits for the terminal's login (no red error, it says where to type)");
+                rt.send(A::Msg{A::PaneLogin{pw.alias, false, true}});
+                const bool still = rt.model().pane.awaiting_login;
+                rt.send(A::Msg{A::PaneLogin{pw.alias, true, true}});
+                ok(still && !rt.model().pane.awaiting_login && rt.model().pane.loading,
+                   "...and lists by itself the moment the login is up (no Try again)");
+                rt.send(A::Msg{E{[](A::Model& mm) { mm.cfg.demo = true; mm.pane.where.clear(); mm.pane.host.reset(); mm.pane.loading = false; ++mm.pane.token; }}});
+            }
             const auto mh = hand::parse_mobaxterm_ini(
                 "[Bookmarks_1]\nSubRep=Work\\EU\nImgNum=41\ndb=#109#0%10.1.2.3%2200%root%%-1%-1#MobaFont#0# #-1\n"
                 "rdp=#91#4%r.example%3389%admin%0#MobaFont#0# #-1\n");

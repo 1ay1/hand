@@ -62,14 +62,21 @@ std::vector<std::string> sftp_args(const Host& h, const HostBook& book, const st
     return a;
 }
 
+bool shared_up(const Host& h, const HostBook& book) {
+    if (control_opts(book).empty()) return false;
+    std::vector<std::string> chk = ssh_args(h, book);
+    chk.insert(chk.begin() + 1, {"-O", "check"});
+    const auto r = proc::run(chk, {}, 3000);
+    return r.started && r.code == 0;
+}
+
+constexpr std::string_view kWantsPassword = "This host wants a password.";
+bool needs_password(std::string_view explained) { return explained.rfind(kWantsPassword, 0) == 0; }
+
 std::string warm(const Host& h, const HostBook& book) {
     std::vector<std::string> a = ssh_args(h, book);
     // is it up? (a few ms over the socket)
-    if (!control_opts(book).empty()) {
-        std::vector<std::string> chk = a;
-        chk.insert(chk.begin() + 1, {"-O", "check"});
-        if (const auto r = proc::run(chk, {}, 3000); r.started && r.code == 0) return {};
-    }
+    if (shared_up(h, book)) return {};
     // up a master in the background: -f returns once authenticated, -N runs nothing
     a.insert(a.begin() + 1, {"-f", "-N"});
     const auto r = proc::run(a, {}, 20000);

@@ -11,6 +11,7 @@
 #include "fx/fx.hpp"
 
 #include <hand/core/shellword.hpp>
+#include <hand/ssh/remote.hpp>
 
 
 #include <mayag/widget/toast.hpp>
@@ -106,8 +107,16 @@ FilePaneProps pane_props(const Model& m) {
         if (const auto it = m.pane.fresh_at.find(e.name); it != m.pane.fresh_at.end())
             e.fresh = std::clamp(1.0f - static_cast<float>((m.time - it->second) / 2.5), 0.0f, 1.0f);
     p.loading = m.pane.loading;
-    p.following = m.pane.follow;
+    p.shell_dir = m.pane.followed;   // its row is marked >_
     p.error = m.pane.error;
+    if (m.pane.awaiting_login && m.pane.host) {
+        // where the login happens: a terminal on this host, if one is open
+        int on = -1;
+        for (std::size_t i = 0; i < m.tab_count(); ++i)
+            if (const auto& r = remote_of(m.at(i)); r && r->alias == m.pane.host->alias && m.at(i).pty) { on = static_cast<int>(i); break; }
+        p.waiting = on >= 0 ? "Type the password in tab " + std::to_string(on + 1) + " \u2014 the files appear here as soon as it is in. One login serves both."
+                            : "This host wants a password. ssh to it in a terminal here; the files appear as soon as it is in.";
+    }
     p.busy = m.pane.busy;
     p.note = m.pane.note;
     p.width = m.pane.width;
@@ -226,6 +235,7 @@ static App::Cmd pane_list(Model& m, std::string dir, bool quiet = false, Hist hi
         m.pane.path = dir;
         m.pane.loading = true;
         m.pane.error.clear();
+        m.pane.awaiting_login = false;
     }
     const std::uint64_t token = ++m.pane.token;
     if (m.pane.where.empty())   // read-only, so even demo shots list for real
@@ -266,8 +276,18 @@ App::Cmd App::update(Model& m, PanePreview p) {
 }
 
 App::Cmd App::update(Model& m, PaneWatch) {
+    if (m.pane.awaiting_login) return {};   // PaneLogin watches the socket meanwhile
     if (!m.pane.open || m.pane.loading || m.pane.path.empty() || !m.cfg.files_watch) return {};
     return pane_list(m, m.pane.path, true);
+}
+
+/// While waiting on a login: ask the socket (a task); when it's up, list.
+App::Cmd App::update(Model& m, PaneLogin l) {
+    if (!m.pane.awaiting_login || !m.pane.host || m.pane.host->alias != (l.alias.empty() ? m.pane.host->alias : l.alias)) return {};
+    if (!l.answer) return Cmd::task(fx::login_check, *m.pane.host, m.ssh.book);
+    if (!l.up) return {};
+    m.pane.awaiting_login = false;
+    return pane_list(m, m.pane.path, false);   // the login landed: the folder, now
 }
 
 /// The panel follows another terminal now: keep what it showed for the old
@@ -277,8 +297,9 @@ static App::Cmd pane_refresh_tree(Model& m);
 static bool swap_tab_view(Model& m, std::uint64_t now) {
     if (now == m.pane.shown_for) return false;
     auto& pn = m.pane;
+    pn.awaiting_login = false;   // the re-list after the swap decides again
     if (pn.shown_for != 0 && !pn.path.empty())
-        pn.by_tab[pn.shown_for] = {pn.where, pn.host, pn.path, pn.followed, pn.follow, pn.entries, pn.children,
+        pn.by_tab[pn.shown_for] = {pn.where, pn.host, pn.path, pn.followed, pn.entries, pn.children,
                                    pn.ui.sel, pn.ui.scroll.offset.y, pn.ui.expanded, pn.ui.marked, pn.ui.filter,
                                    pn.back, pn.forward, pn.spots};
     pn.shown_for = now;
@@ -289,12 +310,14 @@ static bool swap_tab_view(Model& m, std::uint64_t now) {
         pn.back.clear(); pn.forward.clear(); pn.spots.clear();
         pn.ui.expanded.clear(); pn.ui.marked.clear(); pn.ui.filter.clear();
         pn.children = std::make_shared<std::map<std::string, std::vector<FileEntry>>>();
-        pn.follow = true;
+        pn.path.clear(); pn.followed.clear(); pn.reveal.clear();
+        pn.entries.clear();
         return false;
     }
     auto v = std::move(it->second);
     pn.by_tab.erase(it);
-    pn.where = v.where; pn.host = v.host; pn.path = v.path; pn.followed = v.followed; pn.follow = v.follow;
+    pn.where = v.where; pn.host = v.host; pn.path = v.path; pn.followed = v.followed;
+    pn.reveal.clear();
     pn.entries = std::move(v.entries);
     pn.children = v.children ? v.children : std::make_shared<std::map<std::string, std::vector<FileEntry>>>();
     pn.ui.sel = v.sel; pn.ui.scroll.offset.y = v.scroll;
@@ -304,11 +327,60 @@ static bool swap_tab_view(Model& m, std::uint64_t now) {
     return true;
 }
 
-/// The file panel follows the TERMINAL. hand is a terminal first: the panel
-/// is where the shell is, and moves when the shell cds. An editor tab is that
-/// shell's work -- in front of it the panel stays on its terminal's folder
-/// (the file's row is marked open), so switching between a shell and the
-/// files it opened never moves the tree. Each terminal keeps its own panel.
+/// The file panel is the TERMINAL's workspace, as a tree. hand is a terminal
+/// first: the tree is rooted where its shell began, and a cd never re-roots it
+/// -- the shell's folder is revealed in place (opened down to, marked >_,
+/// selected), a cd above the top grows the tree upward (what was open stays
+/// open), and only a cd somewhere unrelated starts a new workspace there. An
+/// editor tab is that shell's work: in front of it the tree stays its
+/// terminal's (the file's row is marked open). Each terminal keeps its own.
+static App::Cmd pane_children(Model& m, const std::string& dir);
+static bool select_path(Model& m, const std::string& want);
+namespace {
+/// `d` inside `root` (strictly)?
+bool inside(const std::string& root, const std::string& d) {
+    if (root.empty() || d.size() <= root.size() || d.compare(0, root.size(), root) != 0) return false;
+    const char last = root.back(), next = d[root.size()];
+    return last == '/' || last == '\\' || next == '/' || next == '\\';
+}
+/// Open every folder from the tree's top down to `d` (inclusive), listing the
+/// ones whose contents the tree doesn't have yet.
+void open_down_to(Model& m, const std::string& d, std::vector<App::Cmd>& cmds) {
+    std::vector<std::string> chain;
+    for (std::string q = d; inside(m.pane.path, q); q = file_pane_detail::parent(q)) chain.push_back(q);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+        if (m.pane.ui.expanded.insert(*it).second || !m.pane.children->count(*it)) cmds.push_back(pane_children(m, *it));
+}
+}  // namespace
+
+/// Show the shell's folder `d` in the tree (see pane_sync).
+static App::Cmd reveal_shell(Model& m, const std::string& d) {
+    if (d.empty()) {   // the shell doesn't say (a remote without OSC 7): where you log in, once
+        if (!m.pane.path.empty()) return {};
+        m.pane.followed.clear();
+        return pane_list(m, d);   // PaneListed records the resolved login folder as the shell's
+    }
+    m.pane.followed = d;
+    if (m.pane.path.empty() || (d != m.pane.path && !inside(m.pane.path, d) && !inside(d, m.pane.path)))
+        return pane_list(m, d);   // the first look, or a new workspace
+    m.pane.reveal.clear();
+    if (d == m.pane.path) return {};   // back at the top: its rows are the list itself
+    std::vector<App::Cmd> cmds;
+    if (inside(d, m.pane.path)) {   // above the top: the tree grows upward, what was open stays open
+        const std::string old_top = m.pane.path;
+        auto keep = m.pane.ui.expanded;
+        cmds.push_back(pane_list(m, d, false, Hist::keep));
+        m.pane.ui.expanded = std::move(keep);
+        open_down_to(m, old_top, cmds);
+        m.pane.reveal.clear();   // the shell is at the top: nothing to select below it
+        return App::Cmd::batch(std::move(cmds));
+    }
+    open_down_to(m, d, cmds);   // inside: open down to it, and land on it
+    m.pane.reveal = d;
+    if (select_path(m, d)) m.pane.reveal.clear();
+    return App::Cmd::batch(std::move(cmds));
+}
+
 App::Cmd App::pane_sync(Model& m) {
     if (!m.pane.open || m.pane.view != PaneModel::View::files) return {};   // the hosts view: files catch up when shown
     const Session* anchor = pane_anchor(m);
@@ -316,22 +388,23 @@ App::Cmd App::pane_sync(Model& m) {
     const bool restored = swap_tab_view(m, anchor->sid.get());
     const Place p = place_of(m);
     const bool moved_machine = p.where != m.pane.where;
-    if (moved_machine) {
+    if (moved_machine) {   // a new machine: a new tree, at its shell's directory
         m.pane.where = p.where;
         m.pane.host = p.host;
-        m.pane.follow = true;   // a new machine: start at its shell's directory
+        m.pane.awaiting_login = false;
+        m.pane.path.clear();
         m.pane.entries.clear();
+        m.pane.ui.expanded.clear();
         m.pane.ui.sel = 0;
         m.pane.ui.scroll.offset.y = 0.0f;
     }
     m.pane.note = p.note;
-    if (!moved_machine && (!m.pane.follow || !m.cfg.files_follow || p.dir == m.pane.followed)) {
+    if (!moved_machine && (p.dir == m.pane.followed || (p.dir.empty() && !m.pane.path.empty()))) {
         // back on a terminal: what it showed is on screen already; look again, quietly
         if (restored) return Cmd::batch(pane_list(m, m.pane.path, true), pane_refresh_tree(m), pane_preview(m));
         return {};
     }
-    m.pane.followed = p.dir;
-    return pane_list(m, p.dir);
+    return reveal_shell(m, p.dir);
 }
 
 App::Cmd App::update(Model& m, TogglePane) { return show_side(m, 0, true); }
@@ -359,7 +432,6 @@ App::Cmd App::show_side(Model& m, int view, bool toggle) {
         m.pane.width = m.cfg.files_width;
         m.pane.ui.show_hidden = m.cfg.files_hidden;
         m.pane.ui.sort = static_cast<FileSort>(std::clamp(m.cfg.files_sort, 0, 3));
-        m.pane.follow = m.cfg.files_follow || m.pane.path.empty();
         m.pane.where = "\x01";   // force a fresh look at where the shell is
         fit(m);
     }
@@ -431,7 +503,9 @@ App::Cmd App::update(Model& m, PaneChildren c) {
     auto next = std::make_shared<std::map<std::string, std::vector<FileEntry>>>(*m.pane.children);
     (*next)[c.path] = std::move(c.entries);
     m.pane.children = std::move(next);
-    (void)select_path(m, keep);   // rows came in above it: stay on the same file
+    // a cd revealed a folder: land on it once the rows down to it are in
+    if (!m.pane.reveal.empty() && select_path(m, m.pane.reveal)) m.pane.reveal.clear();
+    else (void)select_path(m, keep);   // rows came in above it: stay on the same file
     return pane_preview(m);       // (a no-op while the selected path is the one previewed)
 }
 
@@ -442,6 +516,8 @@ App::Cmd App::update(Model& m, PaneListed r) {
     if (r.notice == Notice::quiet && !m.pane.error.empty() && r.error.empty() && r.path == m.pane.path)
         r.notice = Notice::loud;   // it works now (the login came up in the terminal): show it, no Try again needed
     if (r.notice == Notice::quiet) {   // a watch re-read: same folder, glow what changed
+        if (!m.pane.where.empty() && m.pane.host && remote::needs_password(r.error) && !m.cfg.demo && r.path == m.pane.path && m.pane.entries.empty())
+            m.pane.awaiting_login = true;   // nothing shown yet, and it needs the terminal's login: wait for it
         if (!r.error.empty() || r.path != m.pane.path) return {};
         std::map<std::string, const FileEntry*> before;
         for (const auto& e : m.pane.entries) before[e.name] = &e;
@@ -461,10 +537,13 @@ App::Cmd App::update(Model& m, PaneListed r) {
         return Cmd::batch(pane_preview(m), changed ? pane_refresh_tree(m) : Cmd{});
     }
     m.pane.loading = false;
-    m.pane.error = r.error;
+    // a password host: the terminal is (or will be) logging in, and its login is
+    // shared -- wait for it calmly instead of failing; the first list after it lands
+    m.pane.awaiting_login = !m.pane.where.empty() && m.pane.host && remote::needs_password(r.error) && !m.cfg.demo;
+    m.pane.error = m.pane.awaiting_login ? std::string{} : r.error;
     m.pane.path = r.path;
     if (r.error.empty() || !r.entries.empty()) m.pane.entries = std::move(r.entries);
-    if (m.pane.follow && m.pane.followed.empty()) m.pane.followed = r.path;   // the login dir, resolved
+    if (m.pane.followed.empty() && r.error.empty()) m.pane.followed = r.path;   // a remote login dir, resolved
     m.pane.ui.sel = std::clamp(m.pane.ui.sel, 0, std::max(static_cast<int>(m.pane.entries.size()) - 1, 0));
     if (const std::string want = std::exchange(m.pane.land_on, {}); !want.empty()) (void)select_path(m, want);
     m.pane.preview_path.clear();
@@ -497,22 +576,19 @@ App::Cmd App::update(Model& m, PaneOp p) {
     for (auto& a : std::exchange(m.pane.ui.out, {})) {
         switch (a.kind) {
             case A::Kind::list:
-                m.pane.follow = a.path == m.pane.followed;
-                cmds.push_back(m.pane.follow ? pane_list(m, a.path) : pane_list(m, a.path));
+                cmds.push_back(pane_list(m, a.path));
                 break;
             case A::Kind::follow: {
-                m.pane.follow = true;
+                // f: show where the shell is (if you browsed away, back into its workspace)
                 const Place pl = place_of(m);
-                m.pane.followed = pl.dir;
-                cmds.push_back(pane_list(m, pl.dir));
+                m.pane.followed.clear();
+                cmds.push_back(reveal_shell(m, pl.dir));
                 break;
             }
             case A::Kind::cd:
                 if (!at_prompt()) break;
                 m.tab().input += cd_command(m, a.path) + "\r";
-                m.pane.follow = true;   // the shell goes there; the pane goes with it
-                m.pane.followed = a.path;
-                if (m.pane.path != a.path) cmds.push_back(pane_list(m, a.path));
+                // the shell goes there; its OSC 7 reveals it in the tree (no re-root: the tree is the workspace)
                 m.pane.ui.focused = false;
                 break;
             case A::Kind::paste:
@@ -565,7 +641,6 @@ App::Cmd App::update(Model& m, PaneOp p) {
                 const std::string dir = from.back();
                 from.pop_back();
                 to.push_back(m.pane.path);
-                m.pane.follow = dir == m.pane.followed;
                 cmds.push_back(pane_list(m, dir, false, Hist::keep));
                 break;
             }

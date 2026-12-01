@@ -385,40 +385,53 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         for (int i = 0; i < 60; ++i) rt.tick();
     }
 
-    // ── the panel follows the terminal: hand is a terminal first ──────────────
-    // The panel is where the shell is. An editor tab is that shell's work: in
-    // front of it the panel does not move (the file's row is marked open).
+    // ── the panel is the terminal's workspace, as a tree ───────────────────────────
+    // A cd inside it reveals the shell's folder in place (never re-roots); a cd
+    // above the top grows it upward; somewhere unrelated is a new workspace.
+    // An editor tab is that shell's work: in front of it the tree doesn't move.
     {
-        const fs::path proj = root / "proj";
+        const fs::path proj = root.parent_path() / ("hand-proj-" + std::to_string(self_pid()));   // outside the tree so far
+        fs::remove_all(proj, ec);
         fs::create_directories(proj / ".git", ec);
         fs::create_directories(proj / "src" / "deep", ec);
         std::ofstream(proj / "src" / "deep" / "x.cpp") << "x";
         const std::string P = proj.generic_string();
         const auto shell_in = [&](const std::string& d) {   // the shell cds there: its OSC 7, as a real one says it
-            rt.send(App::Msg{E{[](App::Model& m) { m.pane.follow = true; }}});
             rt.send(App::Msg{App::Output{"\x1b]7;file://localhost" + d + "\a", rt.model().tab().sid}});
         };
         const auto landed = [&] {
             rt.settle([](const App::Model& m) { return !m.pane.loading; }, std::chrono::milliseconds(3000));
             for (int i = 0; i < 6; ++i) { rt.settle([](const App::Model&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
         };
+        const auto selected = [&] {
+            const auto pp = hand::detail::pane_props(rt.model());
+            const auto rows = file_pane_rows(pp, rt.model().pane.ui);
+            const int s = rt.model().pane.ui.sel;
+            return s >= 0 && s < static_cast<int>(rows.size()) && rows[static_cast<std::size_t>(s)].e ? file_row_path(rows[static_cast<std::size_t>(s)], pp.sep) : std::string{};
+        };
+        shell_in(P);
+        landed();
+        ok(rt.model().pane.path == P, "a cd somewhere unrelated: a new workspace, rooted there");
         shell_in(P + "/src/deep");
         landed();
-        ok(rt.model().pane.path == P + "/src/deep", "the panel is where the shell is -- its folder, not a project root above it (a repo or not)");
+        ok(rt.model().pane.path == P && rt.model().pane.ui.expanded.count(P + "/src") && rt.model().pane.ui.expanded.count(P + "/src/deep")
+               && selected() == P + "/src/deep" && hand::detail::pane_props(rt.model()).shell_dir == P + "/src/deep",
+           ("a cd inside the tree reveals the folder in place: opened down to it, selected, marked >_ -- the top stays (" + selected() + ")").c_str());
         shell_in(P + "/src");
         landed();
-        ok(rt.model().pane.path == P + "/src", "...and goes where the shell cds");
+        ok(rt.model().pane.path == P && rt.model().pane.ui.expanded.count(P + "/src/deep") && selected() == P + "/src",
+           "...cd .. moves the mark, and what was open stays open");
         const std::size_t shell_at = rt.model().active();
         const std::uint64_t tok = rt.model().pane.token;
         // a file the shell opened, in another folder: the panel stays the shell's
         rt.send(App::Msg{App::OpenFile{R + "/alpha/one.txt"}});
         rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, R + "/alpha/one.txt", "1\n", "", false}});
         landed();
-        ok(rt.model().tab().file && rt.model().pane.path == P + "/src" && rt.model().pane.token == tok,
-           "an editor tab in front: the panel stays on its terminal's folder (it never jumps to the file's)");
+        ok(rt.model().tab().file && rt.model().pane.path == P && rt.model().pane.token == tok,
+           "an editor tab in front: the panel stays on its terminal's tree (it never jumps to the file's)");
         rt.send(App::Msg{App::SelectTab{TabIndex{shell_at}}});
         landed();
-        ok(rt.model().pane.path == P + "/src" && rt.model().pane.token == tok, "...and back on the terminal nothing moved either");
+        ok(rt.model().pane.path == P && rt.model().pane.token == tok, "...and back on the terminal nothing moved either");
         {   // rules 6 and 7: an editor tab belongs to its terminal; ⌘P from it looks where the shell is
             const SessionId shell_sid = rt.model().tab().sid;
             rt.send(App::Msg{App::SelectTab{TabIndex{shell_at + 1}}});
@@ -449,6 +462,22 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
             for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                 if (rt.model().at(i).file) { rt.send(App::Msg{App::CloseTab{TabIndex{i}, Confirm::given}}); break; }
         for (int i = 0; i < 4; ++i) rt.tick();
+        // a cd above the top: the tree grows upward, what was open stays open
+        shell_in(P + "/src/deep");
+        landed();
+        shell_in(proj.parent_path().generic_string());
+        landed();
+        ok(rt.model().pane.path == proj.parent_path().generic_string() && rt.model().pane.ui.expanded.count(P)
+               && rt.model().pane.ui.expanded.count(P + "/src/deep"),
+           "cd above the top: the tree grows upward and everything that was open stays open");
+        // f: wherever you browsed, back to the shell's folder in the tree
+        rt.send(App::Msg{App::PaneOp{FilePaneOp{[d = P + "/src"](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::list, d}); }}}});
+        landed();
+        shell_in(P + "/src/deep");
+        rt.send(App::Msg{App::PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::follow, {}}); }}}});
+        landed();
+        ok(selected() == P + "/src/deep", ("f shows where the shell is, in the tree (" + selected() + ")").c_str());
+        fs::remove_all(proj, ec);
     }
 
     rt.send(App::Msg{E{[](App::Model& m) { m.cfg.demo = true; }}});

@@ -161,6 +161,10 @@ void warm_remote(Sink, Host h, HostBook book) {
     if (remote::warm(h, book).empty()) (void)remote::warm_channel(h, book);
 }
 
+void login_check(Sink out, Host h, HostBook book) {
+    out.send(App::Msg{App::PaneLogin{h.alias, remote::shared_up(h, book), true}});
+}
+
 App::LinkProbed probe_link_now(const Host& h, const HostBook& book) {
     // Bring the shared connection up (a no-op when it is), then time one
     // request over the kept-open channel: the round trip every file action

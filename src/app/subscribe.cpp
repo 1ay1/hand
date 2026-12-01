@@ -41,6 +41,9 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
         s.push_back(Sub::every(std::chrono::milliseconds(20000), Msg{TabLinkProbe{}}));
     // the file pane: re-read its folder (new and changed files glow), and follow `ssh` started in a tab
     if (m.pane.open && m.cfg.files_watch) s.push_back(Sub::every(std::chrono::milliseconds(m.pane.where.empty() ? 1500 : 5000), Msg{PaneWatch{}}));
+    // waiting on a terminal's login: ask the local socket twice a second (never
+    // the server) -- the files appear within moments of the password going in
+    if (m.pane.open && m.pane.awaiting_login) s.push_back(Sub::every(std::chrono::milliseconds(500), Msg{PaneLogin{}}));
     // editor.autosave: a 0.5 s check only while some file has unsaved edits
     // (or was left unsaved) -- an idle window keeps no timer
     if (m.cfg.editor_autosave != 0 && !m.cfg.demo &&
