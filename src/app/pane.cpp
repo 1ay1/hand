@@ -109,7 +109,7 @@ FilePaneProps pane_props(const Model& m) {
     p.loading = m.pane.loading;
     p.shell_dir = m.pane.followed;   // its row is marked >_
     p.tree = m.cfg.files_tree;
-    p.following = m.pane.list_follow;
+    p.following = m.pane.following;
     p.compact = m.cfg.files_compact;
     p.error = m.pane.error;
     if (m.pane.awaiting_login && m.pane.host) {
@@ -315,7 +315,7 @@ static bool swap_tab_view(Model& m, std::uint64_t now) {
         pn.back.clear(); pn.forward.clear(); pn.spots.clear();
         pn.ui.expanded.clear(); pn.ui.marked.clear(); pn.ui.filter.clear();
         pn.children = std::make_shared<std::map<std::string, std::vector<FileEntry>>>();
-        pn.path.clear(); pn.followed.clear(); pn.reveal.clear(); pn.workspace.clear(); pn.list_follow = true;
+        pn.path.clear(); pn.followed.clear(); pn.reveal.clear(); pn.workspace.clear(); pn.following = true;
         pn.entries.clear();
         return false;
     }
@@ -323,7 +323,7 @@ static bool swap_tab_view(Model& m, std::uint64_t now) {
     pn.by_tab.erase(it);
     pn.where = v.where; pn.host = v.host; pn.path = v.path; pn.followed = v.followed;
     pn.workspace = v.path;   // the tree it showed is the workspace it comes back to
-    pn.list_follow = v.path == v.followed;
+    pn.following = v.path == v.followed;
     pn.reveal.clear();
     pn.entries = std::move(v.entries);
     pn.children = v.children ? v.children : std::make_shared<std::map<std::string, std::vector<FileEntry>>>();
@@ -369,15 +369,18 @@ static App::Cmd reveal_shell(Model& m, const std::string& d) {
     }
     m.pane.followed = d;
     if (!m.cfg.files_tree) {   // files.view list: one folder at a time, the shell's
-        if (!m.pane.list_follow && !m.pane.path.empty()) return {};   // browsing elsewhere: a cd doesn't yank you back (f / the chip does)
+        if (!m.pane.following && !m.pane.path.empty()) return {};   // browsing elsewhere: a cd doesn't yank you back (f / the chip does)
         m.pane.reveal.clear();
         if (m.pane.workspace.empty() || (d != m.pane.workspace && !inside(m.pane.workspace, d))) m.pane.workspace = d;
         return d == m.pane.path ? App::Cmd{} : pane_list(m, d);
     }
     if (m.pane.path.empty() || (d != m.pane.path && !inside(m.pane.path, d) && !inside(d, m.pane.path))) {
         m.pane.workspace = d;
+        m.pane.following = true;
         return pane_list(m, d);   // the first look, or a new workspace
     }
+    // browsing the tree elsewhere: the >_ mark moves with the shell, the tree stays where you put it
+    if (!m.pane.following) return {};
     m.pane.reveal.clear();
     if (d == m.pane.path) return {};   // back at the top: its rows are the list itself
     std::vector<App::Cmd> cmds;
@@ -410,7 +413,7 @@ App::Cmd App::pane_sync(Model& m) {
         m.pane.awaiting_login = false;
         m.pane.path.clear();
         m.pane.workspace.clear();
-        m.pane.list_follow = true;
+        m.pane.following = true;
         m.pane.entries.clear();
         m.pane.ui.expanded.clear();
         m.pane.ui.sel = 0;
@@ -573,7 +576,15 @@ App::Cmd App::update(Model& m, PaneOp p) {
     const FileSort sort_before = m.pane.ui.sort;
     const bool hidden_before = m.pane.ui.show_hidden;
     m.pane.ui.top = m.pane.path;
+    const int sel_before = m.pane.ui.sel;
+    const std::size_t open_before = m.pane.ui.expanded.size();
+    const bool focused_before = m.pane.ui.focused;
     p.op(m.pane.ui);
+    // the tree: you moved through it yourself (the selection, a fold) -- it stays where you put it;
+    // a cd still moves the >_ mark, and f / the chip follows again
+    if (m.cfg.files_tree && m.pane.following && (focused_before || m.pane.ui.focused) &&
+        (m.pane.ui.sel != sel_before || m.pane.ui.expanded.size() != open_before) && selected_path(m) != m.pane.followed)
+        m.pane.following = false;
     if (m.pane.ui.drag && m.pane.ui.drag->release) {   // let go: where the rows go
         if (m.pane.ui.drag->on) file_pane_drop(m.pane.ui, detail::pane_props(m))(m.pane.ui);
         else m.pane.ui.drag.reset();
@@ -594,7 +605,7 @@ App::Cmd App::update(Model& m, PaneOp p) {
     for (auto& a : std::exchange(m.pane.ui.out, {})) {
         switch (a.kind) {
             case A::Kind::list:
-                if (!m.cfg.files_tree) m.pane.list_follow = a.path == m.pane.followed;   // the list: browsing elsewhere stops following
+                if (!m.cfg.files_tree) m.pane.following = a.path == m.pane.followed;   // the list: browsing elsewhere stops following
                 cmds.push_back(pane_list(m, a.path));
                 break;
             case A::Kind::layout: {   // tree / list from the panel itself: the setting, saved
@@ -603,7 +614,7 @@ App::Cmd App::update(Model& m, PaneOp p) {
                 m.cfg.files_tree = tree;
                 if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::save_config, m.cfg, m.env.config_path));
                 const Place pl = place_of(m);
-                if (!tree) { m.pane.ui.expanded.clear(); m.pane.followed.clear(); m.pane.list_follow = true; cmds.push_back(reveal_shell(m, pl.dir)); break; }
+                if (!tree) { m.pane.ui.expanded.clear(); m.pane.followed.clear(); m.pane.following = true; cmds.push_back(reveal_shell(m, pl.dir)); break; }
                 // back to the tree: its top is the workspace (where the shell began), the shell's folder revealed in it
                 m.pane.followed = pl.dir;
                 const std::string top = !m.pane.workspace.empty() && (pl.dir == m.pane.workspace || inside(m.pane.workspace, pl.dir)) ? m.pane.workspace : pl.dir;
@@ -615,15 +626,16 @@ App::Cmd App::update(Model& m, PaneOp p) {
             case A::Kind::follow: {
                 // f: show where the shell is (if you browsed away, back into its workspace)
                 const Place pl = place_of(m);
-                m.pane.list_follow = true;   // the list follows the shell again
+                m.pane.following = true;   // following the shell again
                 m.pane.followed.clear();
                 cmds.push_back(reveal_shell(m, pl.dir));
+                if (m.cfg.files_tree && !pl.dir.empty() && pl.dir != m.pane.path && select_path(m, pl.dir)) m.pane.reveal.clear();
                 break;
             }
             case A::Kind::cd:
                 if (!at_prompt()) break;
                 m.tab().input += cd_command(m, a.path) + "\r";
-                m.pane.list_follow = true;   // the shell goes there: the list goes with it
+                m.pane.following = true;   // the shell goes there: the list goes with it
                 // the shell goes there; its OSC 7 reveals it in the tree (no re-root: the tree is the workspace)
                 m.pane.ui.focused = false;
                 break;
@@ -677,7 +689,7 @@ App::Cmd App::update(Model& m, PaneOp p) {
                 const std::string dir = from.back();
                 from.pop_back();
                 to.push_back(m.pane.path);
-                if (!m.cfg.files_tree) m.pane.list_follow = dir == m.pane.followed;
+                if (!m.cfg.files_tree) m.pane.following = dir == m.pane.followed;
                 cmds.push_back(pane_list(m, dir, false, Hist::keep));
                 break;
             }

@@ -479,6 +479,19 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         rt.send(App::Msg{App::PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::follow, {}}); }}}});
         landed();
         ok(selected() == P + "/src/deep", ("f shows where the shell is, in the tree (" + selected() + ")").c_str());
+        {   // the tree follows too: moving through it yourself stops it; a cd then moves only the >_ mark
+            const std::string inner = rt.model().pane.path + "/deep";   // a folder inside the tree's current top
+            rt.send(App::Msg{App::PaneOp{FilePaneOp{[](FilePaneState& s) { s.focused = true; s.sel = s.sel == 0 ? 1 : 0; }}}});
+            const bool stopped = !hand::detail::pane_props(rt.model()).following;
+            const int sel = rt.model().pane.ui.sel;
+            shell_in(inner);
+            landed();
+            const bool stayed = rt.model().pane.ui.sel == sel && hand::detail::pane_props(rt.model()).shell_dir == inner;
+            rt.send(App::Msg{App::PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::follow, {}}); }}}});
+            landed();
+            ok(stopped && stayed && hand::detail::pane_props(rt.model()).following && selected() == inner,
+               ("the tree follows too: moving through it stops it (a cd moves only the >_ mark); the chip follows again (" + selected() + ")").c_str());
+        }
         // tree: Enter on a folder opens and closes it in place; the top never moves
         shell_in(P);
         landed();
@@ -500,7 +513,8 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         ok(opened && rt.model().pane.path == P && !rt.model().pane.ui.expanded.count(P + "/src"),
            "files.view tree: Enter on a folder opens it in place, again closes it -- the top never moves");
         // list: one folder at a time, moving with the shell's cd
-        rt.send(App::Msg{E{[](App::Model& m) { m.cfg.files_tree = false; }}});
+        rt.send(App::Msg{App::PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::layout, "list"}); }}}});
+        landed();
         shell_in(P + "/src/deep");
         landed();
         const bool moved = rt.model().pane.path == P + "/src/deep";
