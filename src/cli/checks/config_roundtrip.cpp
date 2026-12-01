@@ -92,12 +92,12 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     }
     {   // two sizes: the terminal (the file list is terminal text) and the interface
         using E = mayag::Edit<hand::App::Model>;
-        const float t0 = rt.model().font_size, u0 = rt.model().ui_font_size;
+        const float t0 = rt.model().font_size, u0 = rt.model().ui_font_size, n0 = hand::detail::pane_props(rt.model()).text_size;
         rt.press_key(mayag::Key::equal, mayag::Mods{.ctrl = true});
         const auto pp = hand::detail::pane_props(rt.model());
-        ok(rt.model().font_size > t0 && hand::App::theme(rt.model()).font_size == u0 && pp.text_size == rt.model().font_size &&
+        ok(rt.model().font_size > t0 && hand::App::theme(rt.model()).font_size == u0 && pp.text_size > n0 &&
                pp.family == hand::detail::family_of(rt.model().cfg),
-           "ctrl+= zooms the terminal and the file list (terminal text) with it; the interface stays");
+           "ctrl+= zooms the terminal and the file list's names with it (compact: interface-sized, still zoomed); the interface stays");
         rt.send(hand::App::Msg{E{[](hand::App::Model& mm) { mm.cfg.ui_follows = true; }}});
         ok(hand::App::theme(rt.model()).font_size > u0, "Scale interface with terminal: the interface zooms with it");
         rt.send(hand::App::Msg{E{[](hand::App::Model& mm) { mm.cfg.ui_follows = false; }}});

@@ -109,6 +109,7 @@ FilePaneProps pane_props(const Model& m) {
     p.loading = m.pane.loading;
     p.shell_dir = m.pane.followed;   // its row is marked >_
     p.tree = m.cfg.files_tree;
+    p.compact = m.cfg.files_compact;
     p.error = m.pane.error;
     if (m.pane.awaiting_login && m.pane.host) {
         // where the login happens: a terminal on this host, if one is open
@@ -131,7 +132,9 @@ FilePaneProps pane_props(const Model& m) {
     p.preview_lines = static_cast<int>(m.cfg.files_preview_lines);
     // the list is terminal text -- the terminal's face and size, zoom included;
     // the pane's header and toolbar are interface text
-    p.text_size = m.font_size;
+    // names: the setting, else by density -- compact sets them in the interface's size (Zed's), comfortable in the terminal's
+    const float zoom = m.font_size / std::max(m.cfg.font_size, 1.0f);   // ctrl+= / ctrl+- scale the panel's names too
+    p.text_size = m.cfg.files_font_size > 0.0f ? m.cfg.files_font_size * zoom : m.cfg.files_compact ? m.ui_font_size * zoom : m.font_size;
     p.family = family_of(m.cfg);
     p.children = m.pane.children;
     if (m.pane.clip_where == m.pane.where) { p.clip = m.pane.clip; p.clip_cut = m.pane.clip_cut; }
@@ -476,7 +479,7 @@ static bool select_path(Model& m, const std::string& want) {
         if (!rows[q].e) continue;
         if (file_row_path(rows[q], p.sep) == want || (rows[q].depth == 0 && rows[q].e->name == want)) {
             m.pane.ui.sel = static_cast<int>(q);
-            file_pane_detail::reveal_row(m.pane.ui, static_cast<int>(q), file_pane_detail::row_h(file_pane_detail::name_px(p)));
+            file_pane_detail::reveal_row(m.pane.ui, static_cast<int>(q), file_pane_detail::row_h(file_pane_detail::name_px(p), p.compact));
             return true;
         }
     }

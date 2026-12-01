@@ -144,15 +144,17 @@ struct Config {
     float files_width = 300.0f;     ///< px; dragging its edge sets this
     bool  files_open = false;       ///< open when hand starts
     bool  files_tree = true;        ///< a tree of the workspace (Zed); off: one folder at a time, moving with the shell's cd
+    bool  files_compact = true;     ///< density: compact (Zed's: tight rows, slim toolbar, no hint footer); off: comfortable
+    float files_font_size = 0.0f;   ///< names, px; 0 = auto (compact: the interface's size, like Zed; comfortable: the terminal's)
     bool  files_hidden = false;     ///< show dotfiles
     bool  files_dirs_first = true;
     int   files_sort = 0;           ///< name / modified / size / type
     bool  files_git = true;         ///< colour files and folders by git status (local folders in a repo)
     bool  files_size_bars = true;   ///< a bar under each file: its size against the folder's largest
-    bool  files_age = true;         ///< how long ago each file changed ("4m", "2d")
+    bool  files_age = false;        ///< how long ago each file changed ("4m", "2d")
     bool  files_type_colors = true; ///< icons tinted by kind: code, config, docs, images, archives
     bool  files_watch = true;       ///< re-read the folder while open; new and changed files glow
-    bool  files_preview = true;     ///< the selected file's first lines under the list
+    bool  files_preview = false;    ///< the selected file's first lines under the list
     float files_preview_lines = 12.0f;
     // the editor (editor tabs)
     bool  editor_wrap = false;          ///< soft-wrap long lines at the window's edge (alt+z toggles)
