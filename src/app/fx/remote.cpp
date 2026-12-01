@@ -29,6 +29,8 @@ sftp::Listing list_rich(const Host& h, const HostBook& book, const std::string& 
         "for f in .* *; do [ -e \"$f\" ] || [ -L \"$f\" ] || continue; m=$(stat -c %Y -- \"$f\" 2>/dev/null || stat -f %m -- \"$f\" 2>/dev/null) && printf '%s\\t%s\\n' \"$m\" \"$f\"; done; "} +
         (git ? "echo '\x01git'; p=$(git rev-parse --show-prefix 2>/dev/null) && { printf '%s\\n' \"$p\"; git --no-optional-locks status --porcelain=v1 -z --untracked-files=normal -- . 2>/dev/null; }" : "");
     const proc::Result r = remote::exec_sh(h, book, script, {dir}, {}, 20000);
+    // ssh itself failed (255: no login, no route): sftp would fail the same way, only vaguer
+    if (r.started && !r.timed_out && r.code == 255) return sftp::Listing{dir, {}, remote::explain(r.err, r.code)};
     if (!r.started || r.timed_out || (r.code != 0 && r.code != 2)) return sftp::list(h, book, dir);   // no usable shell: sftp
     if (r.code == 2) return sftp::Listing{dir, {}, "No such file or directory"};
     const std::size_t mt = r.out.find("\x01mtimes\n"), gt = r.out.find("\x01git\n");

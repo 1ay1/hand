@@ -5,6 +5,7 @@
 
 #include <hand/core/platform.hpp>
 #include <hand/core/shell.hpp>
+#include <hand/ssh/remote.hpp>
 
 #include <algorithm>
 
@@ -31,6 +32,10 @@ App::Msg spawn(SessionId sid, Launch l) {
         spec.env.insert(spec.env.end(), si.env.begin(), si.env.end());
         spec.args.insert(spec.args.end(), si.args.begin(), si.args.end());
         reflow_aware = si.reflow_aware;
+        // an ssh typed at it shares hand's connection to that host, so the file
+        // panel joins the login instead of asking for one it can't answer
+        if (l.share_ssh)
+            if (const std::string d = remote::control_dir(); !d.empty()) spec.env.emplace_back("HAND_SSH_CONTROL", d);
     }
     PtyRef p = PtyRef::make(spec);
     App::Spawned s{.sid = sid, .reflow_aware = reflow_aware};

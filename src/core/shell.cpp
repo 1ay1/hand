@@ -54,6 +54,18 @@ function __hand_postexec --on-event fish_postexec
     printf '\e]133;D;%s\a' $status
 end
 __hand_osc7
+# an ssh typed here shares its login with hand's file panel (the panel joins
+# the connection; a password asked once serves both), as hand's own ssh tabs
+# do -- unless your ssh config already shares connections its own way
+if set -q HAND_SSH_CONTROL
+    function ssh --wraps ssh
+        if command ssh -G $argv 2>/dev/null | string match -q 'controlmaster false'
+            command ssh -o ControlMaster=auto -o "ControlPath=$HAND_SSH_CONTROL/%C" -o ControlPersist=10m $argv
+        else
+            command ssh $argv
+        end
+    end
+end
 )FISH";
 
 constexpr const char* kZsh = R"ZSH(# hand shell integration (injected; your config is untouched)
@@ -72,6 +84,9 @@ if [[ -o interactive && -z "$__hand_si" ]]; then
   __hand_preexec() { __hand_ran=1; print -n "\e]133;C\a"; }
   add-zsh-hook precmd __hand_precmd
   add-zsh-hook preexec __hand_preexec
+  if [[ -n "$HAND_SSH_CONTROL" ]]; then   # an ssh typed here shares its login with the file panel
+    ssh() { if command ssh -G "$@" 2>/dev/null | grep -qx 'controlmaster false'; then command ssh -o ControlMaster=auto -o "ControlPath=$HAND_SSH_CONTROL/%C" -o ControlPersist=10m "$@"; else command ssh "$@"; fi; }
+  fi
 fi
 )ZSH";
 
@@ -86,6 +101,9 @@ if [[ $- == *i* && -z "$__hand_si" ]]; then
   PROMPT_COMMAND="__hand_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
   PS1="$PS1\[\e]133;B\a\]"
   PS0="\[\e]133;C\a\]$PS0"
+  if [[ -n "$HAND_SSH_CONTROL" ]]; then   # an ssh typed here shares its login with the file panel
+    ssh() { if command ssh -G "$@" 2>/dev/null | grep -qx 'controlmaster false'; then command ssh -o ControlMaster=auto -o "ControlPath=$HAND_SSH_CONTROL/%C" -o ControlPersist=10m "$@"; else command ssh "$@"; fi; }
+  fi
 fi
 )BASH";
 

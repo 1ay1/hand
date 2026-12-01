@@ -439,6 +439,8 @@ App::Cmd App::update(Model& m, PaneListed r) {
     if (r.token != m.pane.token) return {};   // an older request
     if (!m.pane.where.empty() && m.pane.host && r.error.empty() && !r.path.empty())
         m.remote_dirs.put(m.pane.host->alias + '\x1f' + r.path, r.entries);   // what returning here shows at once
+    if (r.notice == Notice::quiet && !m.pane.error.empty() && r.error.empty() && r.path == m.pane.path)
+        r.notice = Notice::loud;   // it works now (the login came up in the terminal): show it, no Try again needed
     if (r.notice == Notice::quiet) {   // a watch re-read: same folder, glow what changed
         if (!r.error.empty() || r.path != m.pane.path) return {};
         std::map<std::string, const FileEntry*> before;

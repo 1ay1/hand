@@ -56,6 +56,7 @@ struct SshTarget { Host host; HostBook book; SshFlags flags; };
 struct Launch {
     PtySpec                  spec;
     bool                     integrate = false;
+    bool                     share_ssh = false;   ///< an ssh typed in it joins hand's shared connections (HAND_SSH_CONTROL)
     std::optional<SshTarget> ssh;
     std::string              command_line;   ///< `-e "a b | c"`: run through the OS's runner (sh -c / cmd /c)
 };

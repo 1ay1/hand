@@ -157,7 +157,8 @@ App::Session App::spawn_session(Model& m, const std::string& cwd) {
                       .shell = cmdline ? std::string{} : m.cfg.shell_cli.empty() ? m.cfg.shell : m.cfg.shell_cli,
                       .args = m.cfg.shell_cli.empty() ? std::vector<std::string>{} : m.cfg.shell_args,
                       .cwd = cwd},
-             .integrate = m.cfg.shell_integration && !cmdline && m.cfg.shell_args.empty()};
+             .integrate = m.cfg.shell_integration && !cmdline && m.cfg.shell_args.empty(),
+             .share_ssh = m.cfg.ssh_multiplex};   // the shell's ssh asks ssh -G whether your config already shares
     if (cmdline) l.command_line = m.cfg.shell_cli;
     if (!cwd.empty()) l.spec.env.emplace_back("PWD", cwd);
     se.launch = std::move(l);   // the drain after this step starts it (fx::spawn)

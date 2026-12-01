@@ -76,7 +76,7 @@ TermDialogSpec close_dialog(const Ctx& c, const Model& m, const Ask& a) {
     const bool quit = a.kind == Ask::Kind::quit;
     std::vector<std::size_t> which;
     if (quit) for (std::size_t i = 0; i < m.tab_count(); ++i) which.push_back(i);
-    else which.push_back(a.tab.get());
+    else if (a.tab.get() < m.tab_count()) which.push_back(a.tab.get());   // the tab may have closed under the question
     int busy = 0;
     for (std::size_t i : which) {
         std::string el;

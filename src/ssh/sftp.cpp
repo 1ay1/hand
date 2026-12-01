@@ -20,7 +20,14 @@ proc::Result run_batch(const Host& h, const HostBook& book, const std::string& b
     // sftp runs ssh with -oControlMaster=no before our options (first value
     // wins), so it can JOIN the host's shared connection but never start one:
     // bring it up first (a ~30 ms check when the terminal's login already did).
-    (void)remote::warm(h, book);
+    // If it can't come up, sftp would only say "Connection closed": say why.
+    if (std::string why = remote::warm(h, book); !why.empty()) {
+        proc::Result r;
+        r.started = true;
+        r.code = 255;
+        r.err = std::move(why);
+        return r;
+    }
     const std::string file = proc::temp_path("hand-sftp");
     {
         std::ofstream out{file, std::ios::binary};

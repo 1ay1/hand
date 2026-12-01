@@ -271,7 +271,7 @@ std::string explain(std::string_view err, int code) {
     const std::string e{err};
     const auto has = [&](const char* s) { return e.find(s) != std::string::npos; };
     if (has("Permission denied (publickey") || has("Permission denied (") || has("keyboard-interactive"))
-        return "This host wants a password. Files need key login: add a key file to the host (or its folder), then ssh-copy-id it.";
+        return "This host wants a password. Log in with ssh in a hand terminal (the panel shares that login), or add a key with ssh-copy-id.";
     if (has("Host key verification failed")) return "The host key is not trusted yet. Connect once in a tab to accept it, then try again.";
     if (has("Could not resolve hostname")) return "The host name does not resolve. Check Host, or your VPN.";
     if (has("timed out") || has("Connection timed out")) return "The connection timed out. Is the host up, and reachable from here?";
