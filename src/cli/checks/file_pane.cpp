@@ -508,6 +508,16 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         landed();
         enter_on(P + "/src/deep");
         ok(moved && rt.model().pane.path == P + "/src/deep", "files.view list: the panel moves with the shell's cd, and Enter on a folder goes into it");
+        // browsing elsewhere in the list stops following; the chip (f) brings it back
+        rt.send(App::Msg{App::PaneOp{FilePaneOp{[d = R](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::list, d}); }}}});
+        landed();
+        shell_in(P + "/src");
+        landed();
+        const bool stayed = rt.model().pane.path == R && !hand::detail::pane_props(rt.model()).following;
+        rt.send(App::Msg{App::PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::follow, {}}); }}}});
+        landed();
+        ok(stayed && rt.model().pane.path == P + "/src" && hand::detail::pane_props(rt.model()).following,
+           "files.view list: browsing away stops following (a cd doesn't yank you back); the follow chip brings it back");
         // the switch in the panel itself (v): back to the tree -- its top is the workspace, the shell's folder revealed
         rt.send(App::Msg{App::PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::layout, "tree"}); }}}});
         landed();
