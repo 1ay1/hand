@@ -62,7 +62,7 @@ TermDialogSpec close_dialog(const Ctx& c, const Model& m, const Ask& a) {
         return d;
     }
     if (a.kind == Ask::Kind::close_file) {   // unsaved edits: always asked, and saving is offered
-        const Session& se = m.at(std::min(a.tab.get(), m.tab_count() - 1));
+        const Session& se = m.at(m.tabs.find(a.sid).value_or(m.active()));
         const std::string path = se.file ? se.file->path : std::string{};
         const std::string name = path.substr(path.find_last_of("/\\") + 1);
         d.tag = "UNSAVED";
@@ -76,7 +76,8 @@ TermDialogSpec close_dialog(const Ctx& c, const Model& m, const Ask& a) {
     const bool quit = a.kind == Ask::Kind::quit;
     std::vector<std::size_t> which;
     if (quit) for (std::size_t i = 0; i < m.tab_count(); ++i) which.push_back(i);
-    else if (a.tab.get() < m.tab_count()) which.push_back(a.tab.get());   // the tab may have closed under the question
+    const std::optional<std::size_t> at = m.tabs.find(a.sid);   // where that tab is now (it may have moved)
+    if (!quit && at) which.push_back(*at);
     int busy = 0;
     for (std::size_t i : which) {
         std::string el;
@@ -87,7 +88,7 @@ TermDialogSpec close_dialog(const Ctx& c, const Model& m, const Ask& a) {
     }
     d.tag = quit ? "QUIT" : "CLOSE";
     d.tone = c.theme.danger;
-    d.title = quit ? "Quit hand?" : "Close tab " + std::to_string(a.tab.get() + 1) + "?";
+    d.title = quit ? "Quit hand?" : "Close tab " + std::to_string(at.value_or(0) + 1) + "?";
     d.body = busy == 0 ? (quit ? "Every tab closes with it." : "Nothing is running in it.")
            : busy == 1 ? "Something is still running \u2014 closing ends it."
                        : std::to_string(busy) + " tabs still have something running \u2014 closing ends them.";

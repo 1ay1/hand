@@ -44,13 +44,13 @@ App::Cmd App::update(Model& m, CloseTab c) {
     // unsaved edits are always asked about -- "close.confirm never" is about
     // running programs, and a lost edit can't be got back
     if (c.confirm == Confirm::asking && !m.dialog.ask && m.at(i).file && !m.at(i).file->loading && m.at(i).file->st.ed.dirty()) {
-        m.dialog.ask = Ask{.kind = Ask::Kind::close_file, .tab = c.tab, .focus = 2};
+        m.dialog.ask = Ask{.kind = Ask::Kind::close_file, .sid = m.at(i).sid, .focus = 2};
         return {};
     }
     if (c.confirm == Confirm::asking && m.cfg.close_confirm != CloseConfirm::never && !m.dialog.ask) {
         const bool busy = !busy_of(m, m.at(i), nullptr).empty();
         if (busy || m.cfg.close_confirm == CloseConfirm::always) {
-            m.dialog.ask = Ask{.kind = m.tab_count() == 1 ? Ask::Kind::quit : Ask::Kind::close_tab, .tab = c.tab, .focus = 1};
+            m.dialog.ask = Ask{.kind = m.tab_count() == 1 ? Ask::Kind::quit : Ask::Kind::close_tab, .sid = m.at(i).sid, .focus = 1};
             return {};
         }
     }
@@ -76,7 +76,11 @@ App::Cmd App::update(Model& m, CloseTab c) {
             m.remote_files.put(key, d->disk_mtime, std::make_shared<const std::string>(text_editor_ops::file_text(d->st)));
         else m.remote_files.forget(key);
     }
+    const SessionId gone = m.at(i).sid;
     m.tabs.erase(i);   // the active tab stays in front
+    // a question about that tab has nothing left to ask (closing a shown
+    // "close tab 3?" by any other way: exit, a dropped link, the mouse)
+    if (m.dialog.ask && m.dialog.ask->sid == gone) m.dialog.ask.reset();
     if (m.tab_count() == 1 && !m.cfg.strip_always() && !m.cfg.motion) m.strip.t = 0.0f;
     fit(m);
     if (closing_hosts) {   // a draft not saved goes with the tab (saving is ⏎ / ⌘S)

@@ -54,7 +54,10 @@ struct FontPreview {
 struct Ask {
     enum class Kind : std::uint8_t { paste, close_tab, quit, close_file, delete_remote };
     Kind        kind = Kind::paste;
-    TabIndex    tab{0};             ///< close_tab: which
+    /// close_tab / close_file: which tab, by identity -- while the question is
+    /// up, tabs close (a shell exits, a link drops) and move, so a position
+    /// would name another tab, or none (a crash reading a freed session)
+    SessionId   sid = kNoSession;
     std::size_t focus = 0;          ///< the focused action (0 = cancel)
     bool        remember = false;   ///< "don't ask again" ticked
     std::string paste;              ///< paste: what is about to be pasted

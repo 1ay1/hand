@@ -382,8 +382,8 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             ok(l.path == "/srv" && l.entries.size() == 3 && l.entries[0].name == "logs" && l.entries[1].target == "releases/42" &&
                l.entries[2].name == "my report.pdf" && l.entries[2].size == 220145,
                "sftp listings: dirs first, names with spaces, links with targets");
-            ok(hand::sftp::explain("x: Permission denied (publickey,password).", 255).find("key login") != std::string::npos,
-               "sftp: a password-only host is explained, not a raw error");
+            ok(hand::sftp::explain("x: Permission denied (publickey,password).", 255).find("wants a password") != std::string::npos,
+               "sftp: a password-only host is explained (log in in a terminal, or add a key), not a raw error");
             const auto mh = hand::parse_mobaxterm_ini(
                 "[Bookmarks_1]\nSubRep=Work\\EU\nImgNum=41\ndb=#109#0%10.1.2.3%2200%root%%-1%-1#MobaFont#0# #-1\n"
                 "rdp=#91#4%r.example%3389%admin%0#MobaFont#0# #-1\n");

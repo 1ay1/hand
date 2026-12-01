@@ -139,6 +139,33 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
     rt.press_key(K::w, Mods{.shift = true, .ctrl = true});
     settle();
     ok(rt.model().tab_count() == 2, "ctrl+shift+w closes the tab");
+    {   // "close tab 2?" is up, and the tab closes by itself (its shell exits): the
+        // next frame drew the question about a freed tab -- the SIGSEGV in busy_of
+        using A = hand::App;
+        using E9 = mayag::Edit<hand::App::Model>;
+        rt.send(A::Msg{E9{[](A::Model& mm) { mm.cfg.close_confirm = hand::CloseConfirm::always; }}});
+        rt.send(A::Msg{A::CloseTab{hand::TabIndex{1}}});
+        const bool asked = rt.model().dialog.ask.has_value();
+        rt.send(A::Msg{A::CloseTab{hand::TabIndex{1}, hand::Confirm::given}});   // gone, as an exit would
+        settle();
+        ok(asked && !rt.model().dialog.ask && rt.model().tab_count() == 1,
+           "a tab that closes while 'close it?' is asked takes the question with it (it was a crash)");
+        // asked about one tab, then the tabs move: the answer closes THAT tab
+        rt.send(A::Msg{A::NewTab{}});
+        rt.send(A::Msg{A::NewTab{}});
+        settle();
+        const hand::SessionId first = rt.model().at(0).sid, last = rt.model().at(2).sid;
+        rt.send(A::Msg{A::SelectTab{hand::TabIndex{2}}});
+        rt.send(A::Msg{A::CloseTab{hand::TabIndex{2}}});
+        rt.send(A::Msg{A::MoveTab{hand::Step::backward}});
+        rt.send(A::Msg{A::MoveTab{hand::Step::backward}});
+        settle();
+        rt.send(A::Msg{A::Answer{A::Answer::Choose{1}}});
+        settle();
+        ok(rt.model().tab_count() == 2 && !rt.model().tabs.find(last) && rt.model().tabs.find(first),
+           "...and one moved while asked is the one that closes");
+        rt.send(A::Msg{E9{[](A::Model& mm) { mm.cfg.close_confirm = hand::CloseConfirm::running; }}});
+    }
     rt.send(hand::App::Msg{hand::App::CloseTab{hand::TabIndex{1}}});
     settle();
     ok(rt.model().tab_count() == 1 && rt.model().strip_h() == 0.0f && rt.model().tab().term->rows() == rows1,

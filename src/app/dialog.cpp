@@ -81,11 +81,14 @@ App::Cmd App::update(Model& m, Answer a) {
     const auto* choice = std::get_if<Answer::Choose>(&a.pick);
     const std::size_t action = choice ? choice->action : 0;   // dismissing is cancelling
     const bool yes = action != 0;
+    // the tab the question is about, wherever it is now (nullopt: it closed meanwhile)
+    const std::optional<std::size_t> at = m.tabs.find(asked.sid);
     if (asked.kind == Ask::Kind::close_file) {   // 0 cancel, 1 don't save, 2 save (no "don't ask again": edits matter)
-        if (action == 1) return update(m, CloseTab{asked.tab, Confirm::given});
-        if (action == 2 && asked.tab.get() < m.tab_count() && m.at(asked.tab.get()).file) {
-            m.at(asked.tab.get()).file->close_after_save = true;   // FileSaved closes it, if the write lands
-            return save_file(m, asked.tab.get());
+        if (!at) return {};
+        if (action == 1) return update(m, CloseTab{TabIndex{*at}, Confirm::given});
+        if (action == 2 && m.at(*at).file) {
+            m.at(*at).file->close_after_save = true;   // FileSaved closes it, if the write lands
+            return save_file(m, *at);
         }
         return {};
     }
@@ -105,7 +108,8 @@ App::Cmd App::update(Model& m, Answer a) {
             return Cmd::batch(std::move(saved), update(m, Pasted{std::move(text), Confirm::given}));
         }
         case Ask::Kind::close_tab:
-            return yes ? Cmd::batch(std::move(saved), update(m, CloseTab{asked.tab, Confirm::given})) : Cmd{};
+            if (!at) return saved;   // it closed by itself while asked
+            return yes ? Cmd::batch(std::move(saved), update(m, CloseTab{TabIndex{*at}, Confirm::given})) : Cmd{};
         case Ask::Kind::quit:
             return yes ? save_and_quit(m) : Cmd{};
         case Ask::Kind::close_file: case Ask::Kind::delete_remote:
