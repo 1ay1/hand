@@ -72,11 +72,14 @@ App::Cmd App::update(Model& m, ComposeEnd) {
 
 App::Cmd App::update(Model& m, Focused f) {
     Session& se = m.tab();
+    const bool leaving = !f.focused && m.focused;
     m.focused = f.focused;
     m.cursor_on = true;
     m.blinks_idle = 0;
     se.cur_a = 1.0f;
     if (!f.report.empty() && se.pty) se.input += f.report;
+    // editor.autosave "on leave": switching to another app writes the file in front, now
+    if (leaving && m.cfg.editor_autosave == 1 && se.file && detail::autosave_due(*se.file)) return save_file(m, m.active());
     return {};
 }
 

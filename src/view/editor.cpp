@@ -40,9 +40,11 @@ Node editor(const Ctx& c, const Model& m) {
         props.host = d.host->alias;
         props.host_danger = m.cfg.ssh_prod_guard && remote_env(m, *d.host) == HostEnv::prod;
     }
-    props.font_size = m.font_size;   // the terminal's size and face: code reads the same in both
-    props.line_height = std::max(m.cfg.line_height, 1.3f);
+    props.font_size = m.cfg.editor_font_size > 0.0f ? m.cfg.editor_font_size * (m.font_size / std::max(m.cfg.font_size, 1.0f))   // zoom scales it too
+                                                    : m.font_size;   // the terminal's size and face: code reads the same in both
+    props.line_height = std::clamp(m.cfg.editor_line_height, 1.0f, 2.4f);
     props.family = family_of(m.cfg);
+    props.ligatures = m.cfg.editor_ligatures;
     props.theme = th;
     props.focused = m.focused && !(m.pane.open && m.pane.ui.focused) && !m.settings.open && !m.dialog.ask;
     props.cursor_on = m.cursor_on;
@@ -51,6 +53,17 @@ Node editor(const Ctx& c, const Model& m) {
     props.error = d.save_error;
     props.minimap = m.cfg.editor_minimap;
     props.gutter_marks = m.cfg.editor_gutter;
+    props.sticky = m.cfg.editor_sticky;
+    props.cursor_style = m.cfg.editor_cursor;
+    props.line_numbers = m.cfg.editor_line_numbers != 2;
+    props.relative_numbers = m.cfg.editor_line_numbers == 1;
+    props.indent_guides = m.cfg.editor_indent_guides;
+    props.current_line = m.cfg.editor_current_line;
+    props.occurrences = m.cfg.editor_occurrences;
+    props.show_whitespace = m.cfg.editor_whitespace;
+    props.rainbow = m.cfg.editor_rainbow;
+    for (const float r : {m.cfg.editor_ruler, m.cfg.editor_ruler2})
+        if (r >= 1.0f) props.rulers.push_back(static_cast<int>(r));
     return (node(text_editor(c, "doc", d.st, props, [](TextEditorOp op) -> App::Msg { return App::EditorOp{std::move(op)}; }))
             | size(m.size.x, m.size.y)).build();
 }

@@ -25,6 +25,27 @@ using namespace mayag;
 using namespace mayag::dsl;
 using namespace hand::detail;
 
+void detail::editor_settings(const Config& c, TextEditorState& st) {
+    st.ed.soft_wrap = c.editor_wrap;
+    st.ed.auto_pairs = c.editor_auto_pairs;
+    st.ed.auto_indent = c.editor_auto_indent;
+    st.comp_auto = c.editor_completion;
+    if (!c.editor_completion) st.comp_open = false;
+    // indentation: "auto" is what the file already does (read from its lines)
+    if (c.editor_tab_size == 0 || c.editor_indent == 0) text_editor_ops::detect_indent(st.ed);
+    if (c.editor_tab_size > 0) st.ed.tab_width = c.editor_tab_size;
+    if (c.editor_indent > 0) st.ed.soft_tabs = c.editor_indent == 1;
+}
+
+bool detail::autosave_due(const FileDoc& f) {
+    // never over a file changed on disk meanwhile: whose edit wins is the person's call
+    return !f.loading && f.error.empty() && !f.saving && !f.st.disk_changed && f.st.ed.dirty();
+}
+
+void detail::autosave_leaving(Model& m) {
+    if (auto& f = m.tab().file; f && m.cfg.editor_autosave == 1 && autosave_due(*f)) f->save_on_leave = true;
+}
+
 namespace {
 
 /// The file tab with this id, if it still exists.
@@ -132,6 +153,7 @@ App::Cmd App::update(Model& m, OpenFile o) {
             FileDoc& d = *m.tab().file;
             d.loading = false;
             d.st = text_editor_ops::open(*e->text, o.path);
+            editor_settings(m.cfg, d.st);
             d.disk_mtime = e->mtime;
             if (d.jump) text_editor_ops::jump_to(d.st, *std::exchange(d.jump, std::nullopt));
             m.remote_files.put(key, e->mtime, e->text);   // most recently used
@@ -174,7 +196,7 @@ App::Cmd App::update(Model& m, FileLoaded l) {
         return {};
     }
     d->st = text_editor_ops::open(l.text, l.path);
-    d->st.ed.soft_wrap = m.cfg.editor_wrap;
+    editor_settings(m.cfg, d->st);
     d->disk_mtime = l.mtime;
     // until git answers (or when it is not git's): changes since it was opened
     {
@@ -188,7 +210,9 @@ App::Cmd App::update(Model& m, FileLoaded l) {
 App::Cmd App::update(Model& m, EditorOp e) {
     Session& se = m.tab();
     if (!se.file || se.file->loading || !se.file->error.empty()) return {};
+    const std::uint64_t v0 = se.file->st.ed.version();
     e.op(se.file->st);
+    if (se.file->st.ed.version() != v0) se.file->edited_at = m.time;   // editor.autosave counts from here
     if (!m.cfg.motion) (void)text_editor_ops::step(se.file->st, 0.0, false);   // no motion: everything snaps
     m.cursor_on = true;   // a keystroke shows the caret, as in the terminal
     return editor_actions(m);
@@ -281,6 +305,20 @@ App::Cmd App::update(Model& m, WarmSyntax) {
     // lexing the whole file in that frame (a 50 ms freeze).
     if (const Session& se = m.tab(); se.file && !se.file->loading) (void)se.file->st.ed.warm_syntax(2000);
     return {};
+}
+
+App::Cmd App::update(Model& m, AutoSave) {
+    if (m.cfg.editor_autosave == 0) return {};
+    std::vector<Cmd> cmds;
+    for (std::size_t i = 0; i < m.tab_count(); ++i) {
+        auto& f = m.at(i).file;
+        if (!f) continue;
+        const bool idle = m.cfg.editor_autosave == 2 && f->edited_at && m.time - *f->edited_at >= 1.0;   // a second after typing stopped
+        const bool left = m.cfg.editor_autosave == 1 && f->save_on_leave;                                     // it went to the back
+        f->save_on_leave = false;
+        if ((idle || left) && autosave_due(*f)) cmds.push_back(save_file(m, i));
+    }
+    return Cmd::batch(std::move(cmds));
 }
 
 App::Cmd App::update(Model& m, FileWatch) {

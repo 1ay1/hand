@@ -311,6 +311,7 @@ void start_ssh(Model& m, Session& se, const Host& h) {
 /// Bring tab `i` to the front: it is read, and its cursor appears where it is.
 void activate(Model& m, std::size_t i) {
     if (i == m.active() || i >= m.tab_count()) return;
+    autosave_leaving(m);   // editor.autosave "on leave": the file going to the back is written
     m.tabs.select(i);
     m.tab().unread = m.tab().bell = false;
     m.tab().grid_key = 0;

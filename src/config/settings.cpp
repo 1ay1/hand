@@ -58,6 +58,8 @@ struct Row {
 
 #define GET(expr) [](const Config& c) -> float { return static_cast<float>(expr); }
 #define SET(stmt) [](Config& c, float v) { (void)v; stmt; }
+/// editor.tab_size's menu (auto 2 4 8) to columns (0: as the file does).
+constexpr int tab_size_of(int i) { return i == 1 ? 2 : i == 2 ? 4 : i == 3 ? 8 : 0; }
 using Opts = std::vector<std::string> (*)(const Config&);
 constexpr Opts none = nullptr;
 
@@ -253,6 +255,52 @@ const std::vector<Row>& rows() {
          GET(c.editor_minimap), SET(c.editor_minimap = v > 0.5f)},
         {"editor", "gutter", "git's added, changed and deleted marks beside the line numbers", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.editor_gutter), SET(c.editor_gutter = v > 0.5f)},
+        // how the code looks
+        {"editor", "font_size", "the code's size (0: the terminal's)", Kind::number, 0, 32, 0.5f, 1, "px", 1, none,
+         GET(c.editor_font_size), SET(c.editor_font_size = v)},
+        {"editor", "line_height", "space between lines, as a multiple of the font size", Kind::number, 1.0f, 2.4f, 0.05f, 2, "\u00D7", 1, none,
+         GET(c.editor_line_height), SET(c.editor_line_height = v)},
+        {"editor", "ligatures", "the font's ligatures in code (=> != >= as one glyph)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_ligatures), SET(c.editor_ligatures = v > 0.5f)},
+        {"editor", "cursor", "the caret's shape", Kind::choice, 0, 2, 1, 0, "", 1,
+         [](const Config&) { return std::vector<std::string>{"beam", "block", "underline"}; },
+         GET(c.editor_cursor), SET(c.editor_cursor = std::clamp(static_cast<int>(v), 0, 2))},
+        {"editor", "line_numbers", "beside each line: its number, its distance from the caret's line, or nothing", Kind::choice, 0, 2, 1, 0, "", 1,
+         [](const Config&) { return std::vector<std::string>{"on", "relative", "off"}; },
+         GET(c.editor_line_numbers), SET(c.editor_line_numbers = std::clamp(static_cast<int>(v), 0, 2))},
+        {"editor", "indent_guides", "faint lines down each indent level", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_indent_guides), SET(c.editor_indent_guides = v > 0.5f)},
+        {"editor", "current_line", "light the caret's line", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_current_line), SET(c.editor_current_line = v > 0.5f)},
+        {"editor", "occurrences", "light the word at the caret wherever else it appears", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_occurrences), SET(c.editor_occurrences = v > 0.5f)},
+        {"editor", "rainbow_brackets", "brackets coloured by how deep they nest", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_rainbow), SET(c.editor_rainbow = v > 0.5f)},
+        {"editor", "whitespace", "show spaces (\u00B7) and tabs (\u2192)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_whitespace), SET(c.editor_whitespace = v > 0.5f)},
+        {"editor", "sticky_scroll", "the function or class you are in stays pinned at the top while you scroll", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_sticky), SET(c.editor_sticky = v > 0.5f)},
+        {"editor", "ruler", "a guide down the page at this column (0: none)", Kind::number, 0, 200, 1, 0, "", 1, none,
+         GET(c.editor_ruler), SET(c.editor_ruler = v)},
+        {"editor", "ruler2", "a second guide (0: none)", Kind::number, 0, 200, 1, 0, "", 1, none,
+         GET(c.editor_ruler2), SET(c.editor_ruler2 = v)},
+        // how it types
+        {"editor", "tab_size", "columns per indent level (auto: as the file already indents)", Kind::choice, 0, 3, 1, 0, "", 1,
+         [](const Config&) { return std::vector<std::string>{"auto", "2", "4", "8"}; },
+         GET(c.editor_tab_size == 2 ? 1 : c.editor_tab_size == 4 ? 2 : c.editor_tab_size == 8 ? 3 : 0),
+         SET(c.editor_tab_size = tab_size_of(static_cast<int>(v)))},
+        {"editor", "indent_with", "what Tab inserts (auto: whatever the file uses)", Kind::choice, 0, 2, 1, 0, "", 1,
+         [](const Config&) { return std::vector<std::string>{"auto", "spaces", "tabs"}; },
+         GET(c.editor_indent), SET(c.editor_indent = std::clamp(static_cast<int>(v), 0, 2))},
+        {"editor", "auto_pairs", "brackets and quotes close themselves, and typing the closer steps over it", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_auto_pairs), SET(c.editor_auto_pairs = v > 0.5f)},
+        {"editor", "auto_indent", "Enter keeps the line's indent, and indents after an opening bracket", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_auto_indent), SET(c.editor_auto_indent = v > 0.5f)},
+        {"editor", "completion", "suggestions as you type a word (off: ctrl+space asks)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.editor_completion), SET(c.editor_completion = v > 0.5f)},
+        {"editor", "autosave", "save by itself: when you leave the file (another tab, another window), or a moment after you stop typing", Kind::choice, 0, 2, 1, 0, "", 1,
+         [](const Config&) { return std::vector<std::string>{"off", "on leave", "after typing"}; },
+         GET(c.editor_autosave), SET(c.editor_autosave = std::clamp(static_cast<int>(v), 0, 2))},
     };
     return r;
 }

@@ -32,6 +32,14 @@ float term_top(const Model& m);
 float term_left(const Model& m);
 /// Is window x over the file pane?
 bool in_pane(const Model& m, float x);
+/// The editor.* settings that live in a file's state (wrap, indent, pairs,
+/// completion): applied when it opens, and again when the settings change.
+void editor_settings(const Config& c, mayag::dsl::TextEditorState& st);
+/// A file editor.autosave may write now: opened, unsaved, not mid-write.
+bool autosave_due(const FileDoc& f);
+/// editor.autosave "on leave": mark the file in front to be written (it is
+/// going to the back, or the window is losing focus); AutoSave writes it.
+void autosave_leaving(Model& m);
 /// Something in the file pane is still glowing (it changed a moment ago).
 bool pane_glowing(const Model& m);
 /// Something other than a terminal has the keys: a page tab (settings,

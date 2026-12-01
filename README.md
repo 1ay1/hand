@@ -63,6 +63,29 @@ tab opens instantly. A production host (by name, or `env prod` in
 reconnect. `~/.ssh/config` is never written; hand's notes on your hosts live
 in `hosts.vibe` beside `hand.vibe`.
 
+## The editor
+
+Files open from the file panel in editor tabs, locally or over SSH. It has
+multi-cursor, find and replace, go to line and to symbol, completion from the
+file's words and its language, folding, sticky scopes, a minimap, a git change
+gutter, soft wrap, and expand/shrink selection.
+**`⌘⇧P` / `ctrl+shift+p` (or `F1`) opens the command palette**: every editor
+command by name, with its key.
+
+Everything about it is a setting on the **Editor** page (`editor.*` in
+`hand.vibe`):
+
+- **Look:** font size, line height, ligatures, the caret's shape, line numbers
+  (on / relative / off), indent guides, the current line, occurrence
+  highlights, rainbow brackets, visible whitespace, sticky scroll, the
+  minimap, the git gutter, two rulers.
+- **Typing:** tab size and spaces or tabs (both default to whatever the file
+  already uses), auto-closing pairs, auto-indent, completion as you type, soft
+  wrap (`⌥Z` / `alt+z` toggles it per file).
+- **Saving:** trim trailing whitespace on the lines you changed, a final
+  newline, and autosave (off, when you leave the file, or a second after you
+  stop typing). Autosave never writes over a file that changed on disk.
+
 ## Settings
 
 `ctrl+,` opens settings over the terminal. Every edit applies live and is saved to

@@ -102,8 +102,15 @@ void App::apply(Model& m, const Config& before) {
         }
     }
     if (c.scheme != before.scheme) { m.palette = palette_of(c); se.term->set_palette(m.palette); }
-    if (c.editor_wrap != before.editor_wrap)   // every open file follows the setting
-        for (std::size_t i = 0; i < m.tab_count(); ++i) if (auto& f = m.at(i).file) f->st.ed.soft_wrap = c.editor_wrap;
+    if (c.editor_wrap != before.editor_wrap || c.editor_auto_pairs != before.editor_auto_pairs ||
+        c.editor_auto_indent != before.editor_auto_indent || c.editor_completion != before.editor_completion ||
+        c.editor_tab_size != before.editor_tab_size || c.editor_indent != before.editor_indent)   // every open file follows the settings
+        for (std::size_t i = 0; i < m.tab_count(); ++i)
+            if (auto& f = m.at(i).file; f && !f->loading) {
+                const bool wrap = f->st.ed.soft_wrap;   // alt+z set it for this file: kept unless wrap itself changed
+                editor_settings(c, f->st);
+                if (c.editor_wrap == before.editor_wrap) f->st.ed.soft_wrap = wrap;
+            }
     if (c.scrollback != before.scrollback) se.term->set_scrollback(static_cast<int>(c.scrollback));
     if (!c.cursor_blink) m.cursor_on = true;
     fit(m);   // font family / size / line height / padding

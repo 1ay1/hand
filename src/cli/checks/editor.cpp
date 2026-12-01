@@ -110,6 +110,60 @@ void editor(Runtime& rt, Vec2, Check& ok) {
         for (int i = 0; i < 3; ++i) rt.tick();
         ok(rt.model().tab_count() == tabs0, "...and the tab closes clean");
     }
+    // ── every editor.* setting does what it says ──
+    {
+        using E = mayag::Edit<App::Model>;
+        const auto cfg = [&](auto f) { rt.send(App::Msg{E{[f](App::Model& mm) { const Config before = mm.cfg; f(mm.cfg); App::apply(mm, before); }}}); };
+        const auto doc = [&]() -> FileDoc* { auto& t = const_cast<App::Model&>(rt.model()).tab(); return t.file ? &*t.file : nullptr; };
+        const std::size_t tabs0 = rt.model().tab_count();
+        rt.send(App::Msg{App::OpenFile{"/tmp/hand-settings.py"}});
+        rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, "/tmp/hand-settings.py", "def f():\n  return 1\n", "", false}});
+        for (int i = 0; i < 3; ++i) rt.tick();
+        ok(doc() && doc()->st.ed.tab_width == 2 && doc()->st.ed.soft_tabs, "tab_size / indent_with auto: a 2-space file stays 2-space");
+        cfg([](Config& c) { c.editor_tab_size = 8; c.editor_indent = 2; });
+        ok(doc() && doc()->st.ed.tab_width == 8 && !doc()->st.ed.soft_tabs, "...set: every open file takes 8-wide tabs at once");
+        cfg([](Config& c) { c.editor_auto_pairs = false; c.editor_auto_indent = false; c.editor_completion = false; });
+        rt.send(App::Msg{App::EditorOp{TextEditorOp{[](TextEditorState& s) {
+            s.ed.set_cursor({1, 10}, false); s.ed.newline(); text_editor_ops::text(s, "(re"); }}}});
+        ok(doc() && doc()->st.ed.line(2) == "(re" && !doc()->st.comp_open,
+           ("auto_indent / auto_pairs / completion off: a bare new line, no closer, no popup (" + (doc() ? doc()->st.ed.line(2) : std::string{}) + ")").c_str());
+        cfg([](Config& c) { c.editor_auto_pairs = true; c.editor_auto_indent = true; c.editor_completion = true; c.editor_tab_size = 0; c.editor_indent = 0; });
+        rt.send(App::Msg{App::EditorOp{TextEditorOp{[](TextEditorState& s) { s.ed.set_cursor({0, 8}, false); s.ed.newline(); text_editor_ops::text(s, "("); }}}});
+        ok(doc() && doc()->st.ed.line(1) == "  ()", ("...on again: Enter after ':' indents, '(' closes itself (" + (doc() ? doc()->st.ed.line(1) : std::string{}) + ")").c_str());
+        // autosave after typing: written a second after the last edit
+        cfg([](Config& c) { c.editor_autosave = 2; });
+        rt.send(App::Msg{E{[](App::Model& mm) { if (mm.tab().file) mm.tab().file->edited_at = mm.time - 2.0; }}});
+        const bool dirty_before = doc() && doc()->st.ed.dirty();
+        rt.send(App::Msg{App::AutoSave{}});
+        for (int i = 0; i < 3; ++i) rt.tick();
+        if (doc() && doc()->st.ed.dirty())
+            std::printf("    autosave: dirty before %d, saving %d, disk_changed %d, edited_at %s, time %.2f\n", dirty_before, doc()->saving.has_value(),
+                        doc()->st.disk_changed, doc()->edited_at ? std::to_string(*doc()->edited_at).c_str() : "-", rt.model().time);
+        ok(doc() && !doc()->st.ed.dirty(), "autosave after typing: the file is written once the typing stops");
+        // autosave on leave: another tab to the front writes the file
+        cfg([](Config& c) { c.editor_autosave = 1; });
+        rt.send(App::Msg{App::EditorOp{TextEditorOp{[](TextEditorState& s) { text_editor_ops::text(s, "x"); }}}});
+        const SessionId sid = rt.model().tab().sid;
+        rt.send(App::Msg{App::SelectTab{TabIndex{0}}});
+        rt.send(App::Msg{App::AutoSave{}});
+        for (int i = 0; i < 3; ++i) rt.tick();
+        const auto at = rt.model().tabs.find(sid);
+        ok(at && rt.model().at(*at).file && !rt.model().at(*at).file->st.ed.dirty(), "autosave on leave: switching tabs writes the file you left");
+        cfg([](Config& c) { c.editor_autosave = 0; });
+        // the command palette: ⌘⇧P, type a name, ⏎ runs it
+        if (at) rt.send(App::Msg{App::SelectTab{TabIndex{*at}}});
+        rt.press_key(Key::p, Mods::cmd(true));
+        const bool opened = doc() && doc()->st.cmd_open;
+        rt.window().type("dupl");
+        rt.tick();
+        const int lines0 = doc() ? doc()->st.ed.line_count() : 0;
+        rt.press_key(Key::enter);
+        ok(opened && doc() && !doc()->st.cmd_open && doc()->st.ed.line_count() == lines0 + 1,
+           "the command palette finds 'Duplicate lines' by a few letters and runs it");
+        if (at) rt.send(App::Msg{App::CloseTab{TabIndex{*at}, Confirm::given}});
+        for (int i = 0; i < 3; ++i) rt.tick();
+        ok(rt.model().tab_count() == tabs0, "...and the tab closes clean");
+    }
 }
 
 namespace {

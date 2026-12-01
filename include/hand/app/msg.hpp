@@ -281,6 +281,9 @@ struct FileSaved { SessionId sid; std::uint64_t point = 0; std::string error; st
 struct EditorPasted { SessionId sid; std::string text; };
 /// Look whether the front file changed on disk (1.5 s while one is in front).
 struct FileWatch {};
+/// editor.autosave: write the files whose time has come (a 0.5 s timer that
+/// runs only while autosave is on and some file has unsaved edits).
+struct AutoSave {};
 /// Lex the front file's syntax ahead, one slice (only while it is cold).
 struct WarmSyntax {};
 /// What the disk says about a file now (mtime 0: it is gone).
@@ -304,7 +307,7 @@ using hand::SearchHit;
 /// A search finished (`token`: which query it answers; older ones are dropped).
 struct SearchAllDone { std::uint64_t token = 0; std::string root; std::vector<SearchHit> hits; bool truncated = false; std::string error; };
 struct SearchAllPick { int index = 0; };
-using EditorMsg = std::variant<OpenFile, FileLoaded, EditorOp, FileSaved, EditorPasted, FileWatch, FileStat, FileBase,
+using EditorMsg = std::variant<OpenFile, FileLoaded, EditorOp, FileSaved, EditorPasted, FileWatch, AutoSave, FileStat, FileBase,
                                QuickOpen, QuickListed, WarmSyntax, QuickKey, QuickText, QuickPick,
                                SearchAll, SearchAllKey, SearchAllText, SearchAllDone, SearchAllPick>;
 

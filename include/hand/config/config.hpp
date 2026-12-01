@@ -160,6 +160,27 @@ struct Config {
     bool  editor_final_newline = true;  ///< saving ends the file with exactly one newline
     bool  editor_minimap = true;        ///< the file at a glance, beside the code
     bool  editor_gutter = true;         ///< git's added / changed / deleted marks beside the line numbers
+    // how it looks
+    float editor_font_size = 0.0f;      ///< px; 0 = the terminal's size
+    float editor_line_height = 1.3f;    ///< multiple of the font size
+    bool  editor_ligatures = false;     ///< the font's ligatures (=> != ...) in code
+    int   editor_cursor = 0;            ///< 0 beam, 1 block, 2 underline
+    int   editor_line_numbers = 0;      ///< 0 on, 1 relative to the caret, 2 off
+    bool  editor_indent_guides = true;
+    bool  editor_current_line = true;   ///< the caret's line, lit
+    bool  editor_occurrences = true;    ///< the word at the caret, lit where else it appears
+    bool  editor_whitespace = false;    ///< show spaces and tabs
+    bool  editor_rainbow = true;        ///< brackets coloured by depth
+    bool  editor_sticky = true;         ///< enclosing scopes pinned at the top while scrolling
+    float editor_ruler = 0.0f;          ///< a guide at this column (0 = none)
+    float editor_ruler2 = 0.0f;         ///< a second one (0 = none)
+    // how it types
+    int   editor_tab_size = 0;          ///< 0 = as the file does (detected), else 2 / 4 / 8
+    int   editor_indent = 0;            ///< 0 = as the file does, 1 spaces, 2 tabs
+    bool  editor_auto_pairs = true;     ///< ( [ { " ' close themselves
+    bool  editor_auto_indent = true;    ///< Enter keeps the indent
+    bool  editor_completion = true;     ///< suggestions as you type (off: ctrl+space asks)
+    int   editor_autosave = 0;          ///< 0 off, 1 when you leave the file (tab or window), 2 a second after you stop typing
 
     // not settings: launch options
     std::string shell;          ///< [main] shell (from the file)

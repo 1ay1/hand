@@ -41,6 +41,11 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
         s.push_back(Sub::every(std::chrono::milliseconds(20000), Msg{TabLinkProbe{}}));
     // the file pane: re-read its folder (new and changed files glow), and follow `ssh` started in a tab
     if (m.pane.open && m.cfg.files_watch) s.push_back(Sub::every(std::chrono::milliseconds(m.pane.where.empty() ? 1500 : 5000), Msg{PaneWatch{}}));
+    // editor.autosave: a 0.5 s check only while some file has unsaved edits
+    // (or was left unsaved) -- an idle window keeps no timer
+    if (m.cfg.editor_autosave != 0 && !m.cfg.demo &&
+        std::any_of(m.tabs.begin(), m.tabs.end(), [](const Session& se) { return se.file && (se.file->save_on_leave || (!se.file->loading && se.file->st.ed.dirty())); }))
+        s.push_back(Sub::every(std::chrono::milliseconds(500), Msg{AutoSave{}}));
     // the file in front: did someone else change it? (a formatter, git checkout, another editor)
     if (m.tab().file && !m.tab().file->loading && m.tab().file->error.empty())
         s.push_back(Sub::every(std::chrono::milliseconds(1500), Msg{FileWatch{}}));

@@ -78,6 +78,8 @@ struct FileDoc {
     /// write per file at a time -- two at once raced on the same temp file.
     bool                           save_again = false;
     bool                           close_after_save = false;   ///< "save" in the close dialog
+    std::optional<double>          edited_at;   ///< Model::time of the last edit (editor.autosave waits a moment after it)
+    bool                           save_on_leave = false;   ///< editor.autosave "on leave": it went to the back unsaved; write it
     std::int64_t                   disk_mtime = 0; ///< the file's mtime when last read or written (watching for outside edits)
     std::optional<mayag::editor::Range> jump;     ///< where to land once the text arrives (a search hit)
 };
