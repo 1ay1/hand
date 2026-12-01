@@ -92,7 +92,8 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
     go(R);
     ok(rt.model().pane.path == R && rt.model().pane.entries.size() == 5, "the pane lists a real folder (2 folders, 3 files)");
 
-    // ── where you have been ──
+    // ── where you have been (files.view list: Enter goes into a folder) ──
+    rt.send(App::Msg{E{[](App::Model& m) { m.cfg.files_tree = false; }}});
     select("alpha");
     key(K::enter);
     listed(R + "/alpha");
@@ -118,6 +119,7 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
     ok(rt.model().pane.path == R + "/alpha", "...and \u2325\u2192 forward again");
     key(K::bracket_left);
     listed(R);
+    rt.send(App::Msg{E{[](App::Model& m) { m.cfg.files_tree = true; }}});   // the tree from here on
 
     // ── the order ──
     {
@@ -477,6 +479,46 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         rt.send(App::Msg{App::PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::follow, {}}); }}}});
         landed();
         ok(selected() == P + "/src/deep", ("f shows where the shell is, in the tree (" + selected() + ")").c_str());
+        // tree: Enter on a folder opens and closes it in place; the top never moves
+        shell_in(P);
+        landed();
+        rt.send(App::Msg{E{[](App::Model& m) { m.pane.ui.expanded.clear(); }}});
+        landed();
+        const auto enter_on = [&](const std::string& d) {
+            rt.send(App::Msg{App::PaneOp{FilePaneOp{[](FilePaneState& s) { s.focused = true; }}}});
+            const auto pp = hand::detail::pane_props(rt.model());
+            const auto rows = file_pane_rows(pp, rt.model().pane.ui);
+            for (std::size_t q = 0; q < rows.size(); ++q)
+                if (rows[q].e && file_row_path(rows[q], pp.sep) == d)
+                    rt.send(App::Msg{App::PaneOp{FilePaneOp{[q](FilePaneState& s) { s.sel = static_cast<int>(q); }}}});
+            if (auto op = file_pane_key(rt.model().pane.ui, hand::detail::pane_props(rt.model()), Key::enter, Mods{})) rt.send(App::Msg{App::PaneOp{*op}});
+            landed();
+        };
+        enter_on(P + "/src");
+        const bool opened = rt.model().pane.path == P && rt.model().pane.ui.expanded.count(P + "/src");
+        enter_on(P + "/src");
+        ok(opened && rt.model().pane.path == P && !rt.model().pane.ui.expanded.count(P + "/src"),
+           "files.view tree: Enter on a folder opens it in place, again closes it -- the top never moves");
+        // list: one folder at a time, moving with the shell's cd
+        rt.send(App::Msg{E{[](App::Model& m) { m.cfg.files_tree = false; }}});
+        shell_in(P + "/src/deep");
+        landed();
+        const bool moved = rt.model().pane.path == P + "/src/deep";
+        shell_in(P + "/src");
+        landed();
+        enter_on(P + "/src/deep");
+        ok(moved && rt.model().pane.path == P + "/src/deep", "files.view list: the panel moves with the shell's cd, and Enter on a folder goes into it");
+        // the switch in the panel itself (v): back to the tree -- its top is the workspace, the shell's folder revealed
+        rt.send(App::Msg{App::PaneOp{FilePaneOp{[](FilePaneState& s) { s.out.push_back({FilePaneAction::Kind::layout, "tree"}); }}}});
+        landed();
+        ok(rt.model().cfg.files_tree && rt.model().pane.path == P && rt.model().pane.ui.expanded.count(P + "/src"),
+           ("v / the tree button: back to the tree, at the workspace's top with the shell's folder open (" + rt.model().pane.path + ")").c_str());
+        {
+            const auto pp = hand::detail::pane_props(rt.model());
+            const auto rows = file_pane_rows(pp, rt.model().pane.ui);
+            ok(!rows.empty() && pp.tree, "...and the tree shows as one from the start (root row, every folder with its chevron)");
+        }
+        rt.send(App::Msg{E{[](App::Model& m) { m.cfg.files_tree = true; }}});
         fs::remove_all(proj, ec);
     }
 

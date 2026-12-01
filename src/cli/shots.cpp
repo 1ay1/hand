@@ -943,6 +943,10 @@ if (shot.rfind("files", 0) == 0) {   // the file pane beside a shell in this rep
     if (shot == "files-filter") {
         rt.press_key(mayag::Key::slash, {});
         rt.type("cmk");
+    } else if (shot == "files-list") {   // files.view list: one folder at a time, switched from the panel (v)
+        rt.press_key(mayag::Key::v, {});
+        for (int i = 0; i < 50; ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
+        for (int i = 0; i < 3; ++i) rt.press_key(mayag::Key::down, {});
     } else if (shot == "files-tree" || shot == "files-menu" || shot == "files-rename") {
         // the tree: the first folder ("docs" or so) opened in place, two files marked
         rt.press_key(mayag::Key::home, {});

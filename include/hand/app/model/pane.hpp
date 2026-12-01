@@ -52,6 +52,7 @@ struct PaneModel {
     std::string                            path;           ///< the folder shown
     std::string                            followed;       ///< the shell's directory, as last seen (its row is marked >_)
     std::string                            reveal;         ///< select this row once its folder's contents arrive (a cd revealed it)
+    std::string                            workspace;      ///< the tree's top (where the shell began): a list visit doesn't lose it
     std::uint64_t                          shown_for = 0;  ///< the terminal tab the panel follows now (switching tabs: it follows that one)
     std::vector<mayag::dsl::FileEntry>     entries;
     bool                                   loading = false;

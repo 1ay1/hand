@@ -143,6 +143,7 @@ struct Config {
     bool  files_left = true;        ///< dock on the left (off: the right)
     float files_width = 300.0f;     ///< px; dragging its edge sets this
     bool  files_open = false;       ///< open when hand starts
+    bool  files_tree = true;        ///< a tree of the workspace (Zed); off: one folder at a time, moving with the shell's cd
     bool  files_hidden = false;     ///< show dotfiles
     bool  files_dirs_first = true;
     int   files_sort = 0;           ///< name / modified / size / type

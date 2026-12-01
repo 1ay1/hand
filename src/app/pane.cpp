@@ -108,6 +108,7 @@ FilePaneProps pane_props(const Model& m) {
             e.fresh = std::clamp(1.0f - static_cast<float>((m.time - it->second) / 2.5), 0.0f, 1.0f);
     p.loading = m.pane.loading;
     p.shell_dir = m.pane.followed;   // its row is marked >_
+    p.tree = m.cfg.files_tree;
     p.error = m.pane.error;
     if (m.pane.awaiting_login && m.pane.host) {
         // where the login happens: a terminal on this host, if one is open
@@ -310,13 +311,14 @@ static bool swap_tab_view(Model& m, std::uint64_t now) {
         pn.back.clear(); pn.forward.clear(); pn.spots.clear();
         pn.ui.expanded.clear(); pn.ui.marked.clear(); pn.ui.filter.clear();
         pn.children = std::make_shared<std::map<std::string, std::vector<FileEntry>>>();
-        pn.path.clear(); pn.followed.clear(); pn.reveal.clear();
+        pn.path.clear(); pn.followed.clear(); pn.reveal.clear(); pn.workspace.clear();
         pn.entries.clear();
         return false;
     }
     auto v = std::move(it->second);
     pn.by_tab.erase(it);
     pn.where = v.where; pn.host = v.host; pn.path = v.path; pn.followed = v.followed;
+    pn.workspace = v.path;   // the tree it showed is the workspace it comes back to
     pn.reveal.clear();
     pn.entries = std::move(v.entries);
     pn.children = v.children ? v.children : std::make_shared<std::map<std::string, std::vector<FileEntry>>>();
@@ -361,13 +363,21 @@ static App::Cmd reveal_shell(Model& m, const std::string& d) {
         return pane_list(m, d);   // PaneListed records the resolved login folder as the shell's
     }
     m.pane.followed = d;
-    if (m.pane.path.empty() || (d != m.pane.path && !inside(m.pane.path, d) && !inside(d, m.pane.path)))
+    if (!m.cfg.files_tree) {   // files.view list: one folder at a time, the shell's
+        m.pane.reveal.clear();
+        if (m.pane.workspace.empty() || (d != m.pane.workspace && !inside(m.pane.workspace, d))) m.pane.workspace = d;
+        return d == m.pane.path ? App::Cmd{} : pane_list(m, d);
+    }
+    if (m.pane.path.empty() || (d != m.pane.path && !inside(m.pane.path, d) && !inside(d, m.pane.path))) {
+        m.pane.workspace = d;
         return pane_list(m, d);   // the first look, or a new workspace
+    }
     m.pane.reveal.clear();
     if (d == m.pane.path) return {};   // back at the top: its rows are the list itself
     std::vector<App::Cmd> cmds;
     if (inside(d, m.pane.path)) {   // above the top: the tree grows upward, what was open stays open
         const std::string old_top = m.pane.path;
+        m.pane.workspace = d;
         auto keep = m.pane.ui.expanded;
         cmds.push_back(pane_list(m, d, false, Hist::keep));
         m.pane.ui.expanded = std::move(keep);
@@ -393,6 +403,7 @@ App::Cmd App::pane_sync(Model& m) {
         m.pane.host = p.host;
         m.pane.awaiting_login = false;
         m.pane.path.clear();
+        m.pane.workspace.clear();
         m.pane.entries.clear();
         m.pane.ui.expanded.clear();
         m.pane.ui.sel = 0;
@@ -578,6 +589,21 @@ App::Cmd App::update(Model& m, PaneOp p) {
             case A::Kind::list:
                 cmds.push_back(pane_list(m, a.path));
                 break;
+            case A::Kind::layout: {   // tree / list from the panel itself: the setting, saved
+                const bool tree = a.path == "tree";
+                if (tree == m.cfg.files_tree) break;
+                m.cfg.files_tree = tree;
+                if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::save_config, m.cfg, m.env.config_path));
+                const Place pl = place_of(m);
+                if (!tree) { m.pane.ui.expanded.clear(); m.pane.followed.clear(); cmds.push_back(reveal_shell(m, pl.dir)); break; }
+                // back to the tree: its top is the workspace (where the shell began), the shell's folder revealed in it
+                m.pane.followed = pl.dir;
+                const std::string top = !m.pane.workspace.empty() && (pl.dir == m.pane.workspace || inside(m.pane.workspace, pl.dir)) ? m.pane.workspace : pl.dir;
+                m.pane.workspace = top;
+                cmds.push_back(pane_list(m, top, false, Hist::keep));
+                if (pl.dir != top) { open_down_to(m, pl.dir, cmds); m.pane.reveal = pl.dir; }
+                break;
+            }
             case A::Kind::follow: {
                 // f: show where the shell is (if you browsed away, back into its workspace)
                 const Place pl = place_of(m);
