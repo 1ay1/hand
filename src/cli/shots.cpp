@@ -790,6 +790,15 @@ if (shot.starts_with("replay:")) {   // --replay FILE [HAND_REPLAY_CHUNK=n]: a r
     }
     const double all_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_all).count();
     for (int i = 0; i < 20; ++i) rt.tick();
+    if (const char* png = std::getenv("HAND_REPLAY_PNG")) {   // the screen as it ends, for the eye (a glyph sheet)
+        rt.window().set_raster(true);
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) { mm.tab().grid_key = 0; }}});
+        rt.tick();
+        const auto px = rt.window().read_pixels();
+        const int W = static_cast<int>(size.x * 2.0f);
+        const int H = static_cast<int>(px.size() / 4 / static_cast<std::size_t>(W));
+        (void)imageio::write_png(png, px, W, H);
+    }
     std::printf("replay: %dx%d grid, %zu bytes in %zu-byte reads, %d frames; the bar drawn on %d, missing on %d after it showed; glides under a region %d; history %d rows\n",
                 rt.model().tab().term->cols(), rt.model().tab().term->rows(),
                 bytes.size(), chunk, frames, bar_frames, torn, glides, rt.model().tab().term->history());

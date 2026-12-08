@@ -31,6 +31,10 @@ set(_JAAL_LINT ${PROJECT_SOURCE_DIR}/external/mayag/third_party/jaal/tests/lint)
 set(_MAYAG     ${PROJECT_SOURCE_DIR}/external/mayag)
 
 add_test(NAME app_headless COMMAND hand --headless --last-resort)
+# Every glyph agentty and zero draw, in every installed monospace family:
+# none missing (tofu), none off the terminal grid (a row that drifts).
+add_test(NAME glyph_coverage COMMAND hand --glyphs)
+set_tests_properties(glyph_coverage PROPERTIES TIMEOUT 120)
 add_executable(hint_scan_test EXCLUDE_FROM_ALL hint_scan_test.cpp)
 target_include_directories(hint_scan_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
 target_compile_features(hint_scan_test PRIVATE cxx_std_23)

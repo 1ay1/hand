@@ -33,6 +33,9 @@ using Runtime = mayag::headless_app<App>;
 [[nodiscard]] int selftest(Runtime& rt, mayag::Vec2 size);
 /// Stage `shot`, render one frame, write it to `out` (bench / flood print stats).
 [[nodiscard]] int shoot(Runtime& rt, mayag::Vec2 size, const std::string& shot, const std::string& out);
+/// hand --glyphs: every glyph agentty and zero draw, in every installed
+/// monospace family -- none missing, none off the grid (src/cli/glyphs.cpp).
+[[nodiscard]] int glyph_audit();
 
 /// A screenshot request: the scene and the file it goes to.
 struct Shot { std::string name; std::string out; };

@@ -120,6 +120,7 @@ std::shared_ptr<typo::FontStack> load_fonts(bool system) {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string_view{argv[1]} == "--version") { std::puts("hand"); return 0; }
+    if (argc > 1 && std::string_view{argv[1]} == "--glyphs") return hand::cli::glyph_audit();
     enum class Mode { window, png, headless } mode = Mode::window;
     std::string out = "hand.png";
     Vec2 size{960, 600};
@@ -162,6 +163,8 @@ int main(int argc, char** argv) {
     // Scripted runs load fonts now; a window loads them on mayag's worker
     // while it opens (each mode gets its fonts as data, see App::Flags).
     std::shared_ptr<typo::FontStack> scripted_fonts;
+    // Scripted shots in any font: HAND_FONT="DejaVu Sans Mono" (a glyph sheet per font)
+    if (const char* fo = std::getenv("HAND_FONT"); fo && *fo && mode != Mode::window) { cfg.font_family_wanted = fo; g_term_font = fo; }
     if (mode != Mode::window) scripted_fonts = load_fonts(system_fonts);
     if (mode == Mode::window) {
         // the user's hand.vibe; scripted runs use defaults so they are reproducible
@@ -180,6 +183,7 @@ int main(int argc, char** argv) {
     // ~10 ms, no face opened); the chosen ones the stack is built with
     const auto system_ui = typo::system::ui_font_families();
     hand::fill_font_lists(cfg, installed_families(system_fonts), system_ui);
+    if (const char* fo = std::getenv("HAND_FONT"); fo && *fo && mode != Mode::window) cfg.font_family_wanted = fo;
     g_term_font = cfg.font_family_wanted;
     g_ui_font = cfg.ui_font_wanted;
 
