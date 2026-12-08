@@ -104,8 +104,14 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
             // a press up in history is hand's alone
             const int live = row - se.term->scroll_offset();
             std::string live_bytes = live >= 0 ? se.term->encode_mouse(btn, col, live, true, false, e.mods) : std::string{};
+            // The app asked for clicks (zero: its tabs, its bar, double-click
+            // to rename): a click of any count is ITS. Hand's selection only
+            // arms, character-wise, and shows once the press is dragged --
+            // the intent to select. Up in history the app can't hear it, and
+            // a double / triple click there selects a word / line as ever.
+            const int clicks = live >= 0 ? 1 : e.click_count;
             return ReportPress{btn, std::move(live_bytes),
-                               SelectBegin{col, vr, e.click_count, e.position, e.mods.alt ? SelectShape::block : SelectShape::linear}};
+                               SelectBegin{col, vr, clicks, e.position, e.mods.alt ? SelectShape::block : SelectShape::linear}};
         }
         return ReportPress{btn, std::move(bytes)};
     }

@@ -1,6 +1,8 @@
 #!/bin/sh
 # Real window, isolated (tools/nest): under zero inline, a drag selects (and,
-# with copy_on_select, copies) zero's output; a click on zero's ＋ reaches zero.
+# with copy_on_select, copies) zero's output, with its chip; clicking zero's
+# tabs (once, twice) shows no chip; a click on zero's ＋ reaches zero.
+# Pasting in: tools/nest/paste.sh.
 #
 #   tools/nest/zero_mouse.sh [path/to/hand] [path/to/zero]
 #
@@ -9,7 +11,7 @@
 # with -s pauses inside it.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-HAND=${1:-$HERE/../../build/hand}
+HAND=$(realpath "${1:-$HERE/../../build/hand}")
 ZERO=${2:-$(command -v zero || echo zero)}
 N=/tmp/hand-nest
 fail=0
@@ -48,7 +50,8 @@ trap stop EXIT
 [ -n "${KEEP:-}" ] && trap - EXIT
 sleep 1.5
 # everything typed, in one wtype: start zero, then a line to select, then the
-# Return that names the ＋ tab (sent once the click below has opened its prompt)
+# Return that names the ＋ tab (sent once the click below has opened its
+# prompt)
 setsid wtype -s 700 "env XDG_CONFIG_HOME=$N/config $ZERO new t" -k Return -s 3000 \
   "printf 'alpha beta gamma\\n'" -k Return -s 9000 -k Return </dev/null >/dev/null 2>&1 &
 sleep 7
@@ -81,8 +84,18 @@ p move $((AX + 1)) $AY; p sleep 100; p press 1; p sleep 60
 p move $((AX + 40)) $AY; p sleep 40; p move $((AX + 70)) $AY; p sleep 60; p release 1
 sleep 0.8
 grim -t ppm $N/drag.ppm
+chip_px() { python3 - "$1" <<'PY'
+import sys
+d = open(sys.argv[1], 'rb').read(); parts = d.split(b'\n', 3); w, h = map(int, parts[1].split()); px = parts[3]
+# the selection chip's SEL badge: the scheme's blue (0x61afef One Dark, 0x6495ed others)
+blue = {bytes.fromhex('61afef'), bytes.fromhex('6495ed')}
+print(sum(1 for y in range(4, h, 2) for x in range(0, w, 2) if px[(y*w+x)*3:(y*w+x)*3+3] in blue))   # (row 0: hand's tab strip underline)
+PY
+}
+DRAGCHIP=$(chip_px $N/drag.ppm)
 GOT=$(timeout 2 wl-paste -n 2>/dev/null); [ -n "$GOT" ] || GOT=$(timeout 2 wl-paste -p -n 2>/dev/null)
 check "$(echo "$GOT" | grep -q '^alpha' && echo 1)" "a drag over zero's output selects and copies it ('$GOT')"
+check "$([ "$DRAGCHIP" -gt 30 ] && echo 1)" "...and shows the selection chip (the intent was to select)"
 p move 800 700; p press 1; p sleep 40; p release 1                     # (a click elsewhere: no selection left)
 sleep 0.5
 
@@ -94,12 +107,15 @@ sleep 4
 TABS1=$(env XDG_CONFIG_HOME=$N/config "$ZERO" list --tsv 2>/dev/null | wc -l)
 check "$([ "$TABS1" -gt "$TABS0" ] && echo 1)" "a click on zero's ＋ reaches zero: a new tab ($TABS0 -> $TABS1 lines in zero list)"
 
-# 3. another app's clipboard pastes into hand (middle-click pastes it too):
-# wl-copy owns it, a middle click in hand pastes into the new tab's shell
-printf 'echo pasted-%s > %s/pasted\n' '$((6*7))' "$N" | timeout 5 wl-copy
+# 3. clicking zero's tab is zero's: hand shows no selection chip, for a
+# click nor a double click (zero's rename; last: its prompt stays open)
+# a click, and a double click, on zero's first tab (left of ＋): zero's;
+# hand shows no selection chip for either
+p move $((PX - 50)) $PY; p sleep 150; p press 1; p sleep 60; p release 1
+sleep 0.8; grim -t ppm $N/tab1.ppm
+p sleep 700; p press 1; p sleep 50; p release 1; p sleep 90; p press 1; p sleep 50; p release 1
+sleep 0.8; grim -t ppm $N/tab2.ppm
+C1=$(chip_px $N/tab1.ppm); C2=$(chip_px $N/tab2.ppm)
+check "$([ "$C1" -lt 10 ] && [ "$C2" -lt 10 ] && echo 1)" "clicking (and double-clicking) a zero tab shows no selection chip ($C1, $C2 badge px)"
 sleep 0.5
-p move 800 400; p sleep 80; p press 2; p sleep 40; p release 2
-sleep 1; grim -t ppm $N/paste.ppm
-sleep 1.5
-check "$(grep -q pasted-42 $N/pasted 2>/dev/null && echo 1)" "another app's copy pastes into hand (middle click, into zero's tab)"
 exit $fail

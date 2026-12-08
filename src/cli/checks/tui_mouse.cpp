@@ -157,6 +157,33 @@ void tui_mouse([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         ok(click_leaves("", "", 3.0f * cellw, 0.0f) && click_leaves("\x1b[?2029;1003h", "\x1b[?2029l", 3.0f * cellw, 0.0f),
            "...while a drag across three cells selects them (plain and passive)");
         ok(!plain && !passive && !full, "a single click selects nothing (no SEL toolbar): plain, passive (zero), full tracking");
+        {
+            // Wayland reports no click count (0): the host stamps one, and a
+            // click -- or a double click on zero's tab, which zero takes as
+            // rename -- never shows hand's selection under passive tracking
+            const auto raw_clicks = [&](const char* setup, const char* teardown, int n) {
+                rt.send(hand::App::Msg{hand::App::Output{std::string{setup} + "\x1b[2J\x1b[Htab-one tab-two tab-three\r\n"}});
+                for (int i = 0; i < 5; ++i) rt.tick();
+                for (int k = 0; k < n; ++k) {
+                    rt.window().push(mayag::MouseMove{at(4, 0), mayag::Vec2{}, mayag::Mods{}});
+                    rt.window().push(mayag::MouseDown{at(4, 0), mayag::MouseButton::left, mayag::Mods{}, 0, 1000.0 + 0.15 * k + 10.0 * n});
+                    rt.tick();
+                    rt.window().push(mayag::MouseUp{at(4, 0), mayag::MouseButton::left, mayag::Mods{}});
+                    rt.tick();
+                }
+                for (int i = 0; i < 5; ++i) rt.tick();
+                const bool sel = T().has_selection();
+                rt.send(hand::App::Msg{hand::App::SelectClear{}});
+                rt.send(hand::App::Msg{hand::App::Output{teardown}});
+                for (int i = 0; i < 5; ++i) rt.tick();
+                return sel;
+            };
+            const bool one = raw_clicks("", "", 1), one_p = raw_clicks("\x1b[?2029;1003h", "\x1b[?2029l", 1);
+            const bool two_p = raw_clicks("\x1b[?2029;1003h", "\x1b[?2029l", 2), two = raw_clicks("", "", 2);
+            std::printf("    count-less presses select: 1x plain %d, 1x passive %d, 2x passive %d, 2x plain %d\n", one, one_p, two_p, two);
+            ok(!one && !one_p && !two_p, "a click without a platform count selects nothing; a double click on a passive app's (zero's) row neither");
+            ok(two, "...while a double click on plain output still selects the word");
+        }
         rt.window().drive_frames(false);
     }
 }

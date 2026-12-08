@@ -19,7 +19,7 @@ App::Cmd App::update(Model& m, SelectBegin s) {
     const bool block = s.shape == SelectShape::block;
     se.term->select_begin(s.col, s.row, s.clicks, block);   // alt+drag: a rectangle
     se.selecting = true;
-    se.sel_clicks = block ? 0 : s.clicks;
+    se.sel_clicks = block ? 0 : std::max(s.clicks, 1);   // (a platform without click counts: 0 is a single click)
     se.sel_down = s.at;
     se.sel_pos = s.at;
     se.sel_edge = 0.0f;

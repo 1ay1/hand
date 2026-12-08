@@ -12,7 +12,7 @@
 #   3. a wheel notch glides: frames land between whole rows.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-HAND=${1:-$HERE/../../build/hand}
+HAND=$(realpath "${1:-$HERE/../../build/hand}")
 ZERO=${2:-$(command -v zero || echo zero)}
 N=/tmp/hand-nest
 B=$N/bin

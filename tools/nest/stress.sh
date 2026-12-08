@@ -13,7 +13,7 @@
 # available, else from screenshots taken back to back.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-HAND=${1:-$HERE/../../build/hand}
+HAND=$(realpath "${1:-$HERE/../../build/hand}")
 ZERO=${2:-$(command -v zero || echo zero)}
 N=/tmp/hand-nest
 fail=0
