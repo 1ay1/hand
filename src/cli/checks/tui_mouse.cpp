@@ -125,6 +125,38 @@ void tui_mouse([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         rt.send(hand::App::Msg{hand::App::Output{"\x1b[?2029l\x1b[r\x1b[2J\x1b[H"}});
         rt.send(hand::App::Msg{hand::App::ScrollLive{}});
         for (int i = 0; i < 60; ++i) rt.tick();
+        // ── a single click on text selects nothing: no highlight, no toolbar ──
+        // (plain shell; zero's passive tracking; an app with full tracking)
+        const auto click_leaves = [&](const char* setup, const char* teardown, float jx = 0.0f, float jy = 0.0f) {
+            rt.send(hand::App::Msg{hand::App::Output{std::string{setup} + "\x1b[2J\x1b[Hsome words on this line\r\nand another line here\r\n"}});
+            for (int i = 0; i < 5; ++i) rt.tick();
+            const mayag::Vec2 p0 = at(4, 0);
+            rt.window().press(p0);
+            rt.tick();
+            if (jx != 0.0f || jy != 0.0f) { rt.window().move_to(p0 + mayag::Vec2{jx, jy}); rt.tick(); }
+            rt.window().release(p0 + mayag::Vec2{jx, jy});
+            for (int i = 0; i < 5; ++i) rt.tick();
+            const bool sel = T().has_selection() || rt.model().tab().selecting;
+            rt.send(hand::App::Msg{hand::App::SelectClear{}});
+            rt.send(hand::App::Msg{hand::App::Output{teardown}});
+            for (int i = 0; i < 5; ++i) rt.tick();
+            return sel;
+        };
+        const bool plain = click_leaves("", "");
+        const bool passive = click_leaves("\x1b[?2029;1003h", "\x1b[?2029l");
+        const bool full = click_leaves("\x1b[?1000h\x1b[?1006h", "\x1b[?1000l\x1b[?1006l");
+        std::printf("    single click leaves a selection: plain %d, passive %d, full tracking %d\n", plain, passive, full);
+        // a hand on a trackpad moves a few pixels during a click, across a cell
+        // edge too: anything short of a whole cell is a click
+        const float cellw = rt.model().metrics.cell_w;
+        int jit = 0;
+        for (float f : {0.25f, 0.45f, 0.55f, 0.75f, 0.9f, -0.55f, -0.9f})
+            for (const auto& mode : {std::pair{"", ""}, std::pair{"\x1b[?2029;1003h", "\x1b[?2029l"}})
+                if (click_leaves(mode.first, mode.second, f * cellw, 1.0f)) { ++jit; std::printf("    a %.2f-cell wobble (%s) left a selection\n", f, *mode.first ? "passive" : "plain"); }
+        ok(jit == 0, ("...nor does a click that wobbles less than a cell (" + std::to_string(static_cast<int>(cellw)) + " px)").c_str());
+        ok(click_leaves("", "", 3.0f * cellw, 0.0f) && click_leaves("\x1b[?2029;1003h", "\x1b[?2029l", 3.0f * cellw, 0.0f),
+           "...while a drag across three cells selects them (plain and passive)");
+        ok(!plain && !passive && !full, "a single click selects nothing (no SEL toolbar): plain, passive (zero), full tracking");
         rt.window().drive_frames(false);
     }
 }

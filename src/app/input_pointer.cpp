@@ -19,6 +19,16 @@
 
 namespace hand {
 
+namespace {
+/// Has a press travelled far enough to be a drag? A full cell (8 px at
+/// least): less is a hand's wobble during a click, never a selection.
+bool past_click_slop(const App::Model& m, mayag::Vec2 down, mayag::Vec2 now) {
+    const float dx = now.x - down.x, dy = now.y - down.y;
+    const float slop = std::max(8.0f, m.metrics.cell_w);
+    return dx * dx + dy * dy >= slop * slop;
+}
+}  // namespace
+
 using namespace mayag;
 using namespace mayag::dsl;
 using namespace hand::detail;
@@ -191,6 +201,11 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     }
     const int col = cell_of(e.position.x + m.metrics.cell_w * 0.5f, m.metrics.origin_x, m.metrics.cell_w, se.term->cols() + 1);
     if (se.mouse_button >= 0) return std::nullopt;   // a held button with reporting off (shift): nothing to send
+    // A click is not a drag until the pointer has really travelled: a hand on
+    // a trackpad wobbles a few pixels in a tap, and across a cell edge that
+    // selected one character (SEL 1L 1ch after a plain click). Word and line
+    // clicks (2x, 3x) select at once, and a drag already under way goes on.
+    if (se.sel_clicks == 1 && !past_click_slop(m, se.sel_down, e.position) && !se.term->selection_info().chars) return std::nullopt;
     return SelectExtend{col, view_row(m, e.position.y), e.position, se.term->alt_screen() ? 0.0f : edge_speed(m, e.position.y)};
 }
 
@@ -217,9 +232,7 @@ std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
         // pixel, or landed on blank space -- selects nothing: no highlight, no
         // toolbar, no copy
         const auto si = se.term->selection_info();
-        const float dx = e.position.x - se.sel_down.x, dy = e.position.y - se.sel_down.y;
-        const float slop = std::max(6.0f, 0.75f * m.metrics.cell_w);   // hand jitter, not a drag
-        const bool still = dx * dx + dy * dy < slop * slop;
+        const bool still = !past_click_slop(m, se.sel_down, e.position);
         const bool discard = si.any && (si.chars == 0 || (se.sel_clicks == 1 && (still || (si.r0 == si.r1 && si.c0 == si.c1))));
         // a passive app heard the press: it hears the release, marked handled
         // when hand made a selection of it (so zero doesn't take it as a click)
