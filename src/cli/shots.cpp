@@ -380,6 +380,38 @@ if (shot == "scrollback") {   // an agent's session: history full to the limit, 
     for (int i = 0; i < 60; ++i) rt.tick();
     run("wheel, deep in history", [&](int i) { rt.window().scroll(Vec2{600.0f, 400.0f}, Vec2{0.0f, (i / 30) % 2 ? -48.0f : 48.0f}); });
     run("streaming while reading history", [&](int) { rt.post(hand::App::Msg{hand::App::Output{chunk(k++)}}); });
+    // zero inline + an agent: a region over all but the bar row, the agent's
+    // live region (spinner, status, sparkline) redrawn in a synchronized frame
+    // every frame and a finished line committed above it, zero's bar repainted
+    // after -- while you scroll back through the history above. Each frame:
+    // one such repaint and one wheel notch.
+    const auto agent_frame = [&](int i) {
+        const int rows = rt.model().tab().term->rows();
+        std::string s = "\x1b[1;" + std::to_string(rows - 1) + "r\x1b[" + std::to_string(rows - 1) + ";1H\x1b[?2026h";
+        if (i % 3 == 0) s += "\x1b[6A\r\x1b[2K  \u25b8 committed " + std::to_string(i) + " " + std::string(static_cast<std::size_t>(i % 70), '=') + "\r\n\r\n\r\n\r\n\r\n\r\n";
+        s += "\x1b[5A\r";
+        static const char* spin[] = {"\u280b", "\u2819", "\u2839", "\u2838", "\u283c", "\u2834", "\u2826", "\u2827"};
+        for (int j = 0; j < 5; ++j)
+            s += "\x1b[2K\x1b[38;5;" + std::to_string(100 + (i + j) % 100) + "m\u2502 " + spin[(i + j) % 8] + " Streaming " + std::to_string(i) +
+                 " \u2581\u2583\u2585\u2587\u2588\u2586\u2584\u2582 " + std::string(60, 'x') + "\x1b[0m\r\n";
+        s += "\x1b[J\x1b[" + std::to_string(rows) + ";1H\x1b[0;1;38;2;19;21;25;48;2;238;93;67m \u26a1 work \x1b[0m\x1b[" + std::to_string(rows - 1) + ";1H\x1b[?2026l";
+        return s;
+    };
+    run("wheel deep in history + agent animating", [&](int i) {
+        rt.post(hand::App::Msg{hand::App::Output{agent_frame(i)}});
+        rt.window().scroll(Vec2{600.0f, 400.0f}, Vec2{0.0f, (i / 30) % 2 ? -48.0f : 48.0f});
+    });
+    rt.send(hand::App::Msg{hand::App::ScrollLive{}});
+    for (int i = 0; i < 60; ++i) rt.tick();
+    rt.send(hand::App::Msg{hand::App::ScrollBy{60.0f}});   // a few screens up: what you scroll back to read
+    for (int i = 0; i < 60; ++i) rt.tick();
+    run("wheel near live + agent animating", [&](int i) {
+        rt.post(hand::App::Msg{hand::App::Output{agent_frame(i)}});
+        rt.window().scroll(Vec2{600.0f, 400.0f}, Vec2{0.0f, (i / 10) % 2 ? -24.0f : 24.0f});
+    });
+    rt.post(hand::App::Msg{hand::App::Output{std::string{"\x1b[r"}}});
+    rt.send(hand::App::Msg{hand::App::ScrollToLine{static_cast<double>(info.total / 3)}});
+    for (int i = 0; i < 60; ++i) rt.tick();
     run("pointer over minimap", [&](int i) { rt.window().move_to(Vec2{rt.model().size.x - 4.0f, 50.0f + static_cast<float>(i % 60) * 8.0f}); });
     {   // the minimap slid along with streaming output must match one binned from scratch
         auto& t = *rt.model().tab().term;
@@ -738,6 +770,13 @@ if (shot.starts_with("replay:")) {   // --replay FILE [HAND_REPLAY_CHUNK=n]: a r
         } else
         rt.send(hand::App::Msg{hand::App::Output{bytes.substr(i, chunk)}});
         fold_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        // HAND_REPLAY_SCROLL=n: from the middle of the capture on, a wheel
+        // notch every read, n rows back and forth -- reading history while
+        // the program keeps drawing below
+        if (const char* sc = std::getenv("HAND_REPLAY_SCROLL"); sc && i > bytes.size() / 2) {
+            const float n = std::strtof(sc, nullptr);
+            rt.window().scroll(Vec2{400.0f, 300.0f}, Vec2{0.0f, ((i / chunk) / 6) % 2 ? -n * rt.model().metrics.cell_h : n * rt.model().metrics.cell_h});
+        }
         rt.tick();
         step_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
         if (const char* sl = std::getenv("HAND_REPLAY_SLOW"); sl && step_ms.back() > std::atof(sl))

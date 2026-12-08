@@ -2,8 +2,10 @@
 # An isolated, headless Wayland session for real-window tests of hand: its own
 # sway (no outputs or input devices of the user's), its own sockets. Prints the
 # env to talk to it. Stop with: kill $(cat /tmp/hand-nest/sway.pid)
-# pixman: headless has no DRM for buffer sharing, so clients (hand too) draw
-# to shm; shots: `grim -t ppm` (PNG from this setup came out black).
+# Renderer: vulkan by default -- sway on the GPU, so hand gets dmabuf and runs
+# its GPU path, as on a desktop (on pixman hand falls back to its software
+# rasteriser, and timing it there measures the wrong renderer).
+# WLR_RENDERER=pixman when there is no GPU. Shots: `grim -t ppm`.
 set -e
 D=/tmp/hand-nest
 rm -rf "$D"; mkdir -p "$D/run"; chmod 700 "$D/run"
@@ -13,7 +15,7 @@ default_border none
 focus_follows_mouse no
 seat seat0 hide_cursor 0
 EOF
-XDG_RUNTIME_DIR="$D/run" WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=${WLR_RENDERER:-pixman} \
+XDG_RUNTIME_DIR="$D/run" WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=${WLR_RENDERER:-vulkan} \
   setsid sway -c "$D/sway.conf" </dev/null >"$D/sway.log" 2>&1 &
 echo $! > "$D/sway.pid"
 for i in $(seq 1 50); do
