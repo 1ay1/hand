@@ -91,6 +91,9 @@ class Term {
     [[nodiscard]] bool mouse_passive() const;
     /// ...and every pointer move, button or not (DECSET 1003): hover in TUIs.
     [[nodiscard]] bool mouse_any_motion() const;
+    /// The pointer shape the program asked for (OSC 22, kitty's spec), on
+    /// the screen in front; nullopt: the terminal's own.
+    [[nodiscard]] std::optional<mayag::CursorShape> pointer_shape() const;
     /// SGR/X10 mouse report for a button press(0..2)/release/motion/wheel(64/65).
     /// `handled`: hand acted on it itself (passive tracking's fourth field).
     [[nodiscard]] std::string encode_mouse(int button, int col, int row, bool press, bool motion, mayag::Mods mods,
@@ -137,6 +140,10 @@ class Term {
     [[nodiscard]] bool wrapped(std::int64_t abs) const;
     [[nodiscard]] bool bracketed() const;   ///< the app asked for bracketed paste
     void select_extend(int col, int row);
+    /// A character selection between two cell EDGES (0..cols), as kitty and
+    /// every text field select: a press that hasn't crossed an edge selects
+    /// nothing; dragging into a cell's far half takes that cell. Rows absolute.
+    void select_edges(std::int64_t anchor_row, int anchor_edge, std::int64_t head_row, int head_edge);
     void select_clear();
     [[nodiscard]] bool has_selection() const;
     [[nodiscard]] std::string selection_text() const;

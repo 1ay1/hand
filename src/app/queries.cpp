@@ -325,7 +325,7 @@ void activate(Model& m, std::size_t i) {
     m.tab().trail.known = false;            // ...nor a trail
     m.tab().fx.ps.clear();
     m.minimap.hover_y = -1.0f;
-    m.cursor_on = true;
+    wake_blink(m);
     m.tab().cur_a = 1.0f;
     m.settings.open = m.tab().settings;   // the settings have the keyboard exactly while their tab is in front
     m.ssh.manager.open = m.tab().hosts;   // so do the hosts, while theirs is

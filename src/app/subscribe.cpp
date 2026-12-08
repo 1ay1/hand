@@ -57,10 +57,9 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
     if (m.tab().file && !m.tab().file->loading && !m.tab().file->st.ed.syntax_warm())
         s.push_back(Sub::every(std::chrono::milliseconds(10), Msg{WarmSyntax{}}));
     if (m.pane.open && m.tab_count() < 2) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));
-    // the blink, until it rests (then keys, output and focus wake it: an idle
-    // window has no timer left and draws nothing)
-    if (m.focused && m.cfg.cursor_blink && !blink_resting(m))
-        s.push_back(Sub::every(std::chrono::milliseconds(static_cast<int>(m.cfg.blink_ms)), Msg{Blink{}}));
+    // (the blink is a one-shot timer the update seam re-arms each time its
+    // phase restarts -- a key, output, focus -- and stops once it rests: an
+    // idle window has no timer left and draws nothing)
 }
 
 std::string frames_wanted_by(const Model& m) {

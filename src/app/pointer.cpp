@@ -17,7 +17,17 @@ namespace hand {
 App::Cmd App::update(Model& m, SelectBegin s) {
     Session& se = m.tab();
     const bool block = s.shape == SelectShape::block;
-    se.term->select_begin(s.col, s.row, s.clicks, block);   // alt+drag: a rectangle
+    se.sel_anchor_edge = -1;
+    if (!block && s.clicks <= 1) {
+        // A plain press selects nothing (kitty, every text field): it anchors
+        // at the cell edge nearest the pointer, and the drag selects the
+        // cells between that edge and the pointer's.
+        se.term->select_clear();
+        se.sel_anchor_row = se.term->view_to_abs(s.row);
+        se.sel_anchor_edge = detail::cell_of(s.at.x + m.metrics.cell_w * 0.5f, m.metrics.origin_x, m.metrics.cell_w, se.term->cols() + 1);
+    } else {
+        se.term->select_begin(s.col, s.row, s.clicks, block);   // alt+drag: a rectangle; 2x a word, 3x a line
+    }
     se.selecting = true;
     se.sel_clicks = block ? 0 : std::max(s.clicks, 1);   // (a platform without click counts: 0 is a single click)
     se.sel_down = s.at;
@@ -28,8 +38,13 @@ App::Cmd App::update(Model& m, SelectBegin s) {
 
 App::Cmd App::update(Model& m, SelectExtend s) {
     Session& se = m.tab();
-    se.term->select_extend(s.col, s.row);
-    if (s.how == Extend::shift_click) se.selecting = true;
+    if (s.how == Extend::shift_click) {
+        se.sel_anchor_edge = -1;
+        se.term->select_extend(s.col, s.row);
+        se.selecting = true;
+    } else {
+        detail::drag_selection(se, s.col, s.row);
+    }
     se.sel_pos = s.at;
     se.sel_edge = s.edge;
     if (!s.report.empty()) {   // passive: the app hears the drag too

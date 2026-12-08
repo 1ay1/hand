@@ -250,6 +250,10 @@ struct Session {
     float                   sel_edge = 0.0f;      ///< selection drag past an edge scrolls (rows/s, + = up)
     mayag::Vec2             sel_pos{};
     int                     sel_clicks = 0;       ///< 1 plain, 2 word, 3 line
+    /// A plain drag selects between cell edges (kitty): where it was pressed,
+    /// absolute row and edge column; edge < 0: not an edge drag.
+    std::int64_t            sel_anchor_row = 0;
+    int                     sel_anchor_edge = -1;
     mayag::Vec2             sel_down{};           ///< where the press was (terminal coords): a drag must leave it
     float                   tail_t = 0.0f;        ///< the live tail, 0..1 (eased)
     float                   sticky_t = 0.0f;      ///< the sticky command header, 0..1 (eased)

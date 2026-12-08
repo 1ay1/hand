@@ -121,6 +121,8 @@ struct Term::Impl {
         // stay ours. zero asks for it by DECRQM; without it zero has to
         // grab the whole mouse and lend it back on each scroll.
         s.set_passive_mouse_capable(true);
+        // OSC 22: the shapes the window can show (CSS names, xterm's aliases)
+        m.cfg.pointer_known = [](std::string_view n) { return mayag::cursor_named(n).has_value(); };
         for (std::uint8_t i = 0; i < 16; ++i)
             s.edit_color({Screen::ColorEdit::Target::index, i, false, rgb_of(pal.ansi[i])});
         s.set_default_palette_colors(rgb_of(pal.fg), rgb_of(pal.bg));
@@ -333,6 +335,11 @@ std::string Term::encode_focus(bool focused) const { return std::string{p_->m.sc
 bool Term::mouse_reporting() const { return p_->m.screen.mouse_mode() != Screen::MouseMode::off; }
 bool Term::mouse_passive() const { return p_->m.screen.passive_mouse() && mouse_reporting(); }
 bool Term::mouse_any_motion() const { return p_->m.screen.mouse_mode() == Screen::MouseMode::any; }
+std::optional<mayag::CursorShape> Term::pointer_shape() const {
+    const auto& n = p_->m.screen.pointer_shape();
+    if (n.empty()) return std::nullopt;
+    return mayag::cursor_named(n);
+}
 
 std::string Term::encode_mouse(int button, int col, int row, bool press, bool motion, mayag::Mods mods, bool handled) const {
     const auto& s = p_->m.screen;
@@ -383,6 +390,26 @@ void Term::select_begin(int col, int row, int clicks, bool block) {
 }
 void Term::select_extend(int col, int row) {
     p_->m.screen.selection_extend({p_->abs_row(row), std::clamp(col, 0, cols() - 1)});
+    ++epoch_;
+}
+void Term::select_edges(std::int64_t ar, int ae, std::int64_t hr, int he) {
+    auto& s = p_->m.screen;
+    const int n = cols();
+    ae = std::clamp(ae, 0, n);
+    he = std::clamp(he, 0, n);
+    const bool fwd = hr > ar || (hr == ar && he >= ae);
+    std::int64_t r0 = fwd ? ar : hr, r1 = fwd ? hr : ar;
+    int e0 = fwd ? ae : he, e1 = fwd ? he : ae;
+    // first cell: the one after edge e0; last: the one before edge e1
+    if (e0 >= n) { ++r0; e0 = 0; }
+    int c1 = e1 - 1;
+    if (c1 < 0) { --r1; c1 = n - 1; }
+    if (r1 < r0 || (r1 == r0 && c1 < e0)) {   // no cell between the edges: nothing selected
+        if (s.has_selection()) { s.selection_clear(); ++epoch_; }
+        return;
+    }
+    s.selection_begin({r0, e0}, Screen::SelectMode::character);
+    s.selection_extend({r1, c1});
     ++epoch_;
 }
 void Term::select_abs(std::int64_t r0, int c0, std::int64_t r1, int c1, int mode) {

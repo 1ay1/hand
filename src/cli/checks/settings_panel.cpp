@@ -106,7 +106,7 @@ void settings_panel([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
         rt.window().drive_frames(true);
         const float blink_ms = rt.model().cfg.blink_ms;
         rt.send(hand::App::Msg{hand::msg::Edit{[](hand::App::Model& mm) { mm.cfg.blink_ms = 60000.0f; mm.cursor_on = true; mm.tab().cur_a = 1.0f; }}});
-        rt.send(hand::App::Msg{hand::App::Blink{}});
+        rt.send(hand::App::Msg{hand::App::Blink{rt.model().blink_serial}});
         rt.tick();
         const float mid = rt.model().tab().cur_a;
         for (int i = 0; i < 30; ++i) rt.tick();

@@ -37,7 +37,7 @@ PTR=$!
 i=0; until grep -q ready $N/ptr.log 2>/dev/null || [ $i -ge 30 ]; do sleep 0.1; i=$((i+1)); done
 p() { echo "$*" >> $N/ptr.cmds; }
 p move 800 700
-env ${HAND_WL_DEBUG:+WAYLAND_DEBUG=client} setsid "$HAND" </dev/null >$N/hand.log 2>&1 &
+env WAYLAND_DEBUG=client setsid "$HAND" </dev/null >$N/hand.log 2>&1 &   # (its requests logged: the pointer shapes it asks for)
 HPID=$!
 stop() {
   kill $HPID $PTR 2>/dev/null
@@ -124,6 +124,7 @@ EOF
 EOF2
 first_tab() { env XDG_CONFIG_HOME=$N/config "$ZERO" list --tsv 2>/dev/null | awk -F'\t' '$1=="T"{print ($5 ~ /alpha/) ? "alpha" : "empty"; exit}'; }
 BEFORE=$(first_tab)
+L0=$(wc -l < $N/hand.log)
 # the second tab sits just left of ＋, the first one ~12 cells further left
 p move $((P2X - 50)) $P2Y; p sleep 150; p press 1; p sleep 80
 p move $((P2X - 80)) $P2Y; p sleep 60; p move $((P2X - 120)) $P2Y; p sleep 60; p move $((P2X - 150)) $P2Y; p sleep 120; p release 1
@@ -131,6 +132,10 @@ sleep 1.2
 grim -t ppm $N/tabdrag.ppm
 AFTER=$(first_tab); TDCHIP=$(chip_px $N/tabdrag.ppm)
 check "$([ "$BEFORE" = alpha ] && [ "$AFTER" = empty ] && [ "$TDCHIP" -lt 10 ] && echo 1)" "dragging zero's tab 2 onto tab 1 reorders them, with no selection (first tab: $BEFORE -> $AFTER; chip $TDCHIP px)"
+# the pointer the compositor was asked for during the drag (cursor-shape
+# protocol: 4 pointer, 9 text, 17 grabbing): zero's OSC 22 reaches the glass
+SHAPES=$(tail -n +$L0 $N/hand.log | sed -n 's/.*wp_cursor_shape_device_v1#[0-9]*\.set_shape([0-9]*, \([0-9]*\)).*/\1/p' | tr '\n' ' ')
+check "$(echo " $SHAPES" | grep -q ' 17 ' && echo 1)" "while a zero tab is dragged the pointer is a grabbing hand (OSC 22; shapes asked: $SHAPES)"
 
 # 3. clicking zero's tab is zero's: hand shows no selection chip, for a
 # click nor a double click (zero's rename; last: its prompt stays open)

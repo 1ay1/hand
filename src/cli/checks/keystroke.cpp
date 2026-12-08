@@ -48,13 +48,35 @@ void keystroke([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
     // output the cursor rests, solid, and no frames are asked for (a fading
     // blink otherwise animated ~40 frames a second forever).
     {
+        // kitty's blink: a key restarts its phase. The timer armed before the
+        // key is spent (its Blink is dropped), so the cursor stays lit a whole
+        // interval after typing instead of a free-running timer hiding it the
+        // moment after the key -- and the fade eases (slow at both ends).
+        rt.send(App::Msg{E{[](App::Model& m) { m.cfg.blink_style = hand::BlinkStyle::fade; }}});
+        const auto armed = rt.model().blink_serial;
+        rt.send(App::Msg{App::Typed{"y"}});
+        rt.send(App::Msg{App::Blink{armed}});
+        ok(rt.model().blink_serial != armed && rt.model().cursor_on,
+           "a key restarts the blink: the timer armed before it is spent, the cursor stays lit");
+        rt.window().drive_frames(true);
+        rt.send(App::Msg{App::Blink{rt.model().blink_serial}});
+        std::vector<float> a;
+        for (int i = 0; i < 20; ++i) { rt.tick(); a.push_back(rt.model().tab().cur_a); }
+        rt.window().drive_frames(false);
+        const float first = 1.0f - a[0], mid = a[3] - a[4];
+        ok(!rt.model().cursor_on && a.back() == 0.0f && first > 0.0f && first < mid,
+           ("the blink eases out (kitty's ease-in-out): it starts slow, speeds up, lands at 0 (" + std::to_string(first) + " then " +
+            std::to_string(mid) + ")").c_str());
+        rt.send(App::Msg{App::Typed{"z"}});
+    }
+    {
         const int n = static_cast<int>(10000.0f / rt.model().cfg.blink_ms) + 2;
-        for (int i = 0; i < n; ++i) { rt.send(App::Msg{App::Blink{}}); for (int k = 0; k < 40; ++k) rt.tick(); }
+        for (int i = 0; i < n; ++i) { rt.send(App::Msg{App::Blink{rt.model().blink_serial}}); for (int k = 0; k < 40; ++k) rt.tick(); }
         ok(rt.model().blinks_idle >= n - 2 && rt.model().cursor_on && rt.model().tab().cur_a == 1.0f && !rt.host().frames_on(),
            "an idle window stops blinking: the cursor rests solid and no frames are drawn");
         rt.send(App::Msg{App::Typed{"x"}});
         ok(rt.model().blinks_idle == 0, "...and a key wakes the blink");
-        for (int i = 0; i < n; ++i) rt.send(App::Msg{App::Blink{}});
+        for (int i = 0; i < n; ++i) rt.send(App::Msg{App::Blink{rt.model().blink_serial}});
         rt.send(App::Msg{App::Output{"done\r\n"}});
         ok(rt.model().blinks_idle == 0, "...and so does output (a resting window has no blink timer to notice it)");
     }

@@ -121,6 +121,35 @@ void tui_mouse([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
            "...and an app that grabs the mouse mid-drag (zero dragging a tab) takes it: hand's selection goes, the drag and release are the app's");
         (void)rt.model().tab().term->feed("\x1b[?1000l\x1b[?1002l\x1b[?1006l\x1b[?1003h\x1b[?1006h");
     }
+    {
+        // OSC 22 (kitty's pointer shapes): a program sets the pointer over the
+        // terminal -- zero's grabbing hand while a tab is dragged, a hand over
+        // its buttons -- pushes and pops it, asks what is supported, resets
+        // it; each screen keeps its own stack
+        auto& t = *rt.model().tab().term;
+        const auto drawn = [&] {
+            rt.tick();
+            const mayag::Node* n = rt.tree().find(mayag::dsl::node_id("term"));
+            return n ? n->style().cursor : mayag::CursorShape::wait;
+        };
+        (void)t.feed("\x1b[?1003l\x1b[?1006l\x1b]22;grabbing\x1b\\");
+        const bool grab = t.pointer_shape() == mayag::CursorShape::grabbing && drawn() == mayag::CursorShape::grabbing;
+        (void)t.feed("\x1b]22;>wait\x1b\\");
+        const bool pushed = drawn() == mayag::CursorShape::wait;
+        (void)t.feed("\x1b]22;<\x1b\\");
+        const bool popped = drawn() == mayag::CursorShape::grabbing;
+        (void)t.feed("\x1b]22;left_ptr\x1b\\");   // xterm's X11 name
+        const bool alias = drawn() == mayag::CursorShape::arrow;
+        const auto q = t.feed("\x1b]22;?pointer,bogus,__current__\x1b\\").reply;
+        (void)t.feed("\x1b[?1049h");
+        const bool alt_own = !t.pointer_shape().has_value();
+        (void)t.feed("\x1b[?1049l\x1b]22;\x1b\\");
+        const bool reset = !t.pointer_shape().has_value() && drawn() == mayag::CursorShape::text;
+        ok(grab && pushed && popped && alias && alt_own && reset && q == "\x1b]22;1,0,left_ptr\x1b\\",
+           ("OSC 22 sets the pointer (grabbing), pushes/pops it, takes xterm's names, answers queries, keeps one stack per screen, and resets (" +
+            q.substr(q.empty() ? 0 : 1) + ")").c_str());
+        (void)t.feed("\x1b[?1003h\x1b[?1006h");
+    }
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) {
         if (mm.tab().pty) mm.tab().pty->write("\x04");   // cat exits
         mm.tab().pty.reset(); mm.tab().mouse_cell_col = mm.tab().mouse_cell_row = -1; }}});

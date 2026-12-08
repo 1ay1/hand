@@ -337,6 +337,7 @@ App::Cmd App::update(Model& m, Output o) {
     const bool first_word = m.tab().link.launched && !m.tab().link.answered && !o.bytes.empty();
     if (m.tab().link.launched && !o.bytes.empty()) m.tab().link.answered = true;   // the server spoke (a banner, a password prompt, a shell): connected
     m.tab().bytes += o.bytes.size();
+    const bool blink_woke = m.cfg.cursor_blink && !modal_open(m) && blink_resting(m);
     m.blinks_idle = 0;   // output wakes a resting cursor blink
     const int off0 = m.tab().term->scroll_offset(), hist0 = m.tab().term->history();
     const std::uint64_t opened0 = m.tab().term->frames_opened();
@@ -383,8 +384,10 @@ App::Cmd App::update(Model& m, Output o) {
     }
     m.tab().input += fx.reply;   // query answers go back to the program
     if (fx.bell && (m.cfg.visual_bell || m.cfg.bell_shake)) m.tab().bell_at = m.time;
-    m.cursor_on = true;   // output resets the blink, like foot
-    m.tab().cur_a = 1.0f;
+    // Output keeps the blink's phase, as in kitty (a streaming program would
+    // otherwise pin it lit); it only wakes a blink that came to rest.
+    if (blink_woke) wake_blink(m);
+    if (m.cursor_on && m.cfg.blink_style != BlinkStyle::fade) m.tab().cur_a = 1.0f;
     m.tab().active_at = m.time;
     std::vector<Cmd> cmds;
     if (first_word && m.cfg.ssh_multiplex) cmds.push_back(update(m, TabLinkProbe{}));   // connected: its round trip, on the tab, now
@@ -468,7 +471,20 @@ App::Cmd App::update(Model& m, Msg msg, Time now) {
     const auto front = m.tab().sid;
     const auto toast_before = m.toast.serial;
     auto cmd = step(m, std::move(msg));
-    if (m.tab().sid != front) m.blinks_idle = 0;   // another tab in front: its cursor blinks again
+    if (m.tab().sid != front) { m.blinks_idle = 0; m.blink_reset = true; }   // another tab in front: its cursor blinks again
+    // The blink timer, armed afresh whenever its phase restarts (a key, a
+    // click, focus, output over an unlit cursor): the cursor then stays lit a
+    // whole interval, as in kitty, instead of the next tick of a free-running
+    // timer hiding it the moment after you typed.
+    const bool blinking = m.focused && m.cfg.cursor_blink && !blink_resting(m);
+    if (blinking && (!m.blink_armed || m.blink_reset)) {
+        m.blink_armed = true;
+        cmd = Cmd::batch(std::move(cmd), Cmd::after(std::chrono::milliseconds(static_cast<int>(m.cfg.blink_ms)), Msg{Blink{++m.blink_serial}}));
+    } else if (!blinking && m.blink_armed) {
+        m.blink_armed = false;
+        ++m.blink_serial;   // the one in flight is spent
+    }
+    m.blink_reset = false;
     // A new toast (any handler bumped the serial) leaves on a timer of its own:
     // one message in 3 s, instead of a frame subscription running until then.
     if (m.toast.serial != toast_before && m.toast.card)
@@ -620,10 +636,12 @@ bool detail::blink_resting(const Model& m) {
     return m.cfg.cursor_blink && m.blinks_idle >= after;
 }
 
-App::Cmd App::update(Model& m, Blink) {
+App::Cmd App::update(Model& m, Blink b) {
     // Quiet for 20 blinks (10 s at the default rate): no keys, no output, the
     // cursor where it was -- stop blinking, solid, and the window draws
     // nothing more until something happens (then it blinks again).
+    if (b.serial != m.blink_serial) return {};   // armed before the phase restarted: spent
+    m.blink_armed = false;                        // (the seam arms the next one)
     const Session& se = m.tab();
     const auto cur = se.term ? se.term->cursor() : Term::Cursor{};
     const std::uint64_t seen = (se.term ? se.term->epoch() : 0) * 0x9E3779B97F4A7C15ull ^ m.keys_typed * 0xBF58476D1CE4E5B9ull ^
@@ -636,6 +654,8 @@ App::Cmd App::update(Model& m, Blink) {
         m.tab().cur_a = 1.0f;
         return {};
     }
+    m.blink_from = m.tab().cur_a;   // the fade runs from wherever it is
+    m.blink_flip_at = m.time;
     m.cursor_on = !m.cursor_on || !m.cfg.cursor_blink;
     if (m.cfg.blink_style == BlinkStyle::hard) m.tab().cur_a = m.cursor_on ? 1.0f : 0.0f;
     return {};
@@ -659,7 +679,7 @@ App::Cmd App::update(Model& m, Tick t) {
     if (se.selecting && se.sel_edge != 0.0f) {   // drag-select past an edge: history scrolls under the pointer
         scroll_by(m, se.sel_edge * static_cast<float>(t.dt));
         const int col = cell_of(se.sel_pos.x + m.metrics.cell_w * 0.5f, m.metrics.origin_x, m.metrics.cell_w, se.term->cols() + 1);
-        se.term->select_extend(col, view_row(m, se.sel_pos.y));
+        drag_selection(se, col, view_row(m, se.sel_pos.y));
     }
     {   // the tab strip eases in/out (the grid refits as it does); a switched tab slides in
         const float goal = (m.cfg.strip_always() || m.tab_count() > 1) ? 1.0f : 0.0f;
@@ -683,8 +703,17 @@ App::Cmd App::update(Model& m, Tick t) {
             v += (goal - v) * (1.0f - std::exp(-static_cast<float>(t.dt) * rate));
             if (std::fabs(v - goal) < 0.01f) v = goal;
         };
-        if (m.cfg.blink_style == BlinkStyle::fade)   // under a modal's scrim nothing shows the fade: it lands at once
-            toward(se.cur_a, cursor_lit(m) ? 1.0f : 0.0f, modal_open(m) ? 1000.0f : 16.0f * m.cfg.motion_speed);
+        if (m.cfg.blink_style == BlinkStyle::fade) {
+            // kitty's animated blink (cursor_blink_interval 0.5 ease-in-out):
+            // each flip eases over a fixed time from wherever the cursor was,
+            // slow at both ends -- never the sudden start of an exponential.
+            // Under a modal's scrim nothing shows the fade: it lands at once.
+            const float goal = cursor_lit(m) ? 1.0f : 0.0f;
+            const double dur = std::min(0.22, 0.45 * static_cast<double>(m.cfg.blink_ms) / 1000.0) / std::max(0.05, static_cast<double>(m.cfg.motion_speed));
+            const float u = modal_open(m) || !m.cfg.motion ? 1.0f : static_cast<float>(std::clamp((m.time - m.blink_flip_at) / dur, 0.0, 1.0));
+            const float e = u * u * (3.0f - 2.0f * u);
+            se.cur_a = u >= 1.0f ? goal : m.blink_from + (goal - m.blink_from) * e;
+        }
         toward(se.out_shift, 0.0f, 22.0f);
         toward(m.dialog.t, m.dialog.ask.has_value() ? 1.0f : 0.0f, m.cfg.motion ? 20.0f : 1000.0f);
     }

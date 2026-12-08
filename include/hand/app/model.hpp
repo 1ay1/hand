@@ -79,6 +79,16 @@ struct Model {
     bool                    focused = true;
     std::string             preedit;              ///< the input method's composition, drawn at the cursor (not yet typed)
     bool                    cursor_on = true;
+    /// The blink's phase restarts on every key, click, focus change and
+    /// output that finds it off (kitty's cursor_blink_zero_time): its timer
+    /// is re-armed (a Blink carries the serial it was armed with; a stale one
+    /// is dropped), so a cursor never vanishes the instant after a keystroke.
+    std::uint64_t           blink_serial = 0;
+    bool                    blink_armed = false;
+    bool                    blink_reset = false;
+    /// The fade between on and off: where it started and when (motion clock).
+    float                   blink_from = 1.0f;
+    double                  blink_flip_at = 0.0;
     /// The cursor stops blinking after a while with no keys and no output
     /// (GTK's cursor-blink-timeout): an idle window then draws no frames at
     /// all. `blink_seen` is what the front tab looked like at the last blink

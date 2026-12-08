@@ -78,7 +78,7 @@ struct TabRelease {};                                              ///< the drag
 using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, ToggleShell, TabPress, TabDrag, TabRelease>;
 
 // ── clocks ─────────────────────────────────────────────────────────────────
-struct Blink {};
+struct Blink { std::uint64_t serial = 0; };                         ///< the blink timer armed as `serial` fired
 struct Tick { double dt = 0.0; };                                  ///< a frame: seconds since the last
 struct Clock {};                                                   ///< 1 Hz: live timers, activity
 /// The toast numbered `serial` has been up its time (a newer one outlives it).

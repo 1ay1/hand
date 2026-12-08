@@ -60,9 +60,24 @@ void selection([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         for (int i = 0; i < 2; ++i) rt.tick();
         ok(none(), "a click that wobbles a few pixels selects nothing");
     }
+    {
+        // kitty: a press selects nothing, held or still -- no highlighted cell
+        // under the pointer until a drag crosses a cell's middle
+        ev(mayag::MouseDown{at(2, 1), mayag::MouseButton::left, {}, 1});
+        const bool pressed_none = !rt.model().tab().term->has_selection();
+        ev(mayag::MouseMove{Vec2{ox + 2.45f * cw, at(2, 1).y}, {}, {}});
+        const bool short_none = !rt.model().tab().term->has_selection();
+        ev(mayag::MouseMove{Vec2{ox + 3.6f * cw, at(2, 1).y}, {}, {}});
+        const std::string one = rt.model().tab().term->selection_text();
+        ev(mayag::MouseUp{Vec2{ox + 3.6f * cw, at(2, 1).y}, mayag::MouseButton::left, {}});
+        for (int i = 0; i < 2; ++i) rt.tick();
+        ok(pressed_none && short_none && one == "ph",
+           ("a press highlights no cell; a drag selects the cells between edges, a cell once past its middle ('" + one + "')").c_str());
+        rt.send(hand::App::Msg{hand::App::SelectClear{}});
+    }
     ev(mayag::MouseDown{at(1, 1), mayag::MouseButton::left, {}, 1});
-    ev(mayag::MouseMove{at(4, 1), {}, {}});
-    ev(mayag::MouseUp{at(4, 1), mayag::MouseButton::left, {}});
+    ev(mayag::MouseMove{Vec2{ox + 4.7f * cw, at(4, 1).y}, {}, {}});
+    ev(mayag::MouseUp{Vec2{ox + 4.7f * cw, at(4, 1).y}, mayag::MouseButton::left, {}});
     for (int i = 0; i < 2; ++i) rt.tick();
     ok(rt.model().tab().term->selection_text() == "lpha" && chip(),
        "a drag still selects, with its toolbar");

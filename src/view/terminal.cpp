@@ -292,8 +292,15 @@ Node terminal(const Ctx& c, const Model& m) {
     const TermGrid& grid = snapshot(m, above);
     const TermViewOptions o = term_options(m, frac, above);
     const TermBox b = box_of(m, o);
-    const auto shape = !se.hover_url.empty() || se.hover_ref.row >= 0 ? mayag::CursorShape::pointer
-                     : se.term->mouse_reporting() ? mayag::CursorShape::arrow : mayag::CursorShape::text;
+    // The pointer, as kitty decides it: hand's own gestures first (a
+    // selection being dragged: the I-beam; a link under it: the hand), then
+    // whatever the program asked for (OSC 22: zero's "grabbing" while a tab
+    // is dragged, "pointer" over its buttons), then the terminal's own --
+    // an arrow over an app that took the mouse, the I-beam over text.
+    const auto shape = se.selecting && se.sel_clicks > 0 && se.term->has_selection() ? mayag::CursorShape::text
+                     : !se.hover_url.empty() || se.hover_ref.row >= 0 ? mayag::CursorShape::pointer
+                     : se.term->pointer_shape() ? *se.term->pointer_shape()
+                     : se.term->mouse_reporting() && !se.term->mouse_passive() ? mayag::CursorShape::arrow : mayag::CursorShape::text;
     Node grid_node = (node(terminal_view(c, "term", grid, term_theme(m), o)) | size(m.size.x, m.size.y) | cursor(shape)).build();
     std::vector<Node> layers;
     layers.push_back(m.cfg.bell_shake && se.bell_at >= 0.0 ? bell_shake(std::move(grid_node), static_cast<float>(m.time - se.bell_at))

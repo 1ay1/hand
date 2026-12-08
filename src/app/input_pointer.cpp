@@ -270,7 +270,7 @@ std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
         // toolbar, no copy
         const auto si = se.term->selection_info();
         const bool still = !past_click_slop(m, se.sel_down, e.position);
-        const bool discard = si.any && (si.chars == 0 || (se.sel_clicks == 1 && (still || (si.r0 == si.r1 && si.c0 == si.c1))));
+        const bool discard = !si.any || si.chars == 0 || (se.sel_clicks == 1 && (still || (si.r0 == si.r1 && si.c0 == si.c1)));
         // a passive app heard the press: it hears the release, marked handled
         // when hand made a selection of it (so zero doesn't take it as a click)
         std::string report;

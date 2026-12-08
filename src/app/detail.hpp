@@ -54,6 +54,14 @@ bool blink_resting(const Model& m);
 inline bool cursor_lit(const Model& m) {
     return m.cursor_on || !m.focused || !m.cfg.cursor_blink || blink_resting(m);
 }
+/// The blink's phase restarts (kitty: cursor_blink_zero_time = now): lit,
+/// at full strength, for a whole interval before it next goes out.
+inline void wake_blink(Model& m) {
+    m.cursor_on = true;
+    m.blink_from = 1.0f;
+    m.blink_reset = true;
+    m.blinks_idle = 0;
+}
 bool in_strip(const Model& m, float y);
 /// Is this window point on the tab strip? (it spans the content column only)
 bool in_strip(const Model& m, mayag::Vec2 p);
@@ -119,6 +127,13 @@ float cell_width(const Model& m, float size);
 void start_ssh(Model& m, Session& se, const Host& h);
 /// Bring tab `i` to the front.
 void activate(Model& m, std::size_t i);
+/// A selection drag reached edge column `edge` (0..cols) of view row `row`:
+/// a plain drag selects between its anchor's edge and this one; a word/line
+/// or block drag extends by cells.
+inline void drag_selection(Session& se, int edge, int row) {
+    if (se.sel_anchor_edge >= 0) se.term->select_edges(se.sel_anchor_row, se.sel_anchor_edge, se.term->view_to_abs(row), edge);
+    else se.term->select_extend(edge, row);
+}
 /// Bytes to the active pty (snaps the view live, wakes the cursor).
 std::optional<App::Msg> send(std::string bytes);
 /// The file pane's props, from the model (input and view both read them).

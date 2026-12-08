@@ -214,7 +214,7 @@ App::Cmd App::update(Model& m, EditorOp e) {
     e.op(se.file->st);
     if (se.file->st.ed.version() != v0) se.file->edited_at = m.time;   // editor.autosave counts from here
     if (!m.cfg.motion) (void)text_editor_ops::step(se.file->st, 0.0, false);   // no motion: everything snaps
-    m.cursor_on = true;   // a keystroke shows the caret, as in the terminal
+    wake_blink(m);   // a keystroke shows the caret, as in the terminal
     return editor_actions(m);
 }
 
