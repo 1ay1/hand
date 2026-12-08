@@ -98,8 +98,6 @@ std::string frames_wanted_by(const Model& m) {
         {"output glide", m.tab().out_shift != 0.0f},
         {"bell", m.tab().bell_at >= 0.0 && m.time - m.tab().bell_at < (m.cfg.bell_shake ? 0.4 : m.cfg.visual_bell ? 0.2 : 0.0)},
         {"blink fade", m.cfg.blink_style == BlinkStyle::fade && m.tab().cur_a != (cursor_lit(m) ? 1.0f : 0.0f)},
-        {"settings", m.settings.t != (m.settings.open ? 1.0f : 0.0f)},
-        {"host manager", m.ssh.manager.t != (m.ssh.manager.open ? 1.0f : 0.0f)},
         {"edge scroll", m.tab().selecting && m.tab().sel_edge != 0.0f},
         {"minimap", m.minimap.width != (m.minimap.open ? kMinimapOpen : kMinimapRest)},
         {"peek", m.minimap.peek_t != ((m.cfg.peek && m.minimap.hover_y >= 0.0f) ? 1.0f : 0.0f)},

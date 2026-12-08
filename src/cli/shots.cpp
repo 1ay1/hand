@@ -675,6 +675,54 @@ if (shot == "echo") {   // keystroke -> pty -> echo -> parsed -> frame drawn: ha
     const double p50_max = std::getenv("HAND_ECHO_P50") ? std::atof(std::getenv("HAND_ECHO_P50")) : 8.0;
     return (lost == 0 && pct(0.5) < p50_max) ? 0 : 1;
 }
+if (shot.starts_with("replay:")) {   // --replay FILE [HAND_REPLAY_CHUNK=n]: a real program's bytes through the whole app
+    // Every drawn frame is checked: the bottom row (a multiplexer's bar: zero,
+    // tmux) is never caught blank mid-redraw, and nothing glides under a region.
+    const std::string path = shot.substr(7);
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { std::fprintf(stderr, "hand: can't read %s\n", path.c_str()); return 2; }
+    const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    const std::size_t chunk = std::getenv("HAND_REPLAY_CHUNK") ? static_cast<std::size_t>(std::atol(std::getenv("HAND_REPLAY_CHUNK"))) : 1024;
+    rt.window().drive_frames(true);
+    if (const char* gs = std::getenv("HAND_REPLAY_GRID")) {   // the size the capture was made at: grow/shrink the window to it
+        int gc = 0, gr = 0;
+        if (std::sscanf(gs, "%dx%d", &gc, &gr) == 2) {
+            Vec2 sz = size;
+            for (int k = 0; k < 8; ++k) {
+                const auto& t = *rt.model().tab().term;
+                if (t.cols() == gc && t.rows() == gr) break;
+                sz.x += static_cast<float>(gc - t.cols()) * rt.model().metrics.cell_w;
+                sz.y += static_cast<float>(gr - t.rows()) * rt.model().metrics.cell_h;
+                rt.window().resize(sz, 2.0f);
+                for (int i = 0; i < 4; ++i) rt.tick();
+            }
+        }
+    }
+    int frames = 0, torn = 0, glides = 0, bar_frames = 0;
+    const auto bottom_text = [&] {
+        const auto& g = *rt.model().tab().grid;
+        std::string s;
+        if (g.lines.empty()) return s;
+        for (const auto& c : g.lines.back().cells) if (c.text != " " && !c.text.empty()) s += c.text;
+        return s;
+    };
+    bool bar_seen = false;
+    for (std::size_t i = 0; i < bytes.size(); i += chunk) {
+        rt.send(hand::App::Msg{hand::App::Output{bytes.substr(i, chunk)}});
+        rt.tick();
+        ++frames;
+        if (rt.model().tab().out_shift > 0.0f && !rt.model().tab().term->scrolls_whole_screen()) ++glides;
+        if (!rt.model().tab().grid) continue;
+        const std::string b = bottom_text();
+        if (!b.empty()) { bar_seen = true; ++bar_frames; }
+        else if (bar_seen && !rt.model().tab().term->alt_screen()) ++torn;   // the bar was there, and this frame lost it
+    }
+    for (int i = 0; i < 20; ++i) rt.tick();
+    std::printf("replay: %dx%d grid, %zu bytes in %zu-byte reads, %d frames; bottom row drawn on %d, blank on %d after it showed; glides under a region %d; history %d rows\n",
+                rt.model().tab().term->cols(), rt.model().tab().term->rows(),
+                bytes.size(), chunk, frames, bar_frames, torn, glides, rt.model().tab().term->history());
+    return glides == 0 ? 0 : 1;
+}
 if (shot == "drag") {   // the scrollback through a window drag, the whole app: real shell, frames, the real resize path
     using clk = std::chrono::steady_clock;
     const auto idle = [&](int ms) {
@@ -687,10 +735,12 @@ if (shot == "drag") {   // the scrollback through a window drag, the whole app: 
     const std::string sh = hand::Pty::resolve_shell("");
     const bool ps = sh.find("pwsh") != std::string::npos || sh.find("powershell") != std::string::npos;
     const bool cmd = sh.find("cmd") != std::string::npos;
+    const bool fish = sh.size() >= 4 && sh.compare(sh.size() - 4, 4, "fish") == 0;   // no POSIX while loop
     const std::string n1 = std::to_string(N - 1);
     // mixed lengths: every 7th line wraps at narrow widths
     rt.type(ps ? "0.." + n1 + " | % { \"L$_.\" + $(if ($_ % 7 -eq 0) { 'w' * 150 } else { 'x' * ($_ % 40) }) }"
                : cmd ? "for /L %i in (0,1," + n1 + ") do @echo L%i.xxxxxxxxxxxxxxxx"
+               : fish ? "for i in (seq 0 " + n1 + "); echo L$i.xxxx; end"
                      : "i=0; while [ $i -lt " + std::to_string(N) + " ]; do echo L$i.xxxx; i=$((i+1)); done");
     rt.press_key(mayag::Key::enter);
     const auto& term = [&]() -> const hand::Term& { return *rt.model().tab().term; };

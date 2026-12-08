@@ -149,6 +149,8 @@ int main(int argc, char** argv) {
         // --drag: the system shell prints numbered lines, the window is dragged through sizes the
         // way a person drags it (frames, the real resize path), and nothing may be lost or doubled
         else if (a == "--drag") { mode = Mode::png; shot = "drag"; }
+        // --replay FILE: a captured byte stream (zero, an inline TUI) through the whole app, every frame checked
+        else if (a == "--replay" && i + 1 < argc) { mode = Mode::png; shot = std::string{"replay:"} + argv[++i]; }
         // --scrollback: headless; history filled to the limit (HAND_SB_LINES, default 100k) with an
         // agent's output, then every interaction timed. Never opens a window.
         else if (a == "--scrollback") { mode = Mode::png; shot = "scrollback"; }

@@ -63,6 +63,8 @@ bool pane_holds_corner(const Model& m);
 /// terminal tab itself; an editor tab, the terminal it was opened from; null
 /// for a page tab, or a file whose terminal has closed.
 const Session* terminal_of(const Model& m, const Session& se);
+/// ...the same, for an update that writes to it (its last_file, say).
+Session* terminal_of(Model& m, Session& se);
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se);
 /// The machine a tab talks to: the host hand launched it on, else the

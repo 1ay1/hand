@@ -23,6 +23,7 @@ namespace hand {
 // must be the same answer -- or the stack would have two.
 static_assert(TOE_ISA_NEON == MAYAG_ISA_NEON && TOE_ISA_SSE2 == MAYAG_ISA_SSE2 && TOE_ISA_AVX2 == MAYAG_ISA_AVX2,
               "toe/core/target.hpp and mayag/core/target.hpp disagree about the vector ISA");
+static_assert(TOE_OS_LINUX == MAYAG_OS_LINUX, "toe/core/target.hpp and mayag/core/target.hpp disagree about the OS");
 
 using toe::term::Screen;
 namespace dsl = mayag::dsl;
@@ -184,6 +185,7 @@ Effects Term::feed(std::string_view bytes, std::int64_t now_ms) {
         if (out_since_mark_.size() + bytes.size() < (8u << 20)) out_since_mark_.append(bytes);
         else drop_pty_sized();   // a flood during a drag: no rewind this time
     }
+    const bool was_open = frame_open();
     for (auto& c : toe::term::feed_output(p_->m, bytes, now_ms)) {
         std::visit([&](auto& x) {
             using T = std::decay_t<decltype(x)>;
@@ -192,6 +194,15 @@ Effects Term::feed(std::string_view bytes, std::int64_t now_ms) {
             else if constexpr (std::is_same_v<T, toe::SetClipboard>) { fx.clipboard = std::move(x.text); fx.clipboard_set = true; }
             else if constexpr (std::is_same_v<T, toe::RingBell>) fx.bell = true;
         }, c);
+    }
+    // DEC 2026: a frame left open by this chunk is held (frame_held) until it
+    // closes; a closed one is what the cursor shows from now on
+    if (frame_open()) {
+        if (!was_open) { ++frames_opened_; frame_late_ = false; }
+    } else {
+        frame_late_ = false;
+        const auto& s = p_->m.screen;
+        shown_cursor_ = {s.cursor().col.get(), s.cursor().row.get(), s.cursor_shown() && s.cursor_visible()};
     }
     return fx;
 }
@@ -343,6 +354,11 @@ std::string Term::encode_mouse(int button, int col, int row, bool press, bool mo
 void Term::scroll(int lines) { p_->m.screen.scroll(lines); ++epoch_; }
 void Term::scroll_to_bottom() { if (p_->m.screen.scroll_offset() != 0) { p_->m.screen.scroll_to_bottom(); ++epoch_; } }
 bool Term::alt_screen() const { return p_->m.screen.on_alt_screen(); }
+bool Term::frame_open() const { return p_->m.screen.sync_active(); }
+bool Term::scrolls_whole_screen() const {
+    const auto cs = p_->m.screen.cursor_state();
+    return cs.top == 0 && cs.bottom == p_->m.screen.size().rows - 1 && !cs.lr_margins;
+}
 int Term::scroll_offset() const { return p_->m.screen.scroll_offset(); }
 int Term::history() const { return p_->m.screen.history_rows(); }
 
@@ -734,6 +750,7 @@ void Term::scroll_to_line(int first) {
 }
 
 Term::Cursor Term::cursor() const {
+    if (frame_held()) return {shown_cursor_.col, shown_cursor_.row, shown_cursor_.visible};   // mid-frame: where the last whole frame left it
     const auto& s = p_->m.screen;
     return {s.cursor().col.get(), s.cursor().row.get(), s.cursor_shown() && s.cursor_visible()};
 }

@@ -89,6 +89,7 @@ struct App {
     using Notice = msg::Notice;
     using Spawned = msg::Spawned;       using Probe = msg::Probe;           using Probed = msg::Probed;
     using ResizeSettle = msg::ResizeSettle;
+    using FrameDue = msg::FrameDue;
     using HostsLoaded = msg::HostsLoaded;
 
     /// What a run starts with (Elm's flags): the configuration main loaded
@@ -118,6 +119,7 @@ struct App {
     static Cmd update(Model& m, Probe);
     static Cmd update(Model& m, Probed p);
     static Cmd update(Model& m, ResizeSettle);
+    static Cmd update(Model& m, FrameDue d);
     // ClockMsg (src/app/session.cpp)
     static Cmd update(Model& m, Blink);
     static Cmd update(Model& m, Tick t);

@@ -95,6 +95,23 @@ class Term {
     void scroll(int lines);   ///< +up into history, -down
     void scroll_to_bottom();
     [[nodiscard]] bool alt_screen() const;
+    /// The app is mid-frame under DEC 2026 synchronized output (it sent
+    /// ?2026h and not yet ?2026l): what the screen holds is half drawn.
+    [[nodiscard]] bool frame_open() const;
+    /// Show the last WHOLE frame, not this one: a synchronized frame is open
+    /// and has not overstayed (let_frame_show). A multiplexer's bar redraw, an
+    /// inline TUI's repaint: drawn mid-way they tear (a bar half erased, the
+    /// cursor on the bar, rows half rewritten); kitty, foot and Ghostty hold.
+    [[nodiscard]] bool frame_held() const { return frame_open() && !frame_late_; }
+    /// The frame has been open too long (a program that died mid-frame, or
+    /// forgot ?2026l): draw what is there until it closes.
+    void let_frame_show() noexcept { if (!frame_late_) { frame_late_ = true; ++epoch_; } }
+    /// Frames opened so far: a timer armed for one open frame knows its own.
+    [[nodiscard]] std::uint64_t frames_opened() const noexcept { return frames_opened_; }
+    /// Does a line feed at the bottom move the whole screen? False under a
+    /// DECSTBM region narrower than the screen (a TUI's or a multiplexer's bar
+    /// stays put below or above it).
+    [[nodiscard]] bool scrolls_whole_screen() const;
     [[nodiscard]] int  scroll_offset() const;
     [[nodiscard]] int  history() const;
     void select_begin(int col, int row, int clicks, bool block = false);   ///< viewport coords; 2 = word, 3 = line
@@ -222,6 +239,11 @@ class Term {
     std::uint64_t         reflowed_cells_ = 0;  ///< see reflowed_cells()
     std::uint64_t         palette_epoch_ = 1;   ///< set_palette()s
     std::uint64_t         id_ = 0;              ///< tells this Term's row versions from another's
+    // DEC 2026: the cursor as the last whole frame left it (cursor() while a
+    // frame is held), whether the open frame overstayed, and a count of opens
+    struct ShownCursor { int col = 0, row = 0; bool visible = false; } shown_cursor_;
+    bool                  frame_late_ = false;
+    std::uint64_t         frames_opened_ = 0;
     mutable std::uint64_t mm_hist_key_ = 0;     ///< what the minimap's history bins were made from
     mutable std::size_t   mm_hist_runs_ = 0;    ///< runs [0, this) bin history rows only
     mutable int           mm_live_bucket_ = 0;  ///< first bucket that samples a live row

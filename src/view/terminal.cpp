@@ -30,6 +30,11 @@ namespace {
 const TermGrid& snapshot(const Model& m, bool above) {
     const Session& se = m.tab();
     const Config& cfg = m.cfg;
+    // DEC 2026: the program is mid-frame (a multiplexer's bar, an inline TUI's
+    // repaint). Draw the last whole frame until it closes, as kitty does --
+    // never a bar half erased or rows half rewritten. Scrolled back, the live
+    // rows are not what is on screen: follow the scroll as ever.
+    if (!above && se.grid && se.term->frame_held() && se.term->scroll_offset() == 0 && se.grid_live) return *se.grid;
     const bool app_shape = se.term->app_cursor_shape();
     std::uint64_t key = (se.term->epoch() * 8 + (app_shape ? 7 : static_cast<std::uint64_t>(cfg.cursor))) * 2 + (above ? 1 : 0);
     if (se.hint) key ^= std::hash<std::string>{}(se.hint->typed) * 31 + 0x9E37;
@@ -50,6 +55,7 @@ const TermGrid& snapshot(const Model& m, bool above) {
         g.preedit = m.preedit;
         se.grid = std::make_shared<const TermGrid>(std::move(g));
         se.grid_key = key;
+        se.grid_live = se.term->scroll_offset() == 0 && !above;
     }
     return *se.grid;
 }

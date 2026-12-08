@@ -58,7 +58,10 @@ struct TabProc { SessionId sid = kNoSession; std::string proc; std::optional<Hos
 struct Probe {};                                                   ///< ask the ptys what runs in them
 struct Probed { std::vector<TabProc> tabs; };                      ///< ...and they answered (only on a change)
 struct ResizeSettle {};                                            ///< a grid size may have held long enough to reach its pty
-using ShellMsg = std::variant<Output, Exited, Spawned, Probe, Probed, ResizeSettle>;
+/// A tab's program opened a synchronized frame (DEC 2026) a while ago and has
+/// not closed it: stop holding the last whole frame, draw what is there.
+struct FrameDue { SessionId sid = kNoSession; std::uint64_t serial = 0; };
+using ShellMsg = std::variant<Output, Exited, Spawned, Probe, Probed, ResizeSettle, FrameDue>;
 
 // ── tabs ───────────────────────────────────────────────────────────────────
 struct NewTab {};

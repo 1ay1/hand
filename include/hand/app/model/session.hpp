@@ -282,6 +282,7 @@ struct Session {
     // snapshot cache: a pure function of the term and the decorations, keyed
     mutable std::shared_ptr<const mayag::dsl::TermGrid> grid;   // memo: equals recomputing it
     mutable std::uint64_t   grid_key = 0;                       // memo: what `grid` was made from
+    mutable bool            grid_live = false;                  // memo: `grid` shows the live screen (not scrolled back)
 };
 
 }  // namespace hand

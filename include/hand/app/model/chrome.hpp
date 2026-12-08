@@ -36,11 +36,11 @@ struct MinimapModel {
     float peek_t = 0.0f;                   ///< the peek card, 0..1
 };
 
-/// The settings panel (ctrl+,): settings_panel owns the interaction, we own its state.
+/// The settings (ctrl+,), a tab: settings_panel owns the interaction, we own
+/// its state. No easing of its own: the tab switch is the motion.
 struct SettingsModel {
     bool                           open = false;
     mayag::dsl::SettingsPanelState ui;
-    float                          t = 0.0f;   ///< 0..1, eased in and out
 };
 
 /// A typeface menu row's face, in a preview role: which family, and whether

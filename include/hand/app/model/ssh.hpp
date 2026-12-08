@@ -22,8 +22,7 @@ struct PickerModel {
 
 /// The host manager: every host, organised and editable.
 struct ManagerModel {
-    bool                                    open = false;
-    float                                   t = 0.0f;   ///< 0..1, eased in and out
+    bool                                    open = false;   // its tab is in front (the tab switch is the motion)
     mayag::dsl::SshManagerState             ui;
     mayag::dsl::SshFilesView                files;       ///< the Files tab, as shown (dotfiles filtered)
     std::vector<mayag::dsl::SshRemoteEntry> files_all;   ///< the whole listing

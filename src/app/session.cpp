@@ -286,6 +286,14 @@ void step_trail(Model& m, Session& se, float mdt) {
     motion::trail_step(se.trail, mdt, m.metrics.cell_w, m.metrics.cell_h, 0.1f * len, 0.4f * len, cur.visible);
 }
 
+/// A synchronized frame the last feed opened: its timeout, as kitty and
+/// foot keep one (a frame that never closes is drawn anyway). 200 ms: well
+/// past any real frame, short enough that a stuck one is barely noticed.
+App::Cmd frame_due(const Session& se, std::uint64_t opened_before) {
+    if (!se.term->frame_open() || se.term->frames_opened() == opened_before) return {};
+    return App::Cmd::after(std::chrono::milliseconds(200), App::Msg{App::FrameDue{se.sid, se.term->frames_opened()}});
+}
+
 /// Output for a tab that is not in front: fed and marked unread, and a long
 /// command finishing there is announced, naming the tab.
 void feed_background(Model& m, std::size_t i, const std::string& bytes) {
@@ -317,17 +325,21 @@ App::Cmd App::update(Model& m, Output o) {
         ~GiveBack() { if (c) (*c)->give_back(); }
     } give_back{o.credit};
     if (o.sid != kNoSession && o.sid != m.tab().sid) {   // a background tab (or a shell already gone)
+        Cmd due;
         if (const auto i = m.tabs.find(o.sid)) {
             if (m.at(*i).link.launched && !o.bytes.empty()) m.at(*i).link.answered = true;   // the server spoke: connected
+            const std::uint64_t opened = m.at(*i).term->frames_opened();
             feed_background(m, *i, o.bytes);
+            due = frame_due(m.at(*i), opened);
         }
-        return probe_soon(m);
+        return Cmd::batch(std::move(due), probe_soon(m));
     }
     const bool first_word = m.tab().link.launched && !m.tab().link.answered && !o.bytes.empty();
     if (m.tab().link.launched && !o.bytes.empty()) m.tab().link.answered = true;   // the server spoke (a banner, a password prompt, a shell): connected
     m.tab().bytes += o.bytes.size();
     m.blinks_idle = 0;   // output wakes a resting cursor blink
     const int off0 = m.tab().term->scroll_offset(), hist0 = m.tab().term->history();
+    const std::uint64_t opened0 = m.tab().term->frames_opened();
     const Effects fx = m.tab().term->feed(o.bytes, m.wall_ms);
     settle_typed_cursor(m, m.tab());
     {   // toe keeps a scrolled-back view still by bumping its offset: follow it
@@ -354,7 +366,11 @@ App::Cmd App::update(Model& m, Output o) {
                 m.tab().scroll_applied = 0;
                 // Enter at a prompt: the screen glides up a line instead of jumping.
                 // Only a lone line from rest -- a stream of output snaps, so it never lags.
-                if (m.cfg.motion && m.cfg.smooth_scroll && grew == 1 && m.tab().out_shift < 0.05f && !m.tab().term->alt_screen())
+                // Only when the WHOLE screen scrolls: under a region (zero's or
+                // tmux's bar below it, a TUI's status line) the rows outside it
+                // stay put, and a glide would slide them up and snap them back.
+                if (m.cfg.motion && m.cfg.smooth_scroll && grew == 1 && m.tab().out_shift < 0.05f && !m.tab().term->alt_screen() &&
+                    m.tab().term->scrolls_whole_screen())
                     m.tab().out_shift = 1.0f;
                 else if (grew > 0)
                     m.tab().out_shift = 0.0f;
@@ -392,8 +408,19 @@ App::Cmd App::update(Model& m, Output o) {
         ++m.toast.serial;
     }
     if (m.pane.open) cmds.push_back(pane_sync(m));   // a cd lands in the output (OSC 7)
+    cmds.push_back(frame_due(m.tab(), opened0));     // a synchronized frame just opened: its timeout
     cmds.push_back(probe_soon(m));                   // what runs there may have changed
     return Cmd::batch(std::move(cmds));
+}
+
+/// A synchronized frame (DEC 2026) still open when its timeout fires is let
+/// show: a program that died mid-frame, or never closes, can't freeze the tab.
+App::Cmd App::update(Model& m, FrameDue d) {
+    if (const auto i = m.tabs.find(d.sid)) {
+        Term& t = *m.at(*i).term;
+        if (t.frame_open() && t.frames_opened() == d.serial) t.let_frame_show();
+    }
+    return {};
 }
 
 App::Cmd App::update(Model& m, Exited e) {
@@ -655,8 +682,6 @@ App::Cmd App::update(Model& m, Tick t) {
         };
         if (m.cfg.blink_style == BlinkStyle::fade)   // under a modal's scrim nothing shows the fade: it lands at once
             toward(se.cur_a, cursor_lit(m) ? 1.0f : 0.0f, modal_open(m) ? 1000.0f : 16.0f * m.cfg.motion_speed);
-        toward(m.settings.t, m.settings.open ? 1.0f : 0.0f, m.cfg.motion ? 22.0f : 1000.0f);
-        toward(m.ssh.manager.t, m.ssh.manager.open ? 1.0f : 0.0f, m.cfg.motion ? 22.0f : 1000.0f);
         toward(se.out_shift, 0.0f, 22.0f);
         toward(m.dialog.t, m.dialog.ask.has_value() ? 1.0f : 0.0f, m.cfg.motion ? 20.0f : 1000.0f);
     }

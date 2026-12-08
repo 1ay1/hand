@@ -85,7 +85,6 @@ App::Cmd App::update(Model& m, CloseTab c) {
     fit(m);
     if (closing_hosts) {   // a draft not saved goes with the tab (saving is ⏎ / ⌘S)
         m.ssh.manager.open = m.tab().hosts;
-        m.ssh.manager.t = m.ssh.manager.open ? 1.0f : 0.0f;
         m.ssh.manager.ui.editing = m.ssh.manager.ui.confirm_delete = m.ssh.manager.ui.import_open = false;
     }
     if (closing_settings) {   // done with them: what was changed is kept

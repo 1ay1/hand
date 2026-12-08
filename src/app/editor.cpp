@@ -117,7 +117,7 @@ App::Cmd App::update(Model& m, OpenFile o) {
     for (std::size_t i = 0; i < m.tab_count(); ++i)
         if (m.at(i).file && m.at(i).file->path == o.path &&
             (m.at(i).file->host ? m.at(i).file->host->alias : std::string{}) == (o.host ? o.host->alias : std::string{})) {
-            if (Session* t = const_cast<Session*>(terminal_of(m, m.tab())); t && !m.tab().file) { m.at(i).file->from = t->sid; t->last_file = m.at(i).sid; }
+            if (Session* t = terminal_of(m, m.tab()); t && !m.tab().file) { m.at(i).file->from = t->sid; t->last_file = m.at(i).sid; }
             activate(m, i);
             m.pane.ui.focused = false;
             if (jump) {
@@ -138,7 +138,7 @@ App::Cmd App::update(Model& m, OpenFile o) {
     const SessionId sid = se.sid;
     // every editor tab belongs to a terminal: the one
     // the front tab takes its place from; ctrl+` goes back and forth
-    if (Session* t = const_cast<Session*>(terminal_of(m, m.tab()))) { se.file->from = t->sid; t->last_file = sid; }
+    if (Session* t = terminal_of(m, m.tab())) { se.file->from = t->sid; t->last_file = sid; }
     const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
     const std::size_t at = m.tabs.insert(m.active() + 1, std::move(se));   // beside the tab it came from
     m.strip.switch_dir = 1;

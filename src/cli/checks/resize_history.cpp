@@ -27,6 +27,9 @@ void resize_history([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
     const std::string shell = Pty::resolve_shell("");
     const bool is_cmd = shell.find("cmd") != std::string::npos;
     const bool is_ps = shell.find("pwsh") != std::string::npos || shell.find("powershell") != std::string::npos;
+    // fish is the system shell on many desktops (this one's), and it has no
+    // POSIX `while ...; do ...; done`: speak its own loop
+    const bool is_fish = shell.size() >= 4 && shell.compare(shell.size() - 4, 4, "fish") == 0;
     // as the app runs it: hand's shell integration (OSC 133 prompts; prompt
     // protection on resize when the shell is not reflow-aware)
     const auto si = hand::shell_integration(shell);
@@ -52,6 +55,7 @@ void resize_history([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
     // mixed lengths: every 7th line is long enough to wrap at narrow widths
     pty.write(is_cmd ? "for /L %i in (0,1," + n1 + ") do @echo L%i." + pad + "\r"
               : is_ps ? "0.." + n1 + " | % { \"L$_." + pad + "\" + $(if ($_ % 7 -eq 0) { 'w' * 150 } else { '' }) }\r"
+              : is_fish ? "for i in (seq 0 " + n1 + "); echo L$i." + pad + "; end\r"
                       : "i=0; while [ $i -lt " + std::to_string(N) + " ]; do echo L$i." + pad + "; i=$((i+1)); done\r");
     // distinct lines seen, and how many extra copies (a line shown twice)
     int dups = 0, prompts = 0;

@@ -114,7 +114,7 @@ void editor(Runtime& rt, Vec2, Check& ok) {
     {
         using E = mayag::Edit<App::Model>;
         const auto cfg = [&](auto f) { rt.send(App::Msg{E{[f](App::Model& mm) { const Config before = mm.cfg; f(mm.cfg); App::apply(mm, before); }}}); };
-        const auto doc = [&]() -> FileDoc* { auto& t = const_cast<App::Model&>(rt.model()).tab(); return t.file ? &*t.file : nullptr; };
+        const auto doc = [&]() -> const FileDoc* { const auto& t = rt.model().tab(); return t.file ? &*t.file : nullptr; };
         const std::size_t tabs0 = rt.model().tab_count();
         rt.send(App::Msg{App::OpenFile{"/tmp/hand-settings.py"}});
         rt.send(App::Msg{App::FileLoaded{rt.model().tab().sid, "/tmp/hand-settings.py", "def f():\n  return 1\n", "", false}});

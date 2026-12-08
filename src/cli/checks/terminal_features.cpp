@@ -81,6 +81,43 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
     ok(rt.model().tab().out_shift > 0.0f, "Enter at the live prompt glides the screen up a line");
     for (int i = 0; i < 40; ++i) rt.tick();
     ok(rt.model().tab().out_shift == 0.0f, "...and settles");
+    {
+        // ── a multiplexer (zero, tmux) or a TUI keeps a bar below a scroll
+        // region: a line feed scrolls the region only, so nothing may glide
+        // (the bar would slide up and snap back: the chrome flickered)
+        const int rows = rt.model().tab().term->rows();
+        feed("\x1b[1;" + std::to_string(rows - 1) + "r\x1b[" + std::to_string(rows) + ";1H\x1b[7m the bar \x1b[0m\x1b[" +
+             std::to_string(rows - 1) + ";1H");
+        for (int i = 0; i < 40; ++i) rt.tick();
+        feed("\r\n");
+        ok(rt.model().tab().out_shift == 0.0f, "a line under a scroll region (zero's bar below it) never glides the screen");
+        feed("\x1b[r");
+        for (int i = 0; i < 40; ++i) rt.tick();
+    }
+    {
+        // ── DEC 2026: a frame begun is drawn when it ends, never half way
+        // (zero repaints its bar and agentty its live rows inside one)
+        feed("\x1b[5;3H");   // the whole frame's cursor: row 5
+        rt.tick();
+        const auto g0 = rt.model().tab().grid;
+        feed("\x1b[?2026h\x1b[H\x1b[2Khalf a frame");
+        rt.tick();
+        const bool held = rt.model().tab().grid == g0 && rt.model().tab().term->frame_held();
+        const auto cur_mid = rt.model().tab().term->cursor();
+        feed(" -- whole\x1b[?2026l");
+        rt.tick();
+        const auto& tt = *rt.model().tab().term;
+        const std::u32string top = tt.line(tt.total_rows() - tt.rows());
+        ok(held && cur_mid.row == 4 && top.find(U"half a frame -- whole") != std::u32string::npos && rt.model().tab().grid != g0,
+           "a synchronized frame (DEC 2026) shows only once it ends: no torn bar, no cursor caught on it");
+        feed("\x1b[?2026hnever closed");
+        const std::uint64_t serial = rt.model().tab().term->frames_opened();
+        rt.send(hand::App::Msg{hand::App::FrameDue{rt.model().tab().sid, serial}});
+        rt.tick();
+        ok(!rt.model().tab().term->frame_held(), "...and one never closed is drawn anyway once its time is up");
+        feed("\x1b[?2026l\x1b[2J\x1b[H");
+        for (int i = 0; i < 10; ++i) rt.tick();
+    }
     rt.window().drive_frames(false);
     {
         // ── motion: every effect fires on a typed move, then clears; spring overshoots

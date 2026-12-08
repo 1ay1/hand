@@ -54,6 +54,12 @@ const Session* terminal_of(const Model& m, const Session& se) {
     if (const auto i = m.tabs.find(se.file->from)) return &m.at(*i);
     return nullptr;
 }
+Session* terminal_of(Model& m, Session& se) {
+    if (se.page()) return nullptr;
+    if (!se.file) return &se;
+    if (const auto i = m.tabs.find(se.file->from)) return &m.at(*i);
+    return nullptr;
+}
 
 /// The machine a tab talks to: the host hand launched it on, else the
 /// destination of an `ssh ...` you typed at its shell (cached ~1 s).
@@ -322,9 +328,7 @@ void activate(Model& m, std::size_t i) {
     m.cursor_on = true;
     m.tab().cur_a = 1.0f;
     m.settings.open = m.tab().settings;   // the settings have the keyboard exactly while their tab is in front
-    if (m.settings.open) m.settings.t = 1.0f;
     m.ssh.manager.open = m.tab().hosts;   // so do the hosts, while theirs is
-    m.ssh.manager.t = m.ssh.manager.open ? 1.0f : 0.0f;
 }
 
 std::optional<App::Msg> send(std::string bytes) {
