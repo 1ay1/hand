@@ -43,6 +43,7 @@ App::Cmd App::update(Model& m, SelectOutput s) {
 }
 
 App::Cmd App::update(Model& m, SelectEnd s) {
+    if (!s.report.empty() && m.tab().pty) m.tab().input += s.report;   // a passive app hears the release too
     if (s.ending == SelectEnding::discard) {   // a click, not a selection
         m.tab().term->select_clear();
         m.tab().sel_clicks = 0;
@@ -63,8 +64,9 @@ App::Cmd App::update(Model& m, SelectClear) {
 
 App::Cmd App::update(Model& m, ReportPress r) {
     Session& se = m.tab();
-    se.mouse_button = r.button;
     if (se.pty) se.input += r.bytes;
+    if (r.select) return update(m, *r.select);   // passive: hand's selection runs the drag, the app heard the press
+    se.mouse_button = r.button;
     return {};
 }
 
@@ -80,6 +82,13 @@ App::Cmd App::update(Model& m, ReportRelease r) {
     Session& se = m.tab();
     se.mouse_button = -1;
     if (se.pty && !r.bytes.empty()) se.input += r.bytes;
+    return {};
+}
+
+/// The wheel, to the app that owns the mouse: the view stays where it is
+/// (snapping live on a wheel tick is what made scrolling jump to the bottom).
+App::Cmd App::update(Model& m, ReportWheel r) {
+    if (m.tab().pty && !r.bytes.empty()) m.tab().input += r.bytes;
     return {};
 }
 

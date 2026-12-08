@@ -86,10 +86,15 @@ class Term {
     // ── mouse ──────────────────────────────────────────────────────────
     /// Does the running app want the mouse (vim, htop, tmux)? Shift bypasses.
     [[nodiscard]] bool mouse_reporting() const;
+    /// ...passively (DECSET 2029, zero): it gets clicks and motion, but the
+    /// wheel scrolls hand's scrollback and a drag selects, as with no app.
+    [[nodiscard]] bool mouse_passive() const;
     /// ...and every pointer move, button or not (DECSET 1003): hover in TUIs.
     [[nodiscard]] bool mouse_any_motion() const;
     /// SGR/X10 mouse report for a button press(0..2)/release/motion/wheel(64/65).
-    [[nodiscard]] std::string encode_mouse(int button, int col, int row, bool press, bool motion, mayag::Mods mods) const;
+    /// `handled`: hand acted on it itself (passive tracking's fourth field).
+    [[nodiscard]] std::string encode_mouse(int button, int col, int row, bool press, bool motion, mayag::Mods mods,
+                                           bool handled = false) const;
 
     // ── scrollback + selection ─────────────────────────────────────────
     void scroll(int lines);   ///< +up into history, -down

@@ -116,6 +116,11 @@ struct Term::Impl {
             toe::Extent{cols, rows}) {
         // the scheme's 16 colours are the palette's first 16 slots
         auto& s = m.screen;
+        // Passive mouse tracking (DECSET 2029): a program (zero's bar, a
+        // shell with click-to-move) gets clicks while the wheel and selection
+        // stay ours. zero asks for it by DECRQM; without it zero has to
+        // grab the whole mouse and lend it back on each scroll.
+        s.set_passive_mouse_capable(true);
         for (std::uint8_t i = 0; i < 16; ++i)
             s.edit_color({Screen::ColorEdit::Target::index, i, false, rgb_of(pal.ansi[i])});
         s.set_default_palette_colors(rgb_of(pal.fg), rgb_of(pal.bg));
@@ -326,9 +331,10 @@ std::string Term::encode_focus(bool focused) const { return std::string{p_->m.sc
 // ── mouse ──────────────────────────────────────────────────────────────────
 
 bool Term::mouse_reporting() const { return p_->m.screen.mouse_mode() != Screen::MouseMode::off; }
+bool Term::mouse_passive() const { return p_->m.screen.passive_mouse() && mouse_reporting(); }
 bool Term::mouse_any_motion() const { return p_->m.screen.mouse_mode() == Screen::MouseMode::any; }
 
-std::string Term::encode_mouse(int button, int col, int row, bool press, bool motion, mayag::Mods mods) const {
+std::string Term::encode_mouse(int button, int col, int row, bool press, bool motion, mayag::Mods mods, bool handled) const {
     const auto& s = p_->m.screen;
     const auto mode = s.mouse_mode();
     if (mode == Screen::MouseMode::off) return {};
@@ -341,7 +347,11 @@ std::string Term::encode_mouse(int button, int col, int row, bool press, bool mo
     if (mods.ctrl) cb += 16;
     char buf[64];
     if (s.mouse_sgr()) {
-        const int n = std::snprintf(buf, sizeof buf, "\x1b[<%d;%d;%d%c", cb, col + 1, row + 1, press || motion ? 'M' : 'm');
+        // passive tracking (2029) adds a fourth field: 1 when the terminal
+        // acted on the event itself (a selection), so the app leaves it be
+        const int n = s.passive_mouse()
+            ? std::snprintf(buf, sizeof buf, "\x1b[<%d;%d;%d;%d%c", cb, col + 1, row + 1, handled ? 1 : 0, press || motion ? 'M' : 'm')
+            : std::snprintf(buf, sizeof buf, "\x1b[<%d;%d;%d%c", cb, col + 1, row + 1, press || motion ? 'M' : 'm');
         return std::string(buf, static_cast<std::size_t>(n));
     }
     if (!press && !motion) cb = 3;   // legacy release

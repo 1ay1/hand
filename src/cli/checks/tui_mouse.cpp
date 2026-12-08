@@ -87,6 +87,46 @@ void tui_mouse([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         mm.tab().pty.reset(); mm.tab().mouse_cell_col = mm.tab().mouse_cell_row = -1; }}});
     (void)rt.model().tab().term->feed("\x1b[?1003l\x1b[?1006l\x1b[2J\x1b[H");
     rt.tick();
+    {
+        // ── zero, inline: history above, a bar below a region, the mouse taken
+        const auto& T = [&]() -> const hand::Term& { return *rt.model().tab().term; };
+        rt.window().drive_frames(true);   // glides advance by frames
+        std::string fill;
+        for (int i = 0; i < 200; ++i) fill += "history " + std::to_string(i) + "\r\n";
+        rt.send(hand::App::Msg{hand::App::Output{fill}});
+        rt.tick();
+        const auto wheel_up = [&] { rt.window().scroll(at(10, 5), mayag::Vec2{0.0f, 3.0f * chh}); for (int i = 0; i < 30; ++i) rt.tick(); };
+        // full tracking (1000/1003, no 2029): the wheel is the app's, and a
+        // report must not pull a scrolled-back view down to the live screen
+        rt.send(hand::App::Msg{hand::App::Output{"\x1b[?1003h\x1b[?1006h"}});
+        rt.send(hand::App::Msg{hand::App::ScrollBy{20.0f}});
+        for (int i = 0; i < 60; ++i) rt.tick();
+        const int off0 = T().scroll_offset();
+        wheel_up();
+        ok(off0 > 0 && T().scroll_offset() == off0, "a wheel tick reported to the app leaves a scrolled-back view where it is");
+        rt.send(hand::App::Msg{hand::App::Output{"\x1b[?1003l\x1b[?1006l"}});
+        rt.send(hand::App::Msg{hand::App::ScrollLive{}});
+        for (int i = 0; i < 60; ++i) rt.tick();
+        // passive (2029, what zero asks for): the wheel scrolls hand's own
+        // scrollback, by the pixel, and new rows under a region keep the view
+        auto reply = std::make_shared<std::string>();
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[reply](hand::App::Model& mm) { *reply = mm.tab().term->feed("\x1b[?2029$p").reply; }}});
+        ok(*reply == "\x1b[?2029;2$y", "hand offers passive mouse tracking (DECRQM 2029: supported)");
+        const int rows = T().rows();
+        rt.send(hand::App::Msg{hand::App::Output{"\x1b[?2029;1003h\x1b[1;" + std::to_string(rows - 1) + "r\x1b[" + std::to_string(rows - 1) + ";1H"}});
+        rt.tick();
+        ok(T().mouse_passive(), "...and takes it when asked (zero's bar)");
+        wheel_up();
+        const int off1 = T().scroll_offset();
+        ok(off1 > 0 && rt.model().tab().scroll_goal > 0.0f, "passive: the wheel scrolls hand's own scrollback (smoothly), not the app");
+        rt.send(hand::App::Msg{hand::App::Output{"new row 1\r\nnew row 2\r\nnew row 3\r\n"}});
+        for (int i = 0; i < 30; ++i) rt.tick();
+        ok(T().scroll_offset() >= off1, "...and rows added under zero's region keep the view where it was");
+        rt.send(hand::App::Msg{hand::App::Output{"\x1b[?2029l\x1b[r\x1b[2J\x1b[H"}});
+        rt.send(hand::App::Msg{hand::App::ScrollLive{}});
+        for (int i = 0; i < 60; ++i) rt.tick();
+        rt.window().drive_frames(false);
+    }
 }
 
 }  // namespace hand::cli::checks

@@ -55,6 +55,7 @@ struct App {
     using SelectEnd = msg::SelectEnd;   using SelectClear = msg::SelectClear;
     using SelectShape = msg::SelectShape; using SelectEnding = msg::SelectEnding; using Extend = msg::Extend;
     using ReportPress = msg::ReportPress; using ReportMotion = msg::ReportMotion; using ReportRelease = msg::ReportRelease;
+    using ReportWheel = msg::ReportWheel;
     using HoverLink = msg::HoverLink;   using MinimapHover = msg::MinimapHover; using PointerLeft = msg::PointerLeft;
     using Typed = msg::Typed;           using Swallow = msg::Swallow;       using ModifierDown = msg::ModifierDown;
     using FontZoom = msg::FontZoom;     using Compose = msg::Compose;       using ComposeEnd = msg::ComposeEnd;
@@ -177,6 +178,7 @@ struct App {
     static Cmd update(Model& m, ReportPress r);
     static Cmd update(Model& m, ReportMotion r);
     static Cmd update(Model& m, ReportRelease r);
+    static Cmd update(Model& m, ReportWheel r);
     static Cmd update(Model& m, HoverLink h);
     static Cmd update(Model& m, MinimapHover h);
     static Cmd update(Model& m, PointerLeft);

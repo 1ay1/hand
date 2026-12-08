@@ -34,14 +34,18 @@ std::optional<App::Msg> App::on(const Model& m, const ScrollEvent& s_win) {
     if (se.file || se.page()) return std::nullopt;   // a file tab: its editor scrolls itself (text_editor's handlers)
     const float ch = std::max(m.metrics.cell_h, 1.0f);
     const int lines = static_cast<int>(std::round(s.delta.y / ch * m.cfg.scroll_lines));
-    if (lines == 0 && (se.term->mouse_reporting() || se.term->alt_screen())) return std::nullopt;
-    if (se.term->mouse_reporting() && !s.mods.shift) {
+    // Passive tracking (2029: zero's bar): the program gets clicks, the wheel
+    // stays ours -- hand's own scrollback, smooth by the pixel, as with no app.
+    const bool takes_wheel = se.term->mouse_reporting() && !se.term->mouse_passive();
+    if (lines == 0 && (takes_wheel || se.term->alt_screen())) return std::nullopt;
+    if (takes_wheel && !s.mods.shift) {
         const int col = cell_of(s.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
         const int row = cell_of(s.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows());
         std::string out;
         for (int i = 0; i < std::min(std::abs(lines), 10); ++i)
             out += se.term->encode_mouse(lines > 0 ? 64 : 65, col, row, true, false, s.mods);
-        return send(out);
+        if (out.empty()) return std::nullopt;
+        return ReportWheel{std::move(out)};   // not Typed: a wheel tick never snaps the view live
     }
     if (se.term->alt_screen()) {   // less/man on the alt screen: wheel = arrows
         std::string out;
@@ -74,8 +78,19 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
     const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows());
     const int btn = e.button == MouseButton::left ? 0 : e.button == MouseButton::middle ? 1 : e.button == MouseButton::right ? 2 : -1;
     if (btn < 0) return std::nullopt;
-    if (se.term->mouse_reporting() && !e.mods.shift) {
+    if (se.term->mouse_reporting() && !e.mods.shift && !(se.term->mouse_passive() && e.mods.primary())) {   // passive: ⌘/ctrl-click is a link's
         auto bytes = se.term->encode_mouse(btn, col, row, true, false, e.mods);
+        // passive (2029): the app hears the press, and a left drag is still
+        // hand's own selection (reported as handled when it ends)
+        if (btn == 0 && se.term->mouse_passive() && !se.term->alt_screen()) {
+            const int vr = view_row(m, e.position.y);
+            // the app's rows are the live screen's, also while scrolled back;
+            // a press up in history is hand's alone
+            const int live = row - se.term->scroll_offset();
+            std::string live_bytes = live >= 0 ? se.term->encode_mouse(btn, col, live, true, false, e.mods) : std::string{};
+            return ReportPress{btn, std::move(live_bytes),
+                               SelectBegin{col, vr, e.click_count, e.position, e.mods.alt ? SelectShape::block : SelectShape::linear}};
+        }
         return ReportPress{btn, std::move(bytes)};
     }
     if (btn == 1) return PasteReq{};   // middle click pastes, as everywhere on Linux
@@ -149,8 +164,10 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     // button 3, "no button" -- the others only drags.
     if (se.term->mouse_reporting() && !se.selecting && !e.mods.shift) {
         const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
-        const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows());
-        const bool inside = e.position.x >= 0.0f && e.position.y >= 0.0f && e.position.x < m.size.x && e.position.y < m.size.y;
+        // passive (2029): the app's rows are the live screen's; over history the pointer is hand's
+        const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows()) -
+                        (se.term->mouse_passive() ? se.term->scroll_offset() : 0);
+        const bool inside = e.position.x >= 0.0f && e.position.y >= 0.0f && e.position.x < m.size.x && e.position.y < m.size.y && row >= 0;
         if (se.mouse_button >= 0 || (se.term->mouse_any_motion() && inside)) {
             if (col == se.mouse_cell_col && row == se.mouse_cell_row) return std::nullopt;
             auto bytes = se.term->encode_mouse(se.mouse_button >= 0 ? se.mouse_button : 3, col, row, true, true, e.mods);
@@ -203,9 +220,16 @@ std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
         const float dx = e.position.x - se.sel_down.x, dy = e.position.y - se.sel_down.y;
         const float slop = std::max(6.0f, 0.75f * m.metrics.cell_w);   // hand jitter, not a drag
         const bool still = dx * dx + dy * dy < slop * slop;
-        if (si.any && (si.chars == 0 || (se.sel_clicks == 1 && (still || (si.r0 == si.r1 && si.c0 == si.c1)))))
-            return SelectEnd{SelectEnding::discard};
-        return SelectEnd{SelectEnding::keep};
+        const bool discard = si.any && (si.chars == 0 || (se.sel_clicks == 1 && (still || (si.r0 == si.r1 && si.c0 == si.c1))));
+        // a passive app heard the press: it hears the release, marked handled
+        // when hand made a selection of it (so zero doesn't take it as a click)
+        std::string report;
+        if (se.term->mouse_passive() && !e.mods.shift) {
+            const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
+            const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows()) - se.term->scroll_offset();
+            if (row >= 0) report = se.term->encode_mouse(0, col, row, false, false, e.mods, !discard);
+        }
+        return SelectEnd{discard ? SelectEnding::discard : SelectEnding::keep, std::move(report)};
     }
     return std::nullopt;
 }

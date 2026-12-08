@@ -8,7 +8,7 @@
 //        ├─ SearchMsg    SearchToggle SearchStep SearchKey SearchText
 //        ├─ ScrollMsg    ScrollBy ScrollLive ScrollTop ScrollToPrompt ScrollToLine JumpPrompt ClearScrollback
 //        ├─ SelectMsg    SelectBegin SelectExtend SelectOutput SelectEnd SelectClear
-//        ├─ PointerMsg   ReportPress ReportMotion ReportRelease HoverLink MinimapHover PointerLeft
+//        ├─ PointerMsg   ReportPress ReportMotion ReportRelease ReportWheel HoverLink MinimapHover PointerLeft
 //        ├─ KeyboardMsg  Typed Swallow ModifierDown FontZoom Compose ComposeEnd Focused Resized
 //        ├─ ModeMsg      ToggleCopyMode OpenHints CloseHints HintBackspace HintTyped PickerText PickerClose PaneBlur
 //        ├─ DialogMsg    Answer RememberToggle DialogFocus      the question
@@ -137,22 +137,25 @@ struct SelectBegin { int col = 0, row = 0, clicks = 1; mayag::Vec2 at; SelectSha
 enum class Extend : std::uint8_t { drag, shift_click };
 struct SelectExtend { int col = 0, row = 0; mayag::Vec2 at; float edge = 0.0f; Extend how = Extend::drag; };
 struct SelectOutput { std::int64_t first = 0, last = 0; };          ///< a command's whole output, as lines
-struct SelectEnd { SelectEnding ending = SelectEnding::keep; };
+struct SelectEnd { SelectEnding ending = SelectEnding::keep; std::string report; };   ///< report: the release, to a passive app
 struct SelectClear {};
 using SelectMsg = std::variant<SelectBegin, SelectExtend, SelectOutput, SelectEnd, SelectClear>;
 
 // ── the pointer: reported to the app, hovering, the minimap ────────────────
 /// A press / motion / release already encoded for the pty (xterm mouse
 /// reporting). `button` is the xterm button code the press holds.
-struct ReportPress { int button = 0; std::string bytes; };
+struct ReportPress { int button = 0; std::string bytes; std::optional<SelectBegin> select; };   ///< passive (2029): the left press also selects
 struct ReportMotion { int col = 0, row = 0; std::string bytes; };
 struct ReportRelease { std::string bytes; };
+/// The wheel, to an app that took the mouse (vim, htop): its bytes only --
+/// never Typed, which snaps the view live (a wheel tick is not typing).
+struct ReportWheel { std::string bytes; };
 /// url empty: none under the pointer. `ref`: a file reference there instead
 /// (cells c0..c1 of the row), ⌘-clickable into an editor tab.
 struct HoverLink { int col = 0, row = 0; bool armed = false; std::string url; bool ref = false; int c0 = 0, c1 = 0; };
 struct MinimapHover { bool open = false; std::optional<float> y; };             ///< y: the pointer over it
 struct PointerLeft {};                                             ///< left the terminal: hovers end
-using PointerMsg = std::variant<ReportPress, ReportMotion, ReportRelease, HoverLink, MinimapHover, PointerLeft>;
+using PointerMsg = std::variant<ReportPress, ReportMotion, ReportRelease, ReportWheel, HoverLink, MinimapHover, PointerLeft>;
 
 // ── the keyboard: bytes to the shell, held modifiers, composition, focus ───
 enum class Modifier : std::uint8_t { ctrl, alt };
