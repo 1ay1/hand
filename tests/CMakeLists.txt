@@ -69,6 +69,30 @@ set_tests_properties(motion_economy PROPERTIES TIMEOUT 60 LABELS "perf")
 # dragged through 160 sizes the way a person drags it (the whole app: frames,
 # fit, the drain, the pty): every line must still be there, none twice.
 add_test(NAME resize_drag COMMAND hand --drag --last-resort)
+# Smooth whatever runs in the tab: streams shaped like zero + an inline agent
+# (regions, its bar in synchronized frames, live regions redrawn in place),
+# a colour flood, wide text -- each read folded and its frame built within a
+# 120 Hz frame at p99 (the software raster aside: a window draws on the GPU),
+# and nothing glides under a region. tools/gen_streams.py makes them.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME replay_streams_gen COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/gen_streams.py ${CMAKE_CURRENT_BINARY_DIR}/streams)
+  set_tests_properties(replay_streams_gen PROPERTIES FIXTURES_SETUP replay_streams LABELS "perf")
+  # -O0 hand (the dev preset) is ~3x slower than a release: its budget is
+  # scaled to match, the real one (8.3 ms) is the rel preset's
+  if(CMAKE_BUILD_TYPE STREQUAL "Dev" OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(_replay_budget 25)
+  else()
+    set(_replay_budget 8.3)
+  endif()
+  foreach(stream agent-in-zero flood-in-zero wide)
+    foreach(chunk 1024 65536)
+      add_test(NAME replay_${stream}_${chunk} COMMAND hand --replay ${CMAKE_CURRENT_BINARY_DIR}/streams/${stream}.bin)
+      set_tests_properties(replay_${stream}_${chunk} PROPERTIES FIXTURES_REQUIRED replay_streams LABELS "perf" TIMEOUT 120 RUN_SERIAL TRUE
+        ENVIRONMENT "HAND_REPLAY_GRID=100x30;HAND_REPLAY_CHUNK=${chunk};HAND_REPLAY_BUDGET_MS=${_replay_budget}")
+    endforeach()
+  endforeach()
+endif()
 # Frame pacing can't regress: mayag's scheduling rules through thousands of
 # jittered refreshes (a refresh without its frame, an uneven step: fail).
 add_executable(mayag_pacing ${PROJECT_SOURCE_DIR}/external/mayag/tests/test_pacing.cpp)

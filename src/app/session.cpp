@@ -377,6 +377,9 @@ App::Cmd App::update(Model& m, Output o) {
             }
         }
         if (off1 > 0) m.tab().new_below += std::max(m.tab().term->history() - hist0, 0);
+        // a glide still in flight when a region appears (zero starting, a TUI
+        // pinning its status line): it would slide rows that now stay put
+        if (m.tab().out_shift > 0.0f && !m.tab().term->scrolls_whole_screen()) m.tab().out_shift = 0.0f;
     }
     m.tab().input += fx.reply;   // query answers go back to the program
     if (fx.bell && (m.cfg.visual_bell || m.cfg.bell_shake)) m.tab().bell_at = m.time;

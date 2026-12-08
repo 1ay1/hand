@@ -708,20 +708,75 @@ if (shot.starts_with("replay:")) {   // --replay FILE [HAND_REPLAY_CHUNK=n]: a r
         return false;
     };
     bool bar_seen = false;
+    if (!std::getenv("HAND_REPLAY_COLD")) {   // once through first (HAND_REPLAY_COLD=1: don't): every glyph in the atlas, so what's timed is the steady state
+        for (std::size_t i = 0; i < bytes.size(); i += chunk) { rt.send(hand::App::Msg{hand::App::Output{bytes.substr(i, chunk)}}); rt.tick(); }
+        rt.send(hand::App::Msg{hand::App::Output{"\x1b[?2026l\x1b[r\x1b" "c"}});
+        for (int i = 0; i < 5; ++i) rt.tick();
+    }
+    std::vector<double> step_ms;   // one Output folded and its frame drawn: what a key waits behind
+    std::vector<double> fold_ms;   // ...of which the fold (toe parses, hand's update)
+    std::vector<double> upd_ms;    // ...of which hand::App::update(Output) itself
+    const bool split = std::getenv("HAND_REPLAY_SPLIT") != nullptr;
+    // The headless window rasterises in SOFTWARE (80% of a flood step,
+    // profiled); a real window draws the same list on the GPU. The gate times
+    // what every backend pays -- parse, update, view, layout, paint -- with
+    // the raster off (HAND_REPLAY_RASTER=1: on, and the bar check uses it).
+    const bool raster = std::getenv("HAND_REPLAY_RASTER") != nullptr;
+    rt.window().set_raster(raster);
+    step_ms.reserve(bytes.size() / std::max<std::size_t>(chunk, 1) + 1);
+    const auto t_all = std::chrono::steady_clock::now();
     for (std::size_t i = 0; i < bytes.size(); i += chunk) {
+        const auto t0 = std::chrono::steady_clock::now();
+        if (split) {   // the update's own cost, measured inside the step that runs it
+            auto dt = std::make_shared<double>(0.0);
+            std::string piece = bytes.substr(i, chunk);
+            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[dt, piece](hand::App::Model& mm) {
+                const auto a = std::chrono::steady_clock::now();
+                (void)hand::App::update(mm, hand::App::Output{piece});
+                *dt = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); }}});
+            upd_ms.push_back(*dt);
+        } else
         rt.send(hand::App::Msg{hand::App::Output{bytes.substr(i, chunk)}});
+        fold_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
         rt.tick();
+        step_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        if (const char* sl = std::getenv("HAND_REPLAY_SLOW"); sl && step_ms.back() > std::atof(sl))
+            std::printf("    slow step at byte %zu: %.2f ms (history %d, %s)\n", i, step_ms.back(), rt.model().tab().term->history(),
+                        rt.model().tab().term->frame_open() ? "frame open" : "drawn");
         ++frames;
         if (rt.model().tab().out_shift > 0.0f && !rt.model().tab().term->scrolls_whole_screen()) ++glides;
         if (!rt.model().tab().grid || rt.model().tab().term->alt_screen()) continue;
         if (bar_drawn()) { bar_seen = true; ++bar_frames; }
         else if (bar_seen) ++torn;   // the bar was there, and this frame lost it
     }
+    const double all_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_all).count();
     for (int i = 0; i < 20; ++i) rt.tick();
     std::printf("replay: %dx%d grid, %zu bytes in %zu-byte reads, %d frames; the bar drawn on %d, missing on %d after it showed; glides under a region %d; history %d rows\n",
                 rt.model().tab().term->cols(), rt.model().tab().term->rows(),
                 bytes.size(), chunk, frames, bar_frames, torn, glides, rt.model().tab().term->history());
-    return glides == 0 ? 0 : 1;
+    std::sort(step_ms.begin(), step_ms.end());
+    const auto pct = [&](double q) { return step_ms.empty() ? 0.0 : step_ms[static_cast<std::size_t>(q * static_cast<double>(step_ms.size() - 1))]; };
+    // Gate (HAND_REPLAY_BUDGET_MS, default 8.3 = one 120 Hz frame): a read of
+    // output folded AND drawn within a frame at p99 -- the headless raster is
+    // the software path, slower than the GPU's; a window does less.
+    const double budget = std::getenv("HAND_REPLAY_BUDGET_MS") ? std::atof(std::getenv("HAND_REPLAY_BUDGET_MS")) : 8.3;
+    std::printf("replay: a read folded and framed%s: p50 %.2f ms  p99 %.2f ms  max %.2f ms (budget %.1f at p99); %.1f MB/s through the whole app\n",
+                raster ? " (software raster included)" : "",
+                pct(0.5), pct(0.99), step_ms.empty() ? 0.0 : step_ms.back(), budget,
+                static_cast<double>(bytes.size()) / 1e6 / std::max(all_s, 1e-9));
+    {
+        const auto& w = rt.host().latency().slowest();
+        std::sort(fold_ms.begin(), fold_ms.end());
+        std::printf("replay: the fold alone (toe + update): p50 %.2f ms  p99 %.2f ms\n", fold_ms.empty() ? 0.0 : fold_ms[fold_ms.size() / 2],
+                    fold_ms.empty() ? 0.0 : fold_ms[(fold_ms.size() - 1) * 99 / 100]);
+        if (!upd_ms.empty()) {
+            std::sort(upd_ms.begin(), upd_ms.end());
+            std::printf("replay: ...of which App::update(Output): p50 %.2f ms  p99 %.2f ms\n", upd_ms[upd_ms.size() / 2], upd_ms[(upd_ms.size() - 1) * 99 / 100]);
+        }
+        std::printf("replay: slowest frame's widgets: view %.2f cascade %.2f layout %.2f paint %.2f ms (%u instances)\n", w.view_ms,
+                    w.cascade_ms, w.layout_ms, w.paint_ms, static_cast<unsigned>(w.instances));
+    }
+    return glides == 0 && pct(0.99) <= budget ? 0 : 1;
 }
 if (shot == "drag") {   // the scrollback through a window drag, the whole app: real shell, frames, the real resize path
     using clk = std::chrono::steady_clock;
