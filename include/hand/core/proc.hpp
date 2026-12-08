@@ -76,7 +76,9 @@ class Channel {
   private:
     Channel() = default;
     bool fill(Deadline by);   ///< read more of stdout into buf_ (and drain stderr)
+#ifndef _WIN32
     int in_ = -1, out_ = -1, errfd_ = -1, pid_ = -1;
+#endif
     std::string buf_, err_;
     bool broken_ = false;
 };
