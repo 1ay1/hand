@@ -135,7 +135,7 @@ struct SelectBegin { int col = 0, row = 0, clicks = 1; mayag::Vec2 at; SelectSha
 /// Extend the selection to a cell. `shift_click` starts a drag from the old
 /// selection; otherwise it is a drag in progress (edge: rows/s past an edge).
 enum class Extend : std::uint8_t { drag, shift_click };
-struct SelectExtend { int col = 0, row = 0; mayag::Vec2 at; float edge = 0.0f; Extend how = Extend::drag; };
+struct SelectExtend { int col = 0, row = 0; mayag::Vec2 at; float edge = 0.0f; Extend how = Extend::drag; std::string report; int report_col = -1, report_row = -1; };   ///< report: the drag, to a passive app (at that live cell)
 struct SelectOutput { std::int64_t first = 0, last = 0; };          ///< a command's whole output, as lines
 struct SelectEnd { SelectEnding ending = SelectEnding::keep; std::string report; };   ///< report: the release, to a passive app
 struct SelectClear {};
@@ -145,7 +145,7 @@ using SelectMsg = std::variant<SelectBegin, SelectExtend, SelectOutput, SelectEn
 /// A press / motion / release already encoded for the pty (xterm mouse
 /// reporting). `button` is the xterm button code the press holds.
 struct ReportPress { int button = 0; std::string bytes; std::optional<SelectBegin> select; bool paste = false; };   ///< passive (2029): the left press also selects, the middle one pastes
-struct ReportMotion { int col = 0, row = 0; std::string bytes; };
+struct ReportMotion { int col = 0, row = 0; std::string bytes; bool take = false; };   ///< take: the app grabbed the mouse mid-press -- the gesture is its now
 struct ReportRelease { std::string bytes; };
 /// The wheel, to an app that took the mouse (vim, htop): its bytes only --
 /// never Typed, which snaps the view live (a wheel tick is not typing).

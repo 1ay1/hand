@@ -60,10 +60,18 @@ add_test(NAME echo_latency_under_flood COMMAND hand --echo --last-resort)
 set_tests_properties(echo_latency_under_flood PROPERTIES RUN_SERIAL TRUE TIMEOUT 60 LABELS "perf"
                      ENVIRONMENT "HAND_ECHO_LOAD=yes;HAND_ECHO_GAP_MS=60;HAND_ECHO_N=100")
 # the self-test again, alone on the machine, failing on any update over
-# jaal's 8 ms fold budget (it names the message: "slow update: hand::msg::X")
+# jaal's 8 ms fold budget (it names the message: "slow update: hand::msg::X"),
+# or any widget frame whose CPU work misses a 120 Hz refresh. That one is the
+# rel preset's 8 ms; Dev builds hand's views at -O0 (its frames measured up to
+# ~8.4 ms there against ~6 ms in rel, so 8 ms flaked), its budget is doubled
+if(CMAKE_BUILD_TYPE STREQUAL "Dev" OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set(_widget_budget 16)
+else()
+  set(_widget_budget 8)
+endif()
 add_test(NAME fold_budget COMMAND hand --headless --last-resort)
 set_tests_properties(fold_budget PROPERTIES RUN_SERIAL TRUE TIMEOUT 120 LABELS "perf"
-                     ENVIRONMENT "HAND_FOLD_BUDGET=strict")
+                     ENVIRONMENT "HAND_FOLD_BUDGET=strict;HAND_WIDGET_BUDGET_MS=${_widget_budget}")
 # every animation alone, from rest to rest: each one stops, and its frames
 # change pixels (a toast held 193 frames that changed nothing; a bell ran
 # past its flash). Machine-independent: frames and tiles, not milliseconds.

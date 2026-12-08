@@ -230,6 +230,9 @@ struct Session {
     double                  bell_at = -1.0;
     bool                    selecting = false;
     int                     mouse_button = -1;    ///< reported to the app while held
+    /// Passive tracking (2029): the app heard this left press, so it hears the
+    /// drag too -- and takes the gesture if it grabs the mouse mid-press.
+    bool                    passive_press = false;
     int                     mouse_cell_col = -1, mouse_cell_row = -1;   ///< last motion reported (once per cell)
     bool                    search_open = false;
     mayag::TextEditState    search_query;

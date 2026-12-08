@@ -184,6 +184,13 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     // (a TUI redraws per report; per pixel floods the pty). Any-motion mode
     // (1003: htop, lazygit, a TUI with hover) gets buttonless motion -- with
     // button 3, "no button" -- the others only drags.
+    // A passive app (zero) that grabs the mouse in full mid-press (dragging a
+    // tab) takes the gesture: hand's selection goes, the drag is reported.
+    if (se.passive_press && se.selecting && se.term->mouse_reporting() && !se.term->mouse_passive()) {
+        const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
+        const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows());
+        return ReportMotion{col, row, se.term->encode_mouse(0, col, row, true, true, e.mods), true};
+    }
     if (se.term->mouse_reporting() && !se.selecting && !e.mods.shift) {
         const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
         // passive (2029): the app's rows are the live screen's; over history the pointer is hand's
@@ -213,12 +220,28 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     }
     const int col = cell_of(e.position.x + m.metrics.cell_w * 0.5f, m.metrics.origin_x, m.metrics.cell_w, se.term->cols() + 1);
     if (se.mouse_button >= 0) return std::nullopt;   // a held button with reporting off (shift): nothing to send
+    // Passive tracking (2029): the app heard the press, so it hears the drag
+    // (button-event motion, once per cell) -- zero drags its tabs with it.
+    // Marked handled once the drag is hand's selection.
+    const bool drags_app = se.passive_press && se.term->mouse_passive();
+    const int rcol = drags_app ? cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols()) : -1;
+    const int rrow = drags_app ? cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows()) - se.term->scroll_offset() : -1;
+    const bool new_cell = drags_app && rrow >= 0 && (rcol != se.mouse_cell_col || rrow != se.mouse_cell_row);
     // A click is not a drag until the pointer has really travelled: a hand on
     // a trackpad wobbles a few pixels in a tap, and across a cell edge that
     // selected one character (SEL 1L 1ch after a plain click). Word and line
     // clicks (2x, 3x) select at once, and a drag already under way goes on.
-    if (se.sel_clicks == 1 && !past_click_slop(m, se.sel_down, e.position) && !se.term->selection_info().chars) return std::nullopt;
-    return SelectExtend{col, view_row(m, e.position.y), e.position, se.term->alt_screen() ? 0.0f : edge_speed(m, e.position.y)};
+    if (se.sel_clicks == 1 && !past_click_slop(m, se.sel_down, e.position) && !se.term->selection_info().chars) {
+        if (!new_cell) return std::nullopt;
+        return ReportMotion{rcol, rrow, se.term->encode_mouse(0, rcol, rrow, true, true, e.mods)};
+    }
+    SelectExtend x{col, view_row(m, e.position.y), e.position, se.term->alt_screen() ? 0.0f : edge_speed(m, e.position.y)};
+    if (new_cell) {
+        x.report = se.term->encode_mouse(0, rcol, rrow, true, true, e.mods, true);
+        x.report_col = rcol;
+        x.report_row = rrow;
+    }
+    return x;
 }
 
 std::optional<App::Msg> App::on(const Model& m, const DropEvent& d) {
@@ -251,9 +274,9 @@ std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
         // a passive app heard the press: it hears the release, marked handled
         // when hand made a selection of it (so zero doesn't take it as a click)
         std::string report;
-        if (se.term->mouse_passive() && !e.mods.shift) {
+        if (se.passive_press && se.term->mouse_reporting()) {   // (also when it took the mouse in full since)
             const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
-            const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows()) - se.term->scroll_offset();
+            const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows()) - (se.term->mouse_passive() ? se.term->scroll_offset() : 0);
             if (row >= 0) report = se.term->encode_mouse(0, col, row, false, false, e.mods, !discard);
         }
         return SelectEnd{discard ? SelectEnding::discard : SelectEnding::keep, std::move(report)};

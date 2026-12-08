@@ -82,6 +82,45 @@ void tui_mouse([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
     drain_until(2000, "^[[<0;6;4m");   // the release is the last of the three
     ok(got.find("^[[<0;4;4M") != std::string::npos && got.find("^[[<32;6;4M") != std::string::npos &&
        got.find("^[[<0;6;4m") != std::string::npos, "press, drag and release reach the program at the cells under the pointer");
+    {
+        // passive (2029, zero): a left drag is hand's selection, but the app
+        // heard the press, so it hears the drag too (marked handled) -- zero
+        // drags its tabs by it. Without the drag, a tab dropped elsewhere was
+        // a click on the tab it started on.
+        (void)rt.model().tab().term->feed("\x1b[2J\x1b[H\x1b[?2029;1003h\x1b[4;1Hsome words to drag across\x1b[H");
+        rt.tick();
+        rt.window().press(at(3, 3));
+        rt.tick();
+        rt.window().move_to(at(8, 3));
+        rt.tick();
+        rt.window().move_to(at(10, 3));
+        rt.tick();
+        rt.window().release(at(10, 3));
+        rt.tick();
+        drain_until(2000, "^[[<0;11;4;1m");
+        ok(got.find("^[[<0;4;4;0M") != std::string::npos && got.find("^[[<32;9;4;1M") != std::string::npos &&
+           got.find("^[[<32;11;4;1M") != std::string::npos && got.find("^[[<0;11;4;1m") != std::string::npos,
+           "passive: a drag that selects still reaches the app (press, drag, release; handled)");
+        rt.send(hand::App::Msg{hand::App::SelectClear{}});
+        // ...and an app that takes the mouse in full mid-press (zero, once a
+        // tab is grabbed) takes the gesture: no selection, the rest reported
+        (void)rt.model().tab().term->feed("\x1b[2J\x1b[H");
+        rt.window().press(at(3, 3));
+        rt.tick();
+        rt.window().move_to(at(8, 3));
+        rt.tick();
+        const bool selected = rt.model().tab().selecting;
+        (void)rt.model().tab().term->feed("\x1b[?2029l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h");
+        rt.window().move_to(at(12, 3));
+        rt.tick();
+        const bool kept = rt.model().tab().selecting || rt.model().tab().term->has_selection();
+        rt.window().release(at(12, 3));
+        rt.tick();
+        drain_until(2000, "^[[<0;13;4m");
+        ok(selected && !kept && got.find("^[[<32;13;4M") != std::string::npos && got.find("^[[<0;13;4m") != std::string::npos,
+           "...and an app that grabs the mouse mid-drag (zero dragging a tab) takes it: hand's selection goes, the drag and release are the app's");
+        (void)rt.model().tab().term->feed("\x1b[?1000l\x1b[?1002l\x1b[?1006l\x1b[?1003h\x1b[?1006h");
+    }
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) {
         if (mm.tab().pty) mm.tab().pty->write("\x04");   // cat exits
         mm.tab().pty.reset(); mm.tab().mouse_cell_col = mm.tab().mouse_cell_row = -1; }}});

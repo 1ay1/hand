@@ -102,8 +102,14 @@ int selftest(Runtime& rt, Vec2 size) {
                     w.view_ms, w.cascade_ms, w.layout_ms, w.paint_ms, static_cast<unsigned>(w.instances));
         std::printf("  most widget work in a frame %.2f ms cpu  (wall: view %.2f cascade %.2f layout %.2f paint %.2f, %u instances)\n",
                     cw.widget_cpu_ms, cw.view_ms, cw.cascade_ms, cw.layout_ms, cw.paint_ms, static_cast<unsigned>(cw.instances));
-        if (const char* s = std::getenv("HAND_FOLD_BUDGET"); s && std::string_view{s} == "strict")
-            ok(cw.widget_cpu_ms < 8.0, "no widget frame's work misses a 120 Hz refresh (8 ms)");
+        if (const char* s = std::getenv("HAND_FOLD_BUDGET"); s && std::string_view{s} == "strict") {
+            // 8 ms is the optimised build's; the ctest of an -O0 tree scales it
+            double budget = 8.0;
+            if (const char* b = std::getenv("HAND_WIDGET_BUDGET_MS"); b && std::atof(b) > 0) budget = std::atof(b);
+            char what[96];
+            std::snprintf(what, sizeof what, "no widget frame's work misses a 120 Hz refresh (%.0f ms)", budget);
+            ok(cw.widget_cpu_ms < budget, what);
+        }
     }
     std::printf(ok.failures() ? "FAIL\n" : "PASS\n");
     return ok.failures();

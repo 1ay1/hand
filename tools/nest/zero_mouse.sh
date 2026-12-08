@@ -107,6 +107,31 @@ sleep 4
 TABS1=$(env XDG_CONFIG_HOME=$N/config "$ZERO" list --tsv 2>/dev/null | wc -l)
 check "$([ "$TABS1" -gt "$TABS0" ] && echo 1)" "a click on zero's ＋ reaches zero: a new tab ($TABS0 -> $TABS1 lines in zero list)"
 
+# 2b. dragging zero's second tab onto its first reorders them (zero's drag,
+# not hand's selection): the tab with the alpha output moves second. (The
+# typing above ends first: its last Return moves the bar down a row.)
+i=0; while pgrep -x wtype >/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; sleep 0.5
+grim -t ppm $N/bar2.ppm
+read P2X P2Y <<EOF2
+$(python3 - "$N/bar2.ppm" <<'EOF'
+import sys
+d = open(sys.argv[1], 'rb').read(); parts = d.split(b'\n', 3); w, h = map(int, parts[1].split()); px = parts[3]
+green = lambda x, y: (lambda r, g, b: g > 150 and g > r + 40 and g > b + 40)(*px[(y*w+x)*3:(y*w+x)*3+3])
+plus = [(x, y) for y in range(0, h, 2) for x in range(0, 600, 2) if green(x, y)]
+print(*(sorted(v)[len(v) // 2] for v in zip(*plus)) if plus else (-1, -1))
+EOF
+)
+EOF2
+first_tab() { env XDG_CONFIG_HOME=$N/config "$ZERO" list --tsv 2>/dev/null | awk -F'\t' '$1=="T"{print ($5 ~ /alpha/) ? "alpha" : "empty"; exit}'; }
+BEFORE=$(first_tab)
+# the second tab sits just left of ＋, the first one ~12 cells further left
+p move $((P2X - 50)) $P2Y; p sleep 150; p press 1; p sleep 80
+p move $((P2X - 80)) $P2Y; p sleep 60; p move $((P2X - 120)) $P2Y; p sleep 60; p move $((P2X - 150)) $P2Y; p sleep 120; p release 1
+sleep 1.2
+grim -t ppm $N/tabdrag.ppm
+AFTER=$(first_tab); TDCHIP=$(chip_px $N/tabdrag.ppm)
+check "$([ "$BEFORE" = alpha ] && [ "$AFTER" = empty ] && [ "$TDCHIP" -lt 10 ] && echo 1)" "dragging zero's tab 2 onto tab 1 reorders them, with no selection (first tab: $BEFORE -> $AFTER; chip $TDCHIP px)"
+
 # 3. clicking zero's tab is zero's: hand shows no selection chip, for a
 # click nor a double click (zero's rename; last: its prompt stays open)
 # a click, and a double click, on zero's first tab (left of ＋): zero's;

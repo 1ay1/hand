@@ -32,6 +32,11 @@ App::Cmd App::update(Model& m, SelectExtend s) {
     if (s.how == Extend::shift_click) se.selecting = true;
     se.sel_pos = s.at;
     se.sel_edge = s.edge;
+    if (!s.report.empty()) {   // passive: the app hears the drag too
+        se.mouse_cell_col = s.report_col;
+        se.mouse_cell_row = s.report_row;
+        if (se.pty) se.input += s.report;
+    }
     return {};
 }
 
@@ -43,6 +48,7 @@ App::Cmd App::update(Model& m, SelectOutput s) {
 }
 
 App::Cmd App::update(Model& m, SelectEnd s) {
+    m.tab().passive_press = false;
     if (!s.report.empty() && m.tab().pty) m.tab().input += s.report;   // a passive app hears the release too
     if (s.ending == SelectEnding::discard) {   // a click, not a selection
         m.tab().term->select_clear();
@@ -65,7 +71,11 @@ App::Cmd App::update(Model& m, SelectClear) {
 App::Cmd App::update(Model& m, ReportPress r) {
     Session& se = m.tab();
     if (se.pty) se.input += r.bytes;
-    if (r.select) return update(m, *r.select);   // passive: hand's selection runs the drag, the app heard the press
+    if (r.select) {   // passive: hand's selection runs the drag, the app heard the press (and hears the drag)
+        se.passive_press = !r.bytes.empty();
+        se.mouse_cell_col = se.mouse_cell_row = -1;
+        return update(m, *r.select);
+    }
     if (r.paste) {                               // passive: hand pastes, the app heard the press (marked handled)
         if (r.button >= 0) se.mouse_button = r.button;
         return update(m, PasteReq{});
@@ -76,6 +86,14 @@ App::Cmd App::update(Model& m, ReportPress r) {
 
 App::Cmd App::update(Model& m, ReportMotion r) {
     Session& se = m.tab();
+    if (r.take) {   // the passive app took the mouse mid-press: the drag is its, not a selection
+        se.term->select_clear();
+        se.selecting = false;
+        se.sel_clicks = 0;
+        se.sel_edge = 0.0f;
+        se.passive_press = false;
+        se.mouse_button = 0;
+    }
     se.mouse_cell_col = r.col;
     se.mouse_cell_row = r.row;
     if (se.pty && !r.bytes.empty()) se.input += r.bytes;
@@ -85,6 +103,7 @@ App::Cmd App::update(Model& m, ReportMotion r) {
 App::Cmd App::update(Model& m, ReportRelease r) {
     Session& se = m.tab();
     se.mouse_button = -1;
+    se.passive_press = false;
     if (se.pty && !r.bytes.empty()) se.input += r.bytes;
     return {};
 }
