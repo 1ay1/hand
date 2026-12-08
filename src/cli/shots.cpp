@@ -699,12 +699,13 @@ if (shot.starts_with("replay:")) {   // --replay FILE [HAND_REPLAY_CHUNK=n]: a r
         }
     }
     int frames = 0, torn = 0, glides = 0, bar_frames = 0;
-    const auto bottom_text = [&] {
-        const auto& g = *rt.model().tab().grid;
-        std::string s;
-        if (g.lines.empty()) return s;
-        for (const auto& c : g.lines.back().cells) if (c.text != " " && !c.text.empty()) s += c.text;
-        return s;
+    // zero's bar starts with its ⚡ mark; inline it floats under the program's
+    // last row, so look on every row the frame draws (HAND_REPLAY_MARK: another)
+    const std::string mark = std::getenv("HAND_REPLAY_MARK") ? std::getenv("HAND_REPLAY_MARK") : "\u26A1";
+    const auto bar_drawn = [&] {
+        for (const auto& l : rt.model().tab().grid->lines)
+            for (const auto& c : l.cells) if (c.text == mark) return true;
+        return false;
     };
     bool bar_seen = false;
     for (std::size_t i = 0; i < bytes.size(); i += chunk) {
@@ -712,13 +713,12 @@ if (shot.starts_with("replay:")) {   // --replay FILE [HAND_REPLAY_CHUNK=n]: a r
         rt.tick();
         ++frames;
         if (rt.model().tab().out_shift > 0.0f && !rt.model().tab().term->scrolls_whole_screen()) ++glides;
-        if (!rt.model().tab().grid) continue;
-        const std::string b = bottom_text();
-        if (!b.empty()) { bar_seen = true; ++bar_frames; }
-        else if (bar_seen && !rt.model().tab().term->alt_screen()) ++torn;   // the bar was there, and this frame lost it
+        if (!rt.model().tab().grid || rt.model().tab().term->alt_screen()) continue;
+        if (bar_drawn()) { bar_seen = true; ++bar_frames; }
+        else if (bar_seen) ++torn;   // the bar was there, and this frame lost it
     }
     for (int i = 0; i < 20; ++i) rt.tick();
-    std::printf("replay: %dx%d grid, %zu bytes in %zu-byte reads, %d frames; bottom row drawn on %d, blank on %d after it showed; glides under a region %d; history %d rows\n",
+    std::printf("replay: %dx%d grid, %zu bytes in %zu-byte reads, %d frames; the bar drawn on %d, missing on %d after it showed; glides under a region %d; history %d rows\n",
                 rt.model().tab().term->cols(), rt.model().tab().term->rows(),
                 bytes.size(), chunk, frames, bar_frames, torn, glides, rt.model().tab().term->history());
     return glides == 0 ? 0 : 1;

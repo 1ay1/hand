@@ -57,7 +57,9 @@
       "name": "dev",
       "configurePreset": "dev",
       "targets": [
-        "hand"
+        "hand",
+        "mayag_pacing",
+        "mayag_world_lane"
       ],
       "jobs": 12
     },
