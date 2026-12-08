@@ -92,6 +92,12 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
         auto bytes = se.term->encode_mouse(btn, col, row, true, false, e.mods);
         // passive (2029): the app hears the press, and a left drag is still
         // hand's own selection (reported as handled when it ends)
+        if (btn == 1 && se.term->mouse_passive() && !se.term->alt_screen()) {   // ...and a middle click is still hand's paste
+            const int live = row - se.term->scroll_offset();
+            std::string live_bytes = live >= 0 ? se.term->encode_mouse(btn, col, live, true, false, e.mods, true) : std::string{};
+            if (!live_bytes.empty()) return ReportPress{btn, std::move(live_bytes), std::nullopt, true};
+            return PasteReq{};
+        }
         if (btn == 0 && se.term->mouse_passive() && !se.term->alt_screen()) {
             const int vr = view_row(m, e.position.y);
             // the app's rows are the live screen's, also while scrolled back;
@@ -223,8 +229,10 @@ std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
     if (se.file || se.page()) return std::nullopt;
     if (se.mouse_button >= 0) {
         const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
-        const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows());
-        auto bytes = se.term->encode_mouse(se.mouse_button, col, row, false, false, e.mods);
+        const bool passive = se.term->mouse_passive();
+        const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows()) - (passive ? se.term->scroll_offset() : 0);
+        // passive: a middle click was hand's paste -- its release says so
+        auto bytes = row >= 0 ? se.term->encode_mouse(se.mouse_button, col, row, false, false, e.mods, passive && se.mouse_button == 1) : std::string{};
         return ReportRelease{std::move(bytes)};
     }
     if (se.selecting) {

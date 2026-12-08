@@ -1,0 +1,105 @@
+#!/bin/sh
+# Real window, isolated (tools/nest): under zero inline, a drag selects (and,
+# with copy_on_select, copies) zero's output; a click on zero's ＋ reaches zero.
+#
+#   tools/nest/zero_mouse.sh [path/to/hand] [path/to/zero]
+#
+# Headless sway gives a virtual keyboard focus once: after the first wtype
+# exits, the next one's keys never arrive. So all typing is ONE wtype call,
+# with -s pauses inside it.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+HAND=${1:-$HERE/../../build/hand}
+ZERO=${2:-$(command -v zero || echo zero)}
+N=/tmp/hand-nest
+fail=0
+check() { if [ "$1" = 1 ]; then echo "ok    $2"; else echo "FAIL  $2"; fail=1; fi; }
+
+"$HERE/session.sh" >/dev/null || exit 1
+B=$N/bin; mkdir -p "$B"
+wayland-scanner client-header "$HERE/wlr-virtual-pointer-unstable-v1.xml" "$B/vp.h" &&
+wayland-scanner private-code "$HERE/wlr-virtual-pointer-unstable-v1.xml" "$B/vp.c" &&
+sed 's|"wlr-virtual-pointer-unstable-v1-client-protocol.h"|"vp.h"|' "$HERE/nestptr.cpp" > "$B/nestptr.cpp" &&
+gcc -c -O1 "$B/vp.c" -o "$B/vp.o" $(pkg-config --cflags wayland-client) &&
+g++ -std=c++20 -O1 -I"$B" "$B/nestptr.cpp" "$B/vp.o" -o "$B/nestptr" $(pkg-config --cflags --libs wayland-client) || exit 1
+
+export XDG_RUNTIME_DIR=$N/run WAYLAND_DISPLAY=wayland-1
+unset ZERO_WINDOW ZERO_TAB TMUX
+export ZERO_SOCKET=$N/zero.sock ZERO_NO_TOUR=1 SHELL=/bin/sh PS1='$ ' ENV=
+mkdir -p $N/config                                  # zero on its defaults, not your settings
+printf 'mouse {\n  copy_on_select true\n}\n' > $N/hand.vibe
+export HAND_CONFIG=$N/hand.vibe                     # hand on its defaults, copying on select
+: > $N/ptr.cmds
+setsid sh -c "tail -f $N/ptr.cmds | $B/nestptr" </dev/null >$N/ptr.log 2>&1 &
+PTR=$!
+i=0; until grep -q ready $N/ptr.log 2>/dev/null || [ $i -ge 30 ]; do sleep 0.1; i=$((i+1)); done
+p() { echo "$*" >> $N/ptr.cmds; }
+p move 800 700
+env ${HAND_WL_DEBUG:+WAYLAND_DEBUG=client} setsid "$HAND" </dev/null >$N/hand.log 2>&1 &
+HPID=$!
+stop() {
+  kill $HPID $PTR 2>/dev/null
+  for q in $(pgrep -x zero) $(pgrep -x nestptr) $(pgrep -x tail) $(pgrep -x sh); do
+    tr '\0' '\n' </proc/$q/environ 2>/dev/null | grep -q "ZERO_SOCKET=$N/\|XDG_RUNTIME_DIR=$N/run" && kill $q 2>/dev/null
+  done 2>/dev/null
+  [ -f $N/sway.pid ] && kill $(cat $N/sway.pid) 2>/dev/null
+}
+trap stop EXIT
+[ -n "${KEEP:-}" ] && trap - EXIT
+sleep 1.5
+# everything typed, in one wtype: start zero, then a line to select, then the
+# Return that names the ＋ tab (sent once the click below has opened its prompt)
+setsid wtype -s 700 "env XDG_CONFIG_HOME=$N/config $ZERO new t" -k Return -s 3000 \
+  "printf 'alpha beta gamma\\n'" -k Return -s 9000 -k Return </dev/null >/dev/null 2>&1 &
+sleep 7
+grim -t ppm $N/m0.ppm
+
+# "alpha beta gamma": two text rows above zero's bar, found by its green ＋
+python3 - "$N/m0.ppm" > $N/where <<'EOF'
+import sys
+d = open(sys.argv[1], 'rb').read(); parts = d.split(b'\n', 3); w, h = map(int, parts[1].split()); px = parts[3]
+green = lambda x, y: (lambda r, g, b: g > 150 and g > r + 40 and g > b + 40)(*px[(y*w+x)*3:(y*w+x)*3+3])
+plus = [(x, y) for y in range(0, h, 2) for x in range(0, 600, 2) if green(x, y)]
+if not plus: print(-1, -1, -1, -1); sys.exit()
+py = sorted(y for _, y in plus)[len(plus) // 2]; px_ = sorted(x for x, _ in plus)[len(plus) // 2]
+bg = px[(h // 2 * w + w - 300) * 3:(h // 2 * w + w - 300) * 3 + 3]
+ink = lambda x, y: sum(abs(px[(y*w+x)*3+k] - bg[k]) for k in range(3)) > 120
+# the cell height: the ＋ chip's row of green is one cell tall at most; read it
+# from the prompt's text rows instead -- the gaps between ink bands repeat per row
+rows = [y for y in range(0, py) if any(ink(x, y) for x in range(0, 500, 2))]
+starts = [y for y in rows if y - 1 not in rows]
+ch = sorted(b - a for a, b in zip(starts, starts[1:]))[len(starts) // 2 - 1] if len(starts) > 2 else 16
+ym = py - 2 * ch                                    # [alpha beta gamma, $ prompt, bar]
+xs = [x for x in range(0, 600) if ink(x, ym)]
+print(xs[0], ym, px_, py)
+EOF
+read AX AY PX PY < $N/where
+check "$([ "$AX" -ge 0 ] && echo 1)" "zero's bar and the line to select are on screen (line at $AX,$AY; ＋ at $PX,$PY)"
+
+# 1. a drag across "alpha bet": selected by hand, copied on release
+p move $((AX + 1)) $AY; p sleep 100; p press 1; p sleep 60
+p move $((AX + 40)) $AY; p sleep 40; p move $((AX + 70)) $AY; p sleep 60; p release 1
+sleep 0.8
+grim -t ppm $N/drag.ppm
+GOT=$(timeout 2 wl-paste -n 2>/dev/null); [ -n "$GOT" ] || GOT=$(timeout 2 wl-paste -p -n 2>/dev/null)
+check "$(echo "$GOT" | grep -q '^alpha' && echo 1)" "a drag over zero's output selects and copies it ('$GOT')"
+p move 800 700; p press 1; p sleep 40; p release 1                     # (a click elsewhere: no selection left)
+sleep 0.5
+
+# 2. a click on ＋: zero asks for the new tab's name, the queued Return takes
+# the default, and zero has a second tab
+TABS0=$(env XDG_CONFIG_HOME=$N/config "$ZERO" list --tsv 2>/dev/null | wc -l)
+p move $PX $PY; p sleep 150; p press 1; p sleep 60; p release 1
+sleep 4
+TABS1=$(env XDG_CONFIG_HOME=$N/config "$ZERO" list --tsv 2>/dev/null | wc -l)
+check "$([ "$TABS1" -gt "$TABS0" ] && echo 1)" "a click on zero's ＋ reaches zero: a new tab ($TABS0 -> $TABS1 lines in zero list)"
+
+# 3. another app's clipboard pastes into hand (middle-click pastes it too):
+# wl-copy owns it, a middle click in hand pastes into the new tab's shell
+printf 'echo pasted-%s > %s/pasted\n' '$((6*7))' "$N" | timeout 5 wl-copy
+sleep 0.5
+p move 800 400; p sleep 80; p press 2; p sleep 40; p release 2
+sleep 1; grim -t ppm $N/paste.ppm
+sleep 1.5
+check "$(grep -q pasted-42 $N/pasted 2>/dev/null && echo 1)" "another app's copy pastes into hand (middle click, into zero's tab)"
+exit $fail

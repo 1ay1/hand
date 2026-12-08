@@ -144,7 +144,7 @@ using SelectMsg = std::variant<SelectBegin, SelectExtend, SelectOutput, SelectEn
 // ── the pointer: reported to the app, hovering, the minimap ────────────────
 /// A press / motion / release already encoded for the pty (xterm mouse
 /// reporting). `button` is the xterm button code the press holds.
-struct ReportPress { int button = 0; std::string bytes; std::optional<SelectBegin> select; };   ///< passive (2029): the left press also selects
+struct ReportPress { int button = 0; std::string bytes; std::optional<SelectBegin> select; bool paste = false; };   ///< passive (2029): the left press also selects, the middle one pastes
 struct ReportMotion { int col = 0, row = 0; std::string bytes; };
 struct ReportRelease { std::string bytes; };
 /// The wheel, to an app that took the mouse (vim, htop): its bytes only --

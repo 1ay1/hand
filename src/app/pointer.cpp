@@ -66,6 +66,10 @@ App::Cmd App::update(Model& m, ReportPress r) {
     Session& se = m.tab();
     if (se.pty) se.input += r.bytes;
     if (r.select) return update(m, *r.select);   // passive: hand's selection runs the drag, the app heard the press
+    if (r.paste) {                               // passive: hand pastes, the app heard the press (marked handled)
+        if (r.button >= 0) se.mouse_button = r.button;
+        return update(m, PasteReq{});
+    }
     se.mouse_button = r.button;
     return {};
 }
