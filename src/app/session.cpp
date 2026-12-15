@@ -224,6 +224,8 @@ App::Cmd App::init(Model& m, const Flags& f) {
     m.tab() = spawn_session(m, "");   // Tabs starts with one empty session: the shell goes in it
     std::vector<Cmd> cmds;
     cmds.push_back(SetTitle{"hand"});
+    // font.features: the terminal face's OpenType features (ss01, cv05=2, -calt)
+    if (!m.cfg.font_features.empty()) cmds.push_back(mayag::SetFontFeatures{family_of(m.cfg), m.cfg.font_features});
     // the host book (prod detection on tabs needs it before the picker ever opens)
     if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::load_hosts, m.ssh.sources, false));
     if (m.cfg.files_open) {
@@ -503,6 +505,18 @@ App::Cmd App::update(Model& m, Msg msg, Time now) {
         ++m.blink_serial;   // the one in flight is spent
     }
     m.blink_reset = false;
+    // SGR 5/6 text blinks while the screen shows some: a timer of its own,
+    // armed only then, so a screen without it never wakes for it.
+    const bool text_blinks = m.tab().term && m.tab().term->blinks();
+    if (text_blinks && !m.text_blink_armed) {
+        m.text_blink_armed = true;
+        cmd = Cmd::batch(std::move(cmd), Cmd::after(std::chrono::milliseconds(static_cast<int>(std::max(m.cfg.blink_ms, 250.0f))),
+                                                    Msg{TextBlink{++m.text_blink_serial}}));
+    } else if (!text_blinks && m.text_blink_armed) {
+        m.text_blink_armed = false;
+        m.text_blink_on = true;
+        ++m.text_blink_serial;
+    }
     // A new toast (any handler bumped the serial) leaves on a timer of its own:
     // one message in 3 s, instead of a frame subscription running until then.
     if (m.toast.serial != toast_before && m.toast.card)
@@ -652,6 +666,13 @@ bool detail::blink_resting(const Model& m) {
     if (modal_open(m)) return true;
     const int after = std::max(4, static_cast<int>(10000.0f / std::max(m.cfg.blink_ms, 50.0f)));   // ~10 s of blinks
     return m.cfg.cursor_blink && m.blinks_idle >= after;
+}
+
+App::Cmd App::update(Model& m, TextBlink b) {
+    if (b.serial != m.text_blink_serial) return {};
+    m.text_blink_armed = false;   // the seam arms the next one while the screen still blinks
+    m.text_blink_on = !m.text_blink_on;
+    return {};
 }
 
 App::Cmd App::update(Model& m, Blink b) {

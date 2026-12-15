@@ -86,6 +86,11 @@ struct Model {
     /// is dropped), so a cursor never vanishes the instant after a keystroke.
     std::uint64_t           blink_serial = 0;
     bool                    blink_armed = false;
+    // SGR 5/6: blinking text's phase, and its timer (armed only while the
+    // screen shows some)
+    bool                    text_blink_on = true;
+    bool                    text_blink_armed = false;
+    std::uint64_t           text_blink_serial = 0;
     bool                    blink_reset = false;
     /// The fade between on and off: where it started and when (motion clock).
     float                   blink_from = 1.0f;

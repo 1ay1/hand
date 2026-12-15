@@ -937,10 +937,13 @@ if (shot == "glyphs") {   // what the grid draws itself, and the decorations it 
         "\u251c\u2500\u253c\u2500\u2524 \u2523\u2501\u254b\u2501\u252b \u2560\u2550\u256c\u2550\u2563 \u2502  \u2502 \u255e\u2550\u256a\u2561 \u255f\u2500\u256b\u2562 \u2572\u2571\u2573 \u2506\u250a\u254e\u2507\r\n"
         "\u2514\u2500\u2534\u2500\u2518 \u2517\u2501\u253b\u2501\u251b \u255a\u2550\u2569\u2550\u255d \u2570\u2500\u2500\u256f \u2558\u2550\u2567\u255b \u2559\u2500\u2568\u255c \u257c\u257e\u257d\u257f \u2574\u2576\u2575\u2577\r\n"
         "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588\u2589\u258a\u258b\u258c\u258d\u258e\u258f \u2591\u2592\u2593 \u2596\u2597\u2598\u2599\u259a\u259b\u259c\u259d\u259e\u259f \u2580\u2590\u2594\u2595\r\n"
-        "\u28ff\u2847\u28b8\u2809\u28c0\u2812 \U0001FB00\U0001FB01\U0001FB0B\U0001FB1E\U0001FB3B \U0001CD00\U0001CD10\U0001CD55\U0001CDE5 \U0001FB70\U0001FB76\U0001FB82\U0001FB87\U0001FB80\r\n"
+        "\u28ff\u2847\u28b8\u2809\u28c0\u2812 \U0001FB00\U0001FB01\U0001FB0B\U0001FB1E\U0001FB3B \U0001CD00\U0001CD10\U0001CD55\U0001CDE5 \U0001FB70\U0001FB76\U0001FB82\U0001FB87\U0001FB80 "
+        "\U0001FB3C\U0001FB3D\U0001FB3E\U0001FB3F\U0001FB40\U0001FB41\U0001FB46\U0001FB4B\U0001FB51\U0001FB5C\U0001FB67 \U0001FB6E\U0001FB60\U0001FB46\U0001FB4B \x1b[5mblink\x1b[0m\r\n"
         "\x1b[44;30m main \x1b[34;42m\ue0b0\x1b[30m dev \x1b[32;49m\ue0b0\x1b[0m \ue0b1 \ue0b3 \x1b[35m\ue0b6\x1b[45;30m pill \x1b[35;49m\ue0b4\x1b[0m \ue0b8\ue0ba\ue0bc\ue0be \ue0b9\ue0bb\x1b[0m\r\n"
         "\x1b[4msingle\x1b[0m \x1b[4:2mdouble\x1b[0m \x1b[4:3;58:2::255:80:80mcurly underline\x1b[0m \x1b[4:4mdotted\x1b[0m \x1b[4:5mdashed\x1b[0m\r\n"
         "\x1b[9mstrike through\x1b[0m \x1b[53mover\x1b[0m \x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m \x1b[2mfaint \u2500\u253c\u2500\x1b[0m \x1b[7m inverse \x1b[0m\r\n"
+        "-> => != === !== <= >= <=> :: ||| /* */ <!-- --> |> <| ++ www 0xFF fi fl \x1b[32m->\x1b[33m>\x1b[0m\r\n"
+        "e\u0301 a\u0308\u0332 \U0001F1FA\U0001F1F8 \u0915\u094D\u0937 \u2601\ufe0e \u2601\ufe0f 1\ufe0f\u20e3 \U0001F44D\U0001F3FD\r\n"
         "gjpqy_ Hxg |_^Ag \u4e2d\u6587\u5b57 \u2764\ufe0f \U0001F600 \u2192\u21d2\u2260 ~/src $ \x1b[?25l"}}});
     for (int i = 0; i < 4; ++i) rt.tick();
     const auto& mt = rt.model().metrics;

@@ -3,6 +3,7 @@
 
 #include <hand/config/config.hpp>
 #include <hand/config/schemes_gen.hpp>
+#include <mayag/font/features.hpp>
 #include <vibe.h>
 
 #include <algorithm>
@@ -72,6 +73,8 @@ const std::vector<Row>& rows() {
          GET(c.font_size), SET(c.font_size = v)},
         {"font", "line_height", "row height as a multiple of the size", Kind::number, 1.0f, 2.0f, 0.05f, 2, "\u00D7", 1, none,
          GET(c.line_height), SET(c.line_height = v)},
+        {"font", "ligatures", "programming ligatures (-> != ===), each on its own cells", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.font_ligatures), SET(c.font_ligatures = v > 0.5f)},
         {"font", "ui", "the face of tabs, panels and dialogs (found on this machine)", Kind::cycle, 0, 0, 0, 0, "", 1,
          [](const Config& c) { return c.ui_fonts.empty() ? std::vector<std::string>{"default"} : c.ui_fonts; },
          GET(c.ui_font), SET(c.ui_font = static_cast<int>(v))},
@@ -457,6 +460,7 @@ bool setting_apply(Config& c, const dsl::SettingEdit& e) {
     if (e.op == Op::reset_all) {
         Config d{};
         d.shell = c.shell; d.shell_cli = c.shell_cli; d.demo = c.demo; d.url_launcher = c.url_launcher;
+        d.font_features = c.font_features;   // only hand.vibe sets it, as it does main.shell
         d.fonts = c.fonts; d.ui_fonts = c.ui_fonts;   // what this machine has: not a setting
         c = d;
         return true;
@@ -628,6 +632,14 @@ std::string config_load(Config& c, const std::string& path) {
         for (std::size_t ki = 0; ki < vibe_object_size(so); ++ki) {
             const std::string key = vibe_object_key_at(so, ki);
             VibeValue* x = vibe_object_value_at(so, ki);
+            if (sec == "font" && key == "features") {   // a string, not a table row
+                if (!vibe_is_string(x)) { problems += "font.features: expected a string like \"ss01 cv05=2 -calt\"\n"; continue; }
+                c.font_features = vibe_value_string(x);
+                std::string bad;
+                (void)mayag::typo::parse_features(c.font_features, &bad);
+                if (!bad.empty()) problems += "font.features: not a feature: " + bad + "\n";
+                continue;
+            }
             const auto it = std::find_if(rs.begin(), rs.end(), [&](const Row& r) { return sec == r.section && key == r.key; });
             // settings hand no longer has: a hand.vibe written by an older
             // hand still loads without complaint (the next save drops them)
@@ -695,6 +707,7 @@ bool config_save(const Config& c, const std::string& path) {
                 else vibe_object_set_float(so, r.key, std::round(static_cast<double>(v) * 1000.0) / 1000.0);
         }
     }
+    if (!c.font_features.empty()) vibe_object_set_string(section_of(root, "font"), "features", c.font_features.c_str());
     char* body = vibe_emit(doc.v);
     if (!body) return false;
     const std::string text = std::string{"# hand.vibe -- every key is a setting; ctrl+, edits them live.\n"

@@ -179,6 +179,9 @@ int main(int argc, char** argv) {
         for (std::size_t k = 0; k < hand::presets::all.size(); ++k)
             if (hand::presets::all[k].name == sch) { cfg.scheme = static_cast<int>(k); break; }
     if (const char* mc = std::getenv("HAND_MIN_CONTRAST"); mc && *mc && mode != Mode::window) cfg.min_contrast = std::strtof(mc, nullptr);
+    // Scripted shots with font.features / font.ligatures: HAND_FEATURES="ss01 -calt" HAND_LIGATURES=0
+    if (const char* fe = std::getenv("HAND_FEATURES"); fe && mode != Mode::window) cfg.font_features = fe;
+    if (const char* li = std::getenv("HAND_LIGATURES"); li && *li && mode != Mode::window) cfg.font_ligatures = *li != '0';
     // every installed family, for the font menus (the database is cached:
     // ~10 ms, no face opened); the chosen ones the stack is built with
     const auto system_ui = typo::system::ui_font_families();

@@ -31,7 +31,7 @@ struct App {
     /// never the UI thread (a pty write, a save); `task` (core): one that may
     /// block for long, on the pool.
     using Cmd = mayag::Cmd<Msg, mayag::set_title, mayag::write_clipboard, mayag::read_clipboard, mayag::window_action,
-                           mayag::load_font, mayag::world>;
+                           mayag::load_font, mayag::font_features, mayag::world>;
     using Sub = mayag::Sub<Msg>;
     /// update is handed the step's time (jaal reads the clock, never hand).
     using Clock = mayag::SteadyClock;
@@ -41,6 +41,7 @@ struct App {
     using NewTab = msg::NewTab;         using CloseTab = msg::CloseTab;     using SelectTab = msg::SelectTab;
     using StepTab = msg::StepTab;       using MoveTab = msg::MoveTab;       using ToggleShell = msg::ToggleShell;
     using Blink = msg::Blink;           using Tick = msg::Tick;             using Second = msg::Clock;
+    using TextBlink = msg::TextBlink;
     using ToastExpired = msg::ToastExpired; using HudExpired = msg::HudExpired;
     using Copy = msg::Copy;             using PasteReq = msg::PasteReq;     using Pasted = msg::Pasted;
     using CopyOutput = msg::CopyOutput; using CopyKey = msg::CopyKey;       using OpenUrl = msg::OpenUrl;
@@ -123,6 +124,7 @@ struct App {
     static Cmd update(Model& m, FrameDue d);
     // ClockMsg (src/app/session.cpp)
     static Cmd update(Model& m, Blink);
+    static Cmd update(Model& m, TextBlink);
     static Cmd update(Model& m, Tick t);
     static Cmd update(Model& m, Second);
     static Cmd update(Model& m, ToastExpired e);

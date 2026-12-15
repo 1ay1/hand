@@ -80,6 +80,7 @@ void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::ter
     if (has(pen.attr, Attr::Hidden)) f |= dsl::term_attr::hidden;
     if (has(pen.attr, Attr::Strike)) f |= dsl::term_attr::strike;
     if (has(pen.attr, Attr::Overline)) f |= dsl::term_attr::overline;
+    if (has(pen.attr, Attr::Blink)) f |= dsl::term_attr::blink;
     if (cell.link != 0) {
         f |= dsl::term_attr::link;
         d.link = cell.link;
@@ -943,6 +944,7 @@ dsl::TermGrid Term::snapshot(bool above) const {
             }
             if (c >= static_cast<int>(cells.size())) continue;
             convert_cell(s, pal, cells[static_cast<std::size_t>(c)], d);
+            if ((d.flags & dsl::term_attr::blink) != 0 && !d.text.empty() && d.text != " ") g.lines[static_cast<std::size_t>(r)].blinks = true;
         }
         if (sel_start >= 0) g.selection.push_back({r, sel_start, g.cols - sel_start});
         if (hit_start >= 0) g.matches.push_back({r, hit_start, g.cols - hit_start});
@@ -958,6 +960,7 @@ dsl::TermGrid Term::snapshot(bool above) const {
     };
     if (above) { s.scroll(1); emit(0, 0); s.scroll(-1); }
     for (int r = 0; r < s.size().rows; ++r) emit(r, r + shift);
+    blinks_ = std::ranges::any_of(g.lines, [](const dsl::TermRowView& l) { return l.blinks; });
     g.hover_link = s.hover_link();
     // shell-integration marks on prompt rows (never on the alternate screen:
     // command rows are the normal screen's history, not the full-screen app's grid)

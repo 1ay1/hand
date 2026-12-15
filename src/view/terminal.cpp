@@ -101,6 +101,9 @@ TermViewOptions term_options(const Model& m, float frac, bool above) {
         o.cursor_trail_a = se.trail.opacity;
     }
     o.cursor_glow = cfg.cursor_glow ? 1.0f : 0.0f;
+    o.ligatures = cfg.font_ligatures;
+    o.text_blink_on = m.text_blink_on;
+    if (m.fonts) o.font_key = m.fonts->generation();
     o.y_offset = above ? (frac - 1.0f) * m.metrics.cell_h : 0.0f;   // row 0 is the one above: start a row up, slide down by frac
     // a cursor on the move is solid: it is where the eye is following
     const bool travelling = o.cursor_dx != 0.0f || o.cursor_dy != 0.0f || o.cursor_trail_a > 0.0f;

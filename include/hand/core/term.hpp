@@ -237,6 +237,9 @@ class Term {
     [[nodiscard]] bool app_cursor_shape() const;
     /// Bumps on every change that affects snapshot(); for caching.
     [[nodiscard]] std::uint64_t epoch() const noexcept { return epoch_; }
+    /// The last snapshot() showed SGR 5/6 blinking text: the app runs the
+    /// text blink's clock while it does.
+    [[nodiscard]] bool blinks() const noexcept { return blinks_; }
 
   private:
     struct Impl;
@@ -246,6 +249,7 @@ class Term {
     bool                  pty_repaints_ = false;
     mutable std::vector<mayag::dsl::ScrollbackRun> mm_;
     mutable std::uint64_t mm_key_ = 0;
+    mutable bool          blinks_ = false;   ///< see blinks()
     std::uint64_t         epoch_ = 1;
     std::uint64_t         content_epoch_ = 1;   ///< output / resize / palette only (not scrolling)
     std::uint64_t         reflowed_cells_ = 0;  ///< see reflowed_cells()

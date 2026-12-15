@@ -37,7 +37,7 @@ set(allowed_config "core;config")
 set(allowed_ssh    "core;ssh")
 set(allowed_app    "core;config;ssh;app")
 # rule 2: the mayag headers hand may name, beyond <mayag/widget/...>
-set(mayag_public "mayag/mayag.hpp;mayag/core/event.hpp;mayag/core/sync.hpp;mayag/core/target.hpp")
+set(mayag_public "mayag/mayag.hpp;mayag/core/event.hpp;mayag/core/sync.hpp;mayag/core/target.hpp;mayag/font/features.hpp")
 
 function(layer_of file out)
     set(l app)
