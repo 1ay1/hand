@@ -19,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hand {
@@ -240,6 +241,32 @@ class Term {
     /// The last snapshot() showed SGR 5/6 blinking text: the app runs the
     /// text blink's clock while it does.
     [[nodiscard]] bool blinks() const noexcept { return blinks_; }
+
+    // ── inline pictures (kitty graphics, sixel) ──
+    /// One placement on the visible screen.
+    struct Picture {
+        std::uint32_t image = 0;     ///< toe's image id
+        int row = 0, col = 0;        ///< top-left cell, in view rows (< 0: partly scrolled off the top)
+        int rows = 1, cols = 1;      ///< cells it covers
+        int z = 0;                   ///< < 0: under the text
+        int src_x = 0, src_y = 0, src_w = 0, src_h = 0;   ///< the crop, in the image's pixels (w/h 0: whole)
+        int width = 0, height = 0;   ///< the image's pixels
+    };
+    /// Placements on the visible screen, in z order.
+    [[nodiscard]] std::vector<Picture> pictures() const;
+    /// Every placed image and its pixels' version (a texture keys on both).
+    [[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint64_t>> placed_images() const;
+    /// What image `id` shows now (RGBA8, top-down), or null.
+    [[nodiscard]] const std::vector<std::uint8_t>* picture_pixels(std::uint32_t id, int& w, int& h) const;
+    /// Bumps whenever an image or a placement changes.
+    [[nodiscard]] std::uint64_t pictures_revision() const noexcept;
+    /// The cell in device pixels: how many cells a picture of n pixels covers,
+    /// and what CSI 14/16 t report.
+    void set_cell_pixels(int w, int h);
+    /// Advance animated pictures to wall-clock `now_ms`; true if a frame changed.
+    bool tick_pictures(std::uint64_t now_ms);
+    /// When the next animation frame is due (wall-clock ms), or 0.
+    [[nodiscard]] std::uint64_t next_picture_frame() const noexcept;
 
   private:
     struct Impl;

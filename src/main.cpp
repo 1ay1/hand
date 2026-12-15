@@ -34,6 +34,7 @@
 #include <span>
 #include <string_view>
 #include <hand/core/platform.hpp>
+#include <toe/term/graphics.hpp>
 #include <csignal>
 
 #if MAYAG_OS_WINDOWS
@@ -120,6 +121,18 @@ std::shared_ptr<typo::FontStack> load_fonts(bool system) {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string_view{argv[1]} == "--version") { std::puts("hand"); return 0; }
+    // kitty graphics f=100: toe links no codec; mayag's PNG decoder is the host's
+    toe::term::set_png_decoder([](const std::uint8_t* data, std::size_t len, int& w, int& h, std::vector<std::uint8_t>& rgba) {
+        auto img = mayag::imageio::decode_png(std::span<const std::uint8_t>{data, len});
+        if (!img.ok()) return false;
+        w = img.width;
+        h = img.height;
+        rgba = std::move(img.rgba);
+        return true;
+    });
+    toe::term::set_zlib_inflater([](const std::uint8_t* data, std::size_t len, std::vector<std::uint8_t>& out) {
+        return mayag::imageio::zlib_inflate(std::span<const std::uint8_t>{data, len}, out);
+    });
     if (argc > 1 && std::string_view{argv[1]} == "--glyphs") return hand::cli::glyph_audit();
     enum class Mode { window, png, headless } mode = Mode::window;
     std::string out = "hand.png";

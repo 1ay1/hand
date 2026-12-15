@@ -986,4 +986,65 @@ dsl::TermGrid Term::snapshot(bool above) const {
     return g;
 }
 
+// ── inline pictures ──
+
+std::vector<Term::Picture> Term::pictures() const {
+    const auto& s = p_->m.screen;
+    const auto& gfx = s.graphics();
+    std::vector<Picture> out;
+    if (gfx.empty()) return out;
+    const std::int64_t top = s.viewport_to_abs(0);
+    const int nrows = s.size().rows;
+    for (const auto& p : gfx.placements()) {
+        const auto* img = gfx.image(p.image_id);
+        if (img == nullptr || img->width <= 0 || img->height <= 0) continue;
+        Picture pic;
+        pic.image = p.image_id;
+        pic.row = static_cast<int>(p.abs_row - top);
+        pic.col = p.col;
+        pic.rows = std::max(p.rows, 1);
+        pic.cols = std::max(p.cols, 1);
+        if (pic.row + pic.rows <= 0 || pic.row >= nrows) continue;   // scrolled out of view
+        pic.z = p.z;
+        pic.src_x = p.src_x; pic.src_y = p.src_y; pic.src_w = p.src_w; pic.src_h = p.src_h;
+        pic.width = img->width;
+        pic.height = img->height;
+        out.push_back(pic);
+    }
+    std::ranges::stable_sort(out, {}, &Picture::z);
+    return out;
+}
+
+std::vector<std::pair<std::uint32_t, std::uint64_t>> Term::placed_images() const {
+    const auto& gfx = p_->m.screen.graphics();
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> out;
+    for (const auto& p : gfx.placements()) {
+        const auto* img = gfx.image(p.image_id);
+        if (img == nullptr || img->rgba.empty()) continue;
+        if (std::ranges::find(out, p.image_id, &std::pair<std::uint32_t, std::uint64_t>::first) == out.end())
+            out.emplace_back(p.image_id, img->version);
+    }
+    return out;
+}
+
+const std::vector<std::uint8_t>* Term::picture_pixels(std::uint32_t id, int& w, int& h) const {
+    const auto* img = p_->m.screen.graphics().image(id);
+    if (img == nullptr || img->rgba.size() != static_cast<std::size_t>(img->width) * static_cast<std::size_t>(img->height) * 4) return nullptr;
+    w = img->width;
+    h = img->height;
+    return &img->rgba;
+}
+
+std::uint64_t Term::pictures_revision() const noexcept { return p_->m.screen.graphics().revision(); }
+
+void Term::set_cell_pixels(int w, int h) { p_->m.screen.set_cell_size(std::max(w, 1), std::max(h, 1)); }
+
+bool Term::tick_pictures(std::uint64_t now_ms) {
+    if (!p_->m.screen.tick_animations(now_ms)) return false;
+    ++epoch_;
+    return true;
+}
+
+std::uint64_t Term::next_picture_frame() const noexcept { return p_->m.screen.next_animation_deadline(); }
+
 }  // namespace hand

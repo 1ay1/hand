@@ -91,6 +91,11 @@ struct Model {
     bool                    text_blink_on = true;
     bool                    text_blink_armed = false;
     std::uint64_t           text_blink_serial = 0;
+    // Inline pictures: the next texture id (a range of its own), and the
+    // animation timer (armed while a picture on screen animates)
+    std::uint32_t           next_pic_tex = 0x68000000u;
+    bool                    pic_frame_armed = false;
+    std::uint64_t           pic_frame_serial = 0;
     bool                    blink_reset = false;
     /// The fade between on and off: where it started and when (motion clock).
     float                   blink_from = 1.0f;

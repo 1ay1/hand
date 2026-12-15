@@ -12,6 +12,8 @@
 #include <mayag/widget/file_pane.hpp>
 #include <mayag/widget/fuzzy.hpp>
 #include <mayag/widget/text_editor.hpp>
+
+#include <unordered_map>
 #include <mayag/widget/terminal_view.hpp>
 
 #include <cstddef>
@@ -289,6 +291,11 @@ struct Session {
     // snapshot cache: a pure function of the term and the decorations, keyed
     mutable std::shared_ptr<const mayag::dsl::TermGrid> grid;   // memo: equals recomputing it
     mutable std::uint64_t   grid_key = 0;                       // memo: what `grid` was made from
+    /// Inline pictures (kitty graphics, sixel) on the GPU: toe's image id ->
+    /// the texture `image(tex)` draws, and the pixels' version it holds.
+    struct PicTex { std::uint32_t tex = 0; std::uint64_t version = 0; };
+    std::unordered_map<std::uint32_t, PicTex> pics;
+    std::uint64_t           pics_rev = ~std::uint64_t{0};      // toe's pictures_revision() they match
     mutable bool            grid_live = false;                  // memo: `grid` shows the live screen (not scrolled back)
 };
 

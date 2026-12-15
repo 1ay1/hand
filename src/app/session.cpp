@@ -97,6 +97,9 @@ void App::fit(Model& m) {
         return;
     }
     // every tab, not just the visible one: a background shell sees the real size
+    const int cell_px_w = static_cast<int>(std::lround(cw * m.dpi)), cell_px_h = static_cast<int>(std::lround(ch * m.dpi));
+    for (std::size_t i = 0; i < m.tab_count(); ++i)
+        if (Session& s = m.at(i); s.term) s.term->set_cell_pixels(cell_px_w, cell_px_h);   // pictures size in these
     for (std::size_t i = 0; i < m.tab_count(); ++i) {
         Session& se = m.at(i);
         if (!se.term || (cols == se.term->cols() && rows == se.term->rows())) continue;
@@ -171,6 +174,7 @@ App::Session App::spawn_session(Model& m, const std::string& cwd) {
     se.opened_at = m.time;
     se.term = std::make_shared<Term>(std::max(m.metrics.fit_cols, 2), std::max(m.metrics.fit_rows, 1), m.palette,
                                      static_cast<int>(m.cfg.scrollback), m.env.entropy ^ se.sid.get());
+    se.term->set_cell_pixels(static_cast<int>(std::lround(m.metrics.cell_w * m.dpi)), static_cast<int>(std::lround(m.metrics.cell_h * m.dpi)));
     if (m.cfg.demo) return se;
     // `-e CMD`: a bare program runs as is; a command line (arguments, pipes)
     // goes through this OS's command runner (sh -c; cmd /c on Windows), the
@@ -196,6 +200,7 @@ App::Session App::spawn_ssh(Model& m, const Host& h) {
     se.opened_at = m.time;
     se.term = std::make_shared<Term>(std::max(m.metrics.fit_cols, 2), std::max(m.metrics.fit_rows, 1), m.palette,
                                      static_cast<int>(m.cfg.scrollback), m.env.entropy ^ se.sid.get());
+    se.term->set_cell_pixels(static_cast<int>(std::lround(m.metrics.cell_w * m.dpi)), static_cast<int>(std::lround(m.metrics.cell_h * m.dpi)));
     se.link.launched = true;
     se.remote = h;
     // what is about to happen, dimmed, so a slow handshake is not a blank screen
@@ -517,6 +522,21 @@ App::Cmd App::update(Model& m, Msg msg, Time now) {
         m.text_blink_on = true;
         ++m.text_blink_serial;
     }
+    // Inline pictures: to the GPU as they change; an animated one wakes the
+    // app when its next frame is due, and only then.
+    cmd = Cmd::batch(std::move(cmd), sync_pictures(m));
+    if (!m.pic_frame_armed) {
+        std::uint64_t due = 0;
+        for (std::size_t i = 0; i < m.tab_count(); ++i)
+            if (const Session& s = m.at(i); s.term)
+                if (const std::uint64_t d = s.term->next_picture_frame(); d != 0 && (due == 0 || d < due)) due = d;
+        if (due != 0) {
+            m.pic_frame_armed = true;
+            const auto now_ms = static_cast<std::uint64_t>(std::max<std::int64_t>(m.wall_ms, 0));
+            const auto wait = std::clamp<std::int64_t>(static_cast<std::int64_t>(due) - static_cast<std::int64_t>(now_ms), 8, 1000);
+            cmd = Cmd::batch(std::move(cmd), Cmd::after(std::chrono::milliseconds(wait), Msg{PictureFrame{++m.pic_frame_serial}}));
+        }
+    }
     // A new toast (any handler bumped the serial) leaves on a timer of its own:
     // one message in 3 s, instead of a frame subscription running until then.
     if (m.toast.serial != toast_before && m.toast.card)
@@ -673,6 +693,48 @@ App::Cmd App::update(Model& m, TextBlink b) {
     m.text_blink_armed = false;   // the seam arms the next one while the screen still blinks
     m.text_blink_on = !m.text_blink_on;
     return {};
+}
+
+App::Cmd App::update(Model& m, PictureFrame f) {
+    if (f.serial != m.pic_frame_serial) return {};
+    m.pic_frame_armed = false;   // the seam arms the next one while something animates
+    const auto now_ms = static_cast<std::uint64_t>(std::max<std::int64_t>(m.wall_ms, 0));
+    for (std::size_t i = 0; i < m.tab_count(); ++i)
+        if (Session& s = m.at(i); s.term && s.term->tick_pictures(now_ms)) s.grid_key = 0;
+    return {};
+}
+
+App::Cmd App::sync_pictures(Model& m) {
+    std::vector<Cmd> cmds;
+    for (std::size_t i = 0; i < m.tab_count(); ++i) {
+        Session& s = m.at(i);
+        if (!s.term) continue;
+        const std::uint64_t rev = s.term->pictures_revision();
+        if (rev == s.pics_rev) continue;
+        s.pics_rev = rev;
+        const auto placed = s.term->placed_images();
+        // gone: nothing places it any more
+        for (auto it = s.pics.begin(); it != s.pics.end();) {
+            if (std::ranges::find(placed, it->first, &std::pair<std::uint32_t, std::uint64_t>::first) == placed.end()) {
+                cmds.push_back(mayag::ReleaseImage{it->second.tex});
+                it = s.pics.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        // new, or its pixels changed (a retransmission, the next frame)
+        for (const auto& [id, version] : placed) {
+            auto& t = s.pics[id];
+            if (t.tex != 0 && t.version == version) continue;
+            int w = 0, h = 0;
+            const auto* px = s.term->picture_pixels(id, w, h);
+            if (px == nullptr) continue;
+            if (t.tex == 0) t.tex = m.next_pic_tex++;
+            t.version = version;
+            cmds.push_back(mayag::upload(t.tex, mayag::ImageData{*px, w, h}));
+        }
+    }
+    return Cmd::batch(std::move(cmds));
 }
 
 App::Cmd App::update(Model& m, Blink b) {

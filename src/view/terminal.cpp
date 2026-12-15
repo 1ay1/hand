@@ -306,8 +306,44 @@ Node terminal(const Ctx& c, const Model& m) {
                      : se.term->mouse_reporting() && !se.term->mouse_passive() ? mayag::CursorShape::arrow : mayag::CursorShape::text;
     Node grid_node = (node(terminal_view(c, "term", grid, term_theme(m), o)) | size(m.size.x, m.size.y) | cursor(shape)).build();
     std::vector<Node> layers;
+    // Inline pictures (kitty graphics, sixel), each where its placement is:
+    // under the text (z < 0, showing through default-background cells) or
+    // over it. A picture whose cell span is just its pixels rounded up is
+    // drawn at its own size (as kitty does); one given a span (c=, r=) fills it.
+    std::vector<Node> pics_under, pics_over;
+    if (se.term && !se.pics.empty()) {
+        const float dpr = std::max(m.dpi, 0.5f);
+        const int cell_px_w = std::max(1, static_cast<int>(std::lround(b.cell_w * dpr)));
+        const int cell_px_h = std::max(1, static_cast<int>(std::lround(b.cell_h * dpr)));
+        for (const auto& p : se.term->pictures()) {
+            const auto it = se.pics.find(p.image);
+            if (it == se.pics.end()) continue;
+            const int sw = p.src_w > 0 ? p.src_w : p.width - p.src_x, sh = p.src_h > 0 ? p.src_h : p.height - p.src_y;
+            if (sw <= 0 || sh <= 0) continue;
+            const bool native = p.cols == (sw + cell_px_w - 1) / cell_px_w && p.rows == (sh + cell_px_h - 1) / cell_px_h;
+            const float dw = native ? static_cast<float>(sw) / dpr : static_cast<float>(p.cols) * b.cell_w;
+            const float dh = native ? static_cast<float>(sh) / dpr : static_cast<float>(p.rows) * b.cell_h;
+            const float x = b.col_x(static_cast<float>(p.col)), y = b.row_y(static_cast<float>(p.row + (above ? 1 : 0)));
+            const bool cropped = p.src_x != 0 || p.src_y != 0 || sw != p.width || sh != p.height;
+            Node pic;
+            if (!cropped) {
+                pic = (image(it->second.tex) | size(dw, dh) | absolute(x, y)).build();
+            } else {   // the whole image, scaled so the crop fills the box, the rest clipped away
+                const float sx = dw / static_cast<float>(sw), sy = dh / static_cast<float>(sh);
+                pic = (z(image(it->second.tex) | size(static_cast<float>(p.width) * sx, static_cast<float>(p.height) * sy)
+                             | absolute(-static_cast<float>(p.src_x) * sx, -static_cast<float>(p.src_y) * sy))
+                       | size(dw, dh) | clip | absolute(x, y)).build();
+            }
+            (p.z < 0 ? pics_under : pics_over).push_back(std::move(pic));
+        }
+    }
+    const auto pictures = [&](std::vector<Node>&& v) {   // clipped to the terminal: a picture scrolling off stays in it
+        if (!v.empty()) layers.push_back((z(std::move(v)) | size(m.size.x, m.size.y) | clip).build());
+    };
+    pictures(std::move(pics_under));
     layers.push_back(m.cfg.bell_shake && se.bell_at >= 0.0 ? bell_shake(std::move(grid_node), static_cast<float>(m.time - se.bell_at))
                                                           : std::move(grid_node));
+    pictures(std::move(pics_over));
     if (se.hover_ref.row >= 0 && m.ctrl_held)   // ⌘ over a file the output names: it reads as a link
         layers.push_back(link_underline(c, b, se.hover_ref.row + (above ? 1 : 0), se.hover_ref.c0, se.hover_ref.c1));
     if (!m.settings.open) remote(layers, c, m, b);

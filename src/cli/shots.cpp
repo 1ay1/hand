@@ -930,6 +930,55 @@ if (shot == "drag") {   // the scrollback through a window drag, the whole app: 
     }
     return (before == N && lost == 0 && doubled == 0) ? 0 : 1;
 }
+if (shot == "pictures") {   // inline pictures: kitty graphics (native size, a span, under the text, cropped) and sixel
+    const auto b64 = [](const std::vector<std::uint8_t>& in) {
+        static constexpr char k[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string o;
+        for (std::size_t i = 0; i < in.size(); i += 3) {
+            const std::uint32_t v = std::uint32_t{in[i]} << 16 | (i + 1 < in.size() ? std::uint32_t{in[i + 1]} << 8 : 0u) |
+                                    (i + 2 < in.size() ? std::uint32_t{in[i + 2]} : 0u);
+            o += k[v >> 18 & 63];
+            o += k[v >> 12 & 63];
+            o += i + 1 < in.size() ? k[v >> 6 & 63] : '=';
+            o += i + 2 < in.size() ? k[v & 63] : '=';
+        }
+        return o;
+    };
+    std::vector<std::uint8_t> px(64 * 64 * 4);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            auto* p = &px[static_cast<std::size_t>((y * 64 + x) * 4)];
+            const bool ring = std::abs(std::hypot(x - 31.5, y - 31.5) - 24.0) < 3.0;
+            p[0] = static_cast<std::uint8_t>(x * 4); p[1] = static_cast<std::uint8_t>(y * 4); p[2] = ring ? 255 : 120;
+            p[3] = 255;
+        }
+    // o=z: the same pixels as a zlib stream (stored blocks: no encoder needed here)
+    const auto zlib_stored = [](const std::vector<std::uint8_t>& in) {
+        std::vector<std::uint8_t> z{0x78, 0x01};
+        std::uint32_t a = 1, b = 0;
+        for (const std::uint8_t c : in) { a = (a + c) % 65521; b = (b + a) % 65521; }
+        for (std::size_t i = 0; i < in.size() || i == 0; i += 65535) {
+            const std::size_t n = std::min<std::size_t>(65535, in.size() - i);
+            z.push_back(i + n >= in.size() ? 1 : 0);
+            z.push_back(static_cast<std::uint8_t>(n)); z.push_back(static_cast<std::uint8_t>(n >> 8));
+            z.push_back(static_cast<std::uint8_t>(~n)); z.push_back(static_cast<std::uint8_t>(~n >> 8));
+            z.insert(z.end(), in.begin() + static_cast<std::ptrdiff_t>(i), in.begin() + static_cast<std::ptrdiff_t>(i + n));
+            if (n == 0) break;
+        }
+        for (int s = 24; s >= 0; s -= 8) z.push_back(static_cast<std::uint8_t>((b << 16 | a) >> s));
+        return z;
+    };
+    std::string s = "\x1b[2J\x1b[Hnative (o=z):\r\n";
+    s += "\x1b_Gf=32,s=64,v=64,i=1,a=T,o=z;" + b64(zlib_stored(px)) + "\x1b\\";
+    s += "\x1b[1;20Hspan c=12 r=3:\x1b[2;20H\x1b_Ga=p,i=1,c=12,r=3,C=1\x1b\\";
+    s += "\x1b[6;20Hcropped:\x1b[7;20H\x1b_Ga=p,i=1,p=2,x=16,y=16,w=32,h=32,c=6,r=3,C=1\x1b\\";
+    s += "\x1b[12;1H\x1b_Ga=p,i=1,p=3,z=-1,c=40,r=2,C=1\x1b\\text over a picture (z=-1) stays readable\r\n";
+    s += "\x1b[15;1Hsixel: \x1bPq\"1;1;60;12#1;2;90;20;20#2;2;20;80;30#1~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~-#2~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\x1b\\";
+    s += "\x1b[?25l";
+    rt.send(hand::App::Msg{hand::App::Output{std::move(s)}});
+    for (int i = 0; i < 4; ++i) rt.tick();
+    std::printf("pictures: %zu placed\n", rt.model().tab().pics.size());
+}
 if (shot == "glyphs") {   // what the grid draws itself, and the decorations it sets from the face's metrics
     rt.send(hand::App::Msg{hand::App::Output{std::string{
         "\x1b[2J\x1b[H"
