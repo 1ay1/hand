@@ -47,7 +47,105 @@ void put_utf8(std::string& s, char32_t cp) {
     }
 }
 
-toe::Modifiers mods_of(mayag::Mods m) { return {.ctrl = m.ctrl, .alt = m.alt, .shift = m.shift}; }
+toe::Modifiers mods_of(mayag::Mods m) {
+    return {.ctrl = m.ctrl, .alt = m.alt, .shift = m.shift, .super = m.super, .caps_lock = m.caps_lock, .num_lock = m.num_lock};
+}
+
+/// The character a Latin key is named for ('a' for Key::a, '1' for n1): what
+/// ctrl+key sends in legacy mode whatever the layout (ctrl+c on a Russian
+/// keyboard is ^C). 0 for keys that aren't one.
+char32_t key_char(mayag::Key key) {
+    using K = mayag::Key;
+    const auto k = static_cast<int>(key);
+    if (k >= static_cast<int>(K::a) && k <= static_cast<int>(K::z)) return U'a' + static_cast<char32_t>(k - static_cast<int>(K::a));
+    if (k >= static_cast<int>(K::n0) && k <= static_cast<int>(K::n9)) return U'0' + static_cast<char32_t>(k - static_cast<int>(K::n0));
+    switch (key) {
+        case K::space: return U' ';
+        case K::minus: return U'-';          case K::equal: return U'=';
+        case K::bracket_left: return U'[';   case K::bracket_right: return U']';
+        case K::backslash: return U'\\';     case K::semicolon: return U';';
+        case K::quote: return U'\'';         case K::comma: return U',';
+        case K::period: return U'.';         case K::slash: return U'/';
+        case K::grave: return U'`';
+        default: return 0;
+    }
+}
+
+/// A mayag key as the toe key a terminal reports: named keys by name (the
+/// keypad's and the right-hand modifiers their own), character keys as the
+/// text they type (`typed`), else the Latin character the key is named for,
+/// else the layout's (`unshifted`). False: nothing to report.
+bool toe_key(mayag::Key key, mayag::KeyLocation loc, char32_t typed, char32_t unshifted, toe::KeyEvent& ev) {
+    using K = mayag::Key;
+    using S = toe::SpecialKey;
+    const auto special = [&](S s) { ev.key = s; return true; };
+    const auto plus = [](S base, int n) { return static_cast<S>(static_cast<int>(base) + n); };
+    const auto k = static_cast<int>(key);
+    if (loc == mayag::KeyLocation::keypad) {
+        if (k >= static_cast<int>(K::n0) && k <= static_cast<int>(K::n9)) return special(plus(S::Kp0, k - static_cast<int>(K::n0)));
+        switch (key) {
+            case K::period: return special(S::KpDecimal);     case K::slash: return special(S::KpDivide);
+            case K::minus: return special(S::KpSubtract);     case K::equal: return special(S::KpEqual);
+            case K::comma: return special(S::KpSeparator);    case K::enter: return special(S::KpEnter);
+            case K::up: return special(S::KpUp);              case K::down: return special(S::KpDown);
+            case K::left: return special(S::KpLeft);          case K::right: return special(S::KpRight);
+            case K::home: return special(S::KpHome);          case K::end: return special(S::KpEnd);
+            case K::page_up: return special(S::KpPageUp);     case K::page_down: return special(S::KpPageDown);
+            case K::insert: return special(S::KpInsert);      case K::del: return special(S::KpDelete);
+            default: break;
+        }
+    }
+    const bool right = loc == mayag::KeyLocation::right;
+    switch (key) {
+        case K::enter: return special(S::Enter);
+        case K::backspace: return special(S::Backspace);
+        case K::tab: return special(S::Tab);
+        case K::escape: return special(S::Escape);
+        case K::up: return special(S::Up);
+        case K::down: return special(S::Down);
+        case K::left: return special(S::Left);
+        case K::right: return special(S::Right);
+        case K::home: return special(S::Home);
+        case K::end: return special(S::End);
+        case K::page_up: return special(S::PageUp);
+        case K::page_down: return special(S::PageDown);
+        case K::del: return special(S::Delete);
+        case K::insert: return special(S::Insert);
+        case K::kp_multiply: return special(S::KpMultiply);
+        case K::kp_add: return special(S::KpAdd);
+        case K::kp_begin: return special(S::KpBegin);
+        case K::shift: return special(right ? S::RightShift : S::LeftShift);
+        case K::ctrl: return special(right ? S::RightControl : S::LeftControl);
+        case K::alt: return special(right ? S::RightAlt : S::LeftAlt);
+        case K::super: return special(right ? S::RightSuper : S::LeftSuper);
+        case K::hyper: return special(right ? S::RightHyper : S::LeftHyper);
+        case K::meta: return special(right ? S::RightMeta : S::LeftMeta);
+        case K::level3_shift: return special(S::IsoLevel3Shift);
+        case K::level5_shift: return special(S::IsoLevel5Shift);
+        case K::caps_lock: return special(S::CapsLock);
+        case K::num_lock: return special(S::NumLock);
+        case K::scroll_lock: return special(S::ScrollLock);
+        case K::print_screen: return special(S::PrintScreen);
+        case K::pause: return special(S::Pause);
+        case K::menu: return special(S::Menu);
+        case K::media_play_pause: return special(S::MediaPlayPause);
+        case K::media_stop: return special(S::MediaStop);
+        case K::media_next: return special(S::MediaTrackNext);
+        case K::media_prev: return special(S::MediaTrackPrevious);
+        case K::volume_down: return special(S::LowerVolume);
+        case K::volume_up: return special(S::RaiseVolume);
+        case K::volume_mute: return special(S::MuteVolume);
+        default: break;
+    }
+    if (k >= static_cast<int>(K::f1) && k <= static_cast<int>(K::f12)) return special(plus(S::F1, k - static_cast<int>(K::f1)));
+    if (k >= static_cast<int>(K::f13) && k <= static_cast<int>(K::f24)) return special(plus(S::F13, k - static_cast<int>(K::f13)));
+    const char32_t c = typed != 0 ? typed : key_char(key) != 0 ? key_char(key) : unshifted;
+    if (c == 0) return false;
+    std::string t;
+    put_utf8(t, c);
+    ev.key = toe::TextInput{std::move(t)};
+    return true;
+}
 
 /// One toe cell as a mayag cell: text (with combining marks), colours, attributes.
 void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::term::Cell& cell, dsl::TermCell& d) {
@@ -251,53 +349,48 @@ void Term::set_scrollback(int lines) {
 }
 
 std::string Term::encode_key(mayag::Key key, mayag::Mods mods) const {
-    using K = mayag::Key;
-    using S = toe::SpecialKey;
+    return encode_key(mayag::KeyEvent{key, mods});
+}
+
+int Term::kitty_flags() const { return p_->m.screen.kitty_keyboard_flags(); }
+
+std::string Term::encode_key(const mayag::KeyEvent& k) const {
+    const int flags = kitty_flags();
+    const bool all = (flags & 0x08) != 0;
+    const bool modified = k.mods.ctrl || k.mods.alt;
+    // A key that types, unmodified, is typed by its TextEvent -- unless the
+    // program asked for every key as an escape code.
+    if (k.text != 0 && !all && !modified && !k.mods.super) return {};
     toe::KeyEvent ev;
-    ev.mods = mods_of(mods);
-    const auto special = [&](S s) { ev.key = s; };
-    const auto text = [&](std::string t) { ev.key = toe::TextInput{std::move(t)}; };
-    switch (key) {
-        case K::enter: special(S::Enter); break;
-        case K::backspace: special(S::Backspace); break;
-        case K::tab: special(S::Tab); break;
-        case K::escape: special(S::Escape); break;
-        case K::up: special(S::Up); break;
-        case K::down: special(S::Down); break;
-        case K::left: special(S::Left); break;
-        case K::right: special(S::Right); break;
-        case K::home: special(S::Home); break;
-        case K::end: special(S::End); break;
-        case K::page_up: special(S::PageUp); break;
-        case K::page_down: special(S::PageDown); break;
-        case K::del: special(S::Delete); break;
-        case K::insert: special(S::Insert); break;
-        case K::f1: special(S::F1); break;   case K::f2: special(S::F2); break;
-        case K::f3: special(S::F3); break;   case K::f4: special(S::F4); break;
-        case K::f5: special(S::F5); break;   case K::f6: special(S::F6); break;
-        case K::f7: special(S::F7); break;   case K::f8: special(S::F8); break;
-        case K::f9: special(S::F9); break;   case K::f10: special(S::F10); break;
-        case K::f11: special(S::F11); break; case K::f12: special(S::F12); break;
-        case K::space: if (!mods.ctrl && !mods.alt) return {}; text(" "); break;
-        default: {
-            // Letters/digits/punctuation reach us as Key only with ctrl/alt held
-            // (plain typing arrives as TextEvent). Map them to their character.
-            if (!mods.ctrl && !mods.alt) return {};
-            const auto k = static_cast<int>(key);
-            if (k >= static_cast<int>(K::a) && k <= static_cast<int>(K::z)) text(std::string(1, static_cast<char>('a' + k - static_cast<int>(K::a))));
-            else if (k >= static_cast<int>(K::n0) && k <= static_cast<int>(K::n9)) text(std::string(1, static_cast<char>('0' + k - static_cast<int>(K::n0))));
-            else switch (key) {
-                case K::minus: text("-"); break;          case K::equal: text("="); break;
-                case K::bracket_left: text("["); break;   case K::bracket_right: text("]"); break;
-                case K::backslash: text("\\"); break;     case K::semicolon: text(";"); break;
-                case K::quote: text("'"); break;          case K::comma: text(","); break;
-                case K::period: text("."); break;         case K::slash: text("/"); break;
-                case K::grave: text("`"); break;
-                default: return {};
-            }
-        }
+    ev.mods = mods_of(k.mods);
+    ev.kind = k.repeat ? toe::KeyEvent::Kind::repeat : toe::KeyEvent::Kind::press;
+    if (!toe_key(k.key, k.location, k.text, k.unshifted, ev)) return {};
+    if (std::holds_alternative<toe::TextInput>(ev.key) && !all) {
+        // a character key with nothing held: its TextEvent (a backend that
+        // doesn't say what a key types still sends one); super+key has no
+        // legacy encoding (the disambiguated one is CSI <key>;9 u)
+        if (!modified && !(k.mods.super && (flags & 0x01) != 0)) return {};
     }
+    ev.code = k.unshifted;
+    ev.shifted = k.shifted;
+    ev.base_layout = k.base;
     const auto& s = p_->m.screen;
+    const toe::KeyContext ctx{.app_cursor_keys = s.app_cursor_keys(), .kitty_flags = s.kitty_keyboard_flags()};
+    toe::KeyBuf buf{};
+    const auto out = toe::encode_key(ev, ctx, buf);
+    return std::string{out.begin(), out.end()};
+}
+
+std::string Term::encode_key_up(const mayag::KeyUpEvent& k) const {
+    const auto& s = p_->m.screen;
+    if ((s.kitty_keyboard_flags() & 0x02) == 0) return {};   // releases only when asked for
+    toe::KeyEvent ev;
+    ev.mods = mods_of(k.mods);
+    ev.kind = toe::KeyEvent::Kind::release;
+    if (!toe_key(k.key, k.location, 0, k.unshifted, ev)) return {};
+    ev.code = k.unshifted;
+    ev.shifted = k.shifted;
+    ev.base_layout = k.base;
     const toe::KeyContext ctx{.app_cursor_keys = s.app_cursor_keys(), .kitty_flags = s.kitty_keyboard_flags()};
     toe::KeyBuf buf{};
     const auto out = toe::encode_key(ev, ctx, buf);

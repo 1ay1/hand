@@ -80,6 +80,51 @@ void keystroke([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         rt.send(App::Msg{App::Output{"done\r\n"}});
         ok(rt.model().blinks_idle == 0, "...and so does output (a resting window has no blink timer to notice it)");
     }
+    {   // kitty's keyboard protocol, end to end: what a program hears for a key
+        // (the Wayland backend's events: the press with its characters, then
+        // the text it typed, marked as the key's)
+        const auto bytes = [&](const auto& ev) -> std::string {
+            const auto msg = App::on(rt.model(), ev);
+            const auto* kb = msg ? std::get_if<hand::msg::KeyboardMsg>(static_cast<const hand::msg::AnyBase*>(&*msg)) : nullptr;
+            const auto* t = kb ? std::get_if<App::Typed>(kb) : nullptr;
+            return t ? t->bytes : std::string{};
+        };
+        const auto key = [](Key k, Mods md, char32_t typed, char32_t lower, KeyLocation at = KeyLocation::standard) {
+            KeyEvent e{k, md};
+            e.location = at;
+            e.text = typed;
+            e.unshifted = lower;
+            e.base = lower;
+            return e;
+        };
+        const auto text = [](const char* s, Mods md = {}) { return TextEvent{s, true, md}; };
+        std::string got = bytes(key(Key::x, {}, 'x', 'x')) + bytes(text("x"));
+        ok(got == "x", "legacy: a typed key is its text, once");
+        got = bytes(key(Key::b, {.alt = true}, 'b', 'b')) + bytes(text("b", {.alt = true}));
+        ok(got == "\x1b" "b", "alt+b is ESC b, once (its text is not typed after it)");
+        rt.send(App::Msg{App::Output{"\x1b[>1u"}});   // disambiguate
+        ok(rt.model().tab().term->kitty_flags() == 1, "a program pushes kitty flags");
+        ok(bytes(key(Key::c, {.ctrl = true}, 0, 'c')) == "\x1b[99;5u", "disambiguate: ctrl+c = CSI 99;5 u");
+        ok(bytes(key(Key::escape, {}, 0, 0)) == "\x1b[27u", "disambiguate: Escape = CSI 27 u");
+        ok(bytes(key(Key::enter, {}, 0, 0)) == "\r", "disambiguate: Enter stays CR");
+        got = bytes(key(Key::n7, {}, '7', '7', KeyLocation::keypad)) + bytes(text("7"));
+        ok(got == "7", "disambiguate: the keypad's 7 types 7");
+        ok(bytes(key(Key::enter, {}, 0, 0, KeyLocation::keypad)) == "\x1b[57414u", "disambiguate: KP_Enter = CSI 57414 u");
+        ok(bytes(key(Key::f13, {}, 0, 0)) == "\x1b[57376u", "F13 = CSI 57376 u");
+        rt.send(App::Msg{App::Output{"\x1b[>31u"}});   // every enhancement
+        got = bytes(key(Key::a, {.shift = true}, 'A', 'a')) + bytes(text("A", {.shift = true}));
+        ok(got == "\x1b[97;2;65u", "report-all + text: shift+a = CSI 97;2;65 u, and its text isn't typed again");
+        KeyEvent one = key(Key::n1, {.shift = true, .ctrl = true}, 0, '1');
+        one.shifted = '!';
+        ok(bytes(one) == "\x1b[49:33;6u", "alternate keys: ctrl+shift+1 = CSI 49:33;6 u");
+        ok(bytes(key(Key::shift, {}, 0, 0, KeyLocation::right)) == "\x1b[57447;2u", "report-all: the right Shift = CSI 57447;2 u");
+        ok(bytes(KeyUpEvent{Key::a, {}, KeyLocation::standard, 'a', 'A', 'a'}) == "\x1b[97;1:3u", "a release = CSI 97;1:3 u");
+        KeyEvent held = key(Key::a, {}, 'a', 'a');
+        held.repeat = true;
+        ok(bytes(held) == "\x1b[97;1:2;97u", "a repeat = CSI 97;1:2;97 u");
+        rt.send(App::Msg{App::Output{"\x1b[<u\x1b[<u"}});
+        ok(rt.model().tab().term->kitty_flags() == 0 && bytes(KeyUpEvent{Key::a}).empty(), "popped: legacy again, no releases");
+    }
 }
 
 }  // namespace hand::cli::checks

@@ -277,6 +277,7 @@ struct App {
 
     // src/app/input_{keys,pointer,widgets}.cpp: window input -> messages (pure: decide, never change)
     static std::optional<Msg> on(const Model& m, const mayag::KeyEvent& k);
+    static std::optional<Msg> on(const Model& m, const mayag::KeyUpEvent& k);
     static std::optional<Msg> on(const Model& m, const mayag::TextEvent& t);
     static std::optional<Msg> on(const Model& m, const mayag::ComposeEvent& c);
     static std::optional<Msg> on(const Model& m, const mayag::ComposeEndEvent&);

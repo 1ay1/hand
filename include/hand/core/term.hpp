@@ -77,6 +77,14 @@ class Term {
     /// A named key (arrows, enter, F-keys, ctrl-letters...). Empty when the
     /// key produces nothing (pure modifiers).
     [[nodiscard]] std::string encode_key(mayag::Key key, mayag::Mods mods) const;
+    /// A whole key press, as the program asked to hear keys (the kitty
+    /// keyboard protocol's flags, else legacy): where it sits, its
+    /// characters, the text it types. Empty when its TextEvent types it.
+    [[nodiscard]] std::string encode_key(const mayag::KeyEvent& key) const;
+    /// A key let go: CSI ... :3 u when the program asked for releases.
+    [[nodiscard]] std::string encode_key_up(const mayag::KeyUpEvent& key) const;
+    /// The kitty keyboard protocol flags the program set (0: legacy).
+    [[nodiscard]] int kitty_flags() const;
     /// Committed text (typing, IME).
     [[nodiscard]] std::string encode_text(std::string_view utf8, mayag::Mods mods) const;
     /// A paste, bracketed when the app asked for it.

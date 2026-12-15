@@ -256,7 +256,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         if (k.key == Key::home) return ScrollTop{};
         return ScrollLive{};
     }
-    return send(se.term->encode_key(k.key, md));
+    return send(se.term->encode_key(k));
 }
 
 std::optional<App::Msg> App::on(const Model& m, const ComposeEvent& c) {
@@ -314,7 +314,21 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
     }
     if (se.search_open)
         return SearchText{t.text};
+    // a key's own text: its KeyEvent already sent it (alt+b as ESC b, or
+    // every key as an escape code under kitty's report-all)
+    if (t.from_key && (t.mods.alt || (se.term->kitty_flags() & 0x08) != 0)) return Swallow{};
     return send(se.term->encode_text(t.text, {}));
+}
+
+/// A key let go: the program hears it when it asked for releases (kitty's
+/// keyboard protocol), and only while the terminal has the keyboard.
+std::optional<App::Msg> App::on(const Model& m, const KeyUpEvent& k) {
+    const Session& se = m.tab();
+    if (!se.term || se.file || se.page() || se.copy || se.hint || se.search_open || se.link.dropped || m.settings.open ||
+        m.dialog.ask.has_value() || m.ssh.picker.open || m.ssh.manager.open || m.quick.open || m.search_all.open ||
+        files_focused(m) || hosts_focused(m))
+        return std::nullopt;
+    return send(se.term->encode_key_up(k));
 }
 
 }  // namespace hand
