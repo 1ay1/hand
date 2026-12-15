@@ -293,9 +293,9 @@ FontFamily family_of(const Config& c) {
 }
 
 mayag::dsl::TermCellMetrics cell_metrics(const Model& m, float size) {
-    if (!m.fonts) return mayag::dsl::term_cell_metrics(mayag::layout::default_measurer(), size, m.cfg.line_height, family_of(m.cfg), m.dpi);
+    if (!m.fonts) return mayag::dsl::term_cell_metrics(mayag::layout::default_measurer(), size, m.cfg.line_height, family_of(m.cfg), m.dpi, m.cfg.cell_width);
     const typo::StackMeasurer measurer{*m.fonts};
-    return mayag::dsl::term_cell_metrics(measurer, size, m.cfg.line_height, family_of(m.cfg), m.dpi);
+    return mayag::dsl::term_cell_metrics(measurer, size, m.cfg.line_height, family_of(m.cfg), m.dpi, m.cfg.cell_width);
 }
 
 float cell_width(const Model& m, float size) { return cell_metrics(m, size).cell_w; }

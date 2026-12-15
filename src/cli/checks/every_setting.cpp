@@ -49,6 +49,16 @@ void every_setting([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Che
     const hand::Config d{};
     ok(mm.font_size == mm.cfg.font_size && mm.font_size != d.font_size, "font.size reaches the grid");
     ok(mm.metrics.cell_h == std::round(mm.font_size * mm.cfg.line_height * mm.dpi) / mm.dpi, "font.line_height sets the row height");
+    {   // font.cell_width widens the column from the face's own advance, on whole device pixels
+        hand::Config one = mm.cfg;
+        one.cell_width = 1.0f;
+        const float base = mayag::dsl::term_cell_metrics(mayag::typo::StackMeasurer{*mm.fonts}, mm.font_size, one.line_height,
+                                                         hand::detail::family_of(one), mm.dpi).cell_w;
+        const float want = std::max(1.0f, std::round(base * mm.dpi * mm.cfg.cell_width)) / mm.dpi;
+        ok(mm.cfg.cell_width != d.cell_width && std::fabs(mm.metrics.cell_w - want) <= 1.0f / mm.dpi + 1e-4f &&
+               std::fabs(mm.metrics.cell_w * mm.dpi - std::round(mm.metrics.cell_w * mm.dpi)) < 1e-3f,
+           "font.cell_width sets the column width, on whole device pixels");
+    }
     {   // window.padding moves the grid, and the grid sits centred: the gap left
         // of column 0 equals the gap right of the last column (to the minimap
         // strip), within the one pixel a centred half-cell rounds by

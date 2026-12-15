@@ -28,6 +28,8 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     using SE = dsl::SettingEdit;
     hand::Config a;
     a.url_launcher = "firefox";
+    a.font_features = "ss01 cv05=2 -calt";
+    a.font_fallback = "Symbols Nerd Font Mono, Noto Sans CJK JP";
     const auto n = hand::setting_specs(a).size();
     for (std::size_t i = 0; i < n; ++i) (void)hand::setting_apply(a, {SE::Op::step, i, 0.0f, 2});
     const std::string path = (std::filesystem::temp_directory_path() / ("hand-test-" + std::to_string(hand::self_pid()) + ".vibe")).string();
@@ -41,8 +43,9 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
         if (std::fabs(sa[i].value - sb[i].value) > 1e-3f) diff += " " + sa[i].section + "." + sa[i].key;
     if (!problems.empty()) std::printf("    load problems: %s", problems.c_str());
     if (!diff.empty()) std::printf("    differs after reload:%s\n", diff.c_str());
-    ok(saved && problems.empty() && diff.empty() && b.url_launcher == "firefox",
-       "hand.vibe round-trips every setting");
+    ok(saved && problems.empty() && diff.empty() && b.url_launcher == "firefox" && b.font_features == a.font_features &&
+           b.font_fallback == a.font_fallback,
+       "hand.vibe round-trips every setting (font.features and font.fallback too)");
     {   // font.ui: saved by NAME, matched to this machine's faces at start, and
         // the theme's face is that face's role (every label inherits it)
         hand::Config u;

@@ -66,6 +66,13 @@ std::vector<std::string_view> mono_candidates() {
 /// window opens (font_loader is a plain function: it reads these). Set once
 /// in main before the window opens; read once by that build.
 std::string g_term_font, g_ui_font;
+/// font.fallback as hand.vibe has it ("": kDefaultFallback).
+std::string g_term_fallback;
+
+/// What the terminal falls back to before the system's chain when hand.vibe
+/// names nothing: the Nerd Font symbols (Ghostty ships them built in), so
+/// a prompt's icons draw in any face. Families not installed are skipped.
+constexpr std::string_view kDefaultFallback = "Symbols Nerd Font Mono, Symbols Nerd Font";
 
 /// Every family installed, from mayag's font database (no face opened).
 std::vector<hand::InstalledFamily> installed_families(bool system) {
@@ -111,6 +118,11 @@ std::shared_ptr<typo::FontStack> load_fonts(bool system) {
         if (const auto t = hand::term_font_name(c); !t.empty()) (void)typo::system::attach_loaded(*s, hand::kTermRole, typo::system::load_family(t));
         if (const auto u = hand::ui_font_name(c); !u.empty()) (void)typo::system::attach_loaded(*s, hand::kUiRole, typo::system::load_family(u));
         startup::mark("  fonts: chosen faces");
+        // font.fallback: the terminal's own fallbacks, ahead of the system chain
+        const auto fb = typo::system::load_fallbacks(g_term_fallback.empty() ? kDefaultFallback : std::string_view{g_term_fallback});
+        (void)typo::system::attach_fallbacks(*s, hand::kTermRole, fb);
+        (void)typo::system::attach_fallbacks(*s, FontFamily::mono, fb);
+        startup::mark("  fonts: fallbacks");
     }
     return s;
 }
@@ -178,6 +190,9 @@ int main(int argc, char** argv) {
     std::shared_ptr<typo::FontStack> scripted_fonts;
     // Scripted shots in any font: HAND_FONT="DejaVu Sans Mono" (a glyph sheet per font)
     if (const char* fo = std::getenv("HAND_FONT"); fo && *fo && mode != Mode::window) { cfg.font_family_wanted = fo; g_term_font = fo; }
+    // ... and with font.fallback / font.cell_width: HAND_FALLBACK="Noto Sans CJK JP" HAND_CELL_WIDTH=1.1
+    if (const char* fb = std::getenv("HAND_FALLBACK"); fb && mode != Mode::window) { cfg.font_fallback = fb; g_term_fallback = fb; }
+    if (const char* cw = std::getenv("HAND_CELL_WIDTH"); cw && *cw && mode != Mode::window) cfg.cell_width = std::strtof(cw, nullptr);
     if (mode != Mode::window) scripted_fonts = load_fonts(system_fonts);
     if (mode == Mode::window) {
         // the user's hand.vibe; scripted runs use defaults so they are reproducible
@@ -202,6 +217,7 @@ int main(int argc, char** argv) {
     if (const char* fo = std::getenv("HAND_FONT"); fo && *fo && mode != Mode::window) cfg.font_family_wanted = fo;
     g_term_font = cfg.font_family_wanted;
     g_ui_font = cfg.ui_font_wanted;
+    if (mode == Mode::window) g_term_fallback = cfg.font_fallback;
 
     AppConfig ac{.title = "hand", .size = size, .decorated = cfg.decorations, .transparent = true, .option_as_alt = cfg.option_as_alt, .theme_morph = false, .fonts = scripted_fonts, .log_renderer = false};
     switch (mode) {

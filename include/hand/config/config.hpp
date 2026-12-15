@@ -73,12 +73,19 @@ struct Config {
     float font_size = 13.0f;
     bool  ui_follows = false;              ///< the interface scales with the terminal's zoom (ctrl +/-)
     float line_height = 1.2f;
+    /// font.cell_width: the cell as a multiple of the face's advance (kitty's
+    /// modify_font cell_width, Ghostty's adjust-cell-width); glyphs centred.
+    float cell_width = 1.0f;
     /// font.ligatures: the face's programming ligatures (-> != === as one
     /// sign) in the terminal; each still sits on the cells of its characters.
     bool  font_ligatures = true;
     /// font.features: OpenType features for the terminal's face, as kitty and
     /// Ghostty take them ("ss01 cv05=2 zero -calt"). Only in hand.vibe.
     std::string font_features;
+    /// font.fallback: families the terminal tries, in order, for glyphs its
+    /// face lacks, before the system's chain ("Symbols Nerd Font Mono, Noto
+    /// Sans CJK JP"). Only in hand.vibe.
+    std::string font_fallback;
     // colors
     int   scheme = -1;              ///< index into the catalogue; -1 = default (One Dark)
     bool  bold_is_bright = true;
