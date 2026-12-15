@@ -167,7 +167,7 @@ struct FontZoom { Zoom zoom; bool ui = false; };   ///< ctrl +/-/0: the terminal
 struct Compose { std::string preedit; };                           ///< the input method's text so far
 struct ComposeEnd {};
 struct Focused { bool focused = false; std::string report; };      ///< report: the focus event for the app (mode 1004)
-struct Resized { mayag::Vec2 size; };
+struct Resized { mayag::Vec2 size; float dpi = 1.0f; };   ///< dpi: device px per logical px
 using KeyboardMsg = std::variant<Typed, Swallow, ModifierDown, FontZoom, Compose, ComposeEnd, Focused, Resized>;
 
 // ── modes over the terminal: copy mode, hints, and who has the keyboard ────

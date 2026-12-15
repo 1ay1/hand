@@ -85,6 +85,7 @@ App::Cmd App::update(Model& m, Resized r) {
     Session& se = m.tab();
     const int c0 = se.term ? se.term->cols() : 0, r0 = se.term ? se.term->rows() : 0;
     m.win = r.size;
+    if (r.dpi > 0.0f) m.dpi = r.dpi;
     fit(m);
     if (m.sized_once && se.term && (se.term->cols() != c0 || se.term->rows() != r0)) {
         m.sized_once = true;

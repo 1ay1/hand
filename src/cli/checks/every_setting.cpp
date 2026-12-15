@@ -48,7 +48,7 @@ void every_setting([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Che
     const auto& mm = rt.model();
     const hand::Config d{};
     ok(mm.font_size == mm.cfg.font_size && mm.font_size != d.font_size, "font.size reaches the grid");
-    ok(mm.metrics.cell_h == std::round(mm.font_size * mm.cfg.line_height), "font.line_height sets the row height");
+    ok(mm.metrics.cell_h == std::round(mm.font_size * mm.cfg.line_height * mm.dpi) / mm.dpi, "font.line_height sets the row height");
     {   // window.padding moves the grid, and the grid sits centred: the gap left
         // of column 0 equals the gap right of the last column (to the minimap
         // strip), within the one pixel a centred half-cell rounds by

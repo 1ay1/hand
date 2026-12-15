@@ -292,15 +292,13 @@ FontFamily family_of(const Config& c) {
     return c.fonts.empty() ? FontFamily::mono : kTermRole;
 }
 
-float cell_width(const Model& m, float size) {
-    if (!m.fonts) return size * 0.6f;
+mayag::dsl::TermCellMetrics cell_metrics(const Model& m, float size) {
+    if (!m.fonts) return mayag::dsl::term_cell_metrics(mayag::layout::default_measurer(), size, m.cfg.line_height, family_of(m.cfg), m.dpi);
     const typo::StackMeasurer measurer{*m.fonts};
-    TextStyle st;
-    st.size = size;
-    st.family = family_of(m.cfg);
-    const float w = measurer.advance("MMMMMMMMMM", st) / 10.0f;
-    return w > 0.0f ? w : size * 0.6f;
+    return mayag::dsl::term_cell_metrics(measurer, size, m.cfg.line_height, family_of(m.cfg), m.dpi);
 }
+
+float cell_width(const Model& m, float size) { return cell_metrics(m, size).cell_w; }
 
 
 /// Run ssh to `h` as `se`'s program (its terminal keeps whatever it shows).

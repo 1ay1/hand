@@ -49,7 +49,8 @@ namespace hand::cli {
 using namespace mayag;
 
 int shoot(Runtime& rt, Vec2 size, const std::string& shot, const std::string& out) {
-rt.window().resize(size, 2.0f);
+const float shot_dpi = std::getenv("HAND_SHOT_DPI") ? static_cast<float>(std::atof(std::getenv("HAND_SHOT_DPI"))) : 2.0f;
+rt.window().resize(size, shot_dpi > 0.0f ? shot_dpi : 2.0f);
 if (shot == "bench") {
     // a realistic frame: a screen of colour output, history, the minimap, two tabs
     std::string s;
@@ -929,6 +930,22 @@ if (shot == "drag") {   // the scrollback through a window drag, the whole app: 
     }
     return (before == N && lost == 0 && doubled == 0) ? 0 : 1;
 }
+if (shot == "glyphs") {   // what the grid draws itself, and the decorations it sets from the face's metrics
+    rt.send(hand::App::Msg{hand::App::Output{std::string{
+        "\x1b[2J\x1b[H"
+        "\u250c\u2500\u252c\u2500\u2510 \u250f\u2501\u2533\u2501\u2513 \u2554\u2550\u2566\u2550\u2557 \u256d\u2500\u2500\u256e \u2552\u2550\u2564\u2555 \u2553\u2500\u2565\u2556 \u2571\u2572\u2573 \u2504\u2508\u254c\u2505\r\n"
+        "\u251c\u2500\u253c\u2500\u2524 \u2523\u2501\u254b\u2501\u252b \u2560\u2550\u256c\u2550\u2563 \u2502  \u2502 \u255e\u2550\u256a\u2561 \u255f\u2500\u256b\u2562 \u2572\u2571\u2573 \u2506\u250a\u254e\u2507\r\n"
+        "\u2514\u2500\u2534\u2500\u2518 \u2517\u2501\u253b\u2501\u251b \u255a\u2550\u2569\u2550\u255d \u2570\u2500\u2500\u256f \u2558\u2550\u2567\u255b \u2559\u2500\u2568\u255c \u257c\u257e\u257d\u257f \u2574\u2576\u2575\u2577\r\n"
+        "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588\u2589\u258a\u258b\u258c\u258d\u258e\u258f \u2591\u2592\u2593 \u2596\u2597\u2598\u2599\u259a\u259b\u259c\u259d\u259e\u259f \u2580\u2590\u2594\u2595\r\n"
+        "\u28ff\u2847\u28b8\u2809\u28c0\u2812 \U0001FB00\U0001FB01\U0001FB0B\U0001FB1E\U0001FB3B \U0001CD00\U0001CD10\U0001CD55\U0001CDE5 \U0001FB70\U0001FB76\U0001FB82\U0001FB87\U0001FB80\r\n"
+        "\x1b[44;30m main \x1b[34;42m\ue0b0\x1b[30m dev \x1b[32;49m\ue0b0\x1b[0m \ue0b1 \ue0b3 \x1b[35m\ue0b6\x1b[45;30m pill \x1b[35;49m\ue0b4\x1b[0m \ue0b8\ue0ba\ue0bc\ue0be \ue0b9\ue0bb\x1b[0m\r\n"
+        "\x1b[4msingle\x1b[0m \x1b[4:2mdouble\x1b[0m \x1b[4:3;58:2::255:80:80mcurly underline\x1b[0m \x1b[4:4mdotted\x1b[0m \x1b[4:5mdashed\x1b[0m\r\n"
+        "\x1b[9mstrike through\x1b[0m \x1b[53mover\x1b[0m \x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m \x1b[2mfaint \u2500\u253c\u2500\x1b[0m \x1b[7m inverse \x1b[0m\r\n"
+        "gjpqy_ Hxg |_^Ag \u4e2d\u6587\u5b57 \u2764\ufe0f \U0001F600 \u2192\u21d2\u2260 ~/src $ \x1b[?25l"}}});
+    for (int i = 0; i < 4; ++i) rt.tick();
+    const auto& mt = rt.model().metrics;
+    std::printf("glyphs: cell %.3f x %.3f  dpi %.2f  font %.2f\n", mt.cell_w, mt.cell_h, rt.model().dpi, rt.model().font_size);
+}
 if (shot == "rows") {   // where glyphs sit in their cells: inverse video makes each cell's box visible
     rt.send(hand::App::Msg{hand::App::Output{"\x1b[2J\x1b[H\x1b[7mHxgM\x1b[0m \x1b[7m|_^Ag\x1b[0m\r\n\x1b[7mHHHH\x1b[0m\r\n"}});
     for (int i = 0; i < 4; ++i) rt.tick();
@@ -1472,7 +1489,7 @@ if (shot == "font-menu") {   // a typeface menu open and browsed: rows in their 
 }
 rt.tick();
 const auto px = rt.window().read_pixels();
-const int W = static_cast<int>(size.x * 2.0f);
+const int W = static_cast<int>(std::lround(size.x * rt.window().dpi_scale()));
 const int H = static_cast<int>(px.size() / 4 / static_cast<std::size_t>(W));
 if (!imageio::write_png(out, px, W, H)) return 1;
 std::printf("hand: wrote %s (%dx%d)\n", out.c_str(), W, H);

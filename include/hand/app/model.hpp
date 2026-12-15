@@ -73,6 +73,7 @@ struct Model {
     bool                    resize_due = false;   ///< a ResizeSettle is scheduled (a grid size waits to reach its pty)
     Palette                 palette;
     mayag::Vec2             win{800, 540};        ///< the window
+    float                   dpi = 1.0f;           ///< the window's device px per logical px: cells are whole device px
     mayag::Vec2             size{800, 500};       ///< the terminal area (the window below the tab strip)
     float                   font_size = 13.0f;    ///< cfg.font_size, or zoomed
     float                   ui_font_size = 12.5f; ///< cfg.ui_font_size, or zoomed (ctrl+shift +/-)

@@ -22,6 +22,22 @@ using namespace mayag;
 using namespace mayag::dsl;
 using namespace hand::detail;
 
+namespace {
+/// One frame of an exponential ease of `v` toward `goal` (k: this frame's
+/// share of what is left) on a grid of `px`, the size of one device pixel
+/// in v's units. The grid draws whole device pixels, so a frame that moves
+/// less than one draws nothing new: every frame moves at least a pixel, and
+/// the last lands exactly on the goal.
+void ease_on_grid(float& v, float goal, float k, float px) {
+    if (v == goal) return;
+    const float dir = goal > v ? 1.0f : -1.0f;
+    float next = v + (goal - v) * k;
+    if (std::fabs(next - v) < px) next = v + dir * px;
+    if ((goal - next) * dir <= px * 0.5f) next = goal;
+    v = next;
+}
+}  // namespace
+
 float App::Model::strip_h() const noexcept {
     // the strip shows from the second tab on (or always, by setting), easing in
     return std::round(std::clamp(cfg.tab_height, 22.0f, 60.0f) * strip.t);
@@ -32,8 +48,10 @@ void App::fit(Model& m) {
     if (m.pane.open) m.pane.width = std::clamp(m.pane.width, 220.0f, std::max(220.0f, std::min(640.0f, m.win.x - 320.0f)));
     const float side = m.pane.open ? m.pane.width : 0.0f;
     m.size = Vec2{std::max(m.win.x - side, 1.0f), std::max(m.win.y - m.strip_h(), 1.0f)};
-    const float cw = detail::cell_width(m, m.font_size);
-    const float ch = std::round(m.font_size * m.cfg.line_height);
+    // the cell terminal_view draws: the face's advance and the line height,
+    // each a whole number of device pixels
+    const mayag::dsl::TermCellMetrics cm = detail::cell_metrics(m, m.font_size);
+    const float cw = cm.cell_w, ch = cm.cell_h;
     const float pad = m.cfg.padding;
     const float gutter = m.cfg.shell_marks ? 10.0f : 0.0f;   // terminal_view's mark margin
     m.metrics.cell_w = cw;
@@ -51,7 +69,7 @@ void App::fit(Model& m) {
     const float avail = std::max(m.size.x - strip - 2.0f * side_gap, cw);
     const int cols = std::max(2, static_cast<int>(avail / cw));
     const bool first = m.origin_goal < 0.0f;
-    m.origin_goal = side_gap + std::round((avail - static_cast<float>(cols) * cw) * 0.5f);
+    m.origin_goal = side_gap + std::round((avail - static_cast<float>(cols) * cw) * 0.5f * m.dpi) / m.dpi;
     // The text must move RIGIDLY with an edge being dragged. Centring it
     // every step did not: it crept half a pixel per pixel of travel, then
     // snapped back half a cell each time a column fitted or dropped out --
@@ -693,10 +711,8 @@ App::Cmd App::update(Model& m, Tick t) {
     }
     {   // the grid eases back to centre after an edge moved (see fit)
         float& ox = m.metrics.origin_x;
-        if (ox != m.origin_goal && m.origin_goal >= 0.0f) {
-            ox += (m.origin_goal - ox) * (1.0f - std::exp(-mdt * 14.0f));
-            if (std::fabs(ox - m.origin_goal) < 0.25f) ox = m.origin_goal;
-        }
+        if (ox != m.origin_goal && m.origin_goal >= 0.0f)
+            ease_on_grid(ox, m.origin_goal, 1.0f - std::exp(-mdt * 14.0f), 1.0f / std::max(m.dpi, 0.5f));
     }
     {   // the blink fades; the settings panel and new lines glide
         const auto toward = [&](float& v, float goal, float rate) {
@@ -714,7 +730,9 @@ App::Cmd App::update(Model& m, Tick t) {
             const float e = u * u * (3.0f - 2.0f * u);
             se.cur_a = u >= 1.0f ? goal : m.blink_from + (goal - m.blink_from) * e;
         }
-        toward(se.out_shift, 0.0f, 22.0f);
+        // a new line's glide, in rows: one device pixel is 1 / (cell_h * dpi) of one
+        ease_on_grid(se.out_shift, 0.0f, 1.0f - std::exp(-static_cast<float>(t.dt) * 22.0f),
+                     1.0f / std::max(m.metrics.cell_h * m.dpi, 1.0f));
         toward(m.dialog.t, m.dialog.ask.has_value() ? 1.0f : 0.0f, m.cfg.motion ? 20.0f : 1000.0f);
     }
     {   // the peek card and the live tail fade / slide in and out
@@ -735,11 +753,9 @@ App::Cmd App::update(Model& m, Tick t) {
     }
     if (se.scroll_d != se.scroll_goal) {   // critically damped glide, ~120 ms, frame-rate independent
         const float k = 1.0f - std::exp(-static_cast<float>(t.dt) * 18.0f);
-        se.scroll_d += (se.scroll_goal - se.scroll_d) * k;
-        // done once what is left is under a quarter of a logical pixel (half a
-        // device pixel at 2x): 0.004 rows was 0.08 px, and the glide spent its
-        // last five frames moving nothing on screen
-        if (std::fabs(se.scroll_goal - se.scroll_d) < 0.25f / std::max(m.metrics.cell_h, 1.0f)) se.scroll_d = se.scroll_goal;
+        // in rows, a device pixel at a time at the least: 0.004 rows was 0.08 px,
+        // and the glide spent its last five frames moving nothing on screen
+        ease_on_grid(se.scroll_d, se.scroll_goal, k, 1.0f / std::max(m.metrics.cell_h * m.dpi, 1.0f));
         const int whole = std::clamp(static_cast<int>(std::floor(se.scroll_d)), 0, se.term->history());
         if (whole != se.scroll_applied) { se.term->set_scroll_offset(whole); se.scroll_applied = whole; }
         if (se.scroll_d == 0.0f) se.new_below = 0;
