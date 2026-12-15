@@ -992,7 +992,7 @@ if (shot == "glyphs") {   // what the grid draws itself, and the decorations it 
         "\x1b[4msingle\x1b[0m \x1b[4:2mdouble\x1b[0m \x1b[4:3;58:2::255:80:80mcurly underline\x1b[0m \x1b[4:4mdotted\x1b[0m \x1b[4:5mdashed\x1b[0m\r\n"
         "\x1b[9mstrike through\x1b[0m \x1b[53mover\x1b[0m \x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m \x1b[2mfaint \u2500\u253c\u2500\x1b[0m \x1b[7m inverse \x1b[0m\r\n"
         "-> => != === !== <= >= <=> :: ||| /* */ <!-- --> |> <| ++ www 0xFF fi fl \x1b[32m->\x1b[33m>\x1b[0m\r\n"
-        "e\u0301 a\u0308\u0332 \U0001F1FA\U0001F1F8 \u0915\u094D\u0937 \u2601\ufe0e \u2601\ufe0f 1\ufe0f\u20e3 \U0001F44D\U0001F3FD\r\n"
+        "e\u0301 a\u0308\u0332 \U0001F1FA\U0001F1F8 \u0915\u094D\u0937 \u2601\ufe0e \u2601\ufe0f 1\ufe0f\u20e3 \U0001F44D\U0001F3FD \uf015 \ue0a0 main \uf07b|\uf121|\U000F0219 x\r\n"
         "gjpqy_ Hxg |_^Ag \u4e2d\u6587\u5b57 \u2764\ufe0f \U0001F600 \u2192\u21d2\u2260 ~/src $ \x1b[?25l"}}});
     for (int i = 0; i < 4; ++i) rt.tick();
     const auto& mt = rt.model().metrics;
