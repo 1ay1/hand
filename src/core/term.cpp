@@ -156,9 +156,13 @@ void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::ter
         d.width = 0;
     } else {
         d.text.clear();
-        put_utf8(d.text, cell.cp == 0 ? U' ' : cell.cp);
-        if (cell.marks != 0)
-            for (char32_t m : s.marks_of(cell)) put_utf8(d.text, m);
+        if (cell.cp == 0x10EEEE) {   // a kitty placeholder: the picture is drawn over it, not the glyph
+            d.text = " ";
+        } else {
+            put_utf8(d.text, cell.cp == 0 ? U' ' : cell.cp);
+            if (cell.marks != 0)
+                for (char32_t m : s.marks_of(cell)) put_utf8(d.text, m);
+        }
         d.width = cell.width;
     }
     const auto& pen = cell.pen;
@@ -1086,46 +1090,62 @@ std::vector<Term::Picture> Term::pictures() const {
     const auto& gfx = s.graphics();
     std::vector<Picture> out;
     if (gfx.empty()) return out;
-    const std::int64_t top = s.viewport_to_abs(0);
-    const int nrows = s.size().rows;
-    for (const auto& p : gfx.placements()) {
-        const auto* img = gfx.image(p.image_id);
-        if (img == nullptr || img->width <= 0 || img->height <= 0) continue;
+    for (const auto& d : s.picture_draws()) {
+        const auto* img = gfx.image_by_key(d.image);
+        if (img == nullptr || img->width <= 0 || img->height <= 0 || d.width <= 0 || d.height <= 0) continue;
         Picture pic;
-        pic.image = p.image_id;
-        pic.row = static_cast<int>(p.abs_row - top);
-        pic.col = p.col;
-        pic.rows = std::max(p.rows, 1);
-        pic.cols = std::max(p.cols, 1);
-        if (pic.row + pic.rows <= 0 || pic.row >= nrows) continue;   // scrolled out of view
-        pic.z = p.z;
-        pic.src_x = p.src_x; pic.src_y = p.src_y; pic.src_w = p.src_w; pic.src_h = p.src_h;
-        pic.width = img->width;
-        pic.height = img->height;
+        pic.image = d.image;
+        pic.row = d.row;
+        pic.col = d.col;
+        pic.x = d.x;
+        pic.y = d.y;
+        pic.width = d.width;
+        pic.height = d.height;
+        pic.src_x = d.src_x; pic.src_y = d.src_y; pic.src_w = d.src_w; pic.src_h = d.src_h;
+        pic.img_w = img->width;
+        pic.img_h = img->height;
+        pic.layer = d.layer == toe::term::PictureDraw::Layer::under_backgrounds ? 0
+                  : d.layer == toe::term::PictureDraw::Layer::under_text      ? 1 : 2;
         out.push_back(pic);
     }
-    std::ranges::stable_sort(out, {}, &Picture::z);
     return out;
 }
 
-std::vector<std::pair<std::uint32_t, std::uint64_t>> Term::placed_images() const {
+std::vector<std::pair<std::uint64_t, std::uint64_t>> Term::placed_images() const {
     const auto& gfx = p_->m.screen.graphics();
-    std::vector<std::pair<std::uint32_t, std::uint64_t>> out;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> out;
     for (const auto& p : gfx.placements()) {
-        const auto* img = gfx.image(p.image_id);
+        const auto* img = gfx.image_by_key(p.image);
         if (img == nullptr || img->rgba.empty()) continue;
-        if (std::ranges::find(out, p.image_id, &std::pair<std::uint32_t, std::uint64_t>::first) == out.end())
-            out.emplace_back(p.image_id, img->version);
+        if (std::ranges::find(out, p.image, &std::pair<std::uint64_t, std::uint64_t>::first) == out.end())
+            out.emplace_back(p.image, img->version);
     }
     return out;
 }
 
-const std::vector<std::uint8_t>* Term::picture_pixels(std::uint32_t id, int& w, int& h) const {
-    const auto* img = p_->m.screen.graphics().image(id);
+const std::vector<std::uint8_t>* Term::picture_pixels(std::uint64_t key, int& w, int& h) const {
+    const auto* img = p_->m.screen.graphics().image_by_key(key);
     if (img == nullptr || img->rgba.size() != static_cast<std::size_t>(img->width) * static_cast<std::size_t>(img->height) * 4) return nullptr;
     w = img->width;
     h = img->height;
     return &img->rgba;
+}
+
+void Term::sync_picture_colors() {
+    auto& s = p_->m.screen;
+    if (!s.graphics().has_images()) return;
+    const auto& pal = s.palette();
+    std::array<toe::Rgb, 256> c{};
+    for (int i = 0; i < 248; ++i) c[static_cast<std::size_t>(i)] = pal.by_index(static_cast<std::uint8_t>(i));
+    c[248] = pal.default_bg();
+    c[249] = pal.default_fg();
+    c[250] = pal.dynamic(17);   // selection (xterm's highlight) bg
+    c[251] = pal.dynamic(19);   // and fg
+    c[252] = pal.cursor_color();
+    c[253] = pal.default_bg();  // the cursor's text
+    c[254] = pal.default_fg();  // links
+    c[255] = pal.default_fg();
+    (void)s.set_picture_colors(c);
 }
 
 std::uint64_t Term::pictures_revision() const noexcept { return p_->m.screen.graphics().revision(); }

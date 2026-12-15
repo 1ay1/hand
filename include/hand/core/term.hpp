@@ -250,22 +250,26 @@ class Term {
     /// text blink's clock while it does.
     [[nodiscard]] bool blinks() const noexcept { return blinks_; }
 
-    // ── inline pictures (kitty graphics, sixel) ──
-    /// One placement on the visible screen.
+    // ── inline pictures (kitty graphics, sixel, iTerm2) ──
+    /// Where one picture (or a run of Unicode placeholder cells) is drawn.
     struct Picture {
-        std::uint32_t image = 0;     ///< toe's image id
-        int row = 0, col = 0;        ///< top-left cell, in view rows (< 0: partly scrolled off the top)
-        int rows = 1, cols = 1;      ///< cells it covers
-        int z = 0;                   ///< < 0: under the text
-        int src_x = 0, src_y = 0, src_w = 0, src_h = 0;   ///< the crop, in the image's pixels (w/h 0: whole)
-        int width = 0, height = 0;   ///< the image's pixels
+        std::uint64_t image = 0;     ///< toe's image key
+        int row = 0, col = 0;        ///< the cell the offsets count from, in view rows (< 0: above the top)
+        int x = 0, y = 0;            ///< device px from that cell's top-left
+        int width = 0, height = 0;   ///< device px drawn
+        float src_x = 0, src_y = 0, src_w = 0, src_h = 0;   ///< the part of the image shown (its pixels)
+        int img_w = 0, img_h = 0;    ///< the image's pixels
+        /// 0 under the cell backgrounds, 1 over them and under the text, 2 over the text
+        int layer = 2;
     };
-    /// Placements on the visible screen, in z order.
+    /// The pictures in view, in draw order.
     [[nodiscard]] std::vector<Picture> pictures() const;
-    /// Every placed image and its pixels' version (a texture keys on both).
-    [[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint64_t>> placed_images() const;
-    /// What image `id` shows now (RGBA8, top-down), or null.
-    [[nodiscard]] const std::vector<std::uint8_t>* picture_pixels(std::uint32_t id, int& w, int& h) const;
+    /// Every image a placement shows and its pixels' version (a texture keys on both).
+    [[nodiscard]] std::vector<std::pair<std::uint64_t, std::uint64_t>> placed_images() const;
+    /// What image `key` shows now (RGBA8, top-down), or null.
+    [[nodiscard]] const std::vector<std::uint8_t>* picture_pixels(std::uint64_t key, int& w, int& h) const;
+    /// Palette-indexed pictures (kitty f=8/16) take the palette's colours.
+    void sync_picture_colors();
     /// Bumps whenever an image or a placement changes.
     [[nodiscard]] std::uint64_t pictures_revision() const noexcept;
     /// The cell in device pixels: how many cells a picture of n pixels covers,

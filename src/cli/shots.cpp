@@ -970,10 +970,40 @@ if (shot == "pictures") {   // inline pictures: kitty graphics (native size, a s
     };
     std::string s = "\x1b[2J\x1b[Hnative (o=z):\r\n";
     s += "\x1b_Gf=32,s=64,v=64,i=1,a=T,o=z;" + b64(zlib_stored(px)) + "\x1b\\";
-    s += "\x1b[1;20Hspan c=12 r=3:\x1b[2;20H\x1b_Ga=p,i=1,c=12,r=3,C=1\x1b\\";
+    s += "\x1b[1;20Hspan c=12 r=3 (aspect kept):\x1b[2;20H\x1b_Ga=p,i=1,c=12,r=3,C=1\x1b\\";
     s += "\x1b[6;20Hcropped:\x1b[7;20H\x1b_Ga=p,i=1,p=2,x=16,y=16,w=32,h=32,c=6,r=3,C=1\x1b\\";
-    s += "\x1b[12;1H\x1b_Ga=p,i=1,p=3,z=-1,c=40,r=2,C=1\x1b\\text over a picture (z=-1) stays readable\r\n";
-    s += "\x1b[15;1Hsixel: \x1bPq\"1;1;60;12#1;2;90;20;20#2;2;20;80;30#1~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~-#2~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\x1b\\";
+    // z < 0: over the cell backgrounds, under the text; z < INT32_MIN/2: under the backgrounds too
+    s += "\x1b[12;1H\x1b_Ga=p,i=1,p=3,z=-1,c=16,r=2,C=1\x1b\\\x1b[44m z=-1 over blue \x1b[0m text stays on top";
+    s += "\x1b[12;40H\x1b_Ga=p,i=1,p=4,z=-1073741825,c=16,r=2,C=1\x1b\\\x1b[44m z=min: under blue \x1b[0m";
+    // f=8: palette indices, painted in the theme's colours
+    std::vector<std::uint8_t> idx(16 * 16);
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 16; ++x) idx[static_cast<std::size_t>(y * 16 + x)] = static_cast<std::uint8_t>((x / 4 + (y / 4) * 4) % 16);
+    s += "\x1b[1;60Hindexed f=8:\x1b[2;60H\x1b_Ga=T,i=5,f=8,s=16,v=16,c=6,r=3,C=1,q=2;" + b64(idx) + "\x1b\\";
+    // Unicode placeholders: a virtual placement, shown by U+10EEEE cells
+    s += "\x1b[6;60Hplaceholders:\x1b_Ga=p,i=1,p=9,U=1,c=6,r=3,q=2\x1b\\\x1b[38;5;1m";
+    for (int r = 0; r < 3; ++r) {
+        s += "\x1b[" + std::to_string(7 + r) + ";60H";
+        const char32_t dia[] = {0x0305, 0x030D, 0x030E};
+        for (int col = 0; col < 6; ++col) {
+            s += "\xF4\x8E\xBB\xAE";
+            if (col == 0) { const char32_t d = dia[r]; s += static_cast<char>(0xC0 | (d >> 6)); s += static_cast<char>(0x80 | (d & 0x3F)); }
+        }
+    }
+    s += "\x1b[39m";
+    // a relative placement: beside the cropped picture, wherever it goes
+    s += "\x1b_Ga=p,i=5,p=1,P=1,Q=2,H=7,V=1,c=2,r=1,q=2\x1b\\";
+    // iTerm2's inline image (OSC 1337 File=), a PNG as is
+    std::vector<std::uint8_t> small(32 * 32 * 4);
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x) {
+            auto* p = &small[static_cast<std::size_t>((y * 32 + x) * 4)];
+            const bool in = std::hypot(x - 15.5, y - 15.5) < 14.0;
+            p[0] = 250; p[1] = static_cast<std::uint8_t>(120 + y * 4); p[2] = 40; p[3] = in ? 255 : 0;
+        }
+    const auto png = mayag::imageio::encode_png(small, 32, 32);
+    s += "\x1b[11;60HiTerm2 File=:\x1b[12;60H\x1b]1337;File=inline=1;width=4;doNotMoveCursor=1:" + b64(png) + "\a";
+    s += "\x1b[16;1Hsixel: \x1bPq\"1;1;60;12#1;2;90;20;20#2;1;240;50;80#1~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~-#2~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\x1b\\";
     s += "\x1b[?25l";
     rt.send(hand::App::Msg{hand::App::Output{std::move(s)}});
     for (int i = 0; i < 4; ++i) rt.tick();

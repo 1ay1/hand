@@ -35,6 +35,7 @@
 #include <string_view>
 #include <hand/core/platform.hpp>
 #include <toe/term/graphics.hpp>
+#include <hand/core/codecs.hpp>
 #include <csignal>
 
 #if MAYAG_OS_WINDOWS
@@ -133,7 +134,8 @@ std::shared_ptr<typo::FontStack> load_fonts(bool system) {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string_view{argv[1]} == "--version") { std::puts("hand"); return 0; }
-    // kitty graphics f=100: toe links no codec; mayag's PNG decoder is the host's
+    // inline pictures: toe links no codec. PNG is mayag's (kitty's f=100), o=z
+    // its inflater; iTerm2's any-format files add the system's JPEG / WebP / GIF
     toe::term::set_png_decoder([](const std::uint8_t* data, std::size_t len, int& w, int& h, std::vector<std::uint8_t>& rgba) {
         auto img = mayag::imageio::decode_png(std::span<const std::uint8_t>{data, len});
         if (!img.ok()) return false;
@@ -144,6 +146,24 @@ int main(int argc, char** argv) {
     });
     toe::term::set_zlib_inflater([](const std::uint8_t* data, std::size_t len, std::vector<std::uint8_t>& out) {
         return mayag::imageio::zlib_inflate(std::span<const std::uint8_t>{data, len}, out);
+    });
+    toe::term::set_frames_decoder([](const std::uint8_t* data, std::size_t len, int& w, int& h,
+                                     std::vector<std::vector<std::uint8_t>>& frames, std::vector<int>& delays) {
+        const std::span<const std::uint8_t> bytes{data, len};
+        if (auto img = mayag::imageio::decode_png(bytes); img.ok()) {
+            w = img.width;
+            h = img.height;
+            frames.assign(1, std::move(img.rgba));
+            delays.assign(1, 0);
+            return true;
+        }
+        hand::codecs::Frames f;
+        if (!hand::codecs::decode_system(bytes, f)) return false;
+        w = f.width;
+        h = f.height;
+        frames = std::move(f.rgba);
+        delays = std::move(f.delay_ms);
+        return true;
     });
     if (argc > 1 && std::string_view{argv[1]} == "--glyphs") return hand::cli::glyph_audit();
     enum class Mode { window, png, headless } mode = Mode::window;

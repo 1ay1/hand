@@ -709,13 +709,14 @@ App::Cmd App::sync_pictures(Model& m) {
     for (std::size_t i = 0; i < m.tab_count(); ++i) {
         Session& s = m.at(i);
         if (!s.term) continue;
+        s.term->sync_picture_colors();   // f=8/16 pictures follow the palette
         const std::uint64_t rev = s.term->pictures_revision();
         if (rev == s.pics_rev) continue;
         s.pics_rev = rev;
         const auto placed = s.term->placed_images();
         // gone: nothing places it any more
         for (auto it = s.pics.begin(); it != s.pics.end();) {
-            if (std::ranges::find(placed, it->first, &std::pair<std::uint32_t, std::uint64_t>::first) == placed.end()) {
+            if (std::ranges::find(placed, it->first, &std::pair<std::uint64_t, std::uint64_t>::first) == placed.end()) {
                 cmds.push_back(mayag::ReleaseImage{it->second.tex});
                 it = s.pics.erase(it);
             } else {
