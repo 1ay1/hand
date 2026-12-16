@@ -166,6 +166,8 @@ struct QuickRanked {
     std::shared_ptr<const std::vector<std::string>>      files;   ///< the list it ranked (held: its address can't be reused)
     std::string                                          q;
     std::vector<std::pair<int, mayag::dsl::FuzzyMatch>>  rows;
+    std::vector<int>                                     all;     ///< every file q matches, in list order
+    std::shared_ptr<const QuickRanked>                   parent;  ///< the memo of a prefix of q it narrowed (typing on searches only `all`; backspace finds it again)
 };
 
 /// ⌘P: every file of the project, fuzzy-found.

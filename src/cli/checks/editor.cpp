@@ -350,6 +350,34 @@ void editor_in(Runtime& rt, Check& ok) {
     ok(!quick_open_ranked(rt.model()).empty() &&
            (*rt.model().quick.files)[static_cast<std::size_t>(quick_open_ranked(rt.model())[0].first)] == "src/app/pane.cpp",
        "...and finds the file by name");
+    {   // a big project: every match is ranked (the best can be the 6000th),
+        // and narrowing from the last query, or backing up to it, answers as
+        // ranking from scratch does
+        std::vector<std::string> many;
+        for (int i = 0; i < 6000; ++i) many.push_back("lib/part" + std::to_string(i) + "/data_" + std::to_string(i) + ".txt");
+        many.push_back("src/target.cpp");
+        rt.send(App::Msg{App::QuickListed{"/tmp/hand-selftest", many, false}});
+        for (int i = 0; i < 4; ++i) rt.press_key(Key::backspace);
+        const auto rows = [&] {
+            std::vector<int> r;
+            for (const auto& [i, fm] : quick_open_ranked(rt.model())) r.push_back(i);
+            return r;
+        };
+        rt.window().type("ta");
+        rt.tick();
+        const auto ta = rows();
+        rt.window().type("rget");
+        rt.tick();
+        const auto narrowed = rows();
+        ok(!narrowed.empty() && narrowed[0] == 6000, "quick open: the best file is found past the first thousands of matches");
+        rt.model().quick.ranked.reset();
+        ok(rows() == narrowed, "...typing on narrows the earlier matches to what ranking afresh finds");
+        for (int i = 0; i < 4; ++i) rt.press_key(Key::backspace);
+        rt.tick();
+        const auto back = rows();
+        rt.model().quick.ranked.reset();
+        ok(back == ta && rows() == ta, "...and backspace gives the shorter query's answer back");
+    }
     rt.press_key(Key::escape);
     ok(!rt.model().quick.open, "escape closes it");
 

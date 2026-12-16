@@ -351,34 +351,60 @@ App::Cmd App::update(Model& m, FileBase b) {
 
 namespace {
 /// The files, ranked against the query: (index into files, hits). An empty
-/// query keeps git's order. Ranking 50k paths is ~15 ms, and the view, the
-/// key handler and a click each asked for it -- every frame, so a pointer
-/// move over the list re-ranked the whole project. The answer is kept (a memo
-/// on the model, like the file pane's order) until the list or the query
-/// changes.
+/// query keeps git's order. The view, the key handler and a click each ask
+/// for it, so the answer is kept (a memo on the model, like the file pane's
+/// order) until the list or the query changes.
+///
+/// Every match is ranked -- it once stopped at the first 4000, so on a big
+/// project the best file for a short query could be missing -- and typing
+/// costs what the query still matches: a query extending an earlier one can
+/// only match what that one did (each memo keeps all its matches and the
+/// memo it narrowed), and backspace finds the earlier answer kept. Scores
+/// come without hit lists; only the 200 rows shown are matched in full.
 const std::vector<std::pair<int, FuzzyMatch>>& quick_ranked(const Model& m) {
     const auto& q = m.quick.q.text;
-    if (const auto& r = m.quick.ranked; r && r->files == m.quick.files && r->q == q) return r->rows;
+    const auto& cur = m.quick.ranked;
+    if (cur && cur->files == m.quick.files && cur->q == q) return cur->rows;
+    std::shared_ptr<const QuickRanked> from;   // the longest kept query q extends
+    if (cur && cur->files == m.quick.files)
+        for (auto p = cur; p; p = p->parent)
+            if (q.starts_with(p->q) && (!from || p->q.size() > from->q.size())) from = p;
+    if (from && from->q == q) { m.quick.ranked = from; return from->rows; }
     auto memo = std::make_shared<QuickRanked>();
     memo->files = m.quick.files;
     memo->q = q;
-    auto& out = memo->rows;
+    memo->parent = from;
     const auto& files = *m.quick.files;
-    for (std::size_t i = 0; i < files.size(); ++i) {
-        auto fm = fuzzy_match(q, files[i]);
-        if (!fm.ok) continue;
+    struct Scored { int score, i; };
+    std::vector<Scored> scored;
+    const auto consider = [&](int i) {
+        const auto& f = files[static_cast<std::size_t>(i)];
         // the file NAME matching counts more than its folders
-        const auto& f = files[i];
         const auto slash = f.find_last_of('/');
         const std::size_t name_at = slash == std::string::npos ? 0 : slash + 1;
         int bonus = 0;
-        for (auto p : fm.positions) bonus += p >= name_at ? 2 : 0;
-        fm.score += bonus - static_cast<int>(f.size() / 16);   // shorter paths win ties
-        out.emplace_back(static_cast<int>(i), std::move(fm));
-        if (out.size() > 4000) break;
+        const auto s = fuzzy_score(q, f, [&](std::uint16_t p) { bonus += p >= name_at ? 2 : 0; });
+        if (!s) return;
+        memo->all.push_back(i);
+        scored.push_back({*s + bonus - static_cast<int>(f.size() / 16), i});   // shorter paths win ties
+    };
+    if (from) {
+        memo->all.reserve(from->all.size());
+        for (const int i : from->all) consider(i);
+    } else {
+        memo->all.reserve(files.size());
+        for (std::size_t i = 0; i < files.size(); ++i) consider(static_cast<int>(i));
     }
-    if (!q.empty()) std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second.score > b.second.score; });
-    if (out.size() > 200) out.resize(200);
+    const std::size_t keep = std::min<std::size_t>(scored.size(), 200);
+    if (!q.empty())   // best first; ties keep the list's (git's) order
+        std::partial_sort(scored.begin(), scored.begin() + static_cast<std::ptrdiff_t>(keep), scored.end(),
+                          [](const Scored& a, const Scored& b) { return a.score != b.score ? a.score > b.score : a.i < b.i; });
+    memo->rows.reserve(keep);
+    for (std::size_t k = 0; k < keep; ++k) {
+        auto fm = fuzzy_match(q, files[static_cast<std::size_t>(scored[k].i)]);
+        fm.score = scored[k].score;
+        memo->rows.emplace_back(scored[k].i, std::move(fm));
+    }
     m.quick.ranked = std::move(memo);
     return m.quick.ranked->rows;
 }
