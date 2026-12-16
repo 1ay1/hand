@@ -20,7 +20,13 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # a cold macOS build with GCC 16 takes ~2 h on the 3-core runner (it was
+    # cancelled at 75 min, 97/137 objects); ccache makes later runs short
+    timeout-minutes: 180
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CCACHE_COMPRESS: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -29,7 +35,13 @@ jobs:
             os: ubuntu-24.04
             cxx: clang++-22
             cc: clang-22
-            install: sh external/mayag/.github/ci/install-linux.sh clang
+            # glyph_coverage wants every glyph agentty and zero draw: CJK and
+            # kana from Noto CJK, ᗣ ⑂ ⎺ from Noto core (the runner has DejaVu
+            # and Liberation only)
+            install: >-
+              sh external/mayag/.github/ci/install-linux.sh clang &&
+              sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends
+              ccache fonts-noto-cjk fonts-noto-core
             # the perf gates time this runner, not hand: a shared VM's CPU
             # is not ours (they still run, they just do not gate)
             test: ctest --test-dir build --output-on-failure -LE "perf"
@@ -39,7 +51,7 @@ jobs:
             # the runner's Apple clang predates P1061; Homebrew's GCC 16 has it
             cxx: g++-16
             cc: gcc-16
-            install: brew install gcc@16 ninja
+            install: brew install gcc@16 ninja ccache
             test: ctest --test-dir build --output-on-failure -LE "perf"
 
           - name: windows-msvc
@@ -53,6 +65,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      # restore and save apart: the save must happen even when a test fails or
+      # the job times out, or a cold build never gets warm
+      - uses: actions/cache/restore@v4
+        if: matrix.name != 'windows-msvc'
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.name }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.name }}-
 
       - name: Install toolchain
         run: ${{ matrix.install }}
@@ -68,6 +89,14 @@ jobs:
       - name: Build
         run: cmake --build build -j
         shell: bash
+        # fail the step before the job times out, so the ccache save runs
+        timeout-minutes: 165
+
+      - uses: actions/cache/save@v4
+        if: always() && matrix.name != 'windows-msvc'
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.name }}-${{ github.sha }}
 
       - name: Test
         run: ${{ matrix.test }}
