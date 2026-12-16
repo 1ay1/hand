@@ -243,6 +243,9 @@ class Term {
     [[nodiscard]] mayag::dsl::TermGrid grid_at(std::int64_t first_abs, int rows, int max_cols = 0) const;
     [[nodiscard]] std::int64_t total_rows() const;
     [[nodiscard]] std::int64_t cursor_abs() const;   ///< the live cursor's absolute row
+    /// The bottom of what the live screen shows: the lowest non-blank row,
+    /// or the cursor's if lower (where a live tail ends).
+    [[nodiscard]] std::int64_t live_bottom_abs() const;
     /// Set the scrollback position directly (0 = live, history() = top).
     void set_scroll_offset(int offset);
     /// The command whose OUTPUT is at the top of the view, with its prompt

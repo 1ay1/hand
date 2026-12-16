@@ -148,12 +148,15 @@ bool in_corner(const Model& m, Vec2 p) {
     return p.y >= 0.0f && p.y < sz.y && p.x >= x0 && p.x < x0 + sz.x;
 }
 
-/// The live tail shows while you read history and the live prompt is off screen.
+/// The live tail shows while you read history and the live screen's bottom is
+/// off screen, and stays until that bottom is back in view ABOVE the tail (its
+/// own rows of margin): an inline TUI whose UI grows and shrinks (its cursor
+/// going in and out of view) used to slide it in and out with every repaint.
 bool tail_wanted(const Model& m) {
     const Session& se = m.tab();
-    if (!se.term || m.cfg.live_tail < 1.0f || se.term->alt_screen()) return false;
-    const auto cur = se.term->cursor();
-    return se.term->scroll_offset() > 0 && cur.row + se.term->scroll_offset() >= se.term->rows();
+    if (!se.term || m.cfg.live_tail < 1.0f || se.term->alt_screen() || se.term->scroll_offset() <= 0) return false;
+    const std::int64_t margin = se.tail_t > 0.0f ? static_cast<std::int64_t>(m.cfg.live_tail) : 0;
+    return se.term->view_to_abs(se.term->rows() - 1) - margin < se.term->live_bottom_abs();
 }
 
 /// The viewport row under window y, through a smooth-scroll glide (the grid is

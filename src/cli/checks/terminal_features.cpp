@@ -281,6 +281,33 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
     settle();
     ok(rt.model().tab().tail_t == 1.0f && rt.node_rect(dsl::node_id("tail")).has_value(),
        "scrolled back, the live tail slides in at the bottom");
+    {   // an inline TUI repainting its UI at a new height, as you read: the tail
+        // never shows a half-drawn frame, ends at the UI's bottom (not at the
+        // cursor up in its input box), and never slides out and back
+        const auto row_text = [](const dsl::TermGrid& g, int r) {
+            std::string s;
+            for (const auto& c : g.lines[static_cast<std::size_t>(r)].cells) s += c.text;
+            return s;
+        };
+        const auto se = [&]() -> const hand::Session& { return rt.model().tab(); };
+        rt.send(hand::App::Msg{hand::App::Output{std::string{"\r\n\x1b[2K> ask\r\n\x1b[2KSTATUS-BAR 30 tok/s\x1b[A\r\x1b[2C"}}});
+        rt.tick();
+        const auto before = se().tail_grid;
+        rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[?2026h\x1b[J"}}});   // mid-frame: the UI erased
+        rt.tick();
+        const bool held = se().tail_grid == before;
+        bool stayed = se().tail_t == 1.0f;
+        rt.send(hand::App::Msg{hand::App::Output{std::string{"\r\x1b[2K> ask more\r\n\x1b[2K  line two\r\n\x1b[2KSTATUS-BAR 31 tok/s\x1b[2A\r\x1b[2C\x1b[?2026l"}}});
+        for (int i = 0; i < 6; ++i) { rt.tick(); stayed = stayed && se().tail_t == 1.0f; }
+        rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[?2026h\r\x1b[J> ask\r\n\x1b[2KSTATUS-BAR 32 tok/s\x1b[A\r\x1b[2C\x1b[?2026l"}}});
+        for (int i = 0; i < 6; ++i) { rt.tick(); stayed = stayed && se().tail_t == 1.0f; }
+        const auto& g = *se().tail_grid;
+        const std::string last = row_text(g, g.rows - 1);
+        std::printf("    tail: held=%d stayed=%d last row \"%s\"\n", held, stayed, last.substr(0, 24).c_str());
+        ok(held, "the live tail holds the last whole frame while a synchronized one is drawn");
+        ok(last.find("STATUS-BAR 32") != std::string::npos, "...ends at the bottom of the program's UI, not at its cursor");
+        ok(stayed, "...and stays put while the UI grows and shrinks");
+    }
     rt.click(dsl::node_id("tail"));
     settle();
     ok(rt.model().tab().term->scroll_offset() == 0 && rt.model().tab().tail_t == 0.0f, "clicking it glides home and it slides away");

@@ -139,6 +139,11 @@ struct Session {
     std::unordered_map<std::uint64_t, PicTex> pics;
     std::uint64_t           pics_rev = ~std::uint64_t{0};      // toe's pictures_revision() they match
     mutable bool            grid_live = false;                  // memo: `grid` shows the live screen (not scrolled back)
+    /// memo: the live tail's rows, and what they were cut from (epoch, rows).
+    /// Held while a synchronized frame is open, as `grid` is: a tail cut
+    /// mid-repaint showed the app's half-drawn rows for a frame.
+    mutable std::shared_ptr<const mayag::dsl::TermGrid> tail_grid;
+    mutable std::uint64_t   tail_key = 0;
 };
 
 }  // namespace hand

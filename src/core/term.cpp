@@ -897,6 +897,20 @@ std::int64_t Term::cursor_abs() const {
     return static_cast<std::int64_t>(s.history_rows()) + s.cursor().row.get();
 }
 
+std::int64_t Term::live_bottom_abs() const {
+    // The lowest row with anything on it (a glyph, or a colour of its own),
+    // or the cursor's when that is lower: a shell's prompt is the last line;
+    // an inline TUI's status bar sits under its input box, where the cursor
+    // is, and moves only when the UI's height does.
+    const auto& s = p_->m.screen;
+    const std::int64_t top = static_cast<std::int64_t>(s.history_rows());
+    const std::int64_t low = cursor_abs();
+    for (int r = s.size().rows - 1; r >= 0 && top + r > low; --r)
+        for (const auto& c : s.abs_row_cells(top + r))
+            if ((c.cp != 0 && c.cp != U' ') || !c.pen.bg.is<toe::term::DefaultColor>()) return top + r;
+    return low;
+}
+
 dsl::TermGrid Term::grid_at(std::int64_t first_abs, int rows, int max_cols) const {
     const auto& s = p_->m.screen;
     const auto& pal = s.palette();

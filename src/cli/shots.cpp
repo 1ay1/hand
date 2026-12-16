@@ -1177,7 +1177,8 @@ if (shot == "minimap") {
     const auto prompt = [&](const std::string& cmd) {
         s += "\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\a" + cmd + "\r\n\x1b]133;C\a";
     };
-    for (int round = 0; round < 6; ++round) {
+    const int rounds = std::getenv("HAND_MINIMAP_ROUNDS") ? std::atoi(std::getenv("HAND_MINIMAP_ROUNDS")) : 6;   // a long history: 200
+    for (int round = 0; round < rounds; ++round) {
         prompt("git log --oneline");
         for (int i = 0; i < 14; ++i)
             s += "\x1b[33m" + std::to_string(1000000 + i * 7919 + round * 31) + "a\x1b[0m " +

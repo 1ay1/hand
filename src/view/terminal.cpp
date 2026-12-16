@@ -167,7 +167,17 @@ float history(std::vector<Node>& layers, const Ctx& c, const Model& m, const Ter
     float tail_h = 0.0f;
     if (se.tail_t > 0.0f) {
         const int n = std::max(static_cast<int>(cfg.live_tail), 1);
-        const TermGrid tg = se.term->grid_at(se.term->cursor_abs() - n + 1, n);
+        // The rows are cut ONLY when the screen changed, and never while the
+        // program is mid-frame (DEC 2026): the last whole frame's rows stay.
+        // They end at the bottom of what the screen shows, not at the cursor:
+        // an inline TUI moves its cursor about its input box as it grows and
+        // shrinks, and a tail that followed it jumped and flickered.
+        const std::uint64_t key = se.term->epoch() * 64 + static_cast<std::uint64_t>(n);
+        if (!se.tail_grid || (se.tail_key != key && !se.term->frame_held())) {
+            se.tail_grid = std::make_shared<const TermGrid>(se.term->grid_at(se.term->live_bottom_abs() - n + 1, n));
+            se.tail_key = key;
+        }
+        const TermGrid& tg = *se.tail_grid;
         auto tail = live_tail(c, "tail", b, {.grid = &tg, .theme = term_theme(m), .view = o, .rows = n, .ease = se.tail_t,
                                             .fresh = se.new_below}, &tail_h);
         if (!tail.empty())
