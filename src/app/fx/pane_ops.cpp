@@ -180,10 +180,11 @@ App::PaneDone local_op(const PaneChange& c) {
                     for (std::size_t i = 0; i < c.undo.paths.size() && i < c.undo.back.size(); ++i) {
                         fs::create_directories(fs::path{c.undo.back[i]}.parent_path(), ec);
                         if (const auto err = move_local(c.undo.paths[i], c.undo.back[i]); !err.empty() && d.error.empty()) d.error = err;
-                        if (c.undo.kind == U::untrash) {   // the freedesktop note goes with it
-                            const fs::path info = fs::path{c.undo.paths[i]}.parent_path().parent_path() / "info" /
-                                                  (fs::path{c.undo.paths[i]}.filename().string() + ".trashinfo");
-                            fs::remove(info, ec);
+                        if (c.undo.kind == U::untrash) {   // the Trash's note on it goes with it
+                            const fs::path was{c.undo.paths[i]};
+                            const std::string name = was.filename().string();
+                            fs::remove(was.parent_path().parent_path() / "info" / (name + ".trashinfo"), ec);   // freedesktop
+                            if (name.rfind("$R", 0) == 0) fs::remove(was.parent_path() / ("$I" + name.substr(2)), ec);   // the Recycle Bin
                         }
                     }
                     if (!c.undo.back.empty()) d.select = c.undo.back.front();

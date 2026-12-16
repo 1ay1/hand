@@ -36,6 +36,9 @@ void editor_in(Runtime& rt, Check& ok);
 }  // namespace
 
 void editor(Runtime& rt, Vec2, Check& ok) {
+    // the suites before may leave an editor in front: these start from a shell
+    for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+        if (!rt.model().at(i).file && !rt.model().at(i).page()) { rt.send(App::Msg{App::SelectTab{TabIndex{i}}}); break; }
     for (const Keymap km : {Keymap::mac, Keymap::pc}) {
         g_km = km;
         std::printf("    (the %s's keys)\n", km == Keymap::mac ? "Mac" : "PC");
@@ -52,7 +55,7 @@ void editor(Runtime& rt, Vec2, Check& ok) {
         const std::string D = dir.generic_string();
         const std::size_t tabs0 = rt.model().tab_count();
         // the shell is in D and a compiler said where it broke
-        rt.send(App::Msg{App::Output{"\x1b]7;file://localhost" + D + "\a\x1b[2J\x1b[Hsrc/main.cpp:12:5: error: expected ';'\r\n", rt.model().tab().sid}});
+        rt.send(App::Msg{App::Output{"\x1b]7;file://localhost" + std::string(D.starts_with('/') ? "" : "/") + D + "\a\x1b[2J\x1b[Hsrc/main.cpp:12:5: error: expected ';'\r\n", rt.model().tab().sid}});
         for (int i = 0; i < 3; ++i) rt.tick();
         const auto ref = rt.model().tab().term->path_at(3, 0);
         ok(ref && ref->path == "src/main.cpp" && ref->line == 12 && ref->col == 5 && ref->c0 == 0 && ref->c1 == 17,

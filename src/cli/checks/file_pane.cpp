@@ -408,8 +408,8 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         fs::create_directories(proj / "src" / "deep", ec);
         std::ofstream(proj / "src" / "deep" / "x.cpp") << "x";
         const std::string P = proj.generic_string();
-        const auto shell_in = [&](const std::string& d) {   // the shell cds there: its OSC 7, as a real one says it
-            rt.send(App::Msg{App::Output{"\x1b]7;file://localhost" + d + "\a", rt.model().tab().sid}});
+        const auto shell_in = [&](const std::string& d) {   // the shell cds there: its OSC 7, as a real one says it (file://host/C:/x on Windows)
+            rt.send(App::Msg{App::Output{"\x1b]7;file://localhost" + std::string(d.starts_with('/') ? "" : "/") + d + "\a", rt.model().tab().sid}});
         };
         const auto landed = [&] {
             rt.settle([](const App::Model& m) { return !m.pane.loading; }, std::chrono::milliseconds(3000));
@@ -556,6 +556,8 @@ void file_pane([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         fs::remove_all(proj, ec);
     }
 
+    for (std::size_t i = rt.model().tab_count(); i-- > 0;)   // whatever editor tabs a failed check left: closed
+        if (rt.model().tab_count() > 1 && rt.model().at(i).file) rt.send(App::Msg{App::CloseTab{TabIndex{i}, Confirm::given}});
     rt.send(App::Msg{E{[](App::Model& m) { m.cfg.demo = true; }}});
     rt.send(App::Msg{App::TogglePane{}});
     if (rt.model().pane.open) rt.send(App::Msg{App::TogglePane{}});

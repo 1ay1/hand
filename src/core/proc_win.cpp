@@ -8,12 +8,14 @@
 #include <windows.h>
 #include <objbase.h>     // CoInitializeEx (WIN32_LEAN_AND_MEAN leaves it out)
 #include <shellapi.h>    // ShellExecuteW
+#include <shobjidl.h>    // IFileOperation: the Recycle Bin, saying where each file went
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <thread>
 
 namespace hand::proc {
@@ -260,13 +262,90 @@ void open_path(const std::string& path) {
     shell_open(widen(path).c_str(), nullptr);
 }
 
+namespace {
+/// Hears where IFileOperation put a recycled item ($Recycle.Bin\<sid>\$R…):
+/// moving that back is the undo. Every other notification is a no-op.
+struct RecycleSink final : IFileOperationProgressSink {
+    std::wstring recycled;
+    ULONG refs = 1;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (riid == IID_IUnknown || riid == __uuidof(IFileOperationProgressSink)) {
+            *out = static_cast<IFileOperationProgressSink*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs; }   // on the stack: never deleted by COM
+    HRESULT STDMETHODCALLTYPE StartOperations() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE FinishOperations(HRESULT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PreRenameItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PostRenameItem(DWORD, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PreMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PostMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PostCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PreDeleteItem(DWORD, IShellItem*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PostDeleteItem(DWORD, IShellItem*, HRESULT hr, IShellItem* made) override {
+        if (SUCCEEDED(hr) && made) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(made->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) recycled = p;
+            ::CoTaskMemFree(p);
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE UpdateProgress(UINT, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE ResetTimer() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PauseTimer() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE ResumeTimer() override { return S_OK; }
+};
+
+/// One path to the Recycle Bin through IFileOperation: where it went ("" if
+/// the shell didn't say, or it failed -- *error says so), or nullopt if this
+/// way is not to be had (no COM, no shell item) and the older call should try.
+std::optional<std::wstring> recycle(const std::wstring& path, std::string* error) {
+    IFileOperation* op = nullptr;
+    if (FAILED(::CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op))) || !op) return std::nullopt;
+    IShellItem* item = nullptr;
+    if (FAILED(::SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&item))) || !item) {
+        op->Release();
+        return std::nullopt;
+    }
+    RecycleSink sink;
+    op->SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE);
+    HRESULT hr = op->DeleteItem(item, &sink);
+    if (SUCCEEDED(hr)) hr = op->PerformOperations();
+    BOOL aborted = FALSE;
+    op->GetAnyOperationsAborted(&aborted);
+    item->Release();
+    op->Release();
+    if (FAILED(hr) || aborted) {
+        if (error->empty()) *error = narrow(path) + ": could not move it to the Recycle Bin (" + std::to_string(static_cast<long>(hr)) + ")";
+        return std::wstring{};
+    }
+    return sink.recycled;
+}
+}  // namespace
+
 Trashed trash(const std::vector<std::string>& paths) {
-    // the Recycle Bin: Explorer's own operation, with its undo. It does not
-    // say where each file went, so hand cannot put one back itself (the Bin's
-    // Restore can).
+    // the Recycle Bin: Explorer's own operation. IFileOperation says where
+    // each file went ($Recycle.Bin\<sid>\$R…), so ⌘Z can move it back; the
+    // older SHFileOperation (if COM is not to be had) cannot say, and then
+    // only the Bin's Restore puts it back.
     Trashed out;
+    const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     for (const auto& p : paths) {
-        std::wstring from = widen(p);
+        std::wstring w = widen(p);
+        std::replace(w.begin(), w.end(), L'/', L'\\');
+        if (auto went = recycle(w, &out.error)) {
+            out.to.push_back(::GetFileAttributesW(w.c_str()) == INVALID_FILE_ATTRIBUTES ? narrow(*went) : std::string{});
+            continue;
+        }
+        std::wstring from = w;
         from.push_back(L'\0');   // a double-NUL-terminated list
         SHFILEOPSTRUCTW op{};
         op.wFunc = FO_DELETE;
@@ -278,6 +357,7 @@ Trashed trash(const std::vector<std::string>& paths) {
         }
         out.to.push_back({});
     }
+    if (SUCCEEDED(co)) ::CoUninitialize();
     return out;
 }
 
