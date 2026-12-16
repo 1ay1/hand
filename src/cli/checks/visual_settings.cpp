@@ -86,6 +86,36 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
         rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.palette = hand::palette_of(m.cfg); }}});
         rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[?25h"}}});
     }
+
+    {   // colors.bold_is_bright is for the 8 ANSI colours: a true colour (a program's own gradient, a thinking
+        // animation that flips bold between neighbours) is drawn exactly, bold or not
+        const auto brightest = [&](std::string_view sgr) {
+            rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[?25l\x1b[2J\x1b[H"} + std::string{sgr} + "MMMMMMMMMMMMMMMMMMMM\x1b[0m"}});
+            rt.tick();
+            const auto px = rt.window().read_pixels();
+            const float s = rt.window().dpi_scale();
+            const int W = static_cast<int>(rt.window().size().x * s);
+            const auto& mm = rt.model();
+            const int y0 = static_cast<int>((hand::detail::term_top(mm) + mm.metrics.origin_y) * s);
+            const int y1 = y0 + static_cast<int>(mm.metrics.cell_h * s);
+            const int x0 = static_cast<int>((hand::detail::term_left(mm) + mm.metrics.origin_x) * s);
+            const int x1 = x0 + static_cast<int>(20.0f * mm.metrics.cell_w * s);
+            int best = 0;
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1 && x < W; ++x) {
+                    const auto i = (static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)) * 4;
+                    best = std::max(best, px[i] + px[i + 1] + px[i + 2]);
+                }
+            return best;
+        };
+        ok(rt.model().cfg.bold_is_bright, "bold_is_bright is on by default");
+        const int plain_true = brightest("\x1b[38;2;90;110;140m"), bold_true = brightest("\x1b[1;38;2;90;110;140m");
+        const int plain_red = brightest("\x1b[31m"), bold_red = brightest("\x1b[1;31m");
+        std::printf("    bold: true colour plain=%d bold=%d; ANSI red plain=%d bold=%d (of 765)\n", plain_true, bold_true, plain_red, bold_red);
+        ok(bold_true == plain_true, "bold leaves a true colour exactly as the program chose it");
+        ok(bold_red > plain_red + 20, "...and still brightens the 8 ANSI colours");
+        rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[?25h"}}});
+    }
 }
 
 }  // namespace hand::cli::checks

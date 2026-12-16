@@ -175,7 +175,15 @@ void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::ter
         d.default_bg = false;
     }
     std::uint16_t f = 0;
-    if (has(pen.attr, Attr::Bold)) f |= dsl::term_attr::bold;
+    if (has(pen.attr, Attr::Bold)) {
+        f |= dsl::term_attr::bold;
+        // "bold is bright" is for the 8 ANSI colours (and the default): a program that
+        // names a true colour or a cube colour chose that exact shade -- bold must not
+        // wash it toward white (agentty's thinking row, reveal and shimmer toggle bold
+        // between neighbouring cells of one gradient)
+        if (pen.fg.is<toe::term::TrueColor>() || (pen.fg.is<toe::term::IndexedColor>() && pen.fg.as<toe::term::IndexedColor>()->index >= 8))
+            f |= dsl::term_attr::exact;
+    }
     if (has(pen.attr, Attr::Faint)) f |= dsl::term_attr::dim;
     if (has(pen.attr, Attr::Italic)) f |= dsl::term_attr::italic;
     if (has(pen.attr, Attr::Reverse)) f |= dsl::term_attr::inverse;

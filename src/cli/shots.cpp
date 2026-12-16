@@ -593,6 +593,132 @@ if (shot == "motion") {   // every animation on its own: how long it moves, what
                              : "PASS: every animation comes to rest, and its frames change pixels");
     return bad ? 1 : 0;
 }
+if (shot == "snap") {   // a REAL program, driven and photographed as it runs: HAND_SNAP_DIR, _N frames, _MS apart, _TYPE typed at _TYPE_MS, _CROP=x,y,w,h
+    using clk = std::chrono::steady_clock;
+    const std::string dir = std::getenv("HAND_SNAP_DIR") ? std::getenv("HAND_SNAP_DIR") : "/tmp/snap";
+    std::filesystem::create_directories(dir);
+    const int n = std::getenv("HAND_SNAP_N") ? std::atoi(std::getenv("HAND_SNAP_N")) : 40;
+    const int ms = std::getenv("HAND_SNAP_MS") ? std::atoi(std::getenv("HAND_SNAP_MS")) : 150;
+    const int type_ms = std::getenv("HAND_SNAP_TYPE_MS") ? std::atoi(std::getenv("HAND_SNAP_TYPE_MS")) : 3000;
+    const std::string typed = std::getenv("HAND_SNAP_TYPE") ? std::getenv("HAND_SNAP_TYPE") : "";
+    int cx = 0, cy = 0, cw = 0, ch = 0;
+    if (const char* c = std::getenv("HAND_SNAP_CROP")) std::sscanf(c, "%d,%d,%d,%d", &cx, &cy, &cw, &ch);
+    rt.settle([](const auto& m) { return static_cast<bool>(m.tab().pty); }, std::chrono::seconds(3));
+    rt.window().drive_frames(true);
+    const bool trace = std::getenv("HAND_SNAP_TRACE") != nullptr;   // HAND_SNAP_TRACE=secs: instead of photographs, how many of the program's frames reach the screen
+    if (trace) {
+        const double secs = std::atof(std::getenv("HAND_SNAP_TRACE"));
+        const auto t00 = clk::now();
+        bool typed_ = typed.empty();
+        std::uint64_t opened0 = rt.model().tab().term->frames_opened(), last_hash = 0;
+        std::size_t drawn_states = 0, ticks = 0, frames_built = 0;
+        std::vector<double> gaps;
+        auto last_change = t00;
+        while (std::chrono::duration<double>(clk::now() - t00).count() < secs) {
+            rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(2));
+            const bool wanted = rt.host().wants_frames();
+            rt.tick();
+            ++ticks;
+            if (wanted) ++frames_built;
+            if (!typed_ && std::chrono::duration<double>(clk::now() - t00).count() > type_ms / 1000.0) {
+                for (std::size_t k = 0; k < typed.size();) {
+                    std::size_t len = 1;
+                    const auto c0 = static_cast<unsigned char>(typed[k]);
+                    if (c0 >= 0xF0) len = 4; else if (c0 >= 0xE0) len = 3; else if (c0 >= 0xC0) len = 2;
+                    rt.type(typed.substr(k, len));
+                    k += len;
+                }
+                rt.press_key(mayag::Key::enter);
+                typed_ = true;
+                opened0 = rt.model().tab().term->frames_opened();
+                last_change = clk::now();
+                drawn_states = 0; frames_built = 0;
+            }
+            if (!typed_ || rt.model().tab().term->frame_open()) continue;
+            std::uint64_t h = 1469598103934665603ull;
+            for (const auto& l : rt.model().tab().grid->lines)
+                for (const auto& c : l.cells) { for (unsigned char ch : c.text) h = (h ^ ch) * 1099511628211ull; h = (h ^ c.fg) * 1099511628211ull; h = (h ^ c.flags) * 1099511628211ull; }
+            if (h != last_hash) {
+                last_hash = h; ++drawn_states;
+                const auto now = clk::now();
+                gaps.push_back(std::chrono::duration<double, std::milli>(now - last_change).count());
+                last_change = now;
+            }
+        }
+        std::sort(gaps.begin(), gaps.end());
+        const std::uint64_t opened = rt.model().tab().term->frames_opened() - opened0;
+        std::printf("trace: %.1f s after the prompt: the program opened %llu synchronized frames (%.1f/s); the screen showed %zu distinct states (%.1f/s); %zu frames built in %zu ticks\n",
+                    secs - type_ms / 1000.0, static_cast<unsigned long long>(opened), static_cast<double>(opened) / (secs - type_ms / 1000.0),
+                    drawn_states, static_cast<double>(drawn_states) / (secs - type_ms / 1000.0), frames_built, ticks);
+        if (!gaps.empty()) std::printf("trace: time between screen changes: p50 %.1f ms  p90 %.1f ms  max %.1f ms\n", gaps[gaps.size() / 2], gaps[gaps.size() * 9 / 10], gaps.back());
+        return 0;
+    }
+    rt.window().set_raster(true);
+    const auto t0 = clk::now();
+    bool sent = typed.empty();
+    int taken = 0;
+    auto next = t0 + std::chrono::milliseconds(std::getenv("HAND_SNAP_FROM_MS") ? std::atoi(std::getenv("HAND_SNAP_FROM_MS")) : type_ms);
+    while (taken < n) {
+        rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(4));
+        rt.tick();
+        const auto now = clk::now();
+        if (!sent && now - t0 >= std::chrono::milliseconds(type_ms)) {
+            // a key at a time: a burst of characters is a paste, which the program folds into "[Pasted: ...]"
+            for (std::size_t k = 0; k < typed.size();) {
+                std::size_t len = 1;
+                const auto c0 = static_cast<unsigned char>(typed[k]);
+                if (c0 >= 0xF0) len = 4; else if (c0 >= 0xE0) len = 3; else if (c0 >= 0xC0) len = 2;
+                rt.type(typed.substr(k, len));
+                k += len;
+            }
+            rt.press_key(mayag::Key::enter);
+            sent = true;
+        }
+        if (now < next || !sent) continue;
+        next = now + std::chrono::milliseconds(ms);
+        // what the frame the loop drew actually holds, then the same screen drawn from scratch:
+        // any difference is a stale or torn pixel (damage tracking, a cache), not the program's doing
+        const auto natural = rt.window().read_pixels();
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) { mm.tab().grid_key = 0; }}});
+        rt.tick();
+        const auto fresh = rt.window().read_pixels();
+        std::size_t differ = 0;
+        int dx0 = 1 << 30, dy0 = 1 << 30, dx1 = -1, dy1 = -1;
+        const int PW = static_cast<int>(size.x * shot_dpi);
+        if (natural.size() == fresh.size())
+            for (std::size_t k = 0; k + 3 < natural.size(); k += 4)
+                if (natural[k] != fresh[k] || natural[k + 1] != fresh[k + 1] || natural[k + 2] != fresh[k + 2]) {
+                    ++differ;
+                    const int px_ = static_cast<int>((k / 4) % static_cast<std::size_t>(PW)), py_ = static_cast<int>((k / 4) / static_cast<std::size_t>(PW));
+                    dx0 = std::min(dx0, px_); dx1 = std::max(dx1, px_); dy0 = std::min(dy0, py_); dy1 = std::max(dy1, py_);
+                }
+        if (differ) std::printf("snap %03d: the frame drawn differs from a fresh draw of the same screen in %zu pixels, in x %d..%d y %d..%d (cells %.0f..%.0f x %.0f..%.0f)\n", taken, differ,
+                                dx0, dx1, dy0, dy1, dx0 / (rt.model().metrics.cell_w * shot_dpi), dx1 / (rt.model().metrics.cell_w * shot_dpi), dy0 / (rt.model().metrics.cell_h * shot_dpi), dy1 / (rt.model().metrics.cell_h * shot_dpi));
+        const auto& px = std::getenv("HAND_SNAP_FRESH") ? fresh : natural;
+        const int W = static_cast<int>(size.x * shot_dpi);
+        const int H = static_cast<int>(px.size() / 4 / static_cast<std::size_t>(W));
+        char name[32];
+        std::snprintf(name, sizeof name, "%03d", taken);
+        std::vector<std::uint8_t> crop;
+        int ow = W, oh = H;
+        if (cw > 0 && ch > 0) {
+            ow = std::min(cw, W - cx); oh = std::min(ch, H - cy);
+            for (int y = 0; y < oh; ++y)
+                crop.insert(crop.end(), px.begin() + static_cast<std::ptrdiff_t>(((cy + y) * W + cx) * 4), px.begin() + static_cast<std::ptrdiff_t>(((cy + y) * W + cx + ow) * 4));
+        }
+        (void)imageio::write_png(dir + "/" + name + ".png", crop.empty() ? px : crop, ow, oh);
+        std::ofstream o(dir + "/" + name + ".txt");
+        for (const auto& l : rt.model().tab().grid->lines) {
+            std::string row;
+            for (const auto& c : l.cells) row += c.text.empty() ? std::string{" "} : c.text;
+            while (!row.empty() && row.back() == ' ') row.pop_back();
+            o << row << '\n';
+        }
+        ++taken;
+    }
+    std::printf("snap: %d frames in %s\n", taken, dir.c_str());
+    return 0;
+}
 if (shot == "idle") {   // a REAL shell, at rest and running a command: how many frames, and who asks
     using clk = std::chrono::steady_clock;
     rt.settle([](const auto& m) { return static_cast<bool>(m.tab().pty); }, std::chrono::seconds(3));
@@ -734,10 +860,12 @@ if (shot.starts_with("replay:")) {   // --replay FILE [HAND_REPLAY_CHUNK=n]: a r
     const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     const std::size_t chunk = std::getenv("HAND_REPLAY_CHUNK") ? static_cast<std::size_t>(std::atol(std::getenv("HAND_REPLAY_CHUNK"))) : 1024;
     rt.window().drive_frames(true);
+    Vec2 win_size = size;   // the window as it ends (the PNG's width comes from it)
     if (const char* gs = std::getenv("HAND_REPLAY_GRID")) {   // the size the capture was made at: grow/shrink the window to it
         int gc = 0, gr = 0;
         if (std::sscanf(gs, "%dx%d", &gc, &gr) == 2) {
-            Vec2 sz = size;
+            Vec2& sz = win_size;
+            sz = size;
             for (int k = 0; k < 8; ++k) {
                 const auto& t = *rt.model().tab().term;
                 if (t.cols() == gc && t.rows() == gr) break;
@@ -758,6 +886,8 @@ if (shot.starts_with("replay:")) {   // --replay FILE [HAND_REPLAY_CHUNK=n]: a r
         return false;
     };
     bool bar_seen = false;
+    const bool stale_check = std::getenv("HAND_REPLAY_STALE") != nullptr;   // HAND_REPLAY_STALE=1: every drawn frame against a fresh draw (slow)
+    int stale_frames = 0, glide_frames = 0;
     if (!std::getenv("HAND_REPLAY_COLD")) {   // once through first (HAND_REPLAY_COLD=1: don't): every glyph in the atlas, so what's timed is the steady state
         for (std::size_t i = 0; i < bytes.size(); i += chunk) { rt.send(hand::App::Msg{hand::App::Output{bytes.substr(i, chunk)}}); rt.tick(); }
         rt.send(hand::App::Msg{hand::App::Output{"\x1b[?2026l\x1b[r\x1b" "c"}});
@@ -797,26 +927,82 @@ if (shot.starts_with("replay:")) {   // --replay FILE [HAND_REPLAY_CHUNK=n]: a r
         }
         rt.tick();
         step_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        if (stale_check && !rt.model().tab().term->frame_open()) {   // the frame the loop drew vs the same screen drawn from scratch: any difference is a stale pixel
+            rt.window().set_raster(true);
+            for (int settle = 0; settle < 4; ++settle) rt.tick();   // a glide or a fade finishes: what's left is not animation
+            const auto natural = rt.window().read_pixels();
+            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) { mm.tab().grid_key = 0; }}});
+            rt.tick();
+            const auto fresh = rt.window().read_pixels();
+            rt.window().set_raster(raster);
+            std::size_t differ = 0;
+            int dx0 = 1 << 30, dy0 = 1 << 30, dx1 = -1, dy1 = -1;
+            const int PW = static_cast<int>(win_size.x * 2.0f);
+            if (natural.size() == fresh.size())
+                for (std::size_t k = 0; k + 3 < natural.size(); k += 4)
+                    if (natural[k] != fresh[k] || natural[k + 1] != fresh[k + 1] || natural[k + 2] != fresh[k + 2]) {
+                        ++differ;
+                        const int px_ = static_cast<int>((k / 4) % static_cast<std::size_t>(PW)), py_ = static_cast<int>((k / 4) / static_cast<std::size_t>(PW));
+                        dx0 = std::min(dx0, px_); dx1 = std::max(dx1, px_); dy0 = std::min(dy0, py_); dy1 = std::max(dy1, py_);
+                    }
+            if (differ) {
+                ++stale_frames;
+                if (stale_frames <= 3) {   // the two pictures, for the eye
+                    const int Hh = static_cast<int>(natural.size() / 4 / static_cast<std::size_t>(PW));
+                    (void)imageio::write_png("/tmp/stale_" + std::to_string(stale_frames) + "_drawn.png", natural, PW, Hh);
+                    (void)imageio::write_png("/tmp/stale_" + std::to_string(stale_frames) + "_fresh.png", fresh, PW, Hh);
+                }
+                if (stale_frames <= 12)
+                    std::printf("stale: after byte %zu the drawn frame differs from a fresh draw in %zu pixels (x %d..%d, y %d..%d; cells %.0f..%.0f x %.0f..%.0f)\n", i + chunk, differ, dx0, dx1, dy0, dy1,
+                                dx0 / (rt.model().metrics.cell_w * 2.0f), dx1 / (rt.model().metrics.cell_w * 2.0f), dy0 / (rt.model().metrics.cell_h * 2.0f), dy1 / (rt.model().metrics.cell_h * 2.0f));
+            }
+        }
         if (const char* sl = std::getenv("HAND_REPLAY_SLOW"); sl && step_ms.back() > std::atof(sl))
             std::printf("    slow step at byte %zu: %.2f ms (history %d, %s)\n", i, step_ms.back(), rt.model().tab().term->history(),
                         rt.model().tab().term->frame_open() ? "frame open" : "drawn");
         ++frames;
         if (rt.model().tab().out_shift > 0.0f && !rt.model().tab().term->scrolls_whole_screen()) ++glides;
+        if (rt.model().tab().out_shift > 0.0f) ++glide_frames;
         if (!rt.model().tab().grid || rt.model().tab().term->alt_screen()) continue;
         if (bar_drawn()) { bar_seen = true; ++bar_frames; }
         else if (bar_seen) ++torn;   // the bar was there, and this frame lost it
     }
     const double all_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_all).count();
     for (int i = 0; i < 20; ++i) rt.tick();
+    if (const char* dump = std::getenv("HAND_REPLAY_TEXT")) {   // the grid as it ends, one line per row (diff it against another emulator)
+        std::ofstream o(dump);
+        for (const auto& l : rt.model().tab().grid->lines) {
+            std::string row;
+            for (const auto& c : l.cells) row += c.text.empty() ? std::string{" "} : c.text;
+            while (!row.empty() && row.back() == ' ') row.pop_back();
+            o << row << '\n';
+        }
+    }
+    if (const char* cells = std::getenv("HAND_REPLAY_CELLS")) {   // every cell with its colours and flags, to diff against another emulator
+        std::ofstream o(cells);
+        int row = 0;
+        for (const auto& l : rt.model().tab().grid->lines) {
+            int col = 0;
+            for (const auto& c : l.cells) {
+                if (c.width != 0)
+                    o << row << '\t' << col << '\t' << (c.text.empty() ? " " : c.text) << '\t' << (c.default_fg ? -1 : static_cast<long>(c.fg)) << '\t'
+                      << (c.default_bg ? -1 : static_cast<long>(c.bg)) << '\t' << c.flags << '\n';
+                ++col;
+            }
+            ++row;
+        }
+    }
     if (const char* png = std::getenv("HAND_REPLAY_PNG")) {   // the screen as it ends, for the eye (a glyph sheet)
         rt.window().set_raster(true);
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) { mm.tab().grid_key = 0; }}});
         rt.tick();
         const auto px = rt.window().read_pixels();
-        const int W = static_cast<int>(size.x * 2.0f);
+        const int W = static_cast<int>(win_size.x * 2.0f);
         const int H = static_cast<int>(px.size() / 4 / static_cast<std::size_t>(W));
         (void)imageio::write_png(png, px, W, H);
     }
+    std::printf("replay: the screen was gliding (a line scrolled in, easing out) on %d of %d frames\n", glide_frames, frames);
+    if (stale_check) std::printf("replay: %d of %d frames differ from a fresh draw of the same screen\n", stale_frames, frames);
     std::printf("replay: %dx%d grid, %zu bytes in %zu-byte reads, %d frames; the bar drawn on %d, missing on %d after it showed; glides under a region %d; history %d rows\n",
                 rt.model().tab().term->cols(), rt.model().tab().term->rows(),
                 bytes.size(), chunk, frames, bar_frames, torn, glides, rt.model().tab().term->history());

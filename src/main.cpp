@@ -187,6 +187,8 @@ int main(int argc, char** argv) {
         else if (a == "--bench") { mode = Mode::png; shot = "bench"; }
         else if (a == "--panelag") { mode = Mode::png; shot = "panelag"; }
         else if (a == "--motion") { mode = Mode::png; shot = "motion"; if (cfg.shell_cli.empty()) { cfg.shell_cli = hand::self_exe(); cfg.shell_args = {"--cat"}; } }
+        // --snap [CMD]: CMD (or the shell) run for real and photographed over time (HAND_SNAP_*, see shots.cpp)
+        else if (a == "--snap") { mode = Mode::png; shot = "snap"; if (i + 1 < argc && argv[i + 1][0] != '-') cfg.shell_cli = argv[++i]; }
         else if (a == "--idle") { mode = Mode::png; shot = "idle"; if (i + 1 < argc && argv[i + 1][0] != '-') cfg.shell_cli = argv[++i]; }
         // --echo / --flood default to hand's own `cat` / `yes` (src/cli/fixtures.cpp): the same
         // program on every OS, no coreutils needed; argv given split, so a path with spaces is fine.
@@ -220,7 +222,7 @@ int main(int argc, char** argv) {
         if (!problems.empty()) std::fprintf(stderr, "hand: %s:\n%s", hand::config_path().c_str(), problems.c_str());
     }
     startup::mark("hand: config loaded");
-    cfg.demo = mode != Mode::window && shot != "flood" && shot != "echo" && shot != "idle" && shot != "drag" && shot != "scrollback";
+    cfg.demo = mode != Mode::window && shot != "snap" && shot != "flood" && shot != "echo" && shot != "idle" && shot != "drag" && shot != "scrollback";
     if (shot == "scrollback") cfg.scrollback = std::getenv("HAND_SB_LINES") ? static_cast<float>(std::atoi(std::getenv("HAND_SB_LINES"))) : 100000.0f;
     // Scripted shots in any colour scheme: HAND_SCHEME="Clu" (by name).
     if (const char* sch = std::getenv("HAND_SCHEME"); sch && *sch && mode != Mode::window)
