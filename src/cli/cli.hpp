@@ -51,3 +51,9 @@ struct Shot { std::string name; std::string out; };
 }
 
 }  // namespace hand::cli
+
+// Every suite drives one runtime; without these each of the ~25 files that
+// name it re-instantiated the whole app host, the jaal kernel and the message
+// visitors (most of a 70 s compile). runtime.cpp holds the single instance.
+extern template class mayag::headless_app<hand::App>;
+extern template class mayag::window_host<hand::App, mayag::platform::Headless>;

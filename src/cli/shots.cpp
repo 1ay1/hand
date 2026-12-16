@@ -64,6 +64,17 @@ if (shot == "bench") {
     rt.send(hand::App::Msg{hand::App::Output{s}});
     for (int i = 0; i < 20; ++i) rt.tick();
     using clk = std::chrono::steady_clock;
+    // HAND_BENCH_ONLY=<prefix> runs the scenarios whose label starts with it,
+    // and skips the set-up of the groups that hold none (a 10k-line history, a
+    // 1 MB `yes` flood, a 100k-line file), which used to run regardless and
+    // blur a profile of one scenario.
+    const auto in_group = [](std::initializer_list<std::string_view> labels) {
+        const char* only = std::getenv("HAND_BENCH_ONLY");
+        if (only == nullptr || *only == '\0') return true;
+        const std::string_view o{only};
+        for (const auto l : labels) if (l.starts_with(o) || o.starts_with(l)) return true;
+        return false;
+    };
     const auto run = [&](const char* what, auto&& poke) {
         if (const char* only = std::getenv("HAND_BENCH_ONLY"); only && !std::string_view{what}.starts_with(only)) return;
         static const int N = std::getenv("HAND_BENCH_LOOP") ? std::atoi(std::getenv("HAND_BENCH_LOOP")) : 120;
@@ -120,7 +131,7 @@ if (shot == "bench") {
         rt.send(hand::App::Msg{hand::App::PaneResize{false, 0.0f, true}});
         rt.send(hand::App::Msg{hand::App::TogglePane{}});
     }
-    {   // the file pane's edge, dragged 3 px a frame over a FULL scrollback (10k lines of 120 chars)
+    if (in_group({"toe resize", "pane open", "dragging the pane", "  ..."})) {   // the file pane's edge, dragged 3 px a frame over a FULL scrollback (10k lines of 120 chars)
         std::string hist;
         for (int i = 0; i < 10000; ++i)
             hist += "\x1b[32m" + std::to_string(i) + "\x1b[0m " + std::string(110, static_cast<char>('a' + i % 26)) + "\r\n";
@@ -154,7 +165,7 @@ if (shot == "bench") {
     std::printf("  damage: %.1f%% of tiles reused, %llu mismatches\n",
                 100.0 * static_cast<double>(rt.window().tiles_reused()) / static_cast<double>(std::max<std::uint64_t>(rt.window().tiles_total(), 1)),
                 static_cast<unsigned long long>(rt.window().damage_mismatches()));
-    {   // `yes`: the pty reader hands over 1 MB of "y\n" per wakeup, as fast as it can
+    if (in_group({"yes"})) {   // `yes`: the pty reader hands over 1 MB of "y\n" per wakeup, as fast as it can
         std::string y;
         y.reserve(1u << 20);
         while (y.size() + 2 <= (1u << 20)) y += "y\r\n";
@@ -174,7 +185,7 @@ if (shot == "bench") {
         std::printf("  %-26s %6.3f ms/MB   (feed %.3f, worst frame %.2f ms, %.0f MB/s, history %d)\n", "yes (1 MB/frame)",
                     total / N, feed / N, worst, N * 1000.0 / total, rt.model().tab().term->history());
     }
-    {   // the editor on a big file: 100k lines of C++ (~4 MB)
+    if (in_group({"editor"})) {   // the editor on a big file: 100k lines of C++ (~4 MB)
         std::string text;
         text.reserve(5u << 20);
         for (int i = 0; i < 100000; ++i)
