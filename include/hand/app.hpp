@@ -31,7 +31,7 @@ struct App {
     /// never the UI thread (a pty write, a save); `task` (core): one that may
     /// block for long, on the pool.
     using Cmd = mayag::Cmd<Msg, mayag::set_title, mayag::write_clipboard, mayag::read_clipboard, mayag::window_action,
-                           mayag::load_font, mayag::font_features, mayag::text_look, mayag::upload_image, mayag::release_image, mayag::world>;
+                           mayag::load_font, mayag::font_features, mayag::text_look, mayag::text_lcd, mayag::upload_image, mayag::release_image, mayag::world>;
     using Sub = mayag::Sub<Msg>;
     /// update is handed the step's time (jaal reads the clock, never hand).
     using Clock = mayag::SteadyClock;

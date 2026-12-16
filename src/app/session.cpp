@@ -232,6 +232,7 @@ App::Cmd App::init(Model& m, const Flags& f) {
     // font.features: the terminal face's OpenType features (ss01, cv05=2, -calt)
     if (!m.cfg.font_features.empty()) cmds.push_back(mayag::SetFontFeatures{family_of(m.cfg), m.cfg.font_features});
     if (m.cfg.font_look != 0) cmds.push_back(mayag::SetTextLook{m.cfg.font_look == 1});   // font.look
+    if (m.cfg.lcd_mode() != 0) cmds.push_back(mayag::SetTextLcd{static_cast<std::uint8_t>(m.cfg.lcd_mode())});   // font.antialias
     // the host book (prod detection on tabs needs it before the picker ever opens)
     if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::load_hosts, m.ssh.sources, false));
     if (m.cfg.files_open) {

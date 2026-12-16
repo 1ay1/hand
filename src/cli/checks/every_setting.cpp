@@ -39,6 +39,9 @@ void every_setting([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Che
             x.out.push_back({SE::Op::step, i, 0.0f, delta});
         }}}});
         rt.tick();
+        if (s.section == "font" && s.key == "antialias")
+            ok(rt.model().cfg.font_antialias == 1 && rt.model().fonts->config().lcd == mayag::typo::LcdMode::rgb,
+               "font.antialias reaches the glyph rasteriser (lcd-rgb: subpixel coverage)");
         const auto after = hand::setting_specs(rt.model().cfg)[i];
         if (after.value != hand::setting_specs(before)[i].value) ++changed;
         else stuck += " " + s.section + "." + s.key;

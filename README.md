@@ -75,7 +75,7 @@ command by name, with its key.
 Everything about it is a setting on the **Editor** page (`editor.*` in
 `hand.vibe`):
 
-- **Look:** font size, line height, ligatures, the glyph look (macOS weight or thin FreeType), the caret's shape, line numbers
+- **Look:** font size, line height, ligatures, the glyph look (macOS weight or thin FreeType), greyscale or subpixel (LCD) antialiasing, the caret's shape, line numbers
   (on / relative / off), indent guides, the current line, occurrence
   highlights, rainbow brackets, visible whitespace, sticky scroll, the
   minimap, the git gutter, two rulers.

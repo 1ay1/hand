@@ -87,6 +87,9 @@ const std::vector<Row>& rows() {
         {"font", "look", "how glyphs are drawn: macos (heavier stems, as on a Mac) or freetype (thin, exact outlines, light hinting)", Kind::choice, 0, 1, 1, 0, "", 1,
          [](const Config&) { return std::vector<std::string>{"macos", "freetype"}; },
          GET(c.font_look), SET(c.font_look = std::clamp(static_cast<int>(v), 0, 1))},
+        {"font", "antialias", "greyscale, or subpixel (lcd-rgb / lcd-bgr: the colour stripe of your display; sharper, off over a translucent window)", Kind::choice, 0, 2, 1, 0, "", 1,
+         [](const Config&) { return std::vector<std::string>{"greyscale", "lcd-rgb", "lcd-bgr"}; },
+         GET(c.font_antialias), SET(c.font_antialias = std::clamp(static_cast<int>(v), 0, 2))},
 
         {"colors", "scheme", "913 schemes from iTerm2-Color-Schemes", Kind::cycle, 0, 0, 0, 0, "", 1, scheme_names,
          GET(scheme_index(c)), SET(c.scheme = static_cast<std::size_t>(v) == default_scheme() ? -1 : static_cast<int>(v))},

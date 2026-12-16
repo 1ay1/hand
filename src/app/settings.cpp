@@ -97,6 +97,7 @@ App::Cmd App::sync_fonts(Model& m, const Config& before, bool settled) {
     if (!t.empty() && (t != term_font_name(before) || settled)) load(kTermRole, t);
     if (!u.empty() && (u != ui_font_name(before) || settled)) load(kUiRole, u);
     if (m.cfg.font_look != before.font_look) cmds.push_back(mayag::SetTextLook{m.cfg.font_look == 1});
+    if (m.cfg.lcd_mode() != before.lcd_mode()) cmds.push_back(mayag::SetTextLcd{static_cast<std::uint8_t>(m.cfg.lcd_mode())});
     return Cmd::batch(std::move(cmds));
 }
 

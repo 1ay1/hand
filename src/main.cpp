@@ -230,6 +230,9 @@ int main(int argc, char** argv) {
     // Scripted shots with font.features / font.ligatures: HAND_FEATURES="ss01 -calt" HAND_LIGATURES=0
     if (const char* fe = std::getenv("HAND_FEATURES"); fe && mode != Mode::window) cfg.font_features = fe;
     if (const char* li = std::getenv("HAND_LIGATURES"); li && *li && mode != Mode::window) cfg.font_ligatures = *li != '0';
+    // ... and font.antialias / font.look: HAND_ANTIALIAS=0|1|2 HAND_LOOK=0|1
+    if (const char* aa = std::getenv("HAND_ANTIALIAS"); aa && *aa && mode != Mode::window) cfg.font_antialias = std::clamp(*aa - '0', 0, 2);
+    if (const char* lk = std::getenv("HAND_LOOK"); lk && *lk && mode != Mode::window) cfg.font_look = std::clamp(*lk - '0', 0, 1);
     // every installed family, for the font menus (the database is cached:
     // ~10 ms, no face opened); the chosen ones the stack is built with
     const auto system_ui = typo::system::ui_font_families();

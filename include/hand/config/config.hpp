@@ -83,6 +83,15 @@ struct Config {
     /// same on every platform); 1 the thinner FreeType look: exact outlines
     /// and light vertical hinting.
     int   font_look = 0;
+    /// font.antialias: 0 greyscale (one coverage per pixel), 1 or 2 subpixel
+    /// (LCD) for an RGB or BGR stripe: one coverage per colour channel, three
+    /// times the horizontal detail on a display that has the stripe. Off
+    /// wherever it would fringe or cannot be blended: a translucent window,
+    /// and any renderer without per-channel blending.
+    int   font_antialias = 0;
+    /// The mode that is actually drawn (font.antialias, but never over a
+    /// translucent window, whose backdrop the stripe would colour).
+    [[nodiscard]] int lcd_mode() const noexcept { return opacity >= 0.999f ? font_antialias : 0; }
     /// font.features: OpenType features for the terminal's face, as kitty and
     /// Ghostty take them ("ss01 cv05=2 zero -calt"). Only in hand.vibe.
     std::string font_features;
