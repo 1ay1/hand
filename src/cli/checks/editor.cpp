@@ -290,9 +290,9 @@ void editor_in(Runtime& rt, Check& ok) {
         rt.send(App::Msg{App::FileLoaded{qs, "/tmp/hand-selftest/queue.txt", "a\n", "", false}});
         rt.send(App::Msg{mayag::Edit<App::Model>{[](App::Model& mm) { mm.cfg.demo = false; }}});   // real saves, answered by hand below
         rt.send(App::Msg{mayag::Edit<App::Model>{[](App::Model& mm) {
-            auto& d = *mm.tab().file;
-            d.saving = 7;   // a write is in flight
-            text_editor_ops::text(d.st, "b");
+            auto& fd = *mm.tab().file;
+            fd.saving = 7;   // a write is in flight
+            text_editor_ops::text(fd.st, "b");
         }}});
         rt.press_key(Key::s, primary());
         ok(rt.model().tab().file->save_again && rt.model().tab().file->saving == 7u, "saving while a write is in flight waits for it");

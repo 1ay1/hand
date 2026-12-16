@@ -20,8 +20,8 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    # a cold macOS build with GCC 16 takes ~2 h on the 3-core runner (it was
-    # cancelled at 75 min, 97/137 objects); ccache makes later runs short
+    # a cold macOS build with GCC 16 ran past 165 min on the 3-core runner;
+    # it builds with Homebrew clang now (the PCH's code compiled once)
     timeout-minutes: 180
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -46,12 +46,18 @@ jobs:
             # is not ours (they still run, they just do not gate)
             test: ctest --test-dir build --output-on-failure -LE "perf"
 
-          - name: macos-gcc
+          - name: macos-clang
             os: macos-15
-            # the runner's Apple clang predates P1061; Homebrew's GCC 16 has it
-            cxx: g++-16
-            cc: gcc-16
-            install: brew install gcc@16 ninja ccache
+            # the runner's Apple clang predates P1061; Homebrew's LLVM has it.
+            # Not GCC 16: without clang's PCH code (-fpch-codegen) every file
+            # re-optimises all of mayag, and a cold build (any mayag header
+            # change) ran past 165 min on the 3-core runner.
+            cxx: /opt/homebrew/opt/llvm/bin/clang++
+            cc: /opt/homebrew/opt/llvm/bin/clang
+            install: brew install llvm ninja ccache
+            # its libc++ is newer than the OS's: link and load that one
+            cmake_extra: >-
+              "-DCMAKE_EXE_LINKER_FLAGS=-L/opt/homebrew/opt/llvm/lib/c++ -Wl,-rpath,/opt/homebrew/opt/llvm/lib/c++ -L/opt/homebrew/opt/llvm/lib/unwind -lunwind"
             test: ctest --test-dir build --output-on-failure -LE "perf"
 
           - name: windows-msvc
@@ -99,7 +105,7 @@ jobs:
         if: matrix.name == 'windows-msvc'
 
       - name: Configure
-        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_C_COMPILER=${{ matrix.cc }}
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_C_COMPILER=${{ matrix.cc }} ${{ matrix.cmake_extra }}
         shell: bash
 
       - name: Build
