@@ -1,9 +1,12 @@
 [submodule "external/toe"]
 	path = external/toe
 	url = https://github.com/1ay1/toe
+	branch = main
 [submodule "external/mayag"]
 	path = external/mayag
 	url = https://github.com/1ay1/mayag
+	branch = main
 [submodule "external/vibe"]
 	path = external/vibe
 	url = https://github.com/1ay1/vibe
+	branch = main
