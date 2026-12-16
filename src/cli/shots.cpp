@@ -96,8 +96,14 @@ if (shot == "bench") {
         const double total = std::chrono::duration<double, std::milli>(clk::now() - t0).count() / N;
         const auto tiles = rt.window().tiles_total() - total0;
         const double reuse = tiles ? 100.0 * static_cast<double>(rt.window().tiles_reused() - reused0) / static_cast<double>(tiles) : 0.0;
-        std::printf("  %-26s %6.3f ms/frame   frame %.3f  view %.3f  cascade %.3f  layout %.3f  paint %.3f  raster %.3f  reuse %4.1f%%  worst %.2f\n",
-                    what, total, fold / N, view / N, cascade / N, layout / N, paint / N, render / N, reuse, worst);
+        double copy_ms = 0;   // what keeping a model to roll back to would cost every message
+        {
+            const auto c0 = clk::now();
+            for (int i = 0; i < 5; ++i) { const auto copy = rt.model(); (void)copy; }
+            copy_ms = std::chrono::duration<double, std::milli>(clk::now() - c0).count() / 5;
+        }
+        std::printf("  %-26s %6.3f ms/frame   frame %.3f  view %.3f  cascade %.3f  layout %.3f  paint %.3f  raster %.3f  reuse %4.1f%%  worst %.2f  model copy %.3f\n",
+                    what, total, fold / N, view / N, cascade / N, layout / N, paint / N, render / N, reuse, worst, copy_ms);
     };
     std::printf("hand frame pipeline (%dx%d, %d cols x %d rows)\n", static_cast<int>(size.x), static_cast<int>(size.y),
                 rt.model().tab().term->cols(), rt.model().tab().term->rows());

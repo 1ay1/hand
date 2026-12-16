@@ -239,7 +239,11 @@ int main(int argc, char** argv) {
     g_ui_font = cfg.ui_font_wanted;
     if (mode == Mode::window) g_term_fallback = cfg.font_fallback;
 
-    AppConfig ac{.title = "hand", .size = size, .decorated = cfg.decorations, .transparent = true, .option_as_alt = cfg.option_as_alt, .theme_morph = false, .fonts = scripted_fonts, .log_renderer = false};
+    // rollback_on_fault off: putting the model back after a throwing update
+    // costs a copy of it before EVERY message -- with a 100k-line file or a
+    // 50k-file index open, 1-2 ms a key. A throw is still caught and shown;
+    // the model stays as update left it.
+    AppConfig ac{.title = "hand", .size = size, .decorated = cfg.decorations, .transparent = true, .option_as_alt = cfg.option_as_alt, .theme_morph = false, .fonts = scripted_fonts, .log_renderer = false, .rollback_on_fault = false};
     switch (mode) {
         case Mode::window:
             // the fonts load on mayag's worker while the window opens; the
