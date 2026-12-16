@@ -78,6 +78,11 @@ Pty::Started Pty::start(const PtySpec& spec) {
         ::setenv("TERM", "xterm-256color", 1);
         ::setenv("COLORTERM", "truecolor", 1);
         ::setenv("TERM_PROGRAM", "hand", 1);
+        // hand holds a DEC 2026 frame until it closes (term.cpp), so a program that
+        // paints in synchronized frames shows each whole -- no half-drawn spinner or
+        // tape between its erase and its redraw. Programs find that out from the
+        // environment (maya's env_supports_synchronized_output knows no "hand"), so say it.
+        ::setenv("MAYA_FORCE_SYNC", "1", 0);
         ::unsetenv("COLUMNS");
         ::unsetenv("LINES");
         reset_signals();
