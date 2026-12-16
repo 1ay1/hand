@@ -108,6 +108,15 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
     }
     if (const auto& r = remote_of(se); r && se.link.dropped && se.link.retry_at >= 0.0) ti.running = true;   // reconnecting: the ring turns
     if (const auto& r = remote_of(se); r && se.link.launched && !se.link.dropped && !se.link.answered) ti.running = true;   // connecting: so does it
+    // the program's own progress (OSC 9;4): the ring fills, red on error; an
+    // indeterminate one turns
+    if (se.progress.state != Progress::State::none) {
+        ti.running = true;
+        if (se.progress.state != Progress::State::indeterminate) {
+            ti.progress = se.progress.percent;
+            ti.progress_error = se.progress.state == Progress::State::error;
+        }
+    }
     return ti;
 }
 

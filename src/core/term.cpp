@@ -303,6 +303,12 @@ Effects Term::feed(std::string_view bytes, std::int64_t now_ms) {
             else if constexpr (std::is_same_v<T, toe::SetTitle>) { fx.title = std::move(x.title); fx.title_set = true; }
             else if constexpr (std::is_same_v<T, toe::SetClipboard>) { fx.clipboard = std::move(x.text); fx.clipboard_set = true; }
             else if constexpr (std::is_same_v<T, toe::RingBell>) fx.bell = true;
+            else if constexpr (std::is_same_v<T, toe::Notify>)
+                fx.notes.push_back(Note{.title = std::move(x.title), .body = std::move(x.body), .id = std::move(x.id),
+                                        .when = static_cast<Note::When>(x.when), .urgency = x.urgency,
+                                        .close = x.close, .expire_ms = x.expire_ms});
+            else if constexpr (std::is_same_v<T, toe::Progress>)
+                fx.progress = Progress{.state = static_cast<Progress::State>(x.state), .percent = x.percent};
         }, c);
     }
     // DEC 2026: a frame left open by this chunk is held (frame_held) until it

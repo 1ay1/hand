@@ -16,6 +16,7 @@
 //   remote.cpp  sftp: list, get, put
 
 #include <hand/app.hpp>
+#include <hand/core/proc.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -62,6 +63,9 @@ void remove_folder(HostSources s, std::string name);
 
 // ── the desktop (src/app/fx/os.cpp) ────────────────────────────────────────
 void open_detached(std::vector<std::string> argv);
+/// A desktop notification (proc::notify), off the UI thread.
+using DesktopNote = proc::DesktopNote;
+void notify(DesktopNote n);
 /// A link: `launcher` from hand.vibe, or the system's opener when it is empty.
 void open_url(std::string launcher, std::string url);
 void open_path(std::string path);

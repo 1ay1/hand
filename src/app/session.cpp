@@ -321,7 +321,37 @@ App::Cmd frame_due(const Session& se, std::uint64_t opened_before) {
 
 /// Output for a tab that is not in front: fed and marked unread, and a long
 /// command finishing there is announced, naming the tab.
-void feed_background(Model& m, std::size_t i, const std::string& bytes) {
+/// The program's own notifications (OSC 9 / 777 / 99) and progress (OSC
+/// 9;4). A notification goes to the desktop when you are not looking at its
+/// tab (another tab in front, or hand not focused) and shows as a card in the
+/// window either way; o=unfocused / o=invisible ones only when you are not
+/// looking. A flood reaches the desktop at most once a second per tab (the
+/// card always shows the latest).
+App::Cmd take_notes(Model& m, std::size_t i, const Effects& fx) {
+    Session& se = m.at(i);
+    if (fx.progress) se.progress = *fx.progress;
+    if (fx.notes.empty()) return {};
+    std::vector<App::Cmd> cmds;
+    const bool looking = m.focused && i == m.active();
+    const std::string where = i == m.active() ? std::string{} : "tab " + std::to_string(i + 1) + " \u00B7 ";
+    for (const auto& n : fx.notes) {
+        if (n.close) continue;   // (closing one on the desktop needs the daemon's id: not kept)
+        if (n.when != Note::When::always && looking) continue;
+        if (!looking && !m.cfg.demo && m.time - se.note_at >= 1.0) {
+            se.note_at = m.time;
+            cmds.push_back(App::Cmd::run(fx::notify, fx::DesktopNote{
+                .title = n.title, .body = n.body,
+                .tag = n.id.empty() ? std::string{} : std::to_string(se.sid.get()) + "-" + n.id,
+                .urgency = n.urgency, .expire_ms = n.expire_ms}));
+        }
+        m.toast.card = Toast{.title = where + n.title, .body = n.body,
+                             .kind = n.urgency >= 2 ? Toast::Kind::warning : Toast::Kind::info};
+        ++m.toast.serial;
+    }
+    return App::Cmd::batch(std::move(cmds));
+}
+
+App::Cmd feed_background(Model& m, std::size_t i, const std::string& bytes) {
     Session& se = m.at(i);
     const Effects fx = se.term->feed(bytes, m.wall_ms);
     se.input += fx.reply;   // query answers go back to the program
@@ -330,9 +360,11 @@ void feed_background(Model& m, std::size_t i, const std::string& bytes) {
     se.unread = true;
     se.bytes += bytes.size();
     se.grid_key = 0;
+    App::Cmd notes = take_notes(m, i, fx);
     // a long command finished in a background tab: say so, naming the tab
     for (const auto& c : se.term->finished_since(se.notified)) {
         se.notified = c.id;
+        se.progress = {};   // a progress its program left behind ends with the command
         if (m.cfg.notify_after <= 0.0f || static_cast<double>(c.duration_ms) / 1000.0 < m.cfg.notify_after) continue;
         m.toast.card = Toast{.title = (c.exit_code == 0 ? "\u2713 tab " : "\u2717 tab ") + std::to_string(i + 1) + " " +
                                  (c.exit_code == 0 ? "done" : "failed (" + std::to_string(c.exit_code) + ")"),
@@ -340,6 +372,7 @@ void feed_background(Model& m, std::size_t i, const std::string& bytes) {
                         .kind = c.exit_code == 0 ? Toast::Kind::success : Toast::Kind::error};
         ++m.toast.serial;
     }
+    return notes;
 }
 }  // namespace
 
@@ -350,14 +383,14 @@ App::Cmd App::update(Model& m, Output o) {
         ~GiveBack() { if (c) (*c)->give_back(); }
     } give_back{o.credit};
     if (o.sid != kNoSession && o.sid != m.tab().sid) {   // a background tab (or a shell already gone)
-        Cmd due;
+        Cmd due, notes;
         if (const auto i = m.tabs.find(o.sid)) {
             if (m.at(*i).link.launched && !o.bytes.empty()) m.at(*i).link.answered = true;   // the server spoke: connected
             const std::uint64_t opened = m.at(*i).term->frames_opened();
-            feed_background(m, *i, o.bytes);
+            notes = feed_background(m, *i, o.bytes);
             due = frame_due(m.at(*i), opened);
         }
-        return Cmd::batch(std::move(due), probe_soon(m));
+        return Cmd::batch(std::move(due), std::move(notes), probe_soon(m));
     }
     const bool first_word = m.tab().link.launched && !m.tab().link.answered && !o.bytes.empty();
     if (m.tab().link.launched && !o.bytes.empty()) m.tab().link.answered = true;   // the server spoke (a banner, a password prompt, a shell): connected
@@ -419,9 +452,11 @@ App::Cmd App::update(Model& m, Output o) {
     if (fx.title_set) { m.tab().title = fx.title.empty() ? "hand" : fx.title; cmds.push_back(SetTitle{m.tab().title}); }
     if (fx.bell) m.tab().bell = false;   // seen: it is the tab you are looking at
     if (fx.clipboard_set) cmds.push_back(WriteClipboard{fx.clipboard});
+    cmds.push_back(take_notes(m, m.active(), fx));   // the program's own notifications and progress
     // shell integration: a long command finished while you were away -> tell you
     for (const auto& c : m.tab().term->finished_since(m.tab().notified)) {
         m.tab().notified = c.id;
+        m.tab().progress = {};   // a progress its program left behind ends with the command
         const double secs = static_cast<double>(c.duration_ms) / 1000.0;
         if (m.cfg.notify_after <= 0.0f || secs < m.cfg.notify_after) continue;
         std::string cmd = m.tab().term->command_text(c);
@@ -432,9 +467,8 @@ App::Cmd App::update(Model& m, Output o) {
         const std::string title = c.exit_code == 0 ? "\u2713 done in " + std::string{took}
                                                    : "\u2717 failed (" + std::to_string(c.exit_code) + ") after " + took;
         if (!m.focused && !m.cfg.demo)
-            cmds.push_back(Cmd::run(fx::open_detached, std::vector<std::string>{"notify-send", "-a", "hand", "-u",
-                                                                               c.exit_code == 0 ? "normal" : "critical", title,
-                                                                               cmd.empty() ? "command finished" : cmd}));
+            cmds.push_back(Cmd::run(fx::notify, fx::DesktopNote{.title = title, .body = cmd.empty() ? "command finished" : cmd,
+                                                                  .urgency = c.exit_code == 0 ? 1 : 2}));
         m.toast.card = Toast{.title = title, .body = cmd, .kind = c.exit_code == 0 ? Toast::Kind::success : Toast::Kind::error};
         ++m.toast.serial;
     }

@@ -131,6 +131,17 @@ struct Trashed { std::vector<std::string> to; std::string error; };
 /// free desktops, the shell's association on Windows). Detached: never waits
 /// for the browser it starts.
 void open_url(const std::string& url);
+/// A desktop notification. `tag`: a later one with the same tag replaces it
+/// (where the notification daemon honours that); `urgency` 0 low, 1 normal,
+/// 2 critical; `expire_ms` -1 the daemon's policy, 0 never. notify-send on
+/// the free desktops, osascript on macOS; detached. False where there is no
+/// way (Windows, for now): the caller shows its own.
+struct DesktopNote {
+    std::string title, body, tag;
+    int urgency = 1;
+    int expire_ms = -1;
+};
+bool notify(const DesktopNote& n);
 /// This machine's name, as a shell would report it in OSC 7.
 [[nodiscard]] std::string host_name();
 /// A fresh temp file path (not created).

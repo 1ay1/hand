@@ -286,6 +286,10 @@ void open_url(const std::string& url) {
     shell_open(widen(url).c_str(), nullptr);
 }
 
+// (a toast needs an AppUserModelID and a registered shortcut: not yet; the
+// caller shows its own card)
+bool notify(const DesktopNote&) { return false; }
+
 std::string host_name() {
     wchar_t buf[256];
     DWORD n = 256;

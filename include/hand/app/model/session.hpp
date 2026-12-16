@@ -276,6 +276,8 @@ struct Session {
     // what the tab strip shows while it is in the background
     bool                    unread = false;
     bool                    bell = false;
+    Progress                progress{};           ///< the program's, from OSC 9;4 (the tab's ring fills)
+    double                  note_at = -10.0;      ///< when its last desktop notification went out (a flood is held to a few)
     /// Output since the tab opened. Never reset: the activity sample keeps its
     /// own mark, so a reader of the total (the echo gate, flood's MB/s) can't
     /// race the 1 Hz sample -- it did, and a key's echo read as lost.

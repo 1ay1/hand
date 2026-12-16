@@ -24,6 +24,23 @@
 
 namespace hand {
 
+/// A desktop notification the program asked for (OSC 9, OSC 777, OSC 99).
+struct Note {
+    std::string title, body;
+    std::string id;   ///< OSC 99 i=: replaces an earlier one with the same id ("": never)
+    enum class When : std::uint8_t { always, unfocused, invisible };
+    When when = When::always;   ///< show it only when the tab lacks focus / is not visible
+    int  urgency = 1;           ///< 0 low, 1 normal, 2 critical
+    bool close = false;         ///< close notification `id` instead
+    int  expire_ms = -1;        ///< -1 the daemon's policy, 0 never
+};
+/// The program's progress (OSC 9;4), for the tab's ring.
+struct Progress {
+    enum class State : std::uint8_t { none, normal, error, indeterminate, paused };
+    State state = State::none;
+    int   percent = 0;
+};
+
 /// What the host must do after feeding output.
 struct Effects {
     std::string reply;          ///< bytes to write back to the pty (query answers)
@@ -32,6 +49,8 @@ struct Effects {
     std::string clipboard;      ///< OSC 52 copy
     bool        clipboard_set = false;
     bool        bell = false;
+    std::vector<Note> notes;    ///< notifications to show
+    std::optional<Progress> progress;   ///< set: the program's progress changed
 };
 
 class Term {

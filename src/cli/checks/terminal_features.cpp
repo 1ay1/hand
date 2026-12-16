@@ -197,6 +197,22 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
         feed("\a");
         ok(rt.model().tab().bell_at >= 0.0, "BEL with shake on is seen");
         rt.send(hand::App::Msg{E2{[](hand::App::Model& m) { m.cfg.bell_shake = false; }}});
+        // the program's progress (OSC 9;4) and notifications (OSC 9 / 777 /
+        // 99) -- focused, so nothing goes to the real desktop from here
+        rt.send(hand::App::Msg{E2{[](hand::App::Model& m) { m.focused = true; }}});
+        feed("\x1b]9;4;1;40\x1b\\");
+        ok(rt.model().tab().progress.state == hand::Progress::State::normal && rt.model().tab().progress.percent == 40,
+           "OSC 9;4;1;40 fills the tab's ring to 40%");
+        feed("\x1b]9;4;0\x1b\\");
+        ok(rt.model().tab().progress.state == hand::Progress::State::none, "...and OSC 9;4;0 takes it away");
+        feed("\x1b]777;notify;Build;all targets\x1b\\");
+        ok(rt.model().toast.card && rt.model().toast.card->title == "Build" && rt.model().toast.card->body == "all targets",
+           "OSC 777 notify shows as a card while you look at its tab");
+        feed("\x1b]99;i=q:o=unfocused;quiet\x1b\\");
+        ok(rt.model().toast.card && rt.model().toast.card->title == "Build",
+           "an o=unfocused notification (OSC 99) is dropped while you look");
+        feed("\x1b]9;tests passed\x1b\\");
+        ok(rt.model().toast.card && rt.model().toast.card->title == "tests passed", "OSC 9 text is a notification");
         rt.window().drive_frames(false);
     }
     // smooth cursor

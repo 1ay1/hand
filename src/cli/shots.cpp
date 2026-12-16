@@ -1315,7 +1315,7 @@ if (shot == "editor" || shot == "editor-find" || shot == "editor-deep" || shot =
 }
 if (shot == "tabs") {
     using E3 = mayag::Edit<hand::App::Model>;
-    const char* outs[] = {"\x1b]7;file://h/home/u/src/hand\a\x1b]133;A\a\u276F \x1b]133;B\acargo build\r\n\x1b]133;C\a   Compiling hand\r\n",
+    const char* outs[] = {"\x1b]7;file://h/home/u/src/hand\a\x1b]133;A\a\u276F \x1b]133;B\acargo build\r\n\x1b]133;C\a   Compiling hand\r\n\x1b]9;4;1;65\a",
                           "\x1b]7;file://h/home/u/notes\a\x1b]133;A\a\u276F \x1b]133;B\amake test\r\n\x1b]133;C\aerror\r\n\x1b]133;D;2\a",
                           "\x1b]7;file://h/var/log\a\x1b]133;A\a\u276F \x1b]133;B\atail -f syslog\r\n\x1b]133;C\a"};
     for (int t = 0; t < 3; ++t) {
