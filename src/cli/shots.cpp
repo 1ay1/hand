@@ -1045,6 +1045,18 @@ if (shot == "glyphs") {   // what the grid draws itself, and the decorations it 
     const auto& mt = rt.model().metrics;
     std::printf("glyphs: cell %.3f x %.3f  dpi %.2f  font %.2f\n", mt.cell_w, mt.cell_h, rt.model().dpi, rt.model().font_size);
 }
+if (shot == "tofu") {   // characters no installed font draws: each is a labelled box (U+134xx reads 134/XX), never blank
+    rt.send(hand::App::Msg{hand::App::Output{std::string{
+        "\x1b[2J\x1b[H"
+        "latin A\u00e9  cjk \u4e2d\u6587  snow \u2603\r\n"
+        "hieroglyphs \U00013400\U00013401\U00013500\U00013600  CJK ext B \U00020000\U00020001\U0002A700\r\n"
+        "rare but installed \U0001FBF0 \u037f \u20b7 \u20bb \u0528 \u13f6\r\n"
+        "unassigned \u0378 \u0379  private use \ue000 \U0010FFFD  tangut \U00017000\U00017100\r\n"
+        "between ordinary text: a\U00013400b\U00020000c done\r\n\x1b[?25l"}}});
+    for (int i = 0; i < 4; ++i) rt.tick();
+    const auto& mt = rt.model().metrics;
+    std::printf("tofu: cell %.3f x %.3f  font %.2f\n", mt.cell_w, mt.cell_h, rt.model().font_size);
+}
 if (shot == "rows") {   // where glyphs sit in their cells: inverse video makes each cell's box visible
     rt.send(hand::App::Msg{hand::App::Output{"\x1b[2J\x1b[H\x1b[7mHxgM\x1b[0m \x1b[7m|_^Ag\x1b[0m\r\n\x1b[7mHHHH\x1b[0m\r\n"}});
     for (int i = 0; i < 4; ++i) rt.tick();
