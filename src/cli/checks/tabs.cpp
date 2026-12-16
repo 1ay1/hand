@@ -200,16 +200,19 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) { mm.cfg.tabs_always = false; }}});
         settle();
         ok(rt.model().strip_h() == 0.0f && !rt.node_rect(dsl::node_id("tabs")).has_value(), "tabs.always off: one tab, no strip");
+        const auto c0 = rt.node_rect(dsl::part_id("corner", dsl::tab_part_window + 0));
         const auto cx = rt.node_rect(dsl::part_id("corner", dsl::tab_part_window + 2));
-        const float mm = hand::detail::minimap_w(rt.model());
-        ok(cx && std::fabs(cx->right() - (rt.model().win.x - mm)) < 1.0f && cx->top() < 1.0f && cx->height() < 24.0f,
-           "...the window's buttons sit small in the top-right corner, left of the scrollbar");
+        ok(c0 && cx && c0->left() < 1.0f && c0->top() < 1.0f && cx->height() < 24.0f && cx->left() > c0->left(),
+           "...the window's buttons sit small in the top-left corner, \u2212 \u25A1 \u00D7 in order");
+        ok(c0 && hand::detail::in_corner(rt.model(), mayag::Vec2{c0->left() + 2.0f, 4.0f})
+               && !hand::detail::in_corner(rt.model(), mayag::Vec2{rt.model().win.x - 20.0f, 4.0f}),
+           "...and a press there is theirs, one at the top right is the terminal's");
+        ok(c0 && hand::detail::term_top(rt.model()) + rt.model().metrics.origin_y >= c0->bottom(),
+           "...and the first row starts below them: nothing of the prompt is under the buttons");
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm2) { mm2.minimap.width = 96.0f; }}});
         rt.tick();
         const auto cx2 = rt.node_rect(dsl::part_id("corner", dsl::tab_part_window + 2));
-        ok(!hand::detail::minimap_on(rt.model())
-               || (cx2 && cx2->right() <= rt.model().win.x - hand::detail::minimap_w(rt.model()) + 0.5f && cx2->right() < cx->right()),
-           "...and move left as the scrollbar widens: never over it");
+        ok(cx2 && std::fabs(cx2->left() - cx->left()) < 0.5f, "...and stay put as the scrollbar widens");
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm2) { mm2.minimap.width = 14.0f; }}});
         rt.tick();
         const int mins2 = rt.window().minimizes();

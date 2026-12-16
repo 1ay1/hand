@@ -1,6 +1,7 @@
 // hand::cli::checks — the mouse in a TUI: hover (1003) and drags (1002).
 
 #include "suites.hpp"
+#include "../../app/detail.hpp"
 
 #include <hand/core/platform.hpp>
 
@@ -56,7 +57,7 @@ void tui_mouse([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
     for (int i = 0; i < 30; ++i) rt.tick();   // any closing overlay is gone
     drain_until(2000, "ready");
     ok(up && rt.model().tab().term->mouse_reporting(), "a TUI turns on any-motion mouse tracking");
-    const float top = rt.model().strip_h(), cw = rt.model().metrics.cell_w, chh = rt.model().metrics.cell_h;
+    const float top = hand::detail::term_top(rt.model()), cw = rt.model().metrics.cell_w, chh = rt.model().metrics.cell_h;
     const float ox = rt.model().metrics.origin_x, oy = rt.model().metrics.origin_y + top;
     const auto at = [&](int c, int r) {
         return mayag::Vec2{ox + (static_cast<float>(c) + 0.5f) * cw, oy + (static_cast<float>(r) + 0.5f) * chh};

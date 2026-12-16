@@ -136,7 +136,7 @@ struct Config {
     bool  decorations = false;      ///< the system title bar; off: the tab strip is the title area (restart to apply)
     bool  option_as_alt = false;    ///< macOS: ⌥ is Alt/Meta for the shell, not a character key (restart to apply)
     /// The strip shows with one tab too. Off on an undecorated window, the
-    /// window's buttons float small in the top-right corner instead.
+    /// window's buttons float small in the top-left corner instead.
     [[nodiscard]] bool strip_always() const noexcept { return tabs_always; }
     TabStyle tab_style = TabStyle::line;
     TabTitle tab_title = TabTitle::smart;

@@ -68,9 +68,12 @@ std::string busy_of(const Model& m, const Session& se, std::string* elapsed);
 bool minimap_on(const Model& m);
 /// The width the minimap (scrollbar) owns at the right edge right now (0 = none).
 float minimap_w(const Model& m);
-/// No strip and no system title bar: the window's buttons float in the corner,
-/// just left of the minimap.
+/// No strip and no system title bar: the window's buttons float in the
+/// top-left corner.
 bool corner_buttons(const Model& m);
+/// The band above the terminal that keeps its first row clear of those
+/// buttons (0 with a system title bar; eases with the strip).
+float corner_band(const Model& m);
 mayag::dsl::CornerControlsProps corner_props(const Model& m);
 /// Is this window point on the corner buttons?
 bool in_corner(const Model& m, mayag::Vec2 p);

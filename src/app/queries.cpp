@@ -15,8 +15,9 @@ namespace hand::detail {
 using namespace mayag;
 using namespace mayag::dsl;
 
-/// Where the terminal starts (the strip may sit above it or below it).
-float term_top(const Model& m) { return m.cfg.tab_bottom ? 0.0f : m.strip_h(); }
+/// Where the terminal starts (the strip may sit above it or below it; the
+/// corner band, when the window's own buttons show, is always above).
+float term_top(const Model& m) { return (m.cfg.tab_bottom ? 0.0f : m.strip_h()) + corner_band(m); }
 bool in_strip(const Model& m, float y) {
     return m.cfg.tab_bottom ? y >= m.win.y - m.strip_h() : y < m.strip_h();
 }
@@ -127,16 +128,24 @@ float minimap_w(const Model& m) { return minimap_on(m) ? std::max(m.minimap.widt
 
 bool corner_buttons(const Model& m) { return !m.cfg.decorations && m.strip.t <= 0.0f; }
 
+float corner_band(const Model& m) {
+    if (m.cfg.decorations) return 0.0f;   // the system's title bar has them
+    // tall enough that the first row clears the buttons (the padding counts),
+    // and easing out as the strip eases in, so the grid never jumps
+    const float full = std::max(0.0f, corner_controls_size(CornerControlsProps{}).y + 4.0f - m.cfg.padding);
+    return std::round(full * (1.0f - std::clamp(m.strip.t, 0.0f, 1.0f)));
+}
+
 CornerControlsProps corner_props(const Model& m) {
-    return {.width = m.win.x, .right_inset = minimap_w(m)};
+    return {.width = m.win.x, .right_inset = minimap_w(m), .left = true};
 }
 
 bool in_corner(const Model& m, Vec2 p) {
     if (!corner_buttons(m)) return false;
     const auto cp = corner_props(m);
     const Vec2 sz = corner_controls_size(cp);
-    const float right = std::round(cp.width - cp.right_inset);
-    return p.y >= 0.0f && p.y < sz.y && p.x >= right - sz.x && p.x < right;
+    const float x0 = corner_controls_x(cp);
+    return p.y >= 0.0f && p.y < sz.y && p.x >= x0 && p.x < x0 + sz.x;
 }
 
 /// The live tail shows while you read history and the live prompt is off screen.

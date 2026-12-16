@@ -1,6 +1,7 @@
 // hand::cli::checks — selection, copy mode, paste and its guard.
 
 #include "suites.hpp"
+#include "../../app/detail.hpp"
 
 #include <hand/core/shellword.hpp>
 
@@ -31,7 +32,7 @@ void selection([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         "\x1b]133;A\a$ \x1b]133;B\a"}}});
     rt.tick();
     const auto& mm = rt.model();
-    const float ox = mm.metrics.origin_x, oy = mm.metrics.origin_y + mm.strip_h(), cw = mm.metrics.cell_w, chh = mm.metrics.cell_h;
+    const float ox = mm.metrics.origin_x, oy = mm.metrics.origin_y + hand::detail::term_top(mm), cw = mm.metrics.cell_w, chh = mm.metrics.cell_h;
     const auto at = [&](int col, int row) { return Vec2{ox + (static_cast<float>(col) + 0.3f) * cw, oy + (static_cast<float>(row) + 0.5f) * chh}; };
     // alt+drag: a block
     const auto ev = [&](mayag::Event e) { rt.window().push(std::move(e)); rt.tick(); };

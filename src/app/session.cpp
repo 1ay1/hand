@@ -43,7 +43,7 @@ float App::Model::strip_h() const noexcept {
 }
 
 void App::fit(Model& m) {
-    m.size = Vec2{std::max(m.win.x, 1.0f), std::max(m.win.y - m.strip_h(), 1.0f)};
+    m.size = Vec2{std::max(m.win.x, 1.0f), std::max(m.win.y - m.strip_h() - detail::corner_band(m), 1.0f)};
     // the cell terminal_view draws: the face's advance and the line height,
     // each a whole number of device pixels
     const mayag::dsl::TermCellMetrics cm = detail::cell_metrics(m, m.font_size);
