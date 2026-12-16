@@ -79,6 +79,10 @@ struct Config {
     /// font.ligatures: the face's programming ligatures (-> != === as one
     /// sign) in the terminal; each still sits on the cells of its characters.
     bool  font_ligatures = true;
+    /// font.look: how glyphs are drawn. 0 macOS weight (the default, drawn the
+    /// same on every platform); 1 the thinner FreeType look: exact outlines
+    /// and light vertical hinting.
+    int   font_look = 0;
     /// font.features: OpenType features for the terminal's face, as kitty and
     /// Ghostty take them ("ss01 cv05=2 zero -calt"). Only in hand.vibe.
     std::string font_features;

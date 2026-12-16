@@ -47,6 +47,8 @@ void every_setting([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Che
     ok(changed == total, "every setting changes through the panel and reads back as modified");
     const auto& mm = rt.model();
     const hand::Config d{};
+    ok(mm.cfg.font_look == 1 && mm.fonts->config().smoothing == 0.0f && !mm.fonts->config().cg_flattening,
+       "font.look reaches the glyph rasteriser (freetype: no stem growth, exact curves)");
     ok(mm.font_size == mm.cfg.font_size && mm.font_size != d.font_size, "font.size reaches the grid");
     ok(mm.metrics.cell_h == std::round(mm.font_size * mm.cfg.line_height * mm.dpi) / mm.dpi, "font.line_height sets the row height");
     {   // font.cell_width widens the column from the face's own advance, on whole device pixels

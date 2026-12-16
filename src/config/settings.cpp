@@ -84,6 +84,9 @@ const std::vector<Row>& rows() {
          GET(c.ui_font_size), SET(c.ui_font_size = v)},
         {"font", "ui_follows", "{cmd} +/- zooms the interface too, like a browser", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.ui_follows), SET(c.ui_follows = v > 0.5f)},
+        {"font", "look", "how glyphs are drawn: macos (heavier stems, as on a Mac) or freetype (thin, exact outlines, light hinting)", Kind::choice, 0, 1, 1, 0, "", 1,
+         [](const Config&) { return std::vector<std::string>{"macos", "freetype"}; },
+         GET(c.font_look), SET(c.font_look = std::clamp(static_cast<int>(v), 0, 1))},
 
         {"colors", "scheme", "913 schemes from iTerm2-Color-Schemes", Kind::cycle, 0, 0, 0, 0, "", 1, scheme_names,
          GET(scheme_index(c)), SET(c.scheme = static_cast<std::size_t>(v) == default_scheme() ? -1 : static_cast<int>(v))},
