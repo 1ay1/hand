@@ -49,6 +49,13 @@ std::optional<App::Msg> App::on(const Model& m, const Pressed& p) {
 }
 
 std::optional<App::Msg> App::on(const Model& m, const Dragged& d) {
+    // the window's own buttons (no system title bar) are part of its title
+    // area: a click presses them, a drag past a few px moves the window. The
+    // move takes the press (no click follows), so this fires once.
+    if (!m.cfg.decorations && d.travel.v.length() > 3.0f)
+        for (const char* bar : {"tabs", "corner"})
+            for (std::size_t k = 0; k < 3; ++k)
+                if (d.node == part_id(bar, tab_part_window + k)) return WindowAct{WindowAction::Kind::move};
     if (m.strip.drag_tab < 0) return std::nullopt;
     return TabDrag{d.travel};
 }

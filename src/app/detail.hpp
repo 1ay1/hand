@@ -18,6 +18,8 @@ using mayag::Sink;
 using mayag::FontFamily;
 
 inline constexpr float kMinimapRest = 14.0f, kMinimapOpen = 96.0f;
+/// The settings page's widest: past it, a centred column (sidebar + rows).
+inline constexpr float kSettingsColumn = 920.0f;
 
 struct Risk { bool flag = false; std::string note; };
 

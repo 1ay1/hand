@@ -25,6 +25,7 @@ Node settings_page(const Ctx& c, const Model& m) {
         p.windowed = true;
         p.width = m.size.x;
         p.height = m.size.y;
+        p.max_width = kSettingsColumn;   // a wide screen: a centred column, controls near their titles
         // the column under the tab strip is m.size tall: a percentage of the strip-plus-body stack
         // would be the window's whole height, and the panel's footer would hang below the window
         return (node(settings_panel(c, "settings", setting_specs(m.cfg, m.env.keymap), ui, p,

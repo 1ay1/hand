@@ -1,6 +1,7 @@
 // hand::cli::checks — the settings panel: open, navigate, edit, close.
 
 #include "suites.hpp"
+#include "../../app/detail.hpp"   // kSettingsColumn
 
 #include <algorithm>
 #include <array>
@@ -55,6 +56,19 @@ void settings_panel([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
         const auto strip = rt.node_rect(dsl::node_id("tabs"));
         ok(rows && strip && rows->top() >= strip->bottom() - 1.0f && std::fabs(rows->width() - rt.model().size.x) < 2.0f,
            "...filling the content column under the tab strip (no card, no scrim)");
+        // a wide screen: the panel narrows to a centred column, its controls near their titles
+        rt.window().resize(Vec2{1800.0f, size.y});
+        rt.tick(); rt.tick();
+        const auto wide = rt.node_rect(dsl::node_id("settings.rows"));
+        const auto all = rt.node_rect(dsl::node_id("settings"));
+        // the column starts a sidebar left of the rows; the rows stop short of its right edge (the scrollbar)
+        const float col = wide ? wide->left() - 204.0f : 0.0f;
+        const float lm = wide && all ? col - all->left() : 0.0f, rm = all ? all->right() - (col + hand::detail::kSettingsColumn) : 0.0f;
+        ok(wide && all && all->width() > 1700.0f && std::fabs(lm - rm) < 4.0f && lm > 400.0f
+               && wide->right() <= col + hand::detail::kSettingsColumn && wide->right() > col + hand::detail::kSettingsColumn - 24.0f,
+           "...and on a wide window narrows to a centred column");
+        rt.window().resize(size);
+        rt.tick(); rt.tick();
     }
     rt.type("j");   // vi keys: font.family -> font.size
     ok(rt.model().settings.ui.selected == 1, "j selects the next setting");

@@ -218,6 +218,39 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         const int mins2 = rt.window().minimizes();
         rt.click(dsl::part_id("corner", dsl::tab_part_window + 0));
         ok(rt.window().minimizes() == mins2 + 1, "...and work");
+        {   // a drag that starts on a button is the title area's: it moves the window, and presses nothing
+            const auto mx = rt.node_rect(dsl::part_id("corner", dsl::tab_part_window + 1));
+            const int moves1 = rt.window().moves();
+            const bool max0 = rt.window().maximized();
+            const Vec2 a = mx ? mx->center() : Vec2{};
+            rt.window().push(mayag::MouseMove{a, {}, {}});
+            rt.window().push(mayag::MouseDown{a, mayag::MouseButton::left, {}, 1});
+            rt.tick();
+            rt.window().push(mayag::MouseMove{a + Vec2{12.0f, 6.0f}, {}, {}});
+            rt.tick();
+            rt.window().push(mayag::MouseMove{a + Vec2{24.0f, 9.0f}, {}, {}});
+            rt.tick();
+            rt.window().push(mayag::MouseUp{a + Vec2{24.0f, 9.0f}, mayag::MouseButton::left, {}});
+            rt.tick();
+            ok(mx && rt.window().moves() == moves1 + 1 && rt.window().maximized() == max0,
+               "...and dragging one moves the window, once, without pressing it");
+            const auto tx = rt.node_rect(dsl::part_id("corner", dsl::tab_part_window + 2));
+            const int moves2 = rt.window().moves();
+            if (tx) {
+                rt.window().push(mayag::MouseMove{tx->center(), {}, {}});
+                rt.window().push(mayag::MouseDown{tx->center(), mayag::MouseButton::left, {}, 1});
+                rt.tick();
+                rt.window().push(mayag::MouseMove{tx->center() + Vec2{1.0f, 1.0f}, {}, {}});
+                rt.tick();
+                rt.window().push(mayag::MouseMove{tx->center(), {}, {}});   // a jitter under the threshold moves nothing
+                rt.tick();
+                rt.window().push(mayag::MouseMove{a, {}, {}});              // then away: a drag
+                rt.tick();
+                rt.window().push(mayag::MouseUp{a, mayag::MouseButton::left, {}});
+                rt.tick();
+            }
+            ok(tx && rt.window().moves() == moves2 + 1, "...even from \u00D7, without closing anything");
+        }
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) { mm.cfg.tabs_always = true; }}});
         settle();
     }
