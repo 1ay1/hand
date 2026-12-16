@@ -952,20 +952,24 @@ if (shot == "drag") {   // the scrollback through a window drag, the whole app: 
     const int steps = std::getenv("HAND_DRAG_STEPS") ? std::atoi(std::getenv("HAND_DRAG_STEPS")) : 160;
     const int frame_ms = std::getenv("HAND_DRAG_FRAME_MS") ? std::atoi(std::getenv("HAND_DRAG_FRAME_MS")) : 16;
     std::vector<double> frame;   // resize -> painted, per step: a drag must keep up with the pointer
+    std::uint64_t worst_cells = 0;   // re-wrap work in any one frame of the drag
     for (int k = 0; k < steps; ++k) {
         const int d = k % 120 < 60 ? k % 120 : 120 - k % 120;
         const float dx = shape == 'h' ? 0.0f : static_cast<float>(d) * px;
         const float dy = shape == 'w' ? 0.0f : static_cast<float>(d) * px * 0.5f;
         const auto t0 = clk::now();
+        const std::uint64_t cells0 = term().reflowed_cells();
         rt.window().resize(mayag::Vec2{std::max(s0.x - dx, 300.0f), std::max(s0.y - dy, 200.0f)});
         rt.tick();
         frame.push_back(std::chrono::duration<double, std::milli>(clk::now() - t0).count());
+        worst_cells = std::max(worst_cells, term().reflowed_cells() - cells0);
         if (frame_ms > 0) idle(frame_ms);   // one frame of a real drag
     }
     std::sort(frame.begin(), frame.end());
     if (!frame.empty())
-        std::printf("drag frames: p50 %.2f ms  p95 %.2f ms  max %.2f ms\n", frame[frame.size() / 2],
-                    frame[frame.size() * 95 / 100], frame.back());
+        std::printf("drag frames: p50 %.2f ms  p95 %.2f ms  max %.2f ms; most re-wrapped in a frame %llu cells (budget %llu)\n",
+                    frame[frame.size() / 2], frame[frame.size() * 95 / 100], frame.back(),
+                    static_cast<unsigned long long>(worst_cells), static_cast<unsigned long long>(hand::App::kFrameReflowCells));
     rt.window().resize(s0);
     rt.tick();
     // what the screen shows the moment the drag ends, vs once the shell has
@@ -1000,7 +1004,7 @@ if (shot == "drag") {   // the scrollback through a window drag, the whole app: 
             std::fclose(f);
         }
     }
-    return (before == N && lost == 0 && doubled == 0) ? 0 : 1;
+    return (before == N && lost == 0 && doubled == 0 && worst_cells <= hand::App::kFrameReflowCells) ? 0 : 1;
 }
 if (shot == "pictures") {   // inline pictures: kitty graphics (native size, a span, under the text, cropped) and sixel
     const auto b64 = [](const std::vector<std::uint8_t>& in) {

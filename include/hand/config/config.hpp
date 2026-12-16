@@ -171,7 +171,6 @@ struct Config {
 };
 
 // ── the table ──────────────────────────────────────────────────────────────
-[[nodiscard]] std::size_t setting_count();
 /// Every setting as the panel shows it; shortcut words in the hints ({cmd},
 /// {newtab}) are written for `keymap` -- ⌘ on the Mac, ctrl on the PC.
 [[nodiscard]] std::vector<mayag::dsl::SettingSpec> setting_specs(const Config& c, mayag::Keymap keymap = mayag::native_keymap());
@@ -182,7 +181,6 @@ bool setting_apply(Config& c, const mayag::dsl::SettingEdit& e);
 
 // ── derived values ─────────────────────────────────────────────────────────
 [[nodiscard]] Palette palette_of(const Config& c);
-[[nodiscard]] std::size_t scheme_count();
 /// Monospace faces found at startup (main sets them; family index → name).
 
 /// Match font_family_wanted (from hand.vibe) against `fonts` (found on this

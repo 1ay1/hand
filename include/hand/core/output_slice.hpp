@@ -30,15 +30,6 @@ inline constexpr std::size_t kSliceMax = 512u << 10;
 inline constexpr double kSliceCostNs = 4.0e6;
 inline constexpr double kByteNs = 5.0, kLineNs = 30.0;
 
-/// Parse cost of `s` in ns, as modelled above.
-[[nodiscard]] inline double parse_cost_ns(std::string_view s) noexcept {
-    std::size_t lines = 0;
-    for (const char* p = s.data(), *e = s.data() + s.size();
-         (p = static_cast<const char*>(std::memchr(p, '\n', static_cast<std::size_t>(e - p)))) != nullptr; ++p)
-        ++lines;
-    return kByteNs * static_cast<double>(s.size()) + kLineNs * static_cast<double>(lines);
-}
-
 /// Bytes of `buf` to send as the next Output: all of it when it is within
 /// the budget, else the longest prefix that is, cut on a UTF-8 boundary.
 /// Never 0 for a non-empty buffer.

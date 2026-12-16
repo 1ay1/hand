@@ -10,7 +10,6 @@
 
 namespace hand::fx {
 
-std::string resolved_shell(std::string shell) { return Pty::resolve_shell(std::move(shell)); }
 
 App::Msg spawn(SessionId sid, Launch l) {
     PtySpec spec = std::move(l.spec);

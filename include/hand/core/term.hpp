@@ -78,9 +78,6 @@ class Term {
     /// from THAT in one step (resize_for_pty): every line exactly once.
     void mark_pty_sized();
     void resize_for_pty(int cols, int rows);
-    /// Keep the pty-sized model: resize() snapshots the model before the
-    /// first resize away from the size the pty heard (a pty that repaints).
-    void set_pty_repaints(bool on) noexcept { pty_repaints_ = on; }
     void drop_pty_sized() noexcept;
     /// Cells moved by re-wraps so far (history + screen, per resize): the
     /// cost a caller must keep out of interactive frames.
@@ -179,12 +176,6 @@ class Term {
     // ── links ───────────────────────────────────────────────────────────────
     /// The link under a cell: an OSC 8 hyperlink, else a URL in the text.
     [[nodiscard]] std::string link_at(int col, int row) const;
-    /// A file reference under a cell -- a path (`src/app/x.cpp`, `~/notes`,
-    /// `/etc/hosts`) or a file name with a line (`x.cpp:42`), each optionally
-    /// followed by `:line[:col]` the way compilers, grep and stack traces
-    /// print them. Lines and columns are 1-based as printed; 0 = none.
-    struct PathRef { std::string path; int line = 0, col = 0; int c0 = 0, c1 = 0; };   ///< c0..c1: its cells
-    [[nodiscard]] std::optional<PathRef> path_at(int col, int row) const;
     /// Underline the OSC 8 link under a cell (-1,-1 clears). True if it changed.
     bool hover(int col, int row);
 
@@ -221,9 +212,6 @@ class Term {
     /// Scroll to the previous (-1) / next (+1) prompt. False when there is none.
     bool jump_prompt(int dir);
     [[nodiscard]] std::string cwd() const;   ///< OSC 7, as a path ("" if unknown)
-    /// The host OSC 7 named ("" if none): a remote shell reports its own,
-    /// so the directory is the remote one when it is not this machine's.
-    [[nodiscard]] std::string cwd_host() const;
 
     // ── the scrollback as a whole (minimap) ──────────────────────────────────
     struct ScrollInfo { int total = 0, first = 0, visible = 0; };   ///< in absolute rows
@@ -233,7 +221,6 @@ class Term {
     [[nodiscard]] const std::vector<mayag::dsl::ScrollbackRun>& minimap(int buckets) const;
     /// Identifies what the last minimap() returned (changes with it).
     [[nodiscard]] std::uint64_t minimap_version() const noexcept { return ((mm_version_ << 1) | 1u) ^ (id_ << 1); }
-    void scroll_to_line(int first);
 
     // ── cursor (viewport cell; visible = false when off screen / hidden) ──
     struct Cursor { int col = 0, row = 0; bool visible = false; };

@@ -324,7 +324,6 @@ dsl::SettingSpec spec_of(const Row& r, const Config& c, const Config& d, mayag::
 
 }  // namespace
 
-std::size_t setting_count() { return rows().size(); }
 
 std::uint64_t settings_key(const Config& c) {
     // every setting's current value, plus the lists a row may offer (fonts)
@@ -385,7 +384,6 @@ Palette palette_of(const Config& c) {
     return out;
 }
 
-std::size_t scheme_count() { return presets::all.size(); }
 
 std::string resolve_font_family(Config& c) {
     // font.family and font.ui name faces, which are found while the window

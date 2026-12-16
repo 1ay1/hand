@@ -36,8 +36,6 @@ void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h)
 /// something changed.
 struct ProbeTab { SessionId sid; std::optional<mayag::CoOwned<Pty>> pty; std::string was; };
 std::optional<App::Msg> probe(std::vector<ProbeTab> tabs);
-/// The shell `shell` names, the way the pty would resolve it ($SHELL, ...).
-std::string resolved_shell(std::string shell);
 /// The pty reader: a background stream for as long as the shell lives.
 /// Coalesces bursts (cat of a big file) into one Output per wakeup, and keeps
 /// ONE in flight: it reads on only once the UI has fed the last chunk (the
@@ -51,7 +49,6 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
 void save_config(Config c, std::string path);
 
 // ── the desktop (src/app/fx/os.cpp) ────────────────────────────────────────
-void open_detached(std::vector<std::string> argv);
 /// A desktop notification (proc::notify), off the UI thread.
 using DesktopNote = proc::DesktopNote;
 void notify(DesktopNote n);
