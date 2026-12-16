@@ -168,7 +168,11 @@ if(HAND_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_custom_command(
         OUTPUT ${_code}
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_OBJECTS:hand_pch> ${_pch}
-        COMMAND ${CMAKE_CXX_COMPILER_LAUNCHER} ${CMAKE_CXX_COMPILER} ${_opt} -c ${_pch} -o ${_code}
+        # -mno-constructor-aliases: the PCH's code is weak_odr, and for that
+        # clang makes each complete constructor an ALIAS of the base one --
+        # which LLVM never inlines through, so every Vec2{x, y} in the
+        # rasteriser was a real call (shape_coverage: 9 of them per pixel)
+        COMMAND ${CMAKE_CXX_COMPILER_LAUNCHER} ${CMAKE_CXX_COMPILER} ${_opt} -Xclang -mno-constructor-aliases -c ${_pch} -o ${_code}
         DEPENDS hand_pch $<TARGET_OBJECTS:hand_pch>
         COMMENT "hand: compiling the PCH's shared code once"
         VERBATIM)
