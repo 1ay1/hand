@@ -59,8 +59,6 @@ struct Row {
 
 #define GET(expr) [](const Config& c) -> float { return static_cast<float>(expr); }
 #define SET(stmt) [](Config& c, float v) { (void)v; stmt; }
-/// editor.tab_size's menu (auto 2 4 8) to columns (0: as the file does).
-constexpr int tab_size_of(int i) { return i == 1 ? 2 : i == 2 ? 4 : i == 3 ? 8 : 0; }
 using Opts = std::vector<std::string> (*)(const Config&);
 constexpr Opts none = nullptr;
 
@@ -213,111 +211,6 @@ const std::vector<Row>& rows() {
          GET(c.visual_bell), SET(c.visual_bell = v > 0.5f)},
         {"bell", "shake", "the window shakes on BEL", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.bell_shake), SET(c.bell_shake = v > 0.5f)},
-
-        {"ssh", "multiplex", "one connection per host: a second tab opens instantly, one password prompt (off when ~/.ssh/config sets ControlMaster; not available with Windows' OpenSSH)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.ssh_multiplex), SET(c.ssh_multiplex = v > 0.5f)},
-        {"ssh", "keepalive", "probe the link every 15 s, so a dead connection says so within a minute", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.ssh_keepalive), SET(c.ssh_keepalive = v > 0.5f)},
-        {"ssh", "known_hosts", "also list machines from ~/.ssh/known_hosts in the picker (ctrl+shift+s)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.ssh_known_hosts), SET(c.ssh_known_hosts = v > 0.5f)},
-        {"ssh", "prod_guard", "mark production hosts in red on the tab and around the terminal", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.ssh_prod_guard), SET(c.ssh_prod_guard = v > 0.5f)},
-        {"ssh", "reconnect", "when an ssh tab drops, keep it open and offer to reconnect", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.ssh_reconnect), SET(c.ssh_reconnect = v > 0.5f)},
-
-        {"files", "side", "which side of the terminal the file pane docks on (ctrl+shift+e)", Kind::choice, 0, 1, 1, 0, "", 1,
-         [](const Config&) { return std::vector<std::string>{"left", "right"}; },
-         GET(c.files_left ? 0 : 1), SET(c.files_left = v < 0.5f)},
-        {"files", "width", "the pane's width (or drag its edge)", Kind::number, 220, 640, 10, 0, "px", 1, none,
-         GET(c.files_width), SET(c.files_width = v)},
-        {"files", "open_at_start", "open the file pane when hand starts", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.files_open), SET(c.files_open = v > 0.5f)},
-        {"files", "view", "tree: the terminal's workspace, folders open in place and cd reveals the shell's (Zed); list: one folder at a time, moving with the shell's cd", Kind::choice, 0, 1, 1, 0, "", 1,
-         [](const Config&) { return std::vector<std::string>{"tree", "list"}; },
-         GET(c.files_tree ? 0 : 1), SET(c.files_tree = v < 0.5f)},
-        {"files", "density", "compact: tight rows and a slim toolbar, like Zed; comfortable: taller rows, size bars and key hints", Kind::choice, 0, 1, 1, 0, "", 1,
-         [](const Config&) { return std::vector<std::string>{"compact", "comfortable"}; },
-         GET(c.files_compact ? 0 : 1), SET(c.files_compact = v < 0.5f)},
-        {"files", "font_size", "the size of names in the panel (0: auto -- the interface's size when compact, the terminal's when comfortable)", Kind::number, 0, 24, 0.5f, 1, "px", 1, none,
-         GET(c.files_font_size), SET(c.files_font_size = v)},
-        {"files", "sort", "the order of the list (s cycles it)", Kind::choice, 0, 3, 1, 0, "", 1,
-         [](const Config&) { return std::vector<std::string>{"name", "modified", "size", "type"}; },
-         GET(c.files_sort), SET(c.files_sort = std::clamp(static_cast<int>(v + 0.5f), 0, 3))},
-        {"files", "dirs_first", "folders above files", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.files_dirs_first), SET(c.files_dirs_first = v > 0.5f)},
-        {"files", "hidden", "show dotfiles (. toggles)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.files_hidden), SET(c.files_hidden = v > 0.5f)},
-        {"files", "git", "colour files and folders by git status: modified, added, untracked, conflicts", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.files_git), SET(c.files_git = v > 0.5f)},
-        {"files", "size_bars", "a hairline under each file: its size against the folder's largest", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.files_size_bars), SET(c.files_size_bars = v > 0.5f)},
-        {"files", "age", "how long ago each file changed (4m, 2d); the last hour in the accent", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.files_age), SET(c.files_age = v > 0.5f)},
-        {"files", "type_colors", "icons tinted by kind: code, config, docs, images, archives", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.files_type_colors), SET(c.files_type_colors = v > 0.5f)},
-        {"files", "watch", "re-read the folder while open: new and changed files glow as they land", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.files_watch), SET(c.files_watch = v > 0.5f)},
-        {"files", "preview", "the selected file's first lines under the list", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.files_preview), SET(c.files_preview = v > 0.5f)},
-        {"files", "preview_lines", "how many lines the preview shows", Kind::number, 3, 40, 1, 0, "", 1, none,
-         GET(c.files_preview_lines), SET(c.files_preview_lines = v)},
-
-        {"editor", "wrap", "soft-wrap long lines at the window's edge ({alt}z toggles it for the file in front)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_wrap), SET(c.editor_wrap = v > 0.5f)},
-        {"editor", "trim_trailing", "saving drops trailing spaces and tabs on the lines you changed", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_trim), SET(c.editor_trim = v > 0.5f)},
-        {"editor", "final_newline", "saving ends the file with exactly one newline", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_final_newline), SET(c.editor_final_newline = v > 0.5f)},
-        {"editor", "minimap", "the file at a glance, beside the code", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_minimap), SET(c.editor_minimap = v > 0.5f)},
-        {"editor", "gutter", "git's added, changed and deleted marks beside the line numbers", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_gutter), SET(c.editor_gutter = v > 0.5f)},
-        // how the code looks
-        {"editor", "font_size", "the code's size (0: the terminal's)", Kind::number, 0, 32, 0.5f, 1, "px", 1, none,
-         GET(c.editor_font_size), SET(c.editor_font_size = v)},
-        {"editor", "line_height", "space between lines, as a multiple of the font size", Kind::number, 1.0f, 2.4f, 0.05f, 2, "\u00D7", 1, none,
-         GET(c.editor_line_height), SET(c.editor_line_height = v)},
-        {"editor", "ligatures", "the font's ligatures in code (=> != >= as one glyph)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_ligatures), SET(c.editor_ligatures = v > 0.5f)},
-        {"editor", "cursor", "the caret's shape", Kind::choice, 0, 2, 1, 0, "", 1,
-         [](const Config&) { return std::vector<std::string>{"beam", "block", "underline"}; },
-         GET(c.editor_cursor), SET(c.editor_cursor = std::clamp(static_cast<int>(v), 0, 2))},
-        {"editor", "line_numbers", "beside each line: its number, its distance from the caret's line, or nothing", Kind::choice, 0, 2, 1, 0, "", 1,
-         [](const Config&) { return std::vector<std::string>{"on", "relative", "off"}; },
-         GET(c.editor_line_numbers), SET(c.editor_line_numbers = std::clamp(static_cast<int>(v), 0, 2))},
-        {"editor", "indent_guides", "faint lines down each indent level", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_indent_guides), SET(c.editor_indent_guides = v > 0.5f)},
-        {"editor", "current_line", "light the caret's line", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_current_line), SET(c.editor_current_line = v > 0.5f)},
-        {"editor", "occurrences", "light the word at the caret wherever else it appears", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_occurrences), SET(c.editor_occurrences = v > 0.5f)},
-        {"editor", "rainbow_brackets", "brackets coloured by how deep they nest", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_rainbow), SET(c.editor_rainbow = v > 0.5f)},
-        {"editor", "whitespace", "show spaces (\u00B7) and tabs (\u2192)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_whitespace), SET(c.editor_whitespace = v > 0.5f)},
-        {"editor", "sticky_scroll", "the function or class you are in stays pinned at the top while you scroll", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_sticky), SET(c.editor_sticky = v > 0.5f)},
-        {"editor", "ruler", "a guide down the page at this column (0: none)", Kind::number, 0, 200, 1, 0, "", 1, none,
-         GET(c.editor_ruler), SET(c.editor_ruler = v)},
-        {"editor", "ruler2", "a second guide (0: none)", Kind::number, 0, 200, 1, 0, "", 1, none,
-         GET(c.editor_ruler2), SET(c.editor_ruler2 = v)},
-        // how it types
-        {"editor", "tab_size", "columns per indent level (auto: as the file already indents)", Kind::choice, 0, 3, 1, 0, "", 1,
-         [](const Config&) { return std::vector<std::string>{"auto", "2", "4", "8"}; },
-         GET(c.editor_tab_size == 2 ? 1 : c.editor_tab_size == 4 ? 2 : c.editor_tab_size == 8 ? 3 : 0),
-         SET(c.editor_tab_size = tab_size_of(static_cast<int>(v)))},
-        {"editor", "indent_with", "what Tab inserts (auto: whatever the file uses)", Kind::choice, 0, 2, 1, 0, "", 1,
-         [](const Config&) { return std::vector<std::string>{"auto", "spaces", "tabs"}; },
-         GET(c.editor_indent), SET(c.editor_indent = std::clamp(static_cast<int>(v), 0, 2))},
-        {"editor", "auto_pairs", "brackets and quotes close themselves, and typing the closer steps over it", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_auto_pairs), SET(c.editor_auto_pairs = v > 0.5f)},
-        {"editor", "auto_indent", "Enter keeps the line's indent, and indents after an opening bracket", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_auto_indent), SET(c.editor_auto_indent = v > 0.5f)},
-        {"editor", "completion", "suggestions as you type a word (off: ctrl+space asks)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.editor_completion), SET(c.editor_completion = v > 0.5f)},
-        {"editor", "autosave", "save by itself: when you leave the file (another tab, another window), or a moment after you stop typing", Kind::choice, 0, 2, 1, 0, "", 1,
-         [](const Config&) { return std::vector<std::string>{"off", "on leave", "after typing"}; },
-         GET(c.editor_autosave), SET(c.editor_autosave = std::clamp(static_cast<int>(v), 0, 2))},
     };
     return r;
 }
@@ -339,7 +232,6 @@ const char* icon_of(std::string_view section, const Config& c) {
         if (section == "tabs") return "#";
         if (section == "selection") return "[";
         if (section == "confirm") return "?";
-        if (section == "files") return "\u25A4";
         return "\u2022";
     }
     if (section == "font") return "\uF031";
@@ -354,7 +246,6 @@ const char* icon_of(std::string_view section, const Config& c) {
     if (section == "tabs") return "\uF2D2";
     if (section == "selection") return "\uF246";
     if (section == "confirm") return "\uF071";
-    if (section == "files") return "\uF07C";
     return "\u2022";
 }
 
@@ -396,9 +287,6 @@ dsl::SettingSpec spec_of(const Row& r, const Config& c, const Config& d, mayag::
     else if (sec == "cursor" || sec == "motion") { s.page = "Cursor & motion"; s.page_icon = I::sparkles; }
     else if (sec == "scrollback" || sec == "shell") { s.page = "Terminal"; s.page_icon = I::terminal; }
     else if (sec == "tabs") { s.page = "Tabs"; s.page_icon = I::layout; }
-    else if (sec == "ssh") { s.page = "SSH"; s.page_icon = I::server; }
-    else if (sec == "editor") { s.page = "Editor"; s.page_icon = I::file_code; }
-    else if (sec == "files") { s.page = "Files"; s.page_icon = I::folder; }
     else { s.page = "Behaviour"; s.page_icon = I::settings; }
     s.key = r.key;
     // clearer names where a key alone is ambiguous or terse (the file keys stay)
@@ -656,9 +544,10 @@ std::string config_load(Config& c, const std::string& path) {
             }
             const auto it = std::find_if(rs.begin(), rs.end(), [&](const Row& r) { return sec == r.section && key == r.key; });
             // settings hand no longer has: a hand.vibe written by an older
-            // hand still loads without complaint (the next save drops them)
-            static constexpr std::string_view kRetired[] = {"files.project", "files.follow"};
-            if (it == rs.end() && std::ranges::find(kRetired, sec + "." + key) != std::end(kRetired)) continue;
+            // hand still loads without complaint (the next save drops them) --
+            // whole sections (the file pane, the editor, ssh)
+            static constexpr std::string_view kRetired[] = {"files", "editor", "ssh"};
+            if (it == rs.end() && std::ranges::find(kRetired, sec) != std::end(kRetired)) continue;
             if (it == rs.end()) { problems += "unknown setting " + sec + "." + key + "\n"; continue; }
             const Row& r = *it;
             const std::string name = sec + "." + key;

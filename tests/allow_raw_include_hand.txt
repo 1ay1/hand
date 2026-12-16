@@ -4,7 +4,7 @@
 # and include/hand/ by ctest `concurrency`. A line that is no longer needed
 # fails `concurrency_allowlist_tight`, so this list cannot rot.
 #
-# Everything else -- the whole app, view, config, ssh and cli -- gets NOTHING:
+# Everything else -- the whole app, view, config and cli -- gets NOTHING:
 # background work is a mayag task or stream (Sendable arguments, a weak Sink
 # back), shared state is a mayag CoOwned<T> of a Sync T. Each grant below is a
 # claim a human checked, with the reason beside it.

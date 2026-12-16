@@ -3,7 +3,6 @@
 //   z
 //   ├── terminal_view            the grid (cached snapshot), the cursor + its trail
 //   ├── cursor particles         (cursor_fx)
-//   ├── remote_guard / connection_lost   (an ssh tab)
 //   ├── copy_flash, copy_cursor, selection_chip
 //   ├── live_tail, sticky_command, history_chip   (reading the scrollback)
 //   └── scrollback_bar + scrollback_peek          (the minimap)
@@ -13,7 +12,6 @@
 #include <mayag/widget/scrollback_bar.hpp>
 #include <mayag/widget/terminal/history.hpp>
 #include <mayag/widget/terminal/overlays.hpp>
-#include <mayag/widget/terminal/remote.hpp>
 #include <mayag/widget/terminal_view.hpp>
 
 #include <cmath>
@@ -135,23 +133,6 @@ void cursor_motion(std::vector<Node>& layers, const Model& m) {
     push_all(layers, motion::draw(m.tab().fx));
 }
 
-void remote(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermBox& b) {
-    const auto& r = remote_of(m.tab());
-    if (!r) return;
-    if (m.tab().link.dropped) {
-        layers.push_back(connection_lost(c, "ssh", b, {.alias = r->alias, .command = ssh_command(*r),
-                                                       .gone = m.time - m.tab().link.dropped_at, .motion = m.cfg.motion,
-                                                       .retry_in = m.tab().link.retry_at >= 0.0 ? m.tab().link.retry_at - m.time : -1.0,
-                                                       .attempt = m.tab().link.attempts}));
-    } else if (m.cfg.ssh_prod_guard && remote_env(m, *r) == HostEnv::prod) {
-        std::string who = (r->user.empty() ? "" : r->user + "@") + r->alias;
-        if (const auto l = m.ssh.manager.links.find(r->alias); m.tab().link.answered && l != m.ssh.manager.links.end() &&
-            l->second.state == SshHost::Link::up && l->second.rtt_ms >= 0)
-            who += " \u00B7 " + std::to_string(l->second.rtt_ms) + " ms";
-        push_all(layers, remote_guard(c, "ssh.prod", b, {.who = std::move(who)}));
-    }
-}
-
 void selection(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermBox& b, bool above, float tail_h) {
     const Session& se = m.tab();
     const Config& cfg = m.cfg;
@@ -168,8 +149,7 @@ void selection(std::vector<Node>& layers, const Ctx& c, const Model& m, const Te
     if (cfg.sel_toolbar && si.any && si.chars > 0 && !se.selecting && !se.copy && !se.term->alt_screen()) {
         const std::string text = si.lines == 1 ? se.term->selection_text() : std::string{};
         const bool openable = !text.empty() && text.find(' ') == std::string::npos &&
-                              (text.find("://") != std::string::npos || text.rfind("www.", 0) == 0 || text[0] == '/' || text[0] == '~' ||
-                               text.find('/') != std::string::npos);   // src/x.cpp: opens in an editor tab
+                              (text.find("://") != std::string::npos || text.rfind("www.", 0) == 0);   // a link: the system's opener
         const auto end_line = se.term->line(si.r1);
         int used = static_cast<int>(end_line.size());
         while (used > 0 && (end_line[static_cast<std::size_t>(used - 1)] == U' ' || end_line[static_cast<std::size_t>(used - 1)] == U'\0')) --used;
@@ -301,7 +281,7 @@ Node terminal(const Ctx& c, const Model& m) {
     // is dragged, "pointer" over its buttons), then the terminal's own --
     // an arrow over an app that took the mouse, the I-beam over text.
     const auto shape = se.selecting && se.sel_clicks > 0 && se.term->has_selection() ? mayag::CursorShape::text
-                     : !se.hover_url.empty() || se.hover_ref.row >= 0 ? mayag::CursorShape::pointer
+                     : !se.hover_url.empty() ? mayag::CursorShape::pointer
                      : se.term->pointer_shape() ? *se.term->pointer_shape()
                      : se.term->mouse_reporting() && !se.term->mouse_passive() ? mayag::CursorShape::arrow : mayag::CursorShape::text;
     std::vector<Node> layers;
@@ -350,9 +330,6 @@ Node terminal(const Ctx& c, const Model& m) {
     if (split) ot.layer = TermViewOptions::Layer::text;
     layers.push_back(shake((node(terminal_view(c, "term", grid, term_theme(m), ot)) | size(m.size.x, m.size.y) | cursor(shape)).build()));
     pictures(std::move(pics[2]));
-    if (se.hover_ref.row >= 0 && m.ctrl_held)   // ⌘ over a file the output names: it reads as a link
-        layers.push_back(link_underline(c, b, se.hover_ref.row + (above ? 1 : 0), se.hover_ref.c0, se.hover_ref.c1));
-    if (!m.settings.open) remote(layers, c, m, b);
     cursor_motion(layers, m);
     std::vector<Node> history_layers;
     const float tail_h = history(history_layers, c, m, b, o);

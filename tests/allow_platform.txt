@@ -9,7 +9,7 @@ src/cli/fixtures.cpp: 3
 
 # The pty self-test: on Windows the child is hand's own --emit-red (conhost
 # re-renders shell output); POSIX-only checks of signals inherited across exec.
-src/cli/checks/pty.cpp: 3
+src/cli/checks/pty.cpp: 2
 
 # --cat-v as a run mode: the console headers for raw mode.
 src/cli/shots.cpp: 1

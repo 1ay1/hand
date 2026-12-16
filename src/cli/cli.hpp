@@ -18,7 +18,7 @@
 
 namespace hand::cli {
 
-/// $HOME, $EDITOR, $SHELL, the host name, the start directory, hand.vibe's
+/// $HOME, $SHELL, the host name, the start directory, hand.vibe's
 /// path, the wall clock and a seed. `scripted`: a fixed seed (shots repeat).
 [[nodiscard]] Env read_env(bool scripted);
 

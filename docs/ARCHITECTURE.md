@@ -41,9 +41,8 @@ between three hand-kept keymaps.
 |---|---|---|
 | keyboard conventions (⌘ vs ctrl as the accelerator, ⌥/⌘ vs ctrl word/line motion) | `mayag::native_keymap()`, once | `Mods.keymap` on every key event, `Env.keymap` for hints |
 | how a shortcut is written (⇧⌘P vs Ctrl+Shift+P) | `mayag::dsl::chord_text(chord)` | every hint is built from the chord it describes |
-| how a shell quotes (sh, PowerShell, cmd) | `hand::shell_dialect(shell)` -- the SHELL's, not the OS's | `quote_word`, `cd_line` (`core/shellword.hpp`) |
+| how a shell quotes (sh, PowerShell, cmd) | `hand::shell_dialect(shell)` -- the SHELL's, not the OS's | `quote_word` (`core/shellword.hpp`) |
 | the OS: pty, processes, home, time, files | `src/core` (`hand::plat`, `pty_*`, `proc_*`) | `plat::home_dir()`, `plat::local_time()`, ... |
-| what the OS's tools can do | `plat::ssh_can_share()` (ControlMaster) | `remote::control_dir`, the one place that decides |
 
 Under that, the platform itself is a fact read ONCE per kind, for the whole
 stack (hand, toe, mayag, jaal):
@@ -71,9 +70,8 @@ the OS in any CMakeLists), `one_hand` and `one_look` (where a platform may
 be branched on at all).
 
 Because the keymap is data, the self-test presses BOTH conventions on every
-machine: the `editor` suite runs once with the Mac's keys and once with the
-PC's, `mac` checks ⌘ chords (and that the PC's Super is left to the desktop),
-`ssh` checks all three shell dialects and both hint spellings. A Linux CI run
+machine: `mac` checks ⌘ chords (and that the PC's Super is left to the
+desktop), `selection` checks all three shell dialects. A Linux CI run
 exercises the Mac's bindings and the other way round.
 
 `one_hand` (tests/one_hand.cmake) fails the build on a platform conditional
@@ -127,12 +125,12 @@ lists can only shrink.
                                         ▼
             ┌──────────── hand_app (src/app/, src/view/) ────────────┐
             │  Model, Msg, update (per domain), input → Msg, view    │
-            └──────────┬──────────────────────────────┬──────────────┘
-                       ▼                              ▼
-     ┌──── hand_config (src/config/) ────┐  ┌──── hand_ssh (src/ssh/) ────┐
-     │ settings table, hand.vibe, schemes│  │ ~/.ssh, hosts.vibe, sftp    │
-     └─────────────────┬─────────────────┘  └──────────────┬──────────────┘
-                       ▼                                   ▼
+            └───────────────────────────┬────────────────────────────┘
+                                        ▼
+            ┌──────────── hand_config (src/config/) ─────────────────┐
+            │  settings table, hand.vibe, schemes                    │
+            └───────────────────────────┬────────────────────────────┘
+                                        ▼
             ┌──────────── hand_core (src/core/) ─────────────────────┐
             │ Term (toe glue), Pty, procs, shell integration,        │
             │ the OS seam, Palette, vocabulary types (types.hpp)     │
@@ -151,12 +149,9 @@ graph and fails on an upward one, or on any mention of jaal.
 |--------|-----------------------|------------------------|------------------------|
 | core   | `include/hand/core`   | `src/core`             | core                   |
 | config | `include/hand/config` | `src/config`           | core, config           |
-| ssh    | `include/hand/ssh`    | `src/ssh`              | core, ssh              |
 | app    | `include/hand/app*`   | `src/app`, `src/view`  | everything             |
 
 A lower layer that needs something from a higher one takes it as a parameter.
-For example, `ssh::resolve(HostSources)` gets its `store` path from the app
-(`detail::host_sources`) rather than calling `config_path()` itself.
 
 ## The program
 
@@ -174,14 +169,11 @@ Model                               the window
 ├── minimap    MinimapModel         │ model/chrome.hpp
 ├── settings   SettingsModel        │
 ├── dialog     DialogModel          │
-├── toast      ToastModel           ┘
-├── ssh        SshModel{sources, book, picker, manager}             model/ssh.hpp
-└── pane       PaneModel                                            model/pane.hpp
+└── toast      ToastModel           ┘
 
 Session                             one tab: pty, term, scroll, selection, motion   model/session.hpp
 ├── copy       optional<CopyMode>   ┐ model/modes.hpp: engaged exactly
-├── hint       optional<HintMode>   │ while the mode is on
-└── remote     optional<Host>       ┘
+└── hint       optional<HintMode>   ┘ while the mode is on
 ```
 
 The window is not a tab. `m.tab()` is the one in front; `m.at(i)` is any.
@@ -211,19 +203,15 @@ be absent is an `optional`, never a `bool` next to its data.
 Msg ─┬─ ShellMsg    Output Exited Spawned Probe Probed
      ├─ TabMsg      NewTab CloseTab SelectTab StepTab MoveTab TabPress TabDrag TabRelease
      ├─ ClockMsg    Blink Tick Clock (App::Second)
-     ├─ TextMsg     Copy PasteReq Pasted CopyOutput CopyKey OpenUrl HintPick
+     ├─ TextMsg     Copy PasteReq Pasted CopyOutput CopyKey OpenUrl HintPick Dropped
      ├─ SearchMsg   SearchToggle SearchStep SearchKey SearchText
      ├─ ScrollMsg   ScrollBy ScrollLive ScrollTop ScrollToPrompt ScrollToLine JumpPrompt ClearScrollback
      ├─ SelectMsg   SelectBegin SelectExtend SelectOutput SelectEnd SelectClear
      ├─ PointerMsg  ReportPress ReportMotion ReportRelease HoverLink MinimapHover PointerLeft
      ├─ KeyboardMsg Typed Swallow ModifierDown FontZoom Compose ComposeEnd Focused Resized
-     ├─ ModeMsg     ToggleCopyMode OpenHints CloseHints HintBackspace HintTyped PickerText PickerClose PaneBlur
+     ├─ ModeMsg     ToggleCopyMode OpenHints CloseHints HintBackspace HintTyped
      ├─ DialogMsg   Answer RememberToggle DialogFocus
      ├─ WindowMsg   RequestQuit WindowAct Panel ToggleSettings
-     ├─ SshMsg      OpenHosts HostsKey ConnectHost ConnectTyped Reconnect HostsLoaded
-     ├─ ManagerMsg  ToggleManager Manager FilesListed FilesDone UploadPicked TunnelProbe TunnelScan
-     ├─ PaneMsg     TogglePane PaneOp PaneListed PaneResize PaneWatch PanePreview PaneChildren PaneDone Dropped
-     ├─ EditorMsg   OpenFile FileLoaded EditorOp FileSaved EditorPasted   (a file in a tab)
      └─ Edit        a direct model edit -- the self-test and shots only
 ```
 
@@ -253,11 +241,10 @@ declared `MAYAG_HANDLED_AS_GROUP`). Every step it:
    `fx::spawn` or `fx::pty_resize`. A new pty comes back as `Spawned`.
 
 Everything that reaches the world lives in `src/app/fx/` (pty, store, os,
-files, remote, reader) and is named in a `Cmd`: `Cmd::run(fx::save_config,
-cfg, path)` runs on the loop after the step, and `Cmd::task(fx::list_local,
-...)` runs on the pool. What runs in a tab (`se.proc`, a typed `ssh` host) is
+reader) and is named in a `Cmd`: `Cmd::run(fx::save_config, cfg, path)` runs
+on the loop after the step. What runs in a tab (`se.proc`) is
 not asked by the view: `Probe` (after output, throttled) runs `fx::probe`, and
-`Probed` reports only changes. The environment (`$HOME`, `$EDITOR`, `$SHELL`,
+`Probed` reports only changes. The environment (`$HOME`, `$SHELL`,
 the host name, the start directory, hand.vibe's path, a seed) is read once in
 `src/cli/env.cpp` and handed in as `Flags::env` → `m.env`.
 
@@ -282,9 +269,6 @@ domain's file.
 | ModeMsg    | `src/app/modes.cpp`     |
 | DialogMsg, RequestQuit | `src/app/dialog.cpp` |
 | Panel, ToggleSettings | `src/app/settings.cpp` |
-| SshMsg, ManagerMsg | `src/app/ssh.cpp` |
-| PaneMsg    | `src/app/pane.cpp`      |
-| EditorMsg  | `src/app/editor.cpp` — files in tabs (mayag `text_editor`; view in `src/view/editor.cpp`) |
 | (input: keys) | `src/app/input_keys.cpp` — chords, text, the input method → Msg |
 | (input: pointer) | `src/app/input_pointer.cpp` — wheel, press/move/release → Msg |
 | (input: widgets) | `src/app/input_widgets.cpp` — resize, focus, gestures on nodes → Msg |
@@ -295,7 +279,7 @@ domain's file.
 
 `src/view/*.cpp` turns the model into mayag widget props and composes the
 widgets (`tabbed_window`, `tab_strip`, `terminal_view`, `term_dialog`,
-`settings_panel`, `ssh_manager`, `file_pane`, …). Nothing in hand draws. A
+`settings_panel`, …). Nothing in hand draws. A
 missing visual is added to mayag as a widget, not hand-built in the view.
 
 ## Types
@@ -360,7 +344,7 @@ Messages follow the same rules:
 The self-test's suites (`src/cli/checks/`) run in a fixed order on one
 runtime: `pty`, `settings_panel`, `every_setting`, `visual_settings`,
 `terminal_features`, `fish_integration`, `resize_fish`, `wide_squeeze`,
-`wrap_spaces`, `selection`, `tabs`, `tui_mouse`, `mac`, `ssh`,
+`wrap_spaces`, `selection`, `tabs`, `tui_mouse`, `mac`,
 `config_roundtrip`. Each reports through a `Check`. To add a suite, declare it
 in `checks/suites.hpp`, add a file, and list it in `selftest.cpp`.
 

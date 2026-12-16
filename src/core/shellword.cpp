@@ -33,8 +33,4 @@ std::string quote_word(Dialect d, std::string_view s) {
     return q + "'";
 }
 
-std::string cd_line(Dialect d, std::string_view dir) {
-    return (d == Dialect::cmd ? "cd /d " : "cd ") + quote_word(d, dir);
-}
-
 }  // namespace hand

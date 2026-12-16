@@ -36,7 +36,7 @@ App::Cmd App::update(Model& m, ModifierDown d) {
 }
 
 App::Cmd App::update(Model& m, FontZoom z) {
-    if (z.ui) {   // the interface: tabs, panels, menus, the pane's header
+    if (z.ui) {   // the interface: tabs, the settings, menus
         switch (z.zoom) {
             case Zoom::in: m.ui_font_size = std::min(m.ui_font_size + 0.5f, 20.0f); break;
             case Zoom::out: m.ui_font_size = std::max(m.ui_font_size - 0.5f, 9.0f); break;
@@ -71,13 +71,10 @@ App::Cmd App::update(Model& m, ComposeEnd) {
 
 App::Cmd App::update(Model& m, Focused f) {
     Session& se = m.tab();
-    const bool leaving = !f.focused && m.focused;
     m.focused = f.focused;
     detail::wake_blink(m);
     se.cur_a = 1.0f;
     if (!f.report.empty() && se.pty) se.input += f.report;
-    // editor.autosave "on leave": switching to another app writes the file in front, now
-    if (leaving && m.cfg.editor_autosave == 1 && se.file && detail::autosave_due(*se.file)) return save_file(m, m.active());
     return {};
 }
 

@@ -6,7 +6,6 @@
 #if !MAYAG_OS_WINDOWS
 
 #include <fcntl.h>
-#include <fnmatch.h>
 #include <poll.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -23,10 +22,6 @@
 #endif
 
 namespace hand::plat {
-
-bool glob_match(const std::string& pat, const std::string& s) {
-    return ::fnmatch(pat.c_str(), s.c_str(), 0) == 0;
-}
 
 std::string user_token() { return std::to_string(::getuid()); }
 

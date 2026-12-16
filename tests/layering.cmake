@@ -7,8 +7,7 @@
 #      layer    may include hand/...
 #      core     core
 #      config   core config
-#      ssh      core ssh
-#      app      core config ssh app            (src/app, src/view, src/cli, main.cpp)
+#      app      core config app                (src/app, src/view, src/cli, main.cpp)
 #
 # 2. hand → mayag, through mayag's PUBLIC surface only:
 #      <mayag/mayag.hpp>           the framework (program model, dsl, theme, runtime)
@@ -34,8 +33,7 @@
 
 set(allowed_core   "core")
 set(allowed_config "core;config")
-set(allowed_ssh    "core;ssh")
-set(allowed_app    "core;config;ssh;app")
+set(allowed_app    "core;config;app")
 # rule 2: the mayag headers hand may name, beyond <mayag/widget/...>
 set(mayag_public "mayag/mayag.hpp;mayag/core/event.hpp;mayag/core/sync.hpp;mayag/core/target.hpp;mayag/font/features.hpp")
 
@@ -45,8 +43,6 @@ function(layer_of file out)
         set(l core)
     elseif(file MATCHES "/(src|include/hand)/config/")
         set(l config)
-    elseif(file MATCHES "/(src|include/hand)/ssh/")
-        set(l ssh)
     endif()
     set(${out} ${l} PARENT_SCOPE)
 endfunction()

@@ -4,8 +4,8 @@
 #
 # hand is written once. What differs between macOS, Linux and Windows lives
 # in ONE seam, src/core (+ include/hand/core): the pty, processes, the OS's
-# answers (home, time, files) and its capabilities (can its ssh share a
-# connection?). Everything above -- app, view, ssh, config -- decides from
+# answers (home, time, files) and its capabilities. Everything above --
+# app, view, config -- decides from
 # DATA: a key carries its keymap (mayag::Keymap: the Mac's or the PC's), a
 # shell has its dialect (hand::Dialect), the OS seam states its capabilities.
 # So both conventions run in the self-test on every machine.

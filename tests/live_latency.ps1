@@ -1,7 +1,7 @@
 # live.ps1 -- every motion in a REAL hand window, measured from DXGI frame statistics
 # (MAYAG_PRESENTSTATS=1: present->glass, frames never shown, inter-present gaps).
-# Scenarios: scroll (wheel through history), drag (window edge), pane (file-pane
-# grip), type (keystrokes echoing). Each checks its action really happened.
+# Scenarios: scroll (wheel through history), drag (window edge), type
+# (keystrokes echoing). Each checks its action really happened.
 param([string]$what = 'scroll', [string]$exe = 'C:\Develop\hand\build\hand.exe')
 $ErrorActionPreference = 'Continue'
 Add-Type -AssemblyName System.Drawing
@@ -17,7 +17,7 @@ public static class W {
 }
 "@
 $cfg = "C:\Develop\hand\build\live.vibe"
-Set-Content $cfg ("files { open_at_start " + $(if ($what -eq 'pane') { 'true' } else { 'false' }) + " }")
+Set-Content $cfg ""   # the defaults
 $env:HAND_CONFIG = $cfg
 $env:MAYAG_PRESENTSTATS = if ($env:LD_STATS -eq '0') { '' } else { '1' }
 $p = Start-Process $exe -PassThru -RedirectStandardError C:\Develop\hand\build\live_err.txt -RedirectStandardOutput C:\Develop\hand\build\live_out.txt
@@ -74,13 +74,6 @@ switch ($what) {
                [void][W]::PostMessageW($h, 0x200, [IntPtr]1, (at $sx ($sy + $d * 8))); pace 8
                if ($k -eq 40) { $mid = shot } }
              [void][W]::PostMessageW($h, 0x202, [IntPtr]0, (at $sx $sy)) }
-  'pane'   { $gx = 297.5; $gy = 300
-             [void][W]::PostMessageW($h, 0x200, [IntPtr]0, (at $gx $gy)); Start-Sleep -Milliseconds 50
-             [void][W]::PostMessageW($h, 0x201, [IntPtr]1, (at $gx $gy)); Start-Sleep -Milliseconds 30
-             for ($k = 0; $k -lt 360; $k++) { $d = (if2 $k 120) / 2
-               [void][W]::PostMessageW($h, 0x200, [IntPtr]1, (at ($gx + $d * 5) $gy)); pace 8
-               if ($k -eq 25) { $mid = shot } }
-             [void][W]::PostMessageW($h, 0x202, [IntPtr]0, (at $gx $gy)) }
   'type'   { foreach ($ch in [char[]]'echo the quick brown fox jumps over the lazy dog 0123456789') { text ([string]$ch); Start-Sleep -Milliseconds 60 }
              $mid = shot; for ($k = 0; $k -lt 60; $k++) { key 0x08; Start-Sleep -Milliseconds 30 } }
 }

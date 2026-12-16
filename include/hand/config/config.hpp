@@ -59,7 +59,7 @@ struct Config {
     /// font.family as hand.vibe names it, read before the fonts are known;
     /// matched against `fonts` at start (resolve_font_family). Never saved.
     std::string font_family_wanted;
-    /// The face the chrome is set in (tabs, settings, dialogs, the file pane):
+    /// The face the chrome is set in (tabs, settings, dialogs):
     /// an index into `ui_fonts`, every family installed.
     int   ui_font = 0;
     std::vector<std::string> ui_fonts;     ///< filled at start, never saved
@@ -159,56 +159,6 @@ struct Config {
     bool  visual_bell = true;
     bool  bell_shake = false;       ///< the window shakes on BEL
     bool  links_need_ctrl = true;   ///< ctrl+click opens links (plain click selects)
-    // ssh (ctrl+shift+s): the host picker and connections
-    bool  ssh_multiplex = true;     ///< share one connection per host (ControlMaster) unless ~/.ssh/config chooses
-    bool  ssh_keepalive = true;     ///< ServerAliveInterval 15: notice a dead link in a minute, not hours
-    bool  ssh_known_hosts = true;   ///< list machines from ~/.ssh/known_hosts too
-    bool  ssh_prod_guard = true;    ///< a prod host (by name or hosts.vibe) is marked in red on its tab and frame
-    bool  ssh_reconnect = true;     ///< a dropped ssh tab offers to reconnect instead of closing
-    // files: the pane beside the terminal (ctrl+shift+e)
-    bool  files_left = true;        ///< dock on the left (off: the right)
-    float files_width = 300.0f;     ///< px; dragging its edge sets this
-    bool  files_open = false;       ///< open when hand starts
-    bool  files_tree = true;        ///< a tree of the workspace (Zed); off: one folder at a time, moving with the shell's cd
-    bool  files_compact = true;     ///< density: compact (Zed's: tight rows, slim toolbar, no hint footer); off: comfortable
-    float files_font_size = 0.0f;   ///< names, px; 0 = auto (compact: the interface's size, like Zed; comfortable: the terminal's)
-    bool  files_hidden = false;     ///< show dotfiles
-    bool  files_dirs_first = true;
-    int   files_sort = 0;           ///< name / modified / size / type
-    bool  files_git = true;         ///< colour files and folders by git status (local folders in a repo)
-    bool  files_size_bars = true;   ///< a bar under each file: its size against the folder's largest
-    bool  files_age = false;        ///< how long ago each file changed ("4m", "2d")
-    bool  files_type_colors = true; ///< icons tinted by kind: code, config, docs, images, archives
-    bool  files_watch = true;       ///< re-read the folder while open; new and changed files glow
-    bool  files_preview = false;    ///< the selected file's first lines under the list
-    float files_preview_lines = 12.0f;
-    // the editor (editor tabs)
-    bool  editor_wrap = false;          ///< soft-wrap long lines at the window's edge (alt+z toggles)
-    bool  editor_trim = true;           ///< saving drops trailing spaces and tabs (the lines you edited)
-    bool  editor_final_newline = true;  ///< saving ends the file with exactly one newline
-    bool  editor_minimap = true;        ///< the file at a glance, beside the code
-    bool  editor_gutter = true;         ///< git's added / changed / deleted marks beside the line numbers
-    // how it looks
-    float editor_font_size = 0.0f;      ///< px; 0 = the terminal's size
-    float editor_line_height = 1.3f;    ///< multiple of the font size
-    bool  editor_ligatures = false;     ///< the font's ligatures (=> != ...) in code
-    int   editor_cursor = 0;            ///< 0 beam, 1 block, 2 underline
-    int   editor_line_numbers = 0;      ///< 0 on, 1 relative to the caret, 2 off
-    bool  editor_indent_guides = true;
-    bool  editor_current_line = true;   ///< the caret's line, lit
-    bool  editor_occurrences = true;    ///< the word at the caret, lit where else it appears
-    bool  editor_whitespace = false;    ///< show spaces and tabs
-    bool  editor_rainbow = true;        ///< brackets coloured by depth
-    bool  editor_sticky = true;         ///< enclosing scopes pinned at the top while scrolling
-    float editor_ruler = 0.0f;          ///< a guide at this column (0 = none)
-    float editor_ruler2 = 0.0f;         ///< a second one (0 = none)
-    // how it types
-    int   editor_tab_size = 0;          ///< 0 = as the file does (detected), else 2 / 4 / 8
-    int   editor_indent = 0;            ///< 0 = as the file does, 1 spaces, 2 tabs
-    bool  editor_auto_pairs = true;     ///< ( [ { " ' close themselves
-    bool  editor_auto_indent = true;    ///< Enter keeps the indent
-    bool  editor_completion = true;     ///< suggestions as you type (off: ctrl+space asks)
-    int   editor_autosave = 0;          ///< 0 off, 1 when you leave the file (tab or window), 2 a second after you stop typing
 
     // not settings: launch options
     std::string shell;          ///< [main] shell (from the file)

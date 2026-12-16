@@ -5,7 +5,6 @@
 
 #include <hand/core/shell.hpp>
 
-#include <mayag/widget/ssh.hpp>
 #include <mayag/widget/term_dialog.hpp>
 #include <mayag/widget/toast.hpp>
 
@@ -60,7 +59,6 @@ App::Cmd App::update(Model& m, ToggleSettings) {
     activate(m, at);
     m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
     if (first_split && !m.cfg.motion) m.strip.t = 1.0f;
-    m.pane.ui.focused = false;
     fit(m);
     return Cmd::batch(std::move(fonts), SetTitle{"Settings"});
 }

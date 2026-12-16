@@ -17,7 +17,6 @@ using namespace hand::detail;
 
 namespace {
 
-
 /// The title: your name for it > the running command > the program >
 /// the shell's own title > the folder (cfg.tab_title picks one source).
 std::string title_of(const Model& m, const Session& se, const std::string& proc, const std::string& cwd,
@@ -49,27 +48,6 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         ti.process = "settings";
         return ti;
     }
-    if (se.hosts) {   // the host manager: ⇄, and where the hosts come from
-        ti.title = "Hosts";
-        ti.cwd = m.ssh.book.config_label.empty() ? "~/.ssh/config" : m.ssh.book.config_label;
-        ti.process = "ssh";
-        return ti;
-    }
-    if (se.file) {   // a file: its name, where it lives, ✎ for an editor, ● while unsaved
-        const std::string& p = se.file->path;
-        const auto slash = p.find_last_of("/\\");
-        ti.title = se.name.empty() ? p.substr(slash == std::string::npos ? 0 : slash + 1) : se.name;
-        ti.cwd = se.file->host ? (slash == std::string::npos ? std::string{} : p.substr(0, slash))
-                               : short_path(m, slash == std::string::npos ? std::string{} : p.substr(0, slash));
-        ti.process = "edit";
-        if (const auto& h = se.file->host) {   // on another machine: the tab says which, like its ssh tab
-            ti.host = (h->user.empty() ? "" : h->user + "@") + (h->hostname.empty() ? h->alias : h->hostname);
-            ti.host_danger = m.cfg.ssh_prod_guard && remote_env(m, *h) == HostEnv::prod;
-        }
-        ti.dirty = !se.file->loading && se.file->st.ed.dirty();
-        ti.running = se.file->saving.has_value();
-        return ti;
-    }
     const std::string proc = fg_process(se);
     const std::string cwd = se.term ? se.term->cwd() : std::string{};
     // the last command that ran: going now, or how it ended
@@ -82,18 +60,6 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
     ti.title = title_of(m, se, proc, cwd, running);
     ti.cwd = short_path(m, cwd);
     ti.process = proc;
-    if (const auto& r = remote_of(se)) {   // a remote tab: named for the machine, its second line the address
-        if (se.name.empty() && m.cfg.tab_title != TabTitle::shell) ti.title = r->alias;
-        const bool retrying = se.link.dropped && se.link.retry_at >= 0.0;
-        const bool connecting = se.link.launched && !se.link.dropped && !se.link.answered;
-        ti.host = retrying ? "reconnecting" : se.link.dropped ? "disconnected" : connecting ? "connecting\u2026"
-                : (r->user.empty() ? "" : r->user + "@") + r->hostname;
-        if (!retrying && !se.link.dropped && !connecting)   // its round trip, as last measured (a slow link says so)
-            if (const auto l = m.ssh.manager.links.find(r->alias); l != m.ssh.manager.links.end() && l->second.state == SshHost::Link::up && l->second.rtt_ms >= 0)
-                ti.host += " \u00B7 " + std::to_string(l->second.rtt_ms) + " ms";
-        ti.host_danger = se.link.dropped || (m.cfg.ssh_prod_guard && remote_env(m, *r) == HostEnv::prod);
-        if (se.link.launched) ti.process = "ssh";
-    }
     ti.unread = se.unread && i != m.active();
     ti.bell = se.bell && i != m.active();
     ti.activity = se.activity;
@@ -106,8 +72,6 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
             ti.elapsed = static_cast<double>(m.wall_ms - last->start_ms) / 1000.0;
         }
     }
-    if (const auto& r = remote_of(se); r && se.link.dropped && se.link.retry_at >= 0.0) ti.running = true;   // reconnecting: the ring turns
-    if (const auto& r = remote_of(se); r && se.link.launched && !se.link.dropped && !se.link.answered) ti.running = true;   // connecting: so does it
     // the program's own progress (OSC 9;4): the ring fills, red on error; an
     // indeterminate one turns
     if (se.progress.state != Progress::State::none) {
@@ -133,10 +97,10 @@ Node tabs(const Ctx& c, const Model& m, float height) {
     // while a frame subscription runs, so the spinner froze whenever nothing
     // else animated. The parameter is gone, so that cannot happen again.
     // Every tab stays on the strip: the floor is 96 px until there are more
-    // tabs than that fits (the column is narrower beside the file pane), then
+    // tabs than that fits, then
     // they share what there is -- down to an icon's width -- instead of the
     // last ones (the active one, even) being clipped off the end.
-    const float reserve = (cfg.tab_new_button ? 40.0f : 0.0f) + (!cfg.decorations && !pane_holds_corner(m) ? 3.0f * std::round(height * 1.55f) : 0.0f) + 16.0f;
+    const float reserve = (cfg.tab_new_button ? 40.0f : 0.0f) + (!cfg.decorations ? 3.0f * std::round(height * 1.55f) : 0.0f) + 16.0f;
     const float fit = (m.size.x - reserve) / static_cast<float>(std::max<std::size_t>(m.tab_count(), 1)) - 4.0f;
     const float floor = std::clamp(fit, 34.0f, std::min(96.0f, cfg.tab_width));
     return tab_strip(c, "tabs", infos, static_cast<int>(m.active()), &m.strip.motion,
@@ -146,10 +110,10 @@ Node tabs(const Ctx& c, const Model& m, float height) {
                       .style = cfg.tab_style,
                       .radius = cfg.tab_radius >= 0.0f ? cfg.tab_radius : 3.0f * cfg.roundness,
                       .icon = cfg.tab_icon, .subtitle = cfg.tab_subtitle && height >= 36.0f,
-                      .activity = cfg.tab_activity, .hue = cfg.tab_colors, .new_button = cfg.tab_new_button,
+                      .activity = cfg.tab_activity, .hue = cfg.tab_colors, .new_button = cfg.tab_new_button, .new_menu = false,
                       .close = cfg.tab_close, .motion = cfg.tab_anim,
                       .number_prefix = m.env.keymap == mayag::Keymap::mac ? "\u2318" : "alt+",   // ⌘1..9 / alt+1..9: the key that works
-                      .bottom = cfg.tab_bottom, .window_controls = !cfg.decorations && !pane_holds_corner(m)});
+                      .bottom = cfg.tab_bottom, .window_controls = !cfg.decorations});
 }
 
 }  // namespace hand::view

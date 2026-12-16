@@ -840,23 +840,13 @@ std::string proc_name(pid_t pid) {
     std::string full = narrow(std::wstring(path, n));
     const std::size_t slash = full.find_last_of("\\/");
     std::string name = slash == std::string::npos ? full : full.substr(slash + 1);
-    // hand's callers compare against "ssh", "nvim": drop the .exe so the
+    // hand's callers compare against "fish", "nvim": drop the .exe so the
     // POSIX-shaped comparisons in the app keep working unchanged.
     if (name.size() > 4) {
         const std::string tail = name.substr(name.size() - 4);
         if (_stricmp(tail.c_str(), ".exe") == 0) name.resize(name.size() - 4);
     }
     return name;
-}
-
-std::vector<std::string> proc_argv(pid_t pid) {
-    // A full argv needs the remote PEB (NtQueryInformationProcess +
-    // ReadProcessMemory), which needs rights hand does not want to require.
-    // The image name is what every caller actually uses, so report argv[0].
-    std::vector<std::string> out;
-    std::string n = proc_name(pid);
-    if (!n.empty()) out.push_back(std::move(n));
-    return out;
 }
 
 void spawn_detached(const std::vector<std::string>& argv) {

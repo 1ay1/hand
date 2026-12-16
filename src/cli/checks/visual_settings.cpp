@@ -63,7 +63,7 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
             const auto& mm = rt.model();
             const int y0 = static_cast<int>((hand::detail::term_top(mm) + mm.metrics.origin_y) * s);
             const int y1 = y0 + static_cast<int>(mm.metrics.cell_h * s);
-            const int x0 = static_cast<int>((hand::detail::term_left(mm) + mm.metrics.origin_x) * s);
+            const int x0 = static_cast<int>(mm.metrics.origin_x * s);
             const int x1 = x0 + static_cast<int>(20.0f * mm.metrics.cell_w * s);
             int best = 255 * 3;
             for (int y = y0; y < y1; ++y)
@@ -98,7 +98,7 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
             const auto& mm = rt.model();
             const int y0 = static_cast<int>((hand::detail::term_top(mm) + mm.metrics.origin_y) * s);
             const int y1 = y0 + static_cast<int>(mm.metrics.cell_h * s);
-            const int x0 = static_cast<int>((hand::detail::term_left(mm) + mm.metrics.origin_x) * s);
+            const int x0 = static_cast<int>(mm.metrics.origin_x * s);
             const int x1 = x0 + static_cast<int>(20.0f * mm.metrics.cell_w * s);
             int best = 0;
             for (int y = y0; y < y1; ++y)

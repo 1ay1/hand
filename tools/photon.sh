@@ -12,9 +12,7 @@
 #   type      keys echoed by `cat` through the pty                (wtype)
 #   settings  ctrl+, opening and closing the settings panel       (wtype)
 #   zoom      ctrl+= / ctrl+- : every glyph re-laid, ptys resized  (wtype)
-#   pane      ctrl+shift+e opening and closing the file pane      (wtype)
 #   tabs      ctrl+tab across four tabs                           (wtype)
-#   drag      dragging the file pane's edge                       (virtual mouse)
 #   select    drag-selecting text                                 (virtual mouse)
 #   scroll    the wheel in the scrollback                         (virtual mouse)
 #   all       every one of them
@@ -30,7 +28,7 @@ HAND=${HAND:-./build-rel/hand}
 TOOLS=$(dirname "$0")
 
 if [ "$SCEN" = all ]; then
-    for s in type settings zoom pane tabs drag select scroll; do
+    for s in type settings zoom tabs select scroll; do
         printf '%-9s ' "$s"; "$0" "$s" "$N" "$@" | tr '\n' ' ' | sed 's/mayag: input->photon  //; s/  stages (mean)://'; echo
     done
     exit 0
@@ -78,7 +76,7 @@ while :; do
     i=$((i+1)); [ $i -gt 10 ] && break
     hyprctl dispatch focuswindow "address:$ADDR" >/dev/null; sleep 0.2
 done
-case "$SCEN" in drag|select|scroll) ;;   # pointer input goes to the surface under the pointer: no focus needed
+case "$SCEN" in select|scroll) ;;   # pointer input goes to the surface under the pointer: no focus needed
     *) if [ "$FOCUS" != "$PID" ]; then echo "photon: hand did not get the focus; not driving it"; kill $PID; exit 1; fi ;; esac
 
 key()   { wtype "$@"; sleep 0.03; }
@@ -99,16 +97,9 @@ case "$SCEN" in
                   if [ $((k % 2)) = 0 ]; then chord -M ctrl -k equal -m ctrl; else chord -M ctrl -k minus -m ctrl; fi
                   k=$((k+1))
               done ;;
-    pane)     while [ $k -lt "$N" ]; do chord -M ctrl -M shift -k e -m shift -m ctrl; k=$((k+1)); done
-              [ $((N % 2)) = 1 ] && chord -M ctrl -M shift -k e -m shift -m ctrl ;;
     tabs)     chord -M ctrl -M shift -k t -m shift -m ctrl; chord -M ctrl -M shift -k t -m shift -m ctrl
               chord -M ctrl -M shift -k t -m shift -m ctrl; TABS=4; sleep 0.5
               while [ $k -lt "$N" ]; do chord -M ctrl -k Tab -m ctrl; k=$((k+1)); done ;;
-    drag)     chord -M ctrl -M shift -k e -m shift -m ctrl; sleep 0.5
-              GX=$((WX + 300 - 2)); GY=$((WY + WH / 2))
-              { echo "m $GX $GY"; echo "s 80"; echo d; echo "s 40"
-                while [ $k -lt "$N" ]; do echo "m $((GX + (k % 20) * 10)) $GY"; echo "s 30"; k=$((k+1)); done
-                echo u; echo "s 40"; } | mouse ;;
     select)   SX=$((WX + 40)); SY=$((WY + WH / 3))
               { echo "m $SX $SY"; echo "s 80"; echo d; echo "s 40"
                 while [ $k -lt "$N" ]; do echo "m $((SX + (k % 30) * 12)) $((SY + (k % 7) * 18))"; echo "s 30"; k=$((k+1)); done
@@ -122,7 +113,7 @@ esac
 sleep 0.4
 t=0   # end it from inside: each tab's cat ends, the last tab closes, hand quits
 # never Escape here: with a modifier still latched it is a compositor binding
-# (ctrl+shift+Escape opened 129 btop windows). The drag left the pane open.
+# (ctrl+shift+Escape opened 129 btop windows).
 while [ $t -lt $TABS ]; do wtype -k Return; sleep 0.05; wtype -k Shift_L -M ctrl d -m ctrl; sleep 0.15; t=$((t+1)); done
 i=0; while kill -0 $PID 2>/dev/null && [ $i -lt 50 ]; do i=$((i+1)); sleep 0.1; done
 if kill -0 $PID 2>/dev/null; then

@@ -3,7 +3,6 @@
 #include "detail.hpp"
 
 
-#include <mayag/widget/ssh.hpp>
 #include <mayag/widget/terminal/window.hpp>
 
 #include <algorithm>
@@ -13,130 +12,22 @@
 
 namespace hand::detail {
 
-HostSources host_sources(const Model& m) {
-    // ~/.ssh under the run's home; hosts.vibe beside hand.vibe (paths only: nothing is read here)
-    HostSources s{.read_known = m.cfg.ssh_known_hosts};
-    const std::string& cp = m.env.config_path;
-    const auto slash = cp.find_last_of("/\\");
-    s.store = (slash == std::string::npos ? std::string{} : cp.substr(0, slash + 1)) + "hosts.vibe";
-    if (!m.env.home.empty()) {
-        s.ssh_config = m.env.home + "/.ssh/config";
-        s.known_hosts = m.env.home + "/.ssh/known_hosts";
-    }
-    return s;
-}
-
 using namespace mayag;
 using namespace mayag::dsl;
 
 /// Where the terminal starts (the strip may sit above it or below it).
 float term_top(const Model& m) { return m.cfg.tab_bottom ? 0.0f : m.strip_h(); }
-/// Where the terminal starts across (the file pane may dock on the left).
-float term_left(const Model& m) { return m.pane.open && m.cfg.files_left ? m.pane.width : 0.0f; }
-bool in_pane(const Model& m, float x) {
-    if (!m.pane.open) return false;
-    return m.cfg.files_left ? x < m.pane.width : x >= m.win.x - m.pane.width;
-}
 bool in_strip(const Model& m, float y) {
     return m.cfg.tab_bottom ? y >= m.win.y - m.strip_h() : y < m.strip_h();
 }
-bool in_strip(const Model& m, Vec2 p) { return !in_pane(m, p.x) && in_strip(m, p.y); }
-/// A file pane on the right of a window with no system title bar holds the
-/// window's top-right corner: the − □ × are in its title band.
-bool pane_holds_corner(const Model& m) { return m.pane.open && !m.cfg.files_left && !m.cfg.decorations; }
+bool in_strip(const Model& m, Vec2 p) { return in_strip(m, p.y); }
 
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se) { return se.proc; }
 
-const Session* terminal_of(const Model& m, const Session& se) {
-    if (se.page()) return nullptr;
-    if (!se.file) return &se;
-    if (const auto i = m.tabs.find(se.file->from)) return &m.at(*i);
-    return nullptr;
-}
-Session* terminal_of(Model& m, Session& se) {
-    if (se.page()) return nullptr;
-    if (!se.file) return &se;
-    if (const auto i = m.tabs.find(se.file->from)) return &m.at(*i);
-    return nullptr;
-}
+const Session* terminal_of(const Model&, const Session& se) { return se.page() ? nullptr : &se; }
+Session* terminal_of(Model&, Session& se) { return se.page() ? nullptr : &se; }
 
-/// The machine a tab talks to: the host hand launched it on, else the
-/// destination of an `ssh ...` you typed at its shell (cached ~1 s).
-const std::optional<Host>& remote_of(const Session& se) { return se.remote; }
-
-/// A remote's environment: what hosts.vibe says, else what its name suggests.
-HostEnv remote_env(const Model& m, const Host& h) {
-    if (h.env != HostEnv::none) return h.env;
-    if (const Host* b = m.ssh.book.find(h.alias)) return b->env;
-    return guess_env(h.alias, h.hostname);
-}
-
-std::int64_t unix_now(const Model& m) { return m.wall_ms / 1000; }
-
-/// The book as the picker shows it, with live tabs counted per host.
-std::vector<SshHost> picker_hosts(const Model& m) {
-    std::vector<SshHost> out;
-    out.reserve(m.ssh.book.hosts.size());
-    for (const auto& h0 : m.ssh.book.hosts) {
-        const Host h = effective_host(h0, m.ssh.book);   // what connecting uses (folder defaults filled in)
-        SshHost s;
-        s.alias = h.alias; s.user = h.user; s.hostname = h.hostname; s.port = h.port;
-        s.jump = h.jump; s.identity = h.identity;
-        s.folder = h.folder;
-        s.inherited = h.inherited;
-        s.env = static_cast<SshHost::Env>(h.env);   // same order: none, dev, staging, prod
-        s.tags = h.tags; s.pinned = h.pinned; s.uses = h.uses; s.last_used = h.last;
-        s.source = h.source == HostSource::known ? "known" : h.source == HostSource::history ? "typed" : "";
-        s.forwards = h.forwards;
-        s.command = h.command;
-        s.editable = h.editable();
-        for (std::size_t i = 0; i < m.tab_count(); ++i) {
-            const Session& se = m.at(i);
-            const auto& r = se.remote;
-            if (!r || se.link.dropped) continue;
-            if (r->alias == h.alias || (r->hostname == h.hostname && r->port == h.port && (r->user.empty() || h.user.empty() || r->user == h.user)))
-                ++s.sessions;
-        }
-        s.connected = s.sessions > 0;
-        if (const auto it = m.ssh.manager.links.find(h.alias); it != m.ssh.manager.links.end()) {
-            s.link = it->second.state;
-            s.rtt_ms = it->second.rtt_ms;
-            s.link_error = it->second.error;
-        }
-        // each tunnel, live: who listens on its local port right now
-        for (const auto& fw : h.forwards) {
-            const auto f = mayag::dsl::ssh_forward_parse(fw);
-            using T = SshHost::Tunnel;
-            T st = T::idle;
-            std::string note;
-            if (!f) { s.tunnel.push_back(T::idle); s.tunnel_note.emplace_back(); continue; }
-            if (f->kind == mayag::dsl::SshForward::Kind::remote) {
-                st = s.connected ? T::remote : T::idle;
-                note = s.connected ? "listening on the server's port " + std::to_string(f->listen) : "";
-            } else if (m.ssh.manager.ports_known) {
-                std::string owner;
-                bool listening = false;
-                for (std::size_t k = 0; k < m.ssh.manager.ports.size(); ++k)
-                    if (m.ssh.manager.ports[k] == f->listen) { listening = true; if (owner.empty()) owner = m.ssh.manager.port_owners[k]; }
-                const bool ssh_owns = owner.empty() || owner.find("ssh") != std::string::npos;
-                if (listening && !ssh_owns) { st = T::conflict; note = "port " + std::to_string(f->listen) + " is in use by " + owner; }
-                else if (s.connected) { st = listening ? T::up : T::down; note = listening ? "ssh is listening on " + std::to_string(f->listen)
-                                                                              : "connected, but nothing listens on " + std::to_string(f->listen) + " (in use when ssh started?)"; }
-                else if (listening) { st = T::up; note = "another ssh holds port " + std::to_string(f->listen); }
-            }
-            s.tunnel.push_back(st);
-            s.tunnel_note.push_back(std::move(note));
-        }
-        out.push_back(std::move(s));
-    }
-    return out;
-}
-
-/// The picker's rows: indices into m.ssh.book.hosts, best first.
-std::vector<int> picker_rank(const Model& m) {
-    return rank_hosts(picker_hosts(m), m.ssh.picker.query.text, unix_now(m));
-}
 
 /// The minimap maps the normal screen's history: a full-screen app (the
 /// alternate screen: vim, htop, cmatrix) owns the whole window and gets none.
@@ -217,8 +108,7 @@ bool is_shell(const std::string& p) {
 /// What a tab is busy with ("" = just a prompt), and for how long.
 std::string busy_of(const Model& m, const Session& se, std::string* elapsed) {
     if (se.page()) return {};
-    if (se.file) return !se.file->loading && se.file->st.ed.dirty() ? "unsaved changes" : std::string{};
-    if (!se.term || se.link.dropped) return {};
+    if (!se.term) return {};
     std::string what;
     for (const auto& c : se.term->commands()) {   // shell integration knows exactly
         if (c.ran && !c.finished) {
@@ -235,11 +125,10 @@ bool minimap_on(const Model& m) { return m.cfg.minimap && m.tab().term && !m.tab
 
 float minimap_w(const Model& m) { return minimap_on(m) ? std::max(m.minimap.width, kMinimapRest) : 0.0f; }
 
-bool corner_buttons(const Model& m) { return !m.cfg.decorations && m.strip.t <= 0.0f && !pane_holds_corner(m); }
+bool corner_buttons(const Model& m) { return !m.cfg.decorations && m.strip.t <= 0.0f; }
 
 CornerControlsProps corner_props(const Model& m) {
-    const float pane = m.pane.open && !m.cfg.files_left ? m.pane.width : 0.0f;
-    return {.width = m.win.x, .right_inset = minimap_w(m) + pane};
+    return {.width = m.win.x, .right_inset = minimap_w(m)};
 }
 
 bool in_corner(const Model& m, Vec2 p) {
@@ -301,21 +190,9 @@ mayag::dsl::TermCellMetrics cell_metrics(const Model& m, float size) {
 float cell_width(const Model& m, float size) { return cell_metrics(m, size).cell_w; }
 
 
-/// Run ssh to `h` as `se`'s program (its terminal keeps whatever it shows).
-void start_ssh(Model& m, Session& se, const Host& h) {
-    se.link.connected_at = m.time;
-    se.link.dropped = false;
-    se.link.answered = false;
-    if (m.cfg.demo) return;
-    // the drain after this step runs it (fx::spawn builds ssh's argv)
-    se.launch = Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows},
-                       .ssh = SshTarget{h, m.ssh.book, {.multiplex = m.cfg.ssh_multiplex, .keepalive = m.cfg.ssh_keepalive}}};
-}
-
 /// Bring tab `i` to the front: it is read, and its cursor appears where it is.
 void activate(Model& m, std::size_t i) {
     if (i == m.active() || i >= m.tab_count()) return;
-    autosave_leaving(m);   // editor.autosave "on leave": the file going to the back is written
     m.tabs.select(i);
     m.tab().unread = m.tab().bell = false;
     m.tab().grid_key = 0;
@@ -326,7 +203,6 @@ void activate(Model& m, std::size_t i) {
     wake_blink(m);
     m.tab().cur_a = 1.0f;
     m.settings.open = m.tab().settings;   // the settings have the keyboard exactly while their tab is in front
-    m.ssh.manager.open = m.tab().hosts;   // so do the hosts, while theirs is
 }
 
 std::optional<App::Msg> send(std::string bytes) {

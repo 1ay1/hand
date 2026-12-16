@@ -90,14 +90,12 @@ set_target_properties(vibe PROPERTIES C_STANDARD 11)
 #   hand_core    src/core     the terminal itself: toe (term), the pty, procs,
 #                             shell integration, the OS seam, vocabulary types
 #   hand_config  src/config   the settings table, hand.vibe, the scheme catalogue
-#   hand_ssh     src/ssh      hosts: ~/.ssh/config, known_hosts, hosts.vibe, sftp
 #   hand_app     src/app      the program: update + input, one file per domain; src/app/fx its effects
 #                src/view     the widget tree (App::view), mayag widgets only
 #   hand         src/main.cpp fonts, config, picks a mode
 #                src/cli      the scripted modes: self-test, shots, bench, repros
 #
-#   core ◀─ config ◀─┐
-#   core ◀─ ssh    ◀─┴─ app ◀─ hand          (and every layer may use mayag/toe)
+#   core ◀─ config ◀─ app ◀─ hand          (and every layer may use mayag/toe)
 #
 # The headers share one include/ root, so the link graph alone cannot stop
 # `#include <hand/app/...>` in core; tests/layering.cmake checks every
@@ -117,8 +115,7 @@ endfunction()
 
 hand_layer(hand_core   DIRS core   LINK mayag::mayag toe::toe)
 hand_layer(hand_config DIRS config LINK hand_core vibe)
-hand_layer(hand_ssh    DIRS ssh    LINK hand_core vibe)
-hand_layer(hand_app    DIRS app app/fx view LINK hand_config hand_ssh)
+hand_layer(hand_app    DIRS app app/fx view LINK hand_config)
 
 file(GLOB HAND_CLI CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/cli/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/cli/checks/*.cpp)
 add_executable(hand src/main.cpp ${HAND_CLI})   # main + its run modes (src/cli)
@@ -133,12 +130,11 @@ target_compile_options(hand PRIVATE ${HAND_WARNINGS})
 option(HAND_PCH "Precompile mayag/toe/std for hand's app and cli" ON)
 set(HAND_PCH_HEADERS
     mayag/mayag.hpp mayag/core/event.hpp
-    mayag/widget/file_pane.hpp mayag/widget/marks.hpp mayag/widget/resize_hud.hpp
-    mayag/widget/scrollback_bar.hpp mayag/widget/settings_panel.hpp mayag/widget/ssh_forward.hpp
-    mayag/widget/ssh.hpp mayag/widget/ssh_manager.hpp mayag/widget/tab_strip.hpp
+    mayag/widget/marks.hpp mayag/widget/resize_hud.hpp
+    mayag/widget/scrollback_bar.hpp mayag/widget/settings_panel.hpp mayag/widget/tab_strip.hpp
     mayag/widget/term_dialog.hpp mayag/widget/term_search.hpp mayag/widget/toast.hpp
     mayag/widget/terminal_view.hpp mayag/widget/terminal/cursor_fx.hpp mayag/widget/terminal/history.hpp
-    mayag/widget/terminal/overlays.hpp mayag/widget/terminal/remote.hpp mayag/widget/terminal/window.hpp
+    mayag/widget/terminal/overlays.hpp mayag/widget/terminal/window.hpp
     toe/input/keymap.hpp toe/term/update.hpp
     algorithm array chrono cmath cstdint cstdio cstdlib cstring filesystem
     map memory optional span string string_view thread unordered_map utility variant vector)
@@ -205,12 +201,12 @@ endif()
 
 # ── the OS seam ───────────────────────────────────────────────────────────────────────────
 # The pty is the only part of hand that is not portable C++: forkpty lives in
-# libutil on glibc, and on Windows it is ConPTY (kernel32) plus shlwapi for
-# the host-glob fallback. It all belongs to hand_core, and travels up from it.
+# libutil on glibc, and on Windows it is ConPTY (kernel32). It all belongs to
+# hand_core, and travels up from it.
 # Which OS: mayag's one answer (MAYAG_SYSTEM: apple | windows | freedesktop |
 # other), never WIN32 / APPLE again here.
 if(MAYAG_SYSTEM STREQUAL "windows")
-    target_link_libraries(hand_core PUBLIC shlwapi shell32 ole32)   # shell32 + ole32: the Recycle Bin (proc::trash, IFileOperation)
+    target_link_libraries(hand_core PUBLIC shell32 ole32)   # shell32 + ole32: ShellExecute for links (proc::open_url)
     # The manifest + version block (res/windows): no stray console from
     # Explorer, per-monitor DPI before the first window, and the UTF-8 code
     # page -- every std::string in hand is UTF-8, and with this so are the

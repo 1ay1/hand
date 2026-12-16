@@ -52,9 +52,9 @@ struct FontPreview {
 
 /// The confirmation dialog: one question at a time.
 struct Ask {
-    enum class Kind : std::uint8_t { paste, close_tab, quit, close_file, delete_remote };
+    enum class Kind : std::uint8_t { paste, close_tab, quit };
     Kind        kind = Kind::paste;
-    /// close_tab / close_file: which tab, by identity -- while the question is
+    /// close_tab: which tab, by identity -- while the question is
     /// up, tabs close (a shell exits, a link drops) and move, so a position
     /// would name another tab, or none (a crash reading a freed session)
     SessionId   sid = kNoSession;
@@ -76,7 +76,6 @@ struct ToastModel {
     std::optional<mayag::dsl::Toast> card;
     std::uint64_t                    serial = 0;   ///< bumped by every new toast (++m.toast.serial)
     static constexpr int             kShowMs = 3000;
-    static constexpr int             kActionMs = 6000;   ///< one with a button (undo): time to reach it
 };
 
 }  // namespace hand

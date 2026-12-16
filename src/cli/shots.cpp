@@ -18,10 +18,7 @@
 #include <thread>
 #include <chrono>
 
-#include <mayag/widget/ssh.hpp>
-#include <mayag/widget/file_pane.hpp>
 #include <hand/config/schemes_gen.hpp>
-#include <hand/ssh/sftp.hpp>
 
 
 #include <algorithm>
@@ -122,16 +119,7 @@ if (shot == "bench") {
     run("streaming (a line/frame)", [&](int i) { rt.post(hand::App::Msg{hand::App::Output{"line " + std::to_string(i) + " \x1b[33mwarning\x1b[0m: something\r\n"}}); });
     run("scrolling history", [&](int i) { rt.window().scroll(Vec2{400.0f, 300.0f}, Vec2{0.0f, (i / 30) % 2 ? -48.0f : 48.0f}); });
     run("pointer over tabs", [&](int i) { rt.window().move_to(Vec2{40.0f + static_cast<float>(i % 60) * 6.0f, 14.0f}); });
-    {   // the pane edge with a short history: the grid re-wraps live every frame
-        rt.send(hand::App::Msg{hand::App::TogglePane{}});
-        rt.send(hand::App::Msg{hand::App::PaneResize{true, 0.0f}});
-        run("dragging pane, live re-wrap", [&](int i) {
-            rt.post(hand::App::Msg{hand::App::PaneResize{false, static_cast<float>((i % 60 < 30 ? i % 60 : 60 - i % 60) * 3)}});
-        });
-        rt.send(hand::App::Msg{hand::App::PaneResize{false, 0.0f, true}});
-        rt.send(hand::App::Msg{hand::App::TogglePane{}});
-    }
-    if (in_group({"toe resize", "pane open", "dragging the pane", "  ..."})) {   // the file pane's edge, dragged 3 px a frame over a FULL scrollback (10k lines of 120 chars)
+    if (in_group({"toe resize"})) {   // re-wrapping a FULL scrollback (10k lines of 120 chars)
         std::string hist;
         for (int i = 0; i < 10000; ++i)
             hist += "\x1b[32m" + std::to_string(i) + "\x1b[0m " + std::string(110, static_cast<char>('a' + i % 26)) + "\r\n";
@@ -144,23 +132,6 @@ if (shot == "bench") {
             std::printf("  toe resize, 10k-line scrollback: %.3f ms per column change\n",
                         std::chrono::duration<double, std::milli>(clk::now() - a).count() / 40.0);
         }
-        rt.send(hand::App::Msg{hand::App::TogglePane{}});
-        rt.send(hand::App::Msg{hand::App::PaneResize{true, 0.0f}});
-        run("pane open, pointer moving", [&](int i) { rt.window().move_to(Vec2{900.0f + static_cast<float>(i % 60) * 6.0f, 300.0f}); });
-        run("dragging the pane edge", [&](int i) {
-            rt.post(hand::App::Msg{hand::App::PaneResize{false, static_cast<float>((i % 60 < 30 ? i % 60 : 60 - i % 60) * 3)}});
-        });
-        if (std::getenv("HAND_BENCH_DIAG")) {
-            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.minimap = false; }}});
-            run("  ...minimap off", [&](int i) {
-                rt.post(hand::App::Msg{hand::App::PaneResize{false, static_cast<float>((i % 60 < 30 ? i % 60 : 60 - i % 60) * 3)}});
-            });
-            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.minimap = true; m.cfg.files_left = false; }}});
-            run("  ...pane on the right", [&](int i) {
-                rt.post(hand::App::Msg{hand::App::PaneResize{false, static_cast<float>((i % 60 < 30 ? i % 60 : 60 - i % 60) * 3)}});
-            });
-        }
-        rt.send(hand::App::Msg{hand::App::TogglePane{}});
     }
     std::printf("  damage: %.1f%% of tiles reused, %llu mismatches\n",
                 100.0 * static_cast<double>(rt.window().tiles_reused()) / static_cast<double>(std::max<std::uint64_t>(rt.window().tiles_total(), 1)),
@@ -184,75 +155,6 @@ if (shot == "bench") {
         const double total = std::chrono::duration<double, std::milli>(clk::now() - t0).count();
         std::printf("  %-26s %6.3f ms/MB   (feed %.3f, worst frame %.2f ms, %.0f MB/s, history %d)\n", "yes (1 MB/frame)",
                     total / N, feed / N, worst, N * 1000.0 / total, rt.model().tab().term->history());
-    }
-    if (in_group({"editor"})) {   // the editor on a big file: 100k lines of C++ (~4 MB)
-        std::string text;
-        text.reserve(5u << 20);
-        for (int i = 0; i < 100000; ++i)
-            text += i % 9 == 0 ? "// section " + std::to_string(i) + ": what the next lines are for\n"
-                  : i % 9 == 1 ? "static int f" + std::to_string(i) + "(const std::vector<int>& v, int k) {\n"
-                  : i % 9 == 7 ? "    return static_cast<int>(v.size()) + k * " + std::to_string(i) + ";\n"
-                  : i % 9 == 8 ? "}\n"
-                  : "    if (v.empty() || k < 0) { std::printf(\"%d\\n\", k); }   // " + std::to_string(i) + "\n";
-        const std::string path = "/tmp/hand-bench-big.cpp";
-        rt.send(hand::App::Msg{hand::App::OpenFile{path}});
-        const auto a = clk::now();
-        rt.send(hand::App::Msg{hand::App::FileLoaded{rt.model().tab().sid, path, std::move(text), "", false, 1}});
-        rt.tick();
-        std::printf("  %-26s %6.3f ms   (load into the buffer + first frame)\n", "editor: open 100k lines",
-                    std::chrono::duration<double, std::milli>(clk::now() - a).count());
-        for (int i = 0; i < 10; ++i) rt.tick();
-        run("editor: typing", [&](int i) { rt.window().type(std::string(1, static_cast<char>('a' + i % 26))); });
-        run("editor: scrolling", [&](int i) { rt.window().scroll(Vec2{900.0f, 300.0f}, Vec2{0.0f, (i / 30) % 2 ? -60.0f : 60.0f}); });
-        run("editor: page down", [&](int) { rt.window().press_key(mayag::Key::page_down, {}); });
-        {
-            // what a person does between opening and jumping: nothing, for a
-            // moment -- in which the editor lexes ahead (WarmSyntax slices)
-            const auto w = clk::now();
-            rt.settle([](const hand::App::Model& m) { return !m.tab().file || m.tab().file->st.ed.syntax_warm(); },
-                      std::chrono::milliseconds(1000));
-            std::printf("  %-26s %6.1f ms   (lexed ahead in the background)\n", "editor: warm the whole file",
-                        std::chrono::duration<double, std::milli>(clk::now() - w).count());
-            const auto b = clk::now();
-            rt.press_key(mayag::Key::end, mayag::Mods{.super = true});
-            rt.press_key(mayag::Key::down, mayag::Mods{.ctrl = true});
-            std::printf("  %-26s %6.3f ms\n", "editor: jump to the end", std::chrono::duration<double, std::milli>(clk::now() - b).count());
-        }
-        run("editor: typing at the end", [&](int i) { rt.window().type(std::string(1, static_cast<char>('a' + i % 26))); });
-    }
-    {   // ⌘P over a 50k-file project (the list's cap): every key re-ranks, every frame draws the list
-        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
-            m.quick = {};
-            m.quick.open = true;
-            m.quick.root = "/tmp/big";
-            auto files = std::make_shared<std::vector<std::string>>();
-            for (int i = 0; i < 50000; ++i)
-                files->push_back("src/module" + std::to_string(i % 97) + "/sub" + std::to_string(i % 13) + "/file_" + std::to_string(i) + ".cpp");
-            m.quick.files = std::move(files);
-        }}});
-        rt.tick();
-        run("quick open: typing, 50k", [&](int i) {
-            if (i % 8 < 4) rt.post(hand::App::Msg{hand::App::QuickText{std::string(1, "mfsx"[i % 8])}});
-            else rt.post(hand::App::Msg{hand::App::QuickKey{mayag::Key::backspace, {}}});
-        });
-        run("quick open: pointer moving", [&](int i) { rt.window().move_to(Vec2{500.0f + static_cast<float>(i % 60) * 3.0f, 200.0f}); });
-        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.quick = {}; }}});
-        rt.tick();
-    }
-    {   // ⌘⇧F with its 2000 hits (the cap)
-        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
-            m.search_all = {};
-            m.search_all.open = true;
-            m.search_all.q.set("needle");
-            for (int i = 0; i < 2000; ++i)
-                m.search_all.hits.push_back({.file = "src/f" + std::to_string(i / 7) + ".cpp", .line = i, .col = 12, .len = 6,
-                                             .text = "    auto x = needle(" + std::to_string(i) + ", v.size(), k * 3);   // what it is for"});
-            m.search_all.truncated = true;
-        }}});
-        rt.tick();
-        run("search all: moving, 2000", [&](int i) { rt.post(hand::App::Msg{hand::App::SearchAllKey{(i / 30) % 2 ? mayag::Key::up : mayag::Key::down, {}}}); });
-        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.search_all = {}; }}});
-        rt.tick();
     }
     return 0;
 }
@@ -468,7 +370,6 @@ if (shot == "shake") {   // at every width, a still window must lay out the same
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.cursor_blink = false; }}});
     const int ntabs = std::getenv("HAND_SHAKE_TABS") ? std::atoi(std::getenv("HAND_SHAKE_TABS")) : 4;
     for (int i = 1; i < ntabs; ++i) rt.send(hand::App::Msg{hand::App::NewTab{}});
-    rt.send(hand::App::Msg{hand::App::TogglePane{}});
     rt.window().drive_frames(true);
     for (int i = 0; i < 120; ++i) rt.tick();
     const auto collect = [&]() {
@@ -481,12 +382,10 @@ if (shot == "shake") {   // at every width, a still window must lay out the same
         return out;
     };
     int bad = 0;
-    const char* views[] = {"files", "hosts", "none", "settings"};
+    const char* views[] = {"terminal", "settings"};
     const float dpi = std::getenv("HAND_SHAKE_DPI") ? static_cast<float>(std::atof(std::getenv("HAND_SHAKE_DPI"))) : 2.0f;
     const int step = std::getenv("HAND_SHAKE_STEP") ? std::atoi(std::getenv("HAND_SHAKE_STEP")) : 1;
     for (const char* view : views) {
-        if (std::string{view} == "hosts") rt.send(hand::App::Msg{hand::App::ToggleManager{}});
-        if (std::string{view} == "none") { rt.send(hand::App::Msg{hand::App::ToggleManager{}}); }
         if (std::string{view} == "settings") { rt.send(hand::App::Msg{hand::App::ToggleSettings{}}); }
         if (const char* only = std::getenv("HAND_SHAKE_VIEW"); only && std::string{only} != view) continue;
         const int w_lo = std::getenv("HAND_SHAKE_LO") ? std::atoi(std::getenv("HAND_SHAKE_LO")) : 420;
@@ -577,12 +476,6 @@ if (shot == "motion") {   // every animation on its own: how long it moves, what
     run("switch tab", [&] { rt.send(Msg{hand::App::StepTab{hand::Step::backward}}); });
     run("settings open", [&] { rt.send(Msg{hand::App::ToggleSettings{}}); });
     run("settings close", [&] { rt.send(Msg{hand::App::ToggleSettings{}}); });
-    run("hosts sidebar open", [&] { rt.send(Msg{hand::App::ToggleManager{}}); });
-    run("hosts sidebar close", [&] { rt.send(Msg{hand::App::ToggleManager{}}); });
-    run("hosts tab open", [&] { rt.send(Msg{hand::App::OpenManager{}}); });
-    run("hosts tab close", [&] { rt.send(Msg{hand::App::OpenManager{}}); });
-    run("file pane open", [&] { rt.send(Msg{hand::App::TogglePane{}}); });
-    run("file pane close", [&] { rt.send(Msg{hand::App::TogglePane{}}); });
     run("toast (copy output)", [&] { rt.send(Msg{hand::App::CopyOutput{}}); });
     run("window resize (size HUD)", [&] { rt.window().resize(Vec2{size.x - 40.0f, size.y}, 2.0f); rt.tick(); });
     run("close-tab dialog", [&] { rt.send(Msg{hand::App::CloseTab{hand::TabIndex{rt.model().active()}}}); });
@@ -747,30 +640,6 @@ if (shot == "idle") {   // a REAL shell, at rest and running a command: how many
     // (the spinner alone, with nothing else drawing, is mayag's own check:
     // test_embedded "a spinner alone keeps its own time", on the Cocoa loop logic)
     std::printf("(frames counted are the ones the model or a widget ASKED for; a fade blink asks ~18/s while it fades)\n");
-    return 0;
-}
-if (shot == "panelag") {   // the file pane open on a real folder: what every pane message costs
-    using clk = std::chrono::steady_clock;
-    rt.send(hand::App::Msg{hand::App::TogglePane{}});
-    // the pane follows the shell: run with `-e "sh -c 'cd DIR; exec cat'"` for a big folder
-    const auto t0 = clk::now();
-    while (clk::now() - t0 < std::chrono::seconds(2)) {
-        rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(16));
-        rt.tick();
-    }
-    // scroll the list like a trackpad: 120 wheel steps, one a frame
-    double worst = 0, sum = 0;
-    const float x = rt.model().cfg.files_left ? 60.0f : rt.model().win.x - 60.0f;
-    const int steps = std::getenv("HAND_PANE_STEPS") ? std::atoi(std::getenv("HAND_PANE_STEPS")) : 120;
-    for (int i = 0; i < steps; ++i) {
-        const auto a = clk::now();
-        rt.window().scroll(Vec2{x, 300.0f}, Vec2{0.0f, (i / 40) % 2 ? 30.0f : -30.0f});
-        rt.tick();
-        const double ms = std::chrono::duration<double, std::milli>(clk::now() - a).count();
-        worst = std::max(worst, ms); sum += ms;
-    }
-    std::printf("panelag: %zu entries, path %s, slow folds %llu, scroll %.2f ms/frame worst %.2f\n", rt.model().pane.entries.size(),
-                rt.model().pane.path.c_str(), static_cast<unsigned long long>(rt.slow_folds()), sum / steps, worst);
     return 0;
 }
 if (shot == "echo") {   // keystroke -> pty -> echo -> parsed -> frame drawn: hand's whole share of input-to-photon
@@ -1247,9 +1116,9 @@ if (shot == "rows") {   // where glyphs sit in their cells: inverse video makes 
     rt.send(hand::App::Msg{hand::App::Output{"\x1b[2J\x1b[H\x1b[7mHxgM\x1b[0m \x1b[7m|_^Ag\x1b[0m\r\n\x1b[7mHHHH\x1b[0m\r\n"}});
     for (int i = 0; i < 4; ++i) rt.tick();
     const auto& mt = rt.model().metrics;
-    std::printf("rows: cell %.3f x %.3f  origin %.3f,%.3f  top %.3f  left %.3f  font %.2f  line_height %.2f (scale 2)\n",
+    std::printf("rows: cell %.3f x %.3f  origin %.3f,%.3f  top %.3f  font %.2f  line_height %.2f (scale 2)\n",
                 mt.cell_w, mt.cell_h, mt.origin_x, mt.origin_y, hand::detail::term_top(rt.model()),
-                hand::detail::term_left(rt.model()), rt.model().font_size, rt.model().cfg.line_height);
+                rt.model().font_size, rt.model().cfg.line_height);
 }
 if (shot == "corner") {   // tabs.always off: the window's buttons alone in the corner
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
@@ -1259,20 +1128,6 @@ if (shot == "corner") {   // tabs.always off: the window's buttons alone in the 
         rt.window().move_to(rt.host().center_of(dsl::part_id("corner", dsl::tab_part_window + 2)));
         for (int i = 0; i < 4; ++i) rt.tick();
     }
-}
-if (shot == "ref-hover") {   // ⌘ over a compiler's file:line -- it reads as a link into the editor
-    std::string s = "\x1b[2J\x1b[H\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\amake\r\n\x1b]133;C\a"
-                    "[ 42%] Building CXX object src/app/pane.cpp.o\r\n"
-                    "\x1b[1msrc/app/pane.cpp:412:17: \x1b[31merror:\x1b[0m\x1b[1m use of undeclared identifier 'reveal'\x1b[0m\r\n"
-                    "  412 |     m.pane.reveal = target;\r\n"
-                    "      |            \x1b[32m^\x1b[0m\r\n1 error generated.\r\n\x1b]133;D;1\a"
-                    "\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\a";
-    rt.send(hand::App::Msg{hand::App::Output{std::move(s)}});
-    rt.tick();
-    const auto& mt = rt.model().metrics;
-    const mayag::Vec2 at{hand::detail::term_left(rt.model()) + mt.origin_x + mt.cell_w * 8.5f, hand::detail::term_top(rt.model()) + mt.origin_y + mt.cell_h * 2.5f};
-    rt.window().push(mayag::MouseMove{at, mayag::Vec2{1.0f, 0.0f}, mayag::Mods::cmd(false, mayag::native_keymap())});
-    for (int i = 0; i < 3; ++i) rt.tick();
 }
 if (shot == "cool" || shot == "hints") {
     std::string s = "\x1b[2J\x1b[H";
@@ -1391,143 +1246,6 @@ if (shot.rfind("fx-", 0) == 0) {
             }
         hand::motion::step(m.tab().fx, k == 7 ? 0.28f : 0.12f); }}});
 }
-if (shot.rfind("files", 0) == 0) {   // the file pane beside a shell in this repo
-    std::error_code ec;
-    std::string here = std::filesystem::current_path(ec).generic_string();
-    if (!here.empty() && here[0] != '/') here = "/" + here;
-    if (shot == "files-right") rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.files_left = false; }}});
-    rt.send(hand::App::Msg{hand::App::Output{"\x1b]7;file://localhost" + here + "\a\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\agit status -s\r\n\x1b]133;C\a"
-        " M src/app/input_keys.cpp\r\n M src/view/window.cpp\r\n?? src/app/pane.cpp\r\n\x1b]133;D;0\a"
-        "\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\a"}});
-    rt.tick();
-    rt.press_key(mayag::Key::e, mayag::Mods{.shift = true, .ctrl = true});
-    for (int i = 0; i < 100 && rt.model().pane.loading; ++i) {   // the listing is a task
-        rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(20));
-        rt.tick();
-    }
-    rt.press_key(mayag::Key::down, {});
-    rt.press_key(mayag::Key::down, {});
-    if (shot == "files-filter") {
-        rt.press_key(mayag::Key::slash, {});
-        rt.type("cmk");
-    } else if (shot == "files-list") {   // files.view list: one folder at a time, switched from the panel (v)
-        rt.press_key(mayag::Key::v, {});
-        for (int i = 0; i < 50; ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
-        for (int i = 0; i < 3; ++i) rt.press_key(mayag::Key::down, {});
-    } else if (shot == "files-tree" || shot == "files-menu" || shot == "files-rename") {
-        // the tree: the first folder ("docs" or so) opened in place, two files marked
-        rt.press_key(mayag::Key::home, {});
-        for (int i = 0; i < 3; ++i) rt.press_key(mayag::Key::down, {});
-        rt.press_key(mayag::Key::right, {});
-        for (int i = 0; i < 50; ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
-        rt.press_key(mayag::Key::down, {});
-        if (shot == "files-tree") {
-            rt.press_key(mayag::Key::space, {});
-            rt.press_key(mayag::Key::space, {});
-        } else if (shot == "files-menu") {
-            rt.press_key(mayag::Key::m, {});
-            rt.press_key(mayag::Key::down, {});
-            rt.press_key(mayag::Key::down, {});
-        } else {
-            rt.press_key(mayag::Key::r, {});
-            rt.type("r");
-        }
-    } else {
-        for (int i = 0; i < 5; ++i) rt.press_key(mayag::Key::down, {});
-    }
-    for (int i = 0; i < 50; ++i) {   // the preview is a task too
-        rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(20));
-        rt.tick();
-    }
-    if (shot == "files-narrow" || shot == "files-hover") {   // a narrow pane: long names, a crowded toolbar
-        const float w = shot == "files-hover" ? 190.0f : 240.0f;
-        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[w](hand::App::Model& m) { m.pane.width = w; m.cfg.files_width = w; }}});
-        for (int i = 0; i < 4; ++i) rt.tick();
-        if (shot == "files-hover") {   // the pointer on the longest name
-            const auto& es = rt.model().pane.entries;
-            std::size_t best = 0, at = 0;
-            const auto vis = mayag::dsl::file_pane_view(es, rt.model().pane.ui, rt.model().cfg.files_dirs_first);
-            for (std::size_t q = 0; q < vis.size(); ++q)
-                if (es[vis[q].i].name.size() > best) { best = es[vis[q].i].name.size(); at = q; }
-            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[at](hand::App::Model& m) {
-                m.pane.ui.scroll.offset.y = std::max(0.0f, static_cast<float>(at) * 31.0f - 120.0f);
-            }}});
-            for (int i = 0; i < 4; ++i) rt.tick();
-            if (const auto r = rt.node_rect(mayag::dsl::part_id("files.row", at))) rt.window().move_to(r->center());
-            for (int i = 0; i < 8; ++i) rt.tick();
-        }
-    }
-}
-if (shot == "editor" || shot == "editor-find" || shot == "editor-deep" || shot == "editor-complete" || shot == "editor-symbols" ||
-    shot == "editor-changed" || shot == "editor-wrap" || shot == "quick-open" || shot == "search-all") {   // a file from the pane, open in the editor
-    std::error_code ec;
-    const std::string here = std::filesystem::current_path(ec).generic_string();
-    const std::string path = here + (shot == "editor-deep" ? "/external/mayag/include/mayag/widget/text_editor.hpp" : "/src/app/editor.cpp");
-    std::ifstream f(path, std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    rt.send(hand::App::Msg{hand::App::Output{"\x1b]7;file://localhost" + here + "/src/app\a"}});
-    rt.press_key(mayag::Key::e, mayag::Mods{.shift = true, .ctrl = true});
-    for (int i = 0; i < 40; ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }
-    rt.send(hand::App::Msg{hand::App::OpenFile{path}});
-    rt.send(hand::App::Msg{hand::App::FileLoaded{rt.model().tab().sid, path, std::move(text), "", false}});
-    if (shot == "editor-wrap") {   // long comment lines, wrapped at the window's edge
-        rt.press_key(mayag::Key::z, mayag::Mods{.alt = true});
-        for (int i = 0; i < 3; ++i) rt.tick();
-        rt.press_key(mayag::Key::z, mayag::Mods{.alt = true});   // twice: the toggle round-trips
-        rt.press_key(mayag::Key::z, mayag::Mods{.alt = true});
-    }
-    for (int i = 0; i < 30; ++i) rt.press_key(mayag::Key::down, {});   // into the code, the caret in an update()
-    if (shot == "editor-deep") for (int i = 0; i < 230; ++i) rt.press_key(mayag::Key::down, {});   // deep inside text_editor_ops::key
-    rt.press_key(mayag::Key::end, {});
-    rt.type("  // edited");
-    if (shot == "editor-find") {
-        rt.press_key(mayag::Key::f, mayag::Mods::cmd());
-        rt.type("Model");
-    }
-    if (shot == "editor-complete") {   // completion at the caret
-        rt.press_key(mayag::Key::enter, {});
-        rt.type("    up");
-    }
-    if (shot == "editor-symbols") rt.press_key(mayag::Key::o, mayag::Mods::cmd(true));
-    if (shot == "editor-changed") rt.send(hand::App::Msg{hand::App::FileStat{rt.model().tab().sid, 1}});
-    if (shot == "search-all") {   // the real search over this repo, fed back as its answer
-        rt.press_key(mayag::Key::f, mayag::Mods::cmd(true));
-        rt.type("cmd::task");
-        hand::App::SearchAllDone done{.token = rt.model().search_all.token};
-        {   // the same command fx::search_project runs
-            const auto g = hand::proc::run({"git", "-C", here, "grep", "-n", "-I", "--no-color", "-F", "-i", "-e", "cmd::task", "--"}, {}, 4000);
-            done.root = here;
-            std::size_t a = 0;
-            for (std::size_t i = 0; i <= g.out.size(); ++i) {
-                if (i < g.out.size() && g.out[i] != '\n') continue;
-                const std::string l = g.out.substr(a, i - a); a = i + 1;
-                const auto c1 = l.find(':'), c2 = c1 == std::string::npos ? c1 : l.find(':', c1 + 1);
-                if (c2 == std::string::npos) continue;
-                hand::SearchHit h{.file = l.substr(0, c1), .line = std::atoi(l.substr(c1 + 1, c2 - c1 - 1).c_str()) - 1, .text = l.substr(c2 + 1)};
-                std::string low = h.text; for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                const auto at = low.find("cmd::task");
-                h.col = at == std::string::npos ? 0 : static_cast<int>(at); h.len = 9;
-                done.hits.push_back(std::move(h));
-            }
-        }
-        rt.send(hand::App::Msg{std::move(done)});
-        rt.press_key(mayag::Key::down, {});
-        rt.press_key(mayag::Key::down, {});
-    }
-    if (shot == "quick-open") {
-        rt.press_key(mayag::Key::p, mayag::Mods::cmd());
-        { // the demo never lists (no task): list this repo the way fx::list_project does
-            const auto g = hand::proc::run({"git", "-C", here, "ls-files"}, {}, 4000);
-            std::vector<std::string> files; std::string l;
-            for (char ch : g.out) { if (ch == '\n') { if (!l.empty()) files.push_back(l); l.clear(); } else l += ch; }
-            rt.send(hand::App::Msg{hand::App::QuickListed{here, std::move(files), false}});
-        }
-        rt.type("edit");
-    }
-    for (int i = 0; i < 60; ++i) { rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(10)); rt.tick(); }   // the tab switch settles
-    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.strip.t = 1.0f; m.strip.switch_t = 1.0f; hand::App::fit(m); }}});
-    for (int i = 0; i < 4; ++i) rt.tick();
-}
 if (shot == "tabs") {
     using E3 = mayag::Edit<hand::App::Model>;
     const char* outs[] = {"\x1b]7;file://h/home/u/src/hand\a\x1b]133;A\a\u276F \x1b]133;B\acargo build\r\n\x1b]133;C\a   Compiling hand\r\n\x1b]9;4;1;65\a",
@@ -1553,164 +1271,6 @@ if (shot == "tabs") {
         rt.window().move_to(rt.host().center_of(dsl::part_id("tabs", static_cast<std::size_t>(std::atoi(hv)))));
         for (int i = 0; i < 30; ++i) rt.tick();
     }
-}
-if (shot == "hosts" || shot == "sidebar-hosts" || shot == "ssh" || shot == "ssh-drop" || shot == "ssh-retry" || shot == "ssh-edit" || shot == "ssh-files" || shot.rfind("manager", 0) == 0) {
-    using E7 = mayag::Edit<hand::App::Model>;
-    rt.send(hand::App::Msg{E7{[](hand::App::Model& m) {
-        const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
-        const auto add = [&](const char* a, const char* host, const char* user, int port, const char* jump, hand::HostEnv env,
-                             bool pin, int uses, std::int64_t ago, std::vector<std::string> tags, hand::HostSource src) {
-            hand::Host h; h.alias = a; h.hostname = host; h.user = user; h.port = port; h.jump = jump; h.env = env;
-            h.pinned = pin; h.uses = uses; h.last = uses ? now - ago : 0; h.tags = std::move(tags); h.source = src;
-            m.ssh.book.hosts.push_back(std::move(h));
-        };
-        using HE = hand::HostEnv; using HS = hand::HostSource;
-        add("prod-db", "10.0.3.4", "deploy", 22, "bastion", HE::prod, true, 31, 3 * 3600, {"db", "eu"}, HS::config);
-        add("bastion", "bastion.example.com", "ops", 22, "", HE::none, true, 54, 3 * 3600, {}, HS::config);
-        add("gpu-box", "gpu.lan", "ayush", 2222, "", HE::dev, false, 12, 2 * 86400, {"cuda"}, HS::config);
-        add("api.staging", "api.staging.example.com", "ops", 22, "bastion", HE::staging, false, 6, 5 * 86400, {}, HS::config);
-        add("pi", "raspberrypi.local", "pi", 22, "", HE::none, false, 3, 18 * 86400, {"home"}, HS::config);
-        add("build-01", "build-01.ci.internal", "ci", 22, "", HE::none, false, 0, 0, {"ci"}, HS::config);
-        add("build-02", "build-02.ci.internal", "ci", 22, "", HE::none, false, 0, 0, {"ci"}, HS::config);
-        add("seen.example.org", "seen.example.org", "", 22, "", HE::none, false, 0, 0, {}, HS::known);
-        m.ssh.book.config_label = "~/.ssh/config";
-    }}});
-    rt.send(hand::App::Msg{hand::App::Output{std::string{
-        "\x1b]7;file://h/home/u/src/hand\a\x1b]133;A\a\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m \x1b]133;B\a"}}});
-    rt.tick();
-    if (shot == "hosts") {
-        rt.send(hand::App::Msg{E7{[](hand::App::Model& m) { m.ssh.picker.open = true; m.ssh.picker.sel = 0; }}});
-    } else if (shot == "sidebar-hosts") {   // the hosts as a sidebar view: one connected, one answering, one refusing
-        rt.send(hand::App::Msg{hand::App::ToggleManager{}});
-        rt.send(hand::App::Msg{E7{[](hand::App::Model& m) {
-            m.ssh.manager.links["bastion"] = {mayag::dsl::SshHost::Link::up, 18, ""};
-            m.ssh.manager.links["pi"] = {mayag::dsl::SshHost::Link::down, -1, "timed out"};
-            m.ssh.book.hosts[3].folder = "Work/EU"; m.ssh.book.hosts[5].folder = "Work/CI"; m.ssh.book.hosts[6].folder = "Work/CI";
-            m.pane.hosts.sel = 3;
-            if (const char* w = std::getenv("HAND_PANE_W")) m.pane.width = static_cast<float>(std::atof(w));   // a narrow sidebar
-        }}});
-        rt.tick();
-    } else if (shot.rfind("manager", 0) == 0) {
-        // the host manager (the hosts tab): a detail view, editing a config host, a new host
-        rt.send(hand::App::Msg{E7{[](hand::App::Model& m) { m.cfg.demo = true; }}});   // no file reads from the shot
-        rt.send(hand::App::Msg{hand::App::OpenManager{}});
-        rt.send(hand::App::Msg{E7{[shot](hand::App::Model& m) {
-            {   // a reference into hosts dies at the push_back below: use it only here
-                auto& db = m.ssh.book.hosts[0];
-                db.command = "tmux new -A -s main";
-                db.forwards = {"L5432:localhost:5432", "L3000:grafana:3000", "D1080"};
-            }
-            hand::Host mine; mine.alias = "lab-nas"; mine.hostname = "192.168.1.20"; mine.user = "admin";
-            mine.port = 2200; mine.identity = "~/.ssh/id_ed25519"; mine.source = hand::HostSource::saved;
-            mine.tags = {"home"}; mine.uses = 4; mine.last = static_cast<std::int64_t>(std::time(nullptr)) - 7200;
-            m.ssh.book.hosts.push_back(mine);
-            // folders that share settings, live tunnels, other clients' sessions
-            for (auto& h : m.ssh.book.hosts) {
-                if (h.alias == "build-01" || h.alias == "build-02") {
-                    h.folder = "Work/CI"; h.source = hand::HostSource::saved; h.user.clear(); h.jump.clear();
-                }
-                if (h.alias == "api.staging" || h.alias == "gpu-box") h.folder = "Work";
-                if (h.alias == "lab-nas" || h.alias == "pi") h.folder = "Home";
-            }
-            m.ssh.book.folders = {{"Work", "ops", "bastion", "~/.ssh/work_ed25519", 0}, {"Work/CI", "ci", "", "", 0}};
-            m.ssh.manager.ports = {3000, 1080, 5432}; m.ssh.manager.port_owners = {"ssh", "ssh", "postgres"};
-            hand::ImportSource ps{"PuTTY", "HKCU\\Software\\SimonTatham\\PuTTY\\Sessions", {}};
-            for (const char* a : {"router", "nas-old", "vpn-gw"}) { hand::Host h; h.alias = a; h.hostname = a; ps.hosts.push_back(h); }
-            m.ssh.manager.imports = {ps, hand::ImportSource{"MobaXterm", "%APPDATA%\\MobaXterm\\MobaXterm.ini", {m.ssh.book.hosts[1]}}};
-            m.ssh.manager.ui.sel = 0;
-            const auto hosts = hand::detail::picker_hosts(m);
-            if (shot == "manager-import") m.ssh.manager.ui.import_open = true;
-            if (shot == "manager-folder") {
-                std::vector<mayag::dsl::SshFolder> fl;
-                for (const auto& f : m.ssh.book.folders) fl.push_back({f.name, f.user, f.jump, f.identity, f.port});
-                mayag::dsl::ssh_manager_ops::begin_folder_edit(m.ssh.manager.ui, fl, "Work");
-            }
-            if (shot == "manager-files") {
-                m.ssh.manager.ui.tab = 1; m.ssh.manager.ui.files_sel = 3;
-                m.ssh.manager.files = mayag::dsl::SshFilesView{.alias = "prod-db", .path = "/home/deploy/app"};
-                using RE = mayag::dsl::SshRemoteEntry;
-                m.ssh.manager.files.entries = {RE{"config", "Nov 18 22:01", "", true, false, 4096}, RE{"logs", "Nov 20 09:12", "", true, false, 4096},
-                                   RE{"current", "Nov 10 10:00", "releases/42", false, true, 11}, RE{"backup-2024-11-19.sql.gz", "Nov 19 03:00", "", false, false, 1874329600},
-                                   RE{"deploy.sh", "Oct  2 14:20", "", false, false, 2311}, RE{"README.md", "Sep 30 11:05", "", false, false, 8730}};
-                m.ssh.manager.files.busy = "Downloading backup-2024-11-19.sql.gz\u2026";
-            }
-            if (shot == "manager-folder-host") {
-                for (std::size_t q = 0; q < m.ssh.book.hosts.size(); ++q) if (m.ssh.book.hosts[q].alias == "build-01") m.ssh.manager.ui.sel = static_cast<int>(q);
-            }
-            if (shot == "manager-edit") mayag::dsl::ssh_manager_ops::begin_edit(m.ssh.manager.ui, hosts, 0);
-            if (shot == "manager-new") {
-                mayag::dsl::ssh_manager_ops::begin_edit(m.ssh.manager.ui, hosts, -1, "deploy@10.0.9.7:2222");
-                m.ssh.manager.ui.fields[static_cast<std::size_t>(mayag::dsl::SshField::alias)].text = "metrics";
-                m.ssh.manager.ui.fields[static_cast<std::size_t>(mayag::dsl::SshField::forwards)].text = "L3000:grafana:3000, 9090, L99999";
-                m.ssh.manager.ui.env = 2;
-                m.ssh.manager.ui.focus = mayag::dsl::SshField::forwards;
-                m.ssh.manager.ui.detail_scroll.offset.y = 330.0f;
-            }
-        }}});
-        rt.send(hand::App::Msg{E7{[](hand::App::Model& m) { m.strip.switch_t = 1.0f; hand::App::fit(m); }}});   // the tab switch, landed
-        for (int i = 0; i < 4; ++i) rt.tick();
-    } else {
-        // connect to gpu-box and prod-db; prod-db is the one in view
-        for (const char* a : {"gpu-box", "prod-db"}) {
-            rt.send(hand::App::Msg{E7{[a](hand::App::Model& m) { (void)hand::App::update(m, hand::App::ConnectHost{*m.ssh.book.find(a)}); }}});
-            rt.send(hand::App::Msg{hand::App::Output{std::string{
-                "Welcome to Ubuntu 24.04 LTS (GNU/Linux 6.8.0-41-generic x86_64)\r\n\r\n"
-                "  System load:  0.08    Memory usage: 31%    Users logged in: 1\r\n\r\n"
-                "Last login: Tue Nov 19 09:12:44 2024 from 10.0.0.2\r\n"
-                "\x1b[1;31mdeploy@prod-db\x1b[0m:\x1b[1;34m~\x1b[0m$ systemctl status postgresql\r\n"
-                "\x1b[1;32m\u25CF\x1b[0m postgresql.service - PostgreSQL RDBMS\r\n"
-                "     Active: \x1b[1;32mactive (exited)\x1b[0m since Mon 2024-11-18 22:01:03 UTC\r\n"
-                "\x1b[1;31mdeploy@prod-db\x1b[0m:\x1b[1;34m~\x1b[0m$ "}, hand::kNoSession}});
-            rt.tick();
-        }
-        rt.send(hand::App::Msg{E7{[](hand::App::Model& m) {   // their round trips, as the tab's probe found them
-            m.ssh.manager.links["prod-db"] = {mayag::dsl::SshHost::Link::up, 23, ""};
-            m.ssh.manager.links["gpu-box"] = {mayag::dsl::SshHost::Link::up, 4, ""};
-        }}});
-        rt.tick();
-        if (shot == "ssh-drop" || shot == "ssh-retry")
-            rt.send(hand::App::Msg{E7{[shot](hand::App::Model& m) {
-                m.tab().link.connected_at = m.time - 120.0;   // it was up for a while
-                (void)hand::App::update(m, hand::App::Exited{255, m.tab().sid});
-                m.tab().link.dropped_at = m.time - 10.0;
-                if (shot == "ssh-retry") { m.tab().link.attempts = 2; m.tab().link.retry_at = m.time + 3.6; }   // the third try, 4 s away
-                else m.tab().link.retry_at = -1.0;   // waiting for you
-            }}});
-        if (shot == "ssh-files") {   // the file pane on prod-db: a folder listed over the shared connection
-            rt.send(hand::App::Msg{E7{[](hand::App::Model& m) {
-                using FE = mayag::dsl::FileEntry;
-                const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
-                m.pane.open = true;
-                m.pane.where = "prod-db"; m.pane.host = *m.ssh.book.find("prod-db");
-                m.pane.path = "/etc/nginx"; m.pane.loading = false;
-                m.pane.entries = {FE{.name = "conf.d", .dir = true, .mtime = now - 86400 * 9},
-                                  FE{.name = "sites-available", .dir = true, .mtime = now - 3600 * 5},
-                                  FE{.name = "sites-enabled", .dir = true, .mtime = now - 3600 * 5},
-                                  FE{.name = "snippets", .dir = true, .mtime = now - 86400 * 40},
-                                  FE{.name = "fastcgi_params", .size = 1077, .mtime = now - 86400 * 200},
-                                  FE{.name = "mime.types", .size = 5349, .mtime = now - 86400 * 200},
-                                  FE{.name = "nginx.conf", .size = 1482, .mtime = now - 60 * 7},
-                                  FE{.name = "proxy_params", .size = 222, .mtime = now - 86400 * 200}};
-                m.pane.preview = mayag::dsl::FilePreview{"nginx.conf", {"user www-data;", "worker_processes auto;", "pid /run/nginx.pid;",
-                    "include /etc/nginx/modules-enabled/*.conf;", "", "events {", "    worker_connections 768;", "}"}, "1.4 KB"};
-                m.pane.preview_path = "/etc/nginx/nginx.conf";
-                m.pane.ui.sel = 6;   // nginx.conf (folders first)
-                hand::App::fit(m);
-            }}});
-            for (int i = 0; i < 8; ++i) rt.tick();
-        }
-        if (shot == "ssh-edit") {   // a file on the remote host, open in the editor
-            rt.send(hand::App::Msg{hand::App::OpenFile{.path = "/etc/nginx/sites-available/app.conf", .host = rt.model().tab().remote}});
-            rt.send(hand::App::Msg{hand::App::FileLoaded{rt.model().tab().sid, "/etc/nginx/sites-available/app.conf",
-                "server {\n    listen 443 ssl http2;\n    server_name app.example.com;\n\n    location / {\n"
-                "        proxy_pass http://127.0.0.1:8080;\n        proxy_set_header Host $host;\n    }\n}\n", "", false, 1}});
-            rt.press_key(mayag::Key::down, {});
-            rt.press_key(mayag::Key::end, {});
-            rt.type(" # edited");
-        }
-        rt.send(hand::App::Msg{E7{[](hand::App::Model& m) { m.strip.t = 1.0f; m.strip.switch_t = 1.0f; hand::App::fit(m); }}});
-    }
-    for (int i = 0; i < 8; ++i) rt.tick();
 }
 if (shot == "select" || shot == "copymode" || shot == "paste" || shot == "quit") {
     rt.send(hand::App::Msg{hand::App::Output{std::string{

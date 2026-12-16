@@ -22,10 +22,7 @@ Env read_env(bool scripted) {
         const char* v = std::getenv(k);
         return v && *v ? v : "";
     };
-    e.home = plat::home_dir();   // ~ for hand and for ssh, one definition (core/platform.hpp)
-    e.editor = var("VISUAL");
-    if (e.editor.empty()) e.editor = var("EDITOR");
-    if (e.editor.empty()) e.editor = "vi";
+    e.home = plat::home_dir();   // ~, one definition (core/platform.hpp)
     e.shell = Pty::resolve_shell("");
     e.host_name = proc::host_name();
     std::error_code ec;

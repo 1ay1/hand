@@ -19,10 +19,7 @@
 #include <thread>
 #include <chrono>
 
-#include <mayag/widget/ssh.hpp>
-#include <mayag/widget/file_pane.hpp>
 #include <hand/config/schemes_gen.hpp>
-#include <hand/ssh/sftp.hpp>
 
 
 #include <algorithm>
@@ -185,7 +182,6 @@ int main(int argc, char** argv) {
         else if (a == "-e" && i + 1 < argc) cfg.shell_cli = argv[++i];
         else if (a == "--shot" && i + 1 < argc) shot = argv[++i];
         else if (a == "--bench") { mode = Mode::png; shot = "bench"; }
-        else if (a == "--panelag") { mode = Mode::png; shot = "panelag"; }
         else if (a == "--motion") { mode = Mode::png; shot = "motion"; if (cfg.shell_cli.empty()) { cfg.shell_cli = hand::self_exe(); cfg.shell_args = {"--cat"}; } }
         // --snap [CMD]: CMD (or the shell) run for real and photographed over time (HAND_SNAP_*, see shots.cpp)
         else if (a == "--snap") { mode = Mode::png; shot = "snap"; if (i + 1 < argc && argv[i + 1][0] != '-') cfg.shell_cli = argv[++i]; }

@@ -1,10 +1,9 @@
 #pragma once
-// hand::App — a foot-like terminal: one window, a shell per tab.
+// hand::App — a terminal: one window, a shell per tab.
 //
 //   pty ──stream──▶ msg::Output ──▶ Term::feed (toe) ──▶ view: the terminal widget tree
 //   keys/text/mouse ──▶ Term::encode_* ──▶ pty
-//   ctrl+,  ──▶ the settings panel over the terminal; every edit is live
-//   ctrl+shift+s ──▶ the SSH host picker; a host opens as a tab
+//   ctrl+,  ──▶ the settings, a tab; every edit is live
 //
 // The program, in jaal's shape: init / update / on / subscribe / view. hand
 // owns state and behaviour; every pixel is a mayag widget (src/view only
@@ -39,13 +38,12 @@ struct App {
     // every leaf message under its own name (App::NewTab{} reads well at call sites)
     using Output = msg::Output;         using Exited = msg::Exited;
     using NewTab = msg::NewTab;         using CloseTab = msg::CloseTab;     using SelectTab = msg::SelectTab;
-    using StepTab = msg::StepTab;       using MoveTab = msg::MoveTab;       using ToggleShell = msg::ToggleShell;
+    using StepTab = msg::StepTab;       using MoveTab = msg::MoveTab;
     using Blink = msg::Blink;           using Tick = msg::Tick;             using Second = msg::Clock;
     using TextBlink = msg::TextBlink;   using PictureFrame = msg::PictureFrame;
     using ToastExpired = msg::ToastExpired; using HudExpired = msg::HudExpired;
     using Copy = msg::Copy;             using PasteReq = msg::PasteReq;     using Pasted = msg::Pasted;
     using CopyOutput = msg::CopyOutput; using CopyKey = msg::CopyKey;       using OpenUrl = msg::OpenUrl;
-    using OpenRef = msg::OpenRef;       using RefResolved = msg::RefResolved;
     using HintPick = msg::HintPick;     using HintUse = msg::HintUse;
     using SearchToggle = msg::SearchToggle; using SearchStep = msg::SearchStep;
     using SearchKey = msg::SearchKey;   using SearchText = msg::SearchText;
@@ -64,35 +62,15 @@ struct App {
     using Modifier = msg::Modifier;     using Zoom = msg::Zoom;
     using ToggleCopyMode = msg::ToggleCopyMode; using OpenHints = msg::OpenHints; using CloseHints = msg::CloseHints;
     using HintBackspace = msg::HintBackspace; using HintTyped = msg::HintTyped;
-    using PickerText = msg::PickerText; using PickerClose = msg::PickerClose; using PaneBlur = msg::PaneBlur;
     using TabPress = msg::TabPress;     using TabDrag = msg::TabDrag;       using TabRelease = msg::TabRelease;
     using DialogFocus = msg::DialogFocus;
     using Answer = msg::Answer;         using RememberToggle = msg::RememberToggle;
     using RequestQuit = msg::RequestQuit; using WindowAct = msg::WindowAct;
     using Panel = msg::Panel;           using ToggleSettings = msg::ToggleSettings;  using FontIn = msg::FontIn;
-    using OpenHosts = msg::OpenHosts;   using HostsKey = msg::HostsKey;     using ConnectHost = msg::ConnectHost;
-    using ConnectTyped = msg::ConnectTyped; using Reconnect = msg::Reconnect; using RetryTick = msg::RetryTick; using Where = msg::Where;
-    using ToggleManager = msg::ToggleManager; using Manager = msg::Manager; using OpenManager = msg::OpenManager; using HostsOp = msg::HostsOp;
-    using FilesListed = msg::FilesListed; using FilesDone = msg::FilesDone; using UploadPicked = msg::UploadPicked;
-    using TunnelProbe = msg::TunnelProbe; using TunnelScan = msg::TunnelScan; using LinkProbed = msg::LinkProbed;
-    using TabLinkProbe = msg::TabLinkProbe;
-    using TogglePane = msg::TogglePane; using PaneOp = msg::PaneOp;         using PaneListed = msg::PaneListed;
-    using PaneResize = msg::PaneResize; using PaneWatch = msg::PaneWatch;   using PanePreview = msg::PanePreview; using PaneLogin = msg::PaneLogin;
-    using PaneChildren = msg::PaneChildren; using PaneDone = msg::PaneDone; using Dropped = msg::Dropped;
-    using OpenFile = msg::OpenFile;     using FileLoaded = msg::FileLoaded; using EditorOp = msg::EditorOp;
-    using FileSaved = msg::FileSaved;   using EditorPasted = msg::EditorPasted;
-    using FileWatch = msg::FileWatch;   using FileStat = msg::FileStat;     using QuickOpen = msg::QuickOpen;
-    using FileBase = msg::FileBase;     using AutoSave = msg::AutoSave;
-    using WarmSyntax = msg::WarmSyntax;
-    using QuickListed = msg::QuickListed; using QuickKey = msg::QuickKey;   using QuickText = msg::QuickText;
-    using QuickPick = msg::QuickPick;
-    using SearchAll = msg::SearchAll;   using SearchAllKey = msg::SearchAllKey; using SearchAllText = msg::SearchAllText;
-    using SearchAllDone = msg::SearchAllDone; using SearchAllPick = msg::SearchAllPick; using SearchHit = msg::SearchHit;
-    using Notice = msg::Notice;
+    using Dropped = msg::Dropped;
     using Spawned = msg::Spawned;       using Probe = msg::Probe;           using Probed = msg::Probed;
     using ResizeSettle = msg::ResizeSettle;
     using FrameDue = msg::FrameDue;
-    using HostsLoaded = msg::HostsLoaded;
 
     /// What a run starts with (Elm's flags): the configuration main loaded
     /// and the fonts mayag loaded, and the world it started in. Data in,
@@ -149,7 +127,6 @@ struct App {
     static Cmd update(Model& m, SelectTab s);
     static Cmd update(Model& m, StepTab s);
     static Cmd update(Model& m, MoveTab s);
-    static Cmd update(Model& m, ToggleShell);
     static Cmd update(Model& m, TabPress p);
     static Cmd update(Model& m, TabDrag d);
     static Cmd update(Model& m, TabRelease);
@@ -160,9 +137,8 @@ struct App {
     static Cmd update(Model& m, CopyOutput);
     static Cmd update(Model& m, CopyKey k);
     static Cmd update(Model& m, OpenUrl u);
-    static Cmd update(Model& m, OpenRef r);
-    static Cmd update(Model& m, RefResolved r);
     static Cmd update(Model& m, HintPick h);
+    static Cmd update(Model& m, Dropped d);
     static Cmd update(Model& m, SearchToggle);
     static Cmd update(Model& m, SearchStep s);
     static Cmd update(Model& m, SearchKey k);
@@ -203,75 +179,6 @@ struct App {
     static Cmd update(Model& m, CloseHints);
     static Cmd update(Model& m, HintBackspace);
     static Cmd update(Model& m, HintTyped h);
-    static Cmd update(Model& m, PickerText t);
-    static Cmd update(Model& m, PickerClose);
-    static Cmd update(Model& m, PaneBlur);
-    // SshMsg, ManagerMsg (src/app/ssh.cpp)
-    static Cmd update(Model& m, OpenHosts);
-    static Cmd update(Model& m, HostsKey k);
-    static Cmd update(Model& m, ConnectHost c);
-    static Cmd update(Model& m, ConnectTyped);
-    static Cmd update(Model& m, Reconnect);
-    static Cmd update(Model& m, RetryTick);
-    static Cmd update(Model& m, HostsLoaded h);
-    static Cmd update(Model& m, ToggleManager);
-    static Cmd update(Model& m, OpenManager);
-    static Cmd update(Model& m, HostsOp);
-    /// The sidebar shows `view` (0 files, 1 hosts), opened and given the
-    /// keyboard; `toggle`: already showing it with the keyboard -- hide it.
-    static Cmd show_side(Model& m, int view, bool toggle = false);
-    /// The hosts view came into sight: the book re-read, the selected host probed.
-    static Cmd hosts_shown(Model& m);
-    static Cmd update(Model& m, Manager);
-    static Cmd update(Model& m, FilesListed);
-    static Cmd update(Model& m, FilesDone);
-    static Cmd update(Model& m, UploadPicked);
-    static Cmd update(Model& m, TunnelProbe);
-    static Cmd update(Model& m, TunnelScan);
-    static Cmd update(Model& m, LinkProbed p);
-    static Cmd update(Model& m, TabLinkProbe);
-    // PaneMsg (src/app/pane.cpp)
-    static Cmd update(Model& m, TogglePane);
-    static Cmd update(Model& m, PaneOp);
-    static Cmd update(Model& m, PaneListed);
-    static Cmd update(Model& m, PaneResize);
-    static Cmd update(Model& m, PaneWatch);
-    static Cmd update(Model& m, PaneLogin);
-    static Cmd update(Model& m, PanePreview);
-    static Cmd update(Model& m, PaneChildren);
-    static Cmd update(Model& m, PaneDone);
-    static Cmd update(Model& m, Dropped);
-    /// A change to the files the pane asked for: a task here or on its host.
-    static Cmd pane_change(Model& m, const mayag::dsl::FilePaneAction& a);
-    /// A terminal tab in `dir` (the pane's "New terminal here").
-    static Cmd new_tab_in(Model& m, const std::string& dir);
-    // EditorMsg (src/app/editor.cpp): files open in tabs
-    static Cmd update(Model& m, OpenFile);
-    static Cmd update(Model& m, FileLoaded);
-    static Cmd update(Model& m, EditorOp);
-    static Cmd update(Model& m, FileSaved);
-    static Cmd update(Model& m, EditorPasted);
-    static Cmd update(Model& m, FileWatch);
-    static Cmd update(Model& m, AutoSave);
-    static Cmd update(Model& m, WarmSyntax);
-    static Cmd update(Model& m, FileStat);
-    static Cmd update(Model& m, FileBase b);
-    static Cmd update(Model& m, QuickOpen);
-    static Cmd update(Model& m, QuickListed);
-    static Cmd update(Model& m, QuickKey);
-    static Cmd update(Model& m, QuickText);
-    static Cmd update(Model& m, QuickPick);
-    static Cmd update(Model& m, SearchAll);
-    static Cmd update(Model& m, SearchAllKey);
-    static Cmd update(Model& m, SearchAllText);
-    static Cmd update(Model& m, SearchAllDone);
-    static Cmd update(Model& m, SearchAllPick);
-    /// Carry out what the active editor asked for (save, clipboard).
-    static Cmd editor_actions(Model& m);
-    /// Write tab `i`'s file (the state now); empty when there is nothing to do.
-    static Cmd save_file(Model& m, std::size_t i);
-    /// The pane follows the active tab's directory: list it if it moved.
-    static Cmd pane_sync(Model& m);
     // Edit: a direct model edit (the self-test and scripted shots only)
     static Cmd update(Model& m, msg::Edit e) { e(m); settle_scroll(m); return {}; }
 
@@ -306,8 +213,6 @@ struct App {
     /// A new session asking for a shell (in `cwd`, "" = the current one); the
     /// drain after this step starts it.
     static Session spawn_session(Model& m, const std::string& cwd);
-    /// A session asking for ssh to `h` (no shell around it).
-    static Session spawn_ssh(Model& m, const Host& h);
     /// Size the grid to what the window holds (the drain tells the ptys).
     static void fit(Model& m);
     /// The most cells one interactive frame may re-wrap. toe re-wraps only

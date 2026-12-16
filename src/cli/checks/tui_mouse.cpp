@@ -51,7 +51,7 @@ void tui_mouse([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         } while (std::chrono::steady_clock::now() < deadline);
     };
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[pty](hand::App::Model& mm) {
-        mm.dialog.ask.reset(); mm.dialog.t = 0.0f; mm.settings.open = false; mm.ssh.picker.open = false;
+        mm.dialog.ask.reset(); mm.dialog.t = 0.0f; mm.settings.open = false;
         mm.tab().selecting = false; mm.tab().mouse_button = -1; mm.tab().pty = pty; }}});
     for (int i = 0; i < 30; ++i) rt.tick();   // any closing overlay is gone
     drain_until(2000, "ready");

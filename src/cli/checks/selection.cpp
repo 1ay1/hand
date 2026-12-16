@@ -2,6 +2,8 @@
 
 #include "suites.hpp"
 
+#include <hand/core/shellword.hpp>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -145,6 +147,18 @@ void selection([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
        "unbracketed mode: a program that asked for bracketed paste gets it straight away");
     rt.send(hand::App::Msg{E5{[](hand::App::Model& m2) { m2.cfg.paste_confirm = hand::PasteConfirm::multiline; }}});
     rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[?2004l"}}});
+    {   // files dropped on the window are typed as words for the tab's shell: one quoting rule per SHELL, not per OS
+        using hand::Dialect;
+        ok(hand::shell_dialect("/bin/zsh") == Dialect::posix && hand::shell_dialect("C:/Program Files/PowerShell/7/pwsh.exe") == Dialect::powershell &&
+           hand::shell_dialect("powershell") == Dialect::powershell && hand::shell_dialect("C:\\Windows\\System32\\CMD.EXE") == Dialect::cmd &&
+           hand::shell_dialect("/usr/local/bin/pwsh") == Dialect::powershell && hand::shell_dialect("fish") == Dialect::posix,
+           "a shell's dialect comes from the shell (pwsh on a Mac is PowerShell; bash on Windows is POSIX)");
+        const std::string odd = "it's $HOME; a b";
+        ok(hand::quote_word(Dialect::posix, odd) == "'it'\\''s $HOME; a b'" &&
+           hand::quote_word(Dialect::powershell, odd) == "'it''s $HOME; a b'" &&
+           hand::quote_word(Dialect::cmd, "C:/My Files") == "\"C:/My Files\"",
+           "a dropped path is one word for its shell: sh, PowerShell, cmd");
+    }
 }
 
 }  // namespace hand::cli::checks

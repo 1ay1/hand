@@ -6,7 +6,6 @@
 
 #include <hand/core/shell.hpp>
 
-#include <mayag/widget/ssh.hpp>
 #include <mayag/widget/term_dialog.hpp>
 #include <mayag/widget/toast.hpp>
 
@@ -38,10 +37,7 @@ std::optional<App::Msg> App::on(const Model& m, const ScrollEvent& s_win) {
     if (in_strip(m, s_win.position)) return std::nullopt;   // the tab strip's
     ScrollEvent s = s_win;
     s.position.y -= term_top(m);   // terminal coordinates from here on
-    s.position.x -= term_left(m);
-    if (m.settings.open || m.ssh.manager.open) return std::nullopt;   // the page's scroll_view takes it
-    if (in_pane(m, s_win.position.x)) return std::nullopt;   // the file pane's list
-    if (se.file || se.page()) return std::nullopt;   // a file tab: its editor scrolls itself (text_editor's handlers)
+    if (m.settings.open || se.page()) return std::nullopt;   // the page's scroll_view takes it
     const float ch = std::max(m.metrics.cell_h, 1.0f);
     const int lines = static_cast<int>(std::round(s.delta.y / ch * m.cfg.scroll_lines));
     // Passive tracking (2029: zero's bar): the program gets clicks, the wheel
@@ -71,18 +67,7 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
     if (in_strip(m, e_win.position) || in_corner(m, e_win.position)) return std::nullopt;   // the tab strip's / the buttons'
     MouseDown e = e_win;
     e.position.y -= term_top(m);   // terminal coordinates from here on
-    e.position.x -= term_left(m);
-    if (in_pane(m, e_win.position.x)) {   // the file pane's (a right-click: where its menu opens)
-        if (e_win.button == MouseButton::right) {
-            if (m.pane.view == PaneModel::View::hosts) return HostsOp{HostListOp{[at = e_win.position](HostListState& s) { s.menu_point = at; }}};
-            return PaneOp{FilePaneOp{[at = e_win.position](FilePaneState& s) { s.menu_point = at; }}};
-        }
-        return std::nullopt;
-    }
-    if (m.pane.open && m.pane.ui.focused)   // a click on the tab takes the keyboard back
-        return PaneBlur{};
-    if (m.settings.open || m.ssh.manager.open) return std::nullopt;   // a page tab: its widgets' own handlers
-    if (se.file || se.page()) return std::nullopt;   // a file / page tab: its widget's own press handler
+    if (m.settings.open || se.page()) return std::nullopt;   // a page tab: its widgets' own handlers
     if (minimap_on(m) && e.position.x > m.size.x - std::max(m.minimap.width, kMinimapRest)) return std::nullopt;   // the minimap's
     const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
     const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows());
@@ -118,10 +103,6 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
     if (btn == 1) return PasteReq{};   // middle click pastes, as everywhere on Linux
     if (btn == 0 && e.click_count == 1 && (e.mods.primary() || !m.cfg.links_need_ctrl)) {   // ⌘-click on the Mac, ctrl+click on the PC
         if (auto url = se.term->link_at(col, row); !url.empty()) return OpenUrl{std::move(url)};
-        // a file the output names (src/x.cpp:42, ~/notes, /etc/hosts): an
-        // editor tab on it, at that line -- always behind the accelerator
-        if (e.mods.primary() && !se.term->alt_screen())
-            if (auto ref = se.term->path_at(col, row)) return OpenRef{std::move(ref->path), ref->line, ref->col};
     }
     if (btn == 0) {
         const int vr = view_row(m, e.position.y);
@@ -161,15 +142,7 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     if (in_strip(m, e_win.position) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's
     MouseMove e = e_win;
     e.position.y -= term_top(m);   // terminal coordinates from here on
-    e.position.x -= term_left(m);
-    if (m.settings.open || m.ssh.manager.open) return std::nullopt;
-    if (se.file || se.page()) return std::nullopt;   // no links, minimap or reporting over an editor or a page
-    if (in_pane(m, e_win.position.x) && se.mouse_button < 0 && !se.selecting) {   // the file pane's
-        // the pointer left the terminal: the scrollback map and its peek fold away
-        if (m.minimap.open || m.minimap.hover_y >= 0.0f || !se.hover_url.empty() || se.hover_ref.row >= 0)
-            return PointerLeft{};
-        return std::nullopt;
-    }
+    if (m.settings.open || se.page()) return std::nullopt;   // no links, minimap or reporting over a page
     if (!minimap_on(m) && (m.minimap.open || m.minimap.hover_y >= 0.0f))
         return MinimapHover{false, std::nullopt};
     if (minimap_on(m) && se.mouse_button < 0 && !se.selecting) {
@@ -210,13 +183,8 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
         const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
         const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows());
         std::string url = armed ? se.term->link_at(col, row) : std::string{};
-        std::optional<Term::PathRef> ref;
-        if (url.empty() && e.mods.primary() && !se.term->alt_screen()) ref = se.term->path_at(col, row);
-        const bool same_ref = ref ? (se.hover_ref.row == row && se.hover_ref.c0 == ref->c0 && se.hover_ref.c1 == ref->c1) : se.hover_ref.row < 0;
-        if (url == se.hover_url && armed == m.ctrl_held && same_ref) return std::nullopt;
-        HoverLink h{col, row, armed, std::move(url)};
-        if (ref) { h.ref = true; h.c0 = ref->c0; h.c1 = ref->c1; }
-        return h;
+        if (url == se.hover_url && armed == m.ctrl_held) return std::nullopt;
+        return HoverLink{col, row, armed, std::move(url)};
     }
     const int col = cell_of(e.position.x + m.metrics.cell_w * 0.5f, m.metrics.origin_x, m.metrics.cell_w, se.term->cols() + 1);
     if (se.mouse_button >= 0) return std::nullopt;   // a held button with reporting off (shift): nothing to send
@@ -244,9 +212,9 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     return x;
 }
 
-std::optional<App::Msg> App::on(const Model& m, const DropEvent& d) {
+std::optional<App::Msg> App::on(const Model&, const DropEvent& d) {
     if (d.paths.empty()) return std::nullopt;
-    return Dropped{d.paths, in_pane(m, d.position.x)};
+    return Dropped{d.paths};
 }
 
 std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
@@ -254,8 +222,7 @@ std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
     if (in_strip(m, e_win.position) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's
     MouseUp e = e_win;
     e.position.y -= term_top(m);   // terminal coordinates from here on
-    e.position.x -= term_left(m);
-    if (se.file || se.page()) return std::nullopt;
+    if (se.page()) return std::nullopt;
     if (se.mouse_button >= 0) {
         const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
         const bool passive = se.term->mouse_passive();

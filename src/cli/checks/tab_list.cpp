@@ -40,7 +40,7 @@ void tab_list([[maybe_unused]] Runtime& rt, [[maybe_unused]] mayag::Vec2 size, C
     t.insert(0, named("z"));
     ok(strip(t) == "z a [b] c", "tabs: inserting before the front tab keeps it in front");
     t.insert(t.index() + 1, named("s"));
-    ok(strip(t) == "z a [b] s c", "tabs: an ssh tab opens beside the front one");
+    ok(strip(t) == "z a [b] s c", "tabs: a tab opens beside the front one");
     t.erase(0);
     ok(strip(t) == "a [b] s c", "tabs: closing one to the left keeps the front tab");
     t.erase(t.index());

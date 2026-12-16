@@ -6,7 +6,6 @@
 
 #include <hand/core/shell.hpp>
 
-#include <mayag/widget/ssh.hpp>
 #include <mayag/widget/term_dialog.hpp>
 #include <mayag/widget/toast.hpp>
 
@@ -30,33 +29,6 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
         if (se.pty) s.push_back(Sub::stream("pty." + std::to_string(se.sid.get()), fx::read_pty, se.pty.share(), se.sid));
     }
     if (m.tab_count() > 1) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));   // activity sparklines
-    // a dropped ssh tab reconnects by itself, on a schedule
-    if (std::any_of(m.tabs.begin(), m.tabs.end(), [](const Session& se) { return se.link.dropped && se.link.retry_at >= 0.0; }))
-        s.push_back(Sub::every(std::chrono::milliseconds(250), Msg{RetryTick{}}));
-    // the host manager's live tunnel status: who listens on each -L / -D port
-    if (m.ssh.manager.open) s.push_back(Sub::every(std::chrono::milliseconds(900), Msg{TunnelProbe{}}));
-    // the connected ssh tab in front: its round trip, every 20 s, over the
-    // shared connection (without multiplexing each probe would be a login)
-    if (const auto& r = remote_of(m.tab()); r && m.cfg.ssh_multiplex && m.tab().link.launched && m.tab().link.answered && !m.tab().link.dropped)
-        s.push_back(Sub::every(std::chrono::milliseconds(20000), Msg{TabLinkProbe{}}));
-    // the file pane: re-read its folder (new and changed files glow), and follow `ssh` started in a tab
-    if (m.pane.open && m.cfg.files_watch) s.push_back(Sub::every(std::chrono::milliseconds(m.pane.where.empty() ? 1500 : 5000), Msg{PaneWatch{}}));
-    // waiting on a terminal's login: ask the local socket twice a second (never
-    // the server) -- the files appear within moments of the password going in
-    if (m.pane.open && m.pane.awaiting_login) s.push_back(Sub::every(std::chrono::milliseconds(500), Msg{PaneLogin{}}));
-    // editor.autosave: a 0.5 s check only while some file has unsaved edits
-    // (or was left unsaved) -- an idle window keeps no timer
-    if (m.cfg.editor_autosave != 0 && !m.cfg.demo &&
-        std::any_of(m.tabs.begin(), m.tabs.end(), [](const Session& se) { return se.file && (se.file->save_on_leave || (!se.file->loading && se.file->st.ed.dirty())); }))
-        s.push_back(Sub::every(std::chrono::milliseconds(500), Msg{AutoSave{}}));
-    // the file in front: did someone else change it? (a formatter, git checkout, another editor)
-    if (m.tab().file && !m.tab().file->loading && m.tab().file->error.empty())
-        s.push_back(Sub::every(std::chrono::milliseconds(1500), Msg{FileWatch{}}));
-    // ...and its syntax lexed ahead in slices, only while it is not all lexed:
-    // the subscription ends by itself once the cache covers the file
-    if (m.tab().file && !m.tab().file->loading && !m.tab().file->st.ed.syntax_warm())
-        s.push_back(Sub::every(std::chrono::milliseconds(10), Msg{WarmSyntax{}}));
-    if (m.pane.open && m.tab_count() < 2) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));
     // (the blink is a one-shot timer the update seam re-arms each time its
     // phase restarts -- a key, output, focus -- and stops once it rests: an
     // idle window has no timer left and draws nothing)
@@ -70,13 +42,10 @@ std::string frames_wanted_by(const Model& m) {
     const bool breathing = m.cfg.blink_style == BlinkStyle::breathe && m.cfg.cursor_blink && m.focused && !blink_resting(m);
     const bool tailing = m.tab().trail.moving;
     const bool strip_goal = m.cfg.strip_always() || m.tab_count() > 1;
-    const bool editing = m.tab().file && !m.tab().file->loading && text_editor_ops::animating(m.tab().file->st);   // the caret glides, a jump slides
     // Every reason the model needs frames, by name: --motion prints the ones
     // that held on a frame that changed no pixel (a fade that ran past
     // visible, a timer counted in frames).
     const std::pair<const char*, bool> reasons[] = {
-        {"editor", editing},
-        {"pane glow", m.pane.open && pane_glowing(m)},
         {"cursor glide", gliding},
         {"cursor breathe", breathing},
         {"cursor trail", tailing},
@@ -103,7 +72,6 @@ std::string frames_wanted_by(const Model& m) {
         {"live tail", m.tab().tail_t != (tail_wanted(m) ? 1.0f : 0.0f)},
         {"recentre", m.origin_goal >= 0.0f && m.metrics.origin_x != m.origin_goal},
         {"sticky header", m.tab().sticky_t != (sticky_of(m) ? 1.0f : 0.0f)},
-        {"link dropped", m.tab().link.dropped && m.time - m.tab().link.dropped_at < 0.3},
     };
     std::string why;
     for (const auto& [name, on] : reasons)

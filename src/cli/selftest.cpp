@@ -26,7 +26,7 @@ int selftest(Runtime& rt, Vec2 size) {
         ok(rt.model().tab().term->cols() < g.cols, "a resize reflows the grid");
     }
     // order matters: later suites start from the state earlier ones leave
-    static constexpr std::array<checks::Suite, 23> suites{
+    static constexpr std::array<checks::Suite, 18> suites{
         checks::pty,
         checks::caches_exact,
         checks::keystroke,
@@ -43,12 +43,7 @@ int selftest(Runtime& rt, Vec2 size) {
         checks::tab_list,
         checks::tabs,
         checks::tui_mouse,
-        checks::pane_drag,
-        checks::file_pane,
-        checks::editor,
-        checks::remote_files,
         checks::mac,
-        checks::ssh,
         checks::config_roundtrip,
     };
     // HAND_ONLY_SUITE=n[,m...]: run those suites alone, in order (0-based;

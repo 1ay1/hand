@@ -5,7 +5,6 @@
 
 #include <hand/core/shell.hpp>
 
-#include <mayag/widget/ssh.hpp>
 #include <mayag/widget/term_dialog.hpp>
 #include <mayag/widget/toast.hpp>
 
@@ -44,10 +43,7 @@ float App::Model::strip_h() const noexcept {
 }
 
 void App::fit(Model& m) {
-    // the file pane takes the right side; the terminal keeps at least ~320 px
-    if (m.pane.open) m.pane.width = std::clamp(m.pane.width, 220.0f, std::max(220.0f, std::min(640.0f, m.win.x - 320.0f)));
-    const float side = m.pane.open ? m.pane.width : 0.0f;
-    m.size = Vec2{std::max(m.win.x - side, 1.0f), std::max(m.win.y - m.strip_h(), 1.0f)};
+    m.size = Vec2{std::max(m.win.x, 1.0f), std::max(m.win.y - m.strip_h(), 1.0f)};
     // the cell terminal_view draws: the face's advance and the line height,
     // each a whole number of device pixels
     const mayag::dsl::TermCellMetrics cm = detail::cell_metrics(m, m.font_size);
@@ -73,7 +69,7 @@ void App::fit(Model& m) {
     // The text must move RIGIDLY with an edge being dragged. Centring it
     // every step did not: it crept half a pixel per pixel of travel, then
     // snapped back half a cell each time a column fitted or dropped out --
-    // a sawtooth the eye reads as jerking (pane grip, window edge alike).
+    // a sawtooth the eye reads as jerking.
     // So the shown origin is kept, clamped into the space, while the size
     // moves, and eases to the centred goal in Tick (frames_wanted_by:
     // "recentre") -- smooth both while dragging and after.
@@ -83,19 +79,6 @@ void App::fit(Model& m) {
     const int rows = std::max(1, static_cast<int>((m.size.y - 2.0f * pad) / ch));
     m.metrics.fit_cols = cols;
     m.metrics.fit_rows = rows;
-    // A pane edge being dragged: the layout AND the active grid follow the
-    // pointer every frame, at any scrollback size -- toe keeps history as
-    // logical lines (LineLog), so a re-wrap costs O(screen), not O(history):
-    // ~0.1 ms with 10k lines (it was ~14 ms, when big histories had to wait
-    // for the release). Background tabs fit when the drag ends.
-    if (m.pane.dragging) {
-        Session& se = m.tab();
-        if (se.term && (cols != se.term->cols() || rows != se.term->rows())) {
-            se.term->resize(cols, rows);
-            se.grid_key = 0;
-        }
-        return;
-    }
     // every tab, not just the visible one: a background shell sees the real size
     const int cell_px_w = static_cast<int>(std::lround(cw * m.dpi)), cell_px_h = static_cast<int>(std::lround(ch * m.dpi));
     for (std::size_t i = 0; i < m.tab_count(); ++i)
@@ -113,25 +96,7 @@ void App::apply(Model& m, const Config& before) {
     const Config& c = m.cfg;
     if (c.font_size != before.font_size) m.font_size = c.font_size;
     if (c.ui_font_size != before.ui_font_size) m.ui_font_size = c.ui_font_size;
-    if (m.pane.open) {   // the file pane's settings take effect now
-        if (c.files_width != before.files_width) m.pane.width = c.files_width;
-        if (c.files_sort != before.files_sort) m.pane.ui.sort = static_cast<mayag::dsl::FileSort>(std::clamp(c.files_sort, 0, 3));
-        if (c.files_hidden != before.files_hidden) m.pane.ui.show_hidden = c.files_hidden;
-        if (c.files_git != before.files_git || c.files_preview_lines != before.files_preview_lines) {
-            m.pane.preview_path.clear();
-            m.pane.where = "\x01";   // re-list (git marks) on the next sync
-        }
-    }
     if (c.scheme != before.scheme) { m.palette = palette_of(c); se.term->set_palette(m.palette); }
-    if (c.editor_wrap != before.editor_wrap || c.editor_auto_pairs != before.editor_auto_pairs ||
-        c.editor_auto_indent != before.editor_auto_indent || c.editor_completion != before.editor_completion ||
-        c.editor_tab_size != before.editor_tab_size || c.editor_indent != before.editor_indent)   // every open file follows the settings
-        for (std::size_t i = 0; i < m.tab_count(); ++i)
-            if (auto& f = m.at(i).file; f && !f->loading) {
-                const bool wrap = f->st.ed.soft_wrap;   // alt+z set it for this file: kept unless wrap itself changed
-                editor_settings(c, f->st);
-                if (c.editor_wrap == before.editor_wrap) f->st.ed.soft_wrap = wrap;
-            }
     if (c.scrollback != before.scrollback) se.term->set_scrollback(static_cast<int>(c.scrollback));
     if (!c.cursor_blink) m.cursor_on = true;
     fit(m);   // font family / size / line height / padding
@@ -186,26 +151,10 @@ App::Session App::spawn_session(Model& m, const std::string& cwd) {
                       .shell = cmdline ? std::string{} : m.cfg.shell_cli.empty() ? m.cfg.shell : m.cfg.shell_cli,
                       .args = m.cfg.shell_cli.empty() ? std::vector<std::string>{} : m.cfg.shell_args,
                       .cwd = cwd},
-             .integrate = m.cfg.shell_integration && !cmdline && m.cfg.shell_args.empty(),
-             .share_ssh = m.cfg.ssh_multiplex};   // the shell's ssh asks ssh -G whether your config already shares
+             .integrate = m.cfg.shell_integration && !cmdline && m.cfg.shell_args.empty()};
     if (cmdline) l.command_line = m.cfg.shell_cli;
     if (!cwd.empty()) l.spec.env.emplace_back("PWD", cwd);
     se.launch = std::move(l);   // the drain after this step starts it (fx::spawn)
-    return se;
-}
-
-App::Session App::spawn_ssh(Model& m, const Host& h) {
-    Session se;
-    se.sid = m.session_ids.next();
-    se.opened_at = m.time;
-    se.term = std::make_shared<Term>(std::max(m.metrics.fit_cols, 2), std::max(m.metrics.fit_rows, 1), m.palette,
-                                     static_cast<int>(m.cfg.scrollback), m.env.entropy ^ se.sid.get());
-    se.term->set_cell_pixels(static_cast<int>(std::lround(m.metrics.cell_w * m.dpi)), static_cast<int>(std::lround(m.metrics.cell_h * m.dpi)));
-    se.link.launched = true;
-    se.remote = h;
-    // what is about to happen, dimmed, so a slow handshake is not a blank screen
-    (void)se.term->feed("\x1b[2m\u21C4 " + ssh_command(h) + "\x1b[0m\r\n");
-    start_ssh(m, se, h);
     return se;
 }
 
@@ -225,7 +174,6 @@ App::Cmd App::init(Model& m, const Flags& f) {
     m.ui_font_size = m.cfg.ui_font_size;
     m.strip.t = m.cfg.strip_always() ? 1.0f : 0.0f;
     fit(m);
-    m.ssh.sources = detail::host_sources(m);
     m.tab() = spawn_session(m, "");   // Tabs starts with one empty session: the shell goes in it
     std::vector<Cmd> cmds;
     cmds.push_back(SetTitle{"hand"});
@@ -233,12 +181,6 @@ App::Cmd App::init(Model& m, const Flags& f) {
     if (!m.cfg.font_features.empty()) cmds.push_back(mayag::SetFontFeatures{family_of(m.cfg), m.cfg.font_features});
     if (m.cfg.font_look != 0) cmds.push_back(mayag::SetTextLook{m.cfg.font_look == 1});   // font.look
     if (m.cfg.lcd_mode() != 0) cmds.push_back(mayag::SetTextLcd{static_cast<std::uint8_t>(m.cfg.lcd_mode())});   // font.antialias
-    // the host book (prod detection on tabs needs it before the picker ever opens)
-    if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::load_hosts, m.ssh.sources, false));
-    if (m.cfg.files_open) {
-        cmds.push_back(update(m, TogglePane{}));
-        m.pane.ui.focused = false;   // the shell has the keyboard at start
-    }
     cmds.push_back(drain(m));   // the first shell starts with the first step
     return Cmd::batch(std::move(cmds));
 }
@@ -387,15 +329,12 @@ App::Cmd App::update(Model& m, Output o) {
     if (o.sid != kNoSession && o.sid != m.tab().sid) {   // a background tab (or a shell already gone)
         Cmd due, notes;
         if (const auto i = m.tabs.find(o.sid)) {
-            if (m.at(*i).link.launched && !o.bytes.empty()) m.at(*i).link.answered = true;   // the server spoke: connected
             const std::uint64_t opened = m.at(*i).term->frames_opened();
             notes = feed_background(m, *i, o.bytes);
             due = frame_due(m.at(*i), opened);
         }
         return Cmd::batch(std::move(due), std::move(notes), probe_soon(m));
     }
-    const bool first_word = m.tab().link.launched && !m.tab().link.answered && !o.bytes.empty();
-    if (m.tab().link.launched && !o.bytes.empty()) m.tab().link.answered = true;   // the server spoke (a banner, a password prompt, a shell): connected
     m.tab().bytes += o.bytes.size();
     const bool blink_woke = m.cfg.cursor_blink && !modal_open(m) && blink_resting(m);
     m.blinks_idle = 0;   // output wakes a resting cursor blink
@@ -450,7 +389,6 @@ App::Cmd App::update(Model& m, Output o) {
     if (m.cursor_on && m.cfg.blink_style != BlinkStyle::fade) m.tab().cur_a = 1.0f;
     m.tab().active_at = m.time;
     std::vector<Cmd> cmds;
-    if (first_word && m.cfg.ssh_multiplex) cmds.push_back(update(m, TabLinkProbe{}));   // connected: its round trip, on the tab, now
     if (fx.title_set) { m.tab().title = fx.title.empty() ? "hand" : fx.title; cmds.push_back(SetTitle{m.tab().title}); }
     if (fx.bell) m.tab().bell = false;   // seen: it is the tab you are looking at
     if (fx.clipboard_set) cmds.push_back(WriteClipboard{fx.clipboard});
@@ -474,7 +412,6 @@ App::Cmd App::update(Model& m, Output o) {
         m.toast.card = Toast{.title = title, .body = cmd, .kind = c.exit_code == 0 ? Toast::Kind::success : Toast::Kind::error};
         ++m.toast.serial;
     }
-    if (m.pane.open) cmds.push_back(pane_sync(m));   // a cd lands in the output (OSC 7)
     cmds.push_back(frame_due(m.tab(), opened0));     // a synchronized frame just opened: its timeout
     cmds.push_back(probe_soon(m));                   // what runs there may have changed
     return Cmd::batch(std::move(cmds));
@@ -493,32 +430,8 @@ App::Cmd App::update(Model& m, FrameDue d) {
 App::Cmd App::update(Model& m, Exited e) {
     // whose program ended (kNoSession: the front tab's, from a scripted run)
     const auto found = e.sid == kNoSession ? std::optional{m.active()} : m.tabs.find(e.sid);
-    if (found) {
-        const std::size_t i = *found;
-        Session& se = m.at(i);
-        // ssh's own failure (255: refused, timed out, the link died) on a tab hand
-        // connected: keep the tab and its scrollback, offer to reconnect. A
-        // logout (the remote shell's status) closes it like any shell.
-        if (se.link.launched && e.code == 255 && m.cfg.ssh_reconnect && se.remote) {
-            // a link that was up a while dropped: start the schedule over; one
-            // that died within seconds of a try: that try failed, back off
-            const bool was_up = m.time - se.link.connected_at > 10.0;
-            se.link.attempts = was_up ? 0 : se.link.attempts + 1;
-            se.link.retry_at = m.time + Remote::backoff(se.link.attempts);
-            if (was_up) se.link.dropped_at = m.time;   // the card's "how long" counts from the first drop, across failed tries
-            se.link.dropped = true;
-            se.pty.reset();
-            se.grid_key = 0;
-            if (i != m.active() && was_up) {
-                se.unread = true;
-                m.toast.card = Toast{.title = "\u21C4 " + se.remote->alias + " disconnected", .body = "tab " + std::to_string(i + 1) + " \u00B7 reconnecting by itself",
-                                .kind = Toast::Kind::warning};
-                ++m.toast.serial;
-            }
-            return {};
-        }
-        return update(m, CloseTab{TabIndex{i}, Confirm::given});   // the shell left: nothing to ask
-    }
+    if (found) return update(m, CloseTab{TabIndex{*found}, Confirm::given});   // the shell left: nothing to ask
+    (void)e.code;
     return {};
 }
 
@@ -576,7 +489,7 @@ App::Cmd App::update(Model& m, Msg msg, Time now) {
     // A new toast (any handler bumped the serial) leaves on a timer of its own:
     // one message in 3 s, instead of a frame subscription running until then.
     if (m.toast.serial != toast_before && m.toast.card)
-        cmd = Cmd::batch(std::move(cmd), Cmd::after(std::chrono::milliseconds(m.toast.card->action.empty() ? ToastModel::kShowMs : ToastModel::kActionMs),
+        cmd = Cmd::batch(std::move(cmd), Cmd::after(std::chrono::milliseconds(ToastModel::kShowMs),
                                                     Msg{ToastExpired{m.toast.serial}}));
     return cmd;
 }
@@ -648,13 +561,12 @@ App::Cmd App::update(Model& m, Spawned s) {
     Session& se = m.at(*i);
     se.starting = false;
     if (!s.pty) {
-        (void)se.term->feed(se.link.launched ? "\x1b[31mhand: could not start ssh\x1b[0m\r\n"
-                                             : "\x1b[31mhand: could not start a shell\x1b[0m\r\n", m.wall_ms);
+        (void)se.term->feed("\x1b[31mhand: could not start a shell\x1b[0m\r\n", m.wall_ms);
         se.grid_key = 0;
         return {};
     }
     se.pty = PtyRef{std::move(*s.pty)};
-    if (!se.link.launched) se.term->set_prompt_protect(!s.reflow_aware);
+    se.term->set_prompt_protect(!s.reflow_aware);
     return probe_soon(m);   // the drain after this step sends what was typed meanwhile, and any new size
 }
 
@@ -677,7 +589,7 @@ App::Cmd App::update(Model& m, Probe) {
     std::vector<fx::ProbeTab> tabs;
     for (std::size_t i = 0; i < m.tab_count(); ++i) {
         const Session& se = m.at(i);
-        fx::ProbeTab t{.sid = se.sid, .was = se.proc, .watch_ssh = !se.link.launched, .had_remote = se.remote.has_value()};
+        fx::ProbeTab t{.sid = se.sid, .was = se.proc};
         if (se.pty) t.pty = se.pty.share();
         tabs.push_back(std::move(t));
     }
@@ -685,20 +597,12 @@ App::Cmd App::update(Model& m, Probe) {
 }
 
 App::Cmd App::update(Model& m, Probed p) {
-    std::vector<Cmd> cmds;
     for (auto& t : p.tabs) {
         const auto i = m.tabs.find(t.sid);
         if (!i) continue;
-        Session& se = m.at(*i);
-        se.proc = std::move(t.proc);
-        if (se.link.launched) continue;   // a launched tab knows its host
-        // `ssh host` typed in a tab: its files are about to be asked for (the
-        // pane follows, ⌘P lists) -- bring up the channel now, not on that click
-        const bool reached = t.remote && (!se.remote || se.remote->alias != t.remote->alias);
-        se.remote = std::move(t.remote);
-        if (reached && !m.cfg.demo) cmds.push_back(Cmd::task(fx::warm_remote, *se.remote, m.ssh.book));
+        m.at(*i).proc = std::move(t.proc);
     }
-    return Cmd::batch(std::move(cmds));
+    return {};
 }
 
 App::Cmd App::update(Model& m, Second) {
@@ -711,7 +615,7 @@ App::Cmd App::update(Model& m, Second) {
         if (se.activity.size() > 20) se.activity.erase(se.activity.begin());
         se.bytes_sampled = se.bytes;
     }
-    return pane_sync(m);   // catches an `ssh` started inside the tab
+    return {};
 }
 
 bool detail::blink_resting(const Model& m) {
@@ -813,7 +717,6 @@ App::Cmd App::update(Model& m, Tick t) {
     Session& se = m.tab();
     m.time += t.dt;
     const float mdt = static_cast<float>(t.dt) * m.cfg.motion_speed;   // the motion clock
-    if (se.file && !se.file->loading) (void)text_editor_ops::step(se.file->st, mdt, m.cfg.motion);
     if (se.selecting && se.sel_edge != 0.0f) {   // drag-select past an edge: history scrolls under the pointer
         scroll_by(m, se.sel_edge * static_cast<float>(t.dt));
         const int col = cell_of(se.sel_pos.x + m.metrics.cell_w * 0.5f, m.metrics.origin_x, m.metrics.cell_w, se.term->cols() + 1);

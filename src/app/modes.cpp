@@ -1,5 +1,5 @@
-// hand::App — the modes that take the keyboard from the shell: copy mode,
-// hints, the host picker's query, and the file pane's focus.
+// hand::App — the modes that take the keyboard from the shell: copy mode
+// and hints.
 
 #include "detail.hpp"
 
@@ -59,24 +59,6 @@ App::Cmd App::update(Model& m, HintTyped h) {
     Session& se = m.tab();
     if (se.hint) se.hint->typed = std::move(h.typed);
     se.grid_key = 0;
-    return {};
-}
-
-App::Cmd App::update(Model& m, PickerText t) {
-    m.ssh.picker.query.insert(t.text);
-    m.ssh.picker.sel = 0;
-    return {};
-}
-
-App::Cmd App::update(Model& m, PickerClose) {
-    m.ssh.picker.open = false;
-    return {};
-}
-
-App::Cmd App::update(Model& m, PaneBlur) {
-    m.pane.ui.focused = false;
-    m.pane.hosts.focused = false;
-    m.pane.hosts.menu.reset();
     return {};
 }
 

@@ -12,13 +12,13 @@
 #   need                           say it with
 #   ─────────────────────────────  ──────────────────────────────────────────
 #   bytes to a shell               se.input += bytes      (drained to fx::pty_write)
-#   a new shell / ssh              se.launch = Launch{...} (drained to fx::spawn)
+#   a new shell                    se.launch = Launch{...} (drained to fx::spawn)
 #   a resize                       term->resize(...)       (drained to fx::pty_resize)
 #   save / load a file, run a      Cmd::run(fx::..., args) / Cmd::task(fx::..., args)
 #   program, ask the OS
 #   the time                       m.now / m.wall_ms       (stamped by App's root update)
-#   $HOME, $EDITOR, the host name  m.env                   (read once by main: Flags)
-#   what runs in a tab             se.proc / se.remote     (the Probe effect reports it)
+#   $HOME, $SHELL, the host name   m.env                   (read once by main: Flags)
+#   what runs in a tab             se.proc                 (the Probe effect reports it)
 #   "remember this"                a model field, never a static
 #
 # Replay, the headless self-test and the scripted shots depend on it: the
@@ -36,9 +36,9 @@
 set(ban_clock      "(steady|system|high_resolution)_clock::now|std::time[ \t]*\\(|time\\(nullptr\\)|clock_gettime|gettimeofday|localtime")
 set(ban_env        "getenv|setenv|putenv|_wgetenv|environ\\b")
 set(ban_fileio     "fstream|fopen|std::filesystem|(^|[^A-Za-z_:])fs::")
-set(ban_process    "(^|[^A-Za-z_])proc::|spawn_detached|popen|::system[ \t]*\\(|(^|[^A-Za-z_])sftp::|(^|[^A-Za-z_])plat::")
-set(ban_pty        "pty->(write|resize|fd|reap)|PtyRef::make|Pty::resolve_shell|pty_foreground|proc_name|proc_argv|pty_reap|shell_integration[ \t]*\\(|ssh_argv[ \t]*\\(")
-set(ban_persist    "config_(save|load)[ \t]*\\(|config_path[ \t]*\\(|hosts_(load|save|remove|record_use|set_pinned)[ \t]*\\(|folder_(save|remove)[ \t]*\\(|import_sources[ \t]*\\(|(^|[^A-Za-z_])resolve[ \t]*\\(")
+set(ban_process    "(^|[^A-Za-z_])proc::|spawn_detached|popen|::system[ \t]*\\(|(^|[^A-Za-z_])plat::")
+set(ban_pty        "pty->(write|resize|fd|reap)|PtyRef::make|Pty::resolve_shell|pty_foreground|proc_name|pty_reap|shell_integration[ \t]*\\(")
+set(ban_persist    "config_(save|load)[ \t]*\\(|config_path[ \t]*\\(")
 set(ban_random     "random_device|(^|[^A-Za-z_])rand[ \t]*\\(")
 set(ban_static     "^[ \t]+static[ \t]+(const[ \t]+)?[A-Za-z_:<>]+[ \t]+[A-Za-z_]+[ \t]*(=|\\{|;)")
 set(ban_names clock env fileio process pty persist random static)

@@ -4,7 +4,7 @@
 //   Session   one tab: its pty, its screen, and what animates over it  (model/session.hpp)
 //   Tabs      the sessions in strip order, and which is in front     (model/tabs.hpp)
 //   Model     the window: config, the tabs, and what sits over and beside
-//             them -- the strip, the dialog, the settings, ssh, the file pane
+//             them -- the strip, the dialog, the settings
 //
 // A mode that may be absent is an optional, never a bool next to its data:
 // `copy` is engaged exactly while copy mode is on; `ask` exactly while a
@@ -12,8 +12,6 @@
 
 #include <hand/app/model/chrome.hpp>
 #include <hand/app/model/modes.hpp>
-#include <hand/app/model/pane.hpp>
-#include <hand/app/model/ssh.hpp>
 #include <hand/app/model/tabs.hpp>
 #include <hand/config/config.hpp>
 #include <hand/core/pty.hpp>
@@ -35,12 +33,11 @@ namespace hand {
 /// The world a run starts in, read ONCE by main (src/cli/env.cpp) and handed
 /// in as Flags: update and view never ask the OS for any of it.
 struct Env {
-    std::string   home;            ///< ~ for paths (%USERPROFILE% on Windows: ssh's home)
-    std::string   editor = "vi";   ///< $VISUAL, else $EDITOR
+    std::string   home;            ///< ~ for paths (%USERPROFILE% on Windows)
     std::string   shell;           ///< the shell an empty shell setting means ($SHELL; Windows: pwsh, ...)
     std::string   host_name;       ///< this machine (is an OSC 7 host here?)
     std::string   cwd;             ///< where hand started (a shell that reports no directory is here)
-    std::string   config_path;     ///< hand.vibe (hosts.vibe sits beside it)
+    std::string   config_path;     ///< hand.vibe
     std::int64_t  wall_epoch_ms = 0;   ///< the wall clock when the run began (unix ms)
     std::uint64_t entropy = 0;     ///< seeds what must be unguessable (DEC 2034 tokens)
     /// How long a new grid size must hold before the pty is told (ms; 0 =
@@ -127,15 +124,9 @@ struct Model {
     std::uint64_t           hud_serial = 0;
     bool                    sized_once = false;
     ToastModel              toast;
-    // what floats over the terminal, and what sits beside it
+    // what floats over the terminal
     SettingsModel           settings;             ///< ctrl+,
     DialogModel             dialog;               ///< the one open question
-    SshModel                ssh;                  ///< ctrl+shift+s picker, ctrl+shift+h manager
-    PaneModel               pane;                 ///< ctrl+shift+e
-    QuickOpenModel          quick;                ///< ⌘P / ctrl+P: the project's files
-    RemoteFileCache         remote_files;         ///< remote files read this run: reopened at once
-    RemoteListCache         remote_dirs;          ///< remote folders listed this run: shown at once on return
-    SearchAllModel          search_all;           ///< ⌘⇧F: text across the project
 
     /// The tab in front: what the keyboard, the mouse and the view act on.
     [[nodiscard]] Session& tab() noexcept { return tabs.active(); }

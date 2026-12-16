@@ -105,10 +105,8 @@ int pty_reap(pid_t pid);
 /// Windows has no process groups on a pty: the newest child of the shell is
 /// reported instead, which answers the same question in practice.
 [[nodiscard]] pid_t pty_foreground(int fd);
-/// A process's short name ("ssh", "nvim"); "" when it is gone.
+/// A process's short name ("fish", "nvim"); "" when it is gone.
 [[nodiscard]] std::string proc_name(pid_t pid);
-/// A process's argv; empty when it is gone or not ours to read.
-[[nodiscard]] std::vector<std::string> proc_argv(pid_t pid);
 
 /// In a fork child, before exec: every signal disposition default, nothing
 /// blocked (ignored signals survive exec; a child must not inherit hand's).

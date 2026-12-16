@@ -93,14 +93,12 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
         rt.send(hand::App::Msg{hand::App::ToggleSettings{}});
         rt.tick();
     }
-    {   // two sizes: the terminal (the file list is terminal text) and the interface
+    {   // two sizes: the terminal and the interface
         using E = mayag::Edit<hand::App::Model>;
-        const float t0 = rt.model().font_size, u0 = rt.model().ui_font_size, n0 = hand::detail::pane_props(rt.model()).text_size;
+        const float t0 = rt.model().font_size, u0 = rt.model().ui_font_size;
         rt.press_key(mayag::Key::equal, mayag::Mods{.ctrl = true});
-        const auto pp = hand::detail::pane_props(rt.model());
-        ok(rt.model().font_size > t0 && hand::App::theme(rt.model()).font_size == u0 && pp.text_size > n0 &&
-               pp.family == hand::detail::family_of(rt.model().cfg),
-           "ctrl+= zooms the terminal and the file list's names with it (compact: interface-sized, still zoomed); the interface stays");
+        ok(rt.model().font_size > t0 && hand::App::theme(rt.model()).font_size == u0,
+           "ctrl+= zooms the terminal; the interface stays");
         rt.send(hand::App::Msg{E{[](hand::App::Model& mm) { mm.cfg.ui_follows = true; }}});
         ok(hand::App::theme(rt.model()).font_size > u0, "Scale interface with terminal: the interface zooms with it");
         rt.send(hand::App::Msg{E{[](hand::App::Model& mm) { mm.cfg.ui_follows = false; }}});
@@ -125,6 +123,16 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     const std::string p3 = hand::config_load(e, bad);
     ::unlink(bad.c_str());
     ok(!p3.empty() && e.font_size == hand::Config{}.font_size, "a syntax error keeps the defaults");
+    {   // a hand.vibe from when hand had a file pane, an editor and ssh: those sections are skipped, not reported
+        std::FILE* f = std::fopen(bad.c_str(), "w");
+        std::fputs("font { size 14.5 }\nfiles { left yes width 280 }\neditor { wrap yes }\nssh { multiplex yes }\n", f);
+        std::fclose(f);
+    }
+    hand::Config o;
+    const std::string p4 = hand::config_load(o, bad);
+    ::unlink(bad.c_str());
+    if (!p4.empty()) std::printf("    load problems: %s", p4.c_str());
+    ok(p4.empty() && o.font_size == 14.5f, "an older hand.vibe's files / editor / ssh sections load without complaint");
 }
 
 }  // namespace hand::cli::checks
