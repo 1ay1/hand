@@ -1109,7 +1109,7 @@ if (shot == "tofu") {   // characters no installed font draws: each is a labelle
         "\x1b[2J\x1b[H"
         "latin A\u00e9  cjk \u4e2d\u6587  snow \u2603\r\n"
         "hieroglyphs \U00013400\U00013401\U00013500\U00013600  CJK ext B \U00020000\U00020001\U0002A700\r\n"
-        "rare but installed \U0001FBF0 \u037f \u20b7 \u20bb \u0528 \u13f6\r\n"
+        "rare but installed \U0001FBF0 \u037f \u20b7 \u20bb \u0528 \u13f5\r\n"
         "unassigned \u0378 \u0379  private use \ue000 \U0010FFFD  tangut \U00017000\U00017100\r\n"
         "between ordinary text: a\U00013400b\U00020000c done\r\n\x1b[?25l"}}});
     for (int i = 0; i < 4; ++i) rt.tick();
