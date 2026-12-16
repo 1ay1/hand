@@ -36,17 +36,12 @@ jobs:
             cxx: clang++-22
             cc: clang-22
             # glyph_coverage wants every glyph agentty and zero draw: CJK and
-            # kana from Noto CJK, ᗣ ⑂ ⎺ from Noto core, the icons (U+F007 user,
-            # U+F013 cog, ... Private Use) from Symbols Nerd Font Mono, first
-            # of mayag's symbol fallbacks (the runner has DejaVu and
-            # Liberation only)
+            # kana from Noto CJK, ᗣ ⑂ ⎺ from Noto core (the runner has DejaVu
+            # and Liberation only); the icons: the step below, every OS
             install: >-
               sh external/mayag/.github/ci/install-linux.sh clang &&
               sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends
-              ccache fonts-noto-cjk fonts-noto-core &&
-              mkdir -p ~/.local/share/fonts &&
-              curl -fsSL --retry 5 https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.tar.xz |
-              tar -xJ -C ~/.local/share/fonts --wildcards 'SymbolsNerdFontMono-Regular.ttf'
+              ccache fonts-noto-cjk fonts-noto-core
             # the perf gates time this runner, not hand: a shared VM's CPU
             # is not ours (they still run, they just do not gate)
             test: ctest --test-dir build --output-on-failure -LE "perf"
@@ -83,6 +78,22 @@ jobs:
       - name: Install toolchain
         run: ${{ matrix.install }}
         shell: bash
+
+      # The icons agentty and zero draw (U+F007 user, U+F013 cog, ... Private
+      # Use) come from Symbols Nerd Font Mono, first of mayag's symbol
+      # fallbacks; no runner has it. Into the user font folder mayag scans.
+      - name: Icon font
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) d="$HOME/.local/share/fonts" ;;
+            macOS) d="$HOME/Library/Fonts" ;;
+            Windows) d="$(cygpath "$LOCALAPPDATA")/Microsoft/Windows/Fonts" ;;
+          esac
+          mkdir -p "$d"
+          curl -fsSL --retry 5 -o /tmp/nf.tar.xz https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.tar.xz
+          tar -xJf /tmp/nf.tar.xz -C "$d" SymbolsNerdFontMono-Regular.ttf
+          ls -l "$d/SymbolsNerdFontMono-Regular.ttf"
 
       - uses: ilammy/msvc-dev-cmd@v1
         if: matrix.name == 'windows-msvc'
