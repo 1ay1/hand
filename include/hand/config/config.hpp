@@ -12,6 +12,7 @@
 #include <mayag/widget/tab_strip.hpp>
 #include <mayag/widget/terminal/cursor_fx.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -119,7 +120,18 @@ struct Config {
     // window
     float padding = 8.0f;
     float opacity = 1.0f;
-    float roundness = 1.0f;         ///< every corner radius (panels, menus, tabs, controls); 0 = square
+    float blur = 0.0f;              ///< what shows through a translucent window, blurred, px (the compositor's)
+    float sheen = 0.0f;             ///< glossy light: a soft glow from the top of the window, and a bright rim
+    float roundness = 1.0f;         ///< every corner radius (panels, menus, tabs, controls, the window's own); 0 = square
+    /// window.look: the presets over opacity, blur and sheen (solid, glass,
+    /// frosted, clear); which one the three match now, else `custom` (the
+    /// last). Derived, never stored on its own.
+    [[nodiscard]] int look() const noexcept;
+    void set_look(int preset) noexcept;
+    static std::span<const std::string_view> look_names() noexcept;
+    /// An undecorated window's corner radius (window.roundness; the system
+    /// rounds a decorated one).
+    [[nodiscard]] float window_radius() const noexcept { return decorations ? 0.0f : 10.0f * std::clamp(roundness, 0.0f, 2.5f); }
     // scrollback
     float scrollback = 10000.0f;
     float scroll_lines = 3.0f;

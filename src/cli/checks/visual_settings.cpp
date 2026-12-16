@@ -53,6 +53,30 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
     ok(quiet == lit, "and stays dark with it off");
     rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.cfg.visual_bell = true; }}});
 
+    {   // window.look: one choice sets the glass; the pixels and the compositor both get it
+        const float sx = size.x * 0.5f, sy = hand::detail::term_top(rt.model()) + 6.0f;   // bare paper near the top
+        const float tx = size.x * 0.5f, ty = 2.0f;                                         // the tab strip
+        const auto top0 = px_at(sx, sy), strip0 = px_at(tx, ty), edge0 = px_at(bx, size.y - 0.5f);
+        rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.cfg.set_look(1); }}});   // glass
+        const auto& g = rt.model().cfg;
+        ok(g.look() == 1 && g.opacity < 1.0f && g.blur > 0.0f && g.sheen > 0.0f, "window.look glass sets opacity, blur and sheen at once");
+        const Theme th = hand::App::theme(rt.model());
+        ok(th.window_blur == g.blur && th.window_radius == g.window_radius() && (g.decorations || th.window_radius > 0.0f),
+           "...and hands the blur and the window's round corners to the compositor");
+        const auto top1 = px_at(sx, sy), strip1 = px_at(tx, ty), edge1 = px_at(bx, size.y - 0.5f);
+        std::printf("    glass: paper %d,%d,%d,%d -> %d,%d,%d,%d  strip alpha %d -> %d  rim %d -> %d\n", top0[0], top0[1], top0[2], top0[3],
+                    top1[0], top1[1], top1[2], top1[3], strip0[3], strip1[3], edge0[0] + edge0[1] + edge0[2], edge1[0] + edge1[1] + edge1[2]);
+        ok(top1[3] < 250 && strip1[3] < 250 && strip1[3] > top1[3], "the paper and the strip are glass, the strip a little denser");
+        // un-premultiplied: the sheen lifts the paper's own colour near the top
+        const auto lum = [](const std::array<int, 4>& p) { return p[3] > 0 ? (p[0] + p[1] + p[2]) * 255 / p[3] : 0; };
+        ok(lum(top1) > lum(top0), "window.sheen lights the top of the window");
+        rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.cfg.opacity = 0.84f; }}});
+        ok(rt.model().cfg.look() == 4, "...and tuning any of the three reads back as custom");
+        rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.cfg.set_look(0); }}});   // solid
+        const auto top2 = px_at(sx, sy);
+        ok(rt.model().cfg.opacity == 1.0f && rt.model().cfg.blur == 0.0f && top2 == top0, "solid puts every pixel back");
+    }
+
     {   // colors.min_contrast: a pale yellow on white is lifted to readable,
         // keeping its hue; off, the pixels are the program's own
         const auto darkest = [&]() {   // the darkest pixel in the text's own row (not the tab strip's text above it)

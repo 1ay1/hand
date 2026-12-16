@@ -103,6 +103,9 @@ Node tabs(const Ctx& c, const Model& m, float height) {
     const float reserve = (cfg.tab_new_button ? 40.0f : 0.0f) + (!cfg.decorations ? 3.0f * std::round(height * 1.55f) : 0.0f) + 16.0f;
     const float fit = (m.size.x - reserve) / static_cast<float>(std::max<std::size_t>(m.tab_count(), 1)) - 4.0f;
     const float floor = std::clamp(fit, 34.0f, std::min(96.0f, cfg.tab_width));
+    // a translucent window: the strip is the same glass, a little denser
+    // (its paper lies over the window's: alpha 0.35 over 0.8 reads ~0.87)
+    const float paper_alpha = std::clamp(1.0f - (1.0f - cfg.opacity) * 4.5f, 0.35f, 1.0f);
     return tab_strip(c, "tabs", infos, static_cast<int>(m.active()), &m.strip.motion,
                      {.show_numbers = m.strip.show_numbers,
                       .max_tab = cfg.tab_width, .min_tab = floor,
@@ -113,7 +116,7 @@ Node tabs(const Ctx& c, const Model& m, float height) {
                       .activity = cfg.tab_activity, .hue = cfg.tab_colors, .new_button = cfg.tab_new_button, .new_menu = false,
                       .close = cfg.tab_close, .motion = cfg.tab_anim,
                       .number_prefix = m.env.keymap == mayag::Keymap::mac ? "\u2318" : "alt+",   // ⌘1..9 / alt+1..9: the key that works
-                      .bottom = cfg.tab_bottom, .window_controls = !cfg.decorations});
+                      .bottom = cfg.tab_bottom, .window_controls = !cfg.decorations, .paper_alpha = paper_alpha});
 }
 
 }  // namespace hand::view

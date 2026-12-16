@@ -496,6 +496,12 @@ if (shot == "snap") {   // a REAL program, driven and photographed as it runs: H
     const std::string typed = std::getenv("HAND_SNAP_TYPE") ? std::getenv("HAND_SNAP_TYPE") : "";
     int cx = 0, cy = 0, cw = 0, ch = 0;
     if (const char* c = std::getenv("HAND_SNAP_CROP")) std::sscanf(c, "%d,%d,%d,%d", &cx, &cy, &cw, &ch);
+    if (const char* lk = std::getenv("HAND_SNAP_LOOK")) {   // window.look by name (solid, glass, frosted, clear)
+        const auto names = hand::Config::look_names();
+        const auto it = std::find(names.begin(), names.end(), std::string_view{lk});
+        const int look = static_cast<int>(it - names.begin());
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[look](hand::App::Model& m) { m.cfg.set_look(look); }}});
+    }
     rt.settle([](const auto& m) { return static_cast<bool>(m.tab().pty); }, std::chrono::seconds(3));
     rt.window().drive_frames(true);
     const bool trace = std::getenv("HAND_SNAP_TRACE") != nullptr;   // HAND_SNAP_TRACE=secs: instead of photographs, how many of the program's frames reach the screen

@@ -46,6 +46,10 @@ Theme App::theme(const Model& m) {
     t.motion_scale = 0.0f;   // a terminal never animates its chrome
     // window.opacity: the window is CLEARED to the paper at this alpha
     t.window_opacity = m.cfg.opacity;
+    // the compositor's part: what shows through is blurred (window.blur), and
+    // an undecorated window's corners are cut round like the system's
+    t.window_blur = m.cfg.blur;
+    t.window_radius = m.cfg.window_radius();
     return t;
 }
 

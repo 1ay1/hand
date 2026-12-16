@@ -101,10 +101,17 @@ const std::vector<Row>& rows() {
 
         {"window", "padding", "space around the grid", Kind::number, 0, 40, 1, 0, "px", 1, none,
          GET(c.padding), SET(c.padding = v)},
-        {"window", "roundness", "every corner: panels, menus, tabs, controls (0 = square)", Kind::number, 0, 2.5f, 0.05f, 2, "\u00D7", 1, none,
+        {"window", "roundness", "every corner: panels, menus, tabs, controls, the window's own (0 = square)", Kind::number, 0, 2.5f, 0.05f, 2, "\u00D7", 1, none,
          GET(c.roundness), SET(c.roundness = v)},
-        {"window", "opacity", "background opacity (compositor permitting)", Kind::number, 0.5f, 1.0f, 0.02f, 0, "%", 100, none,
+        {"window", "look", "one choice for the glass below: solid; glass (translucent, blurred, a glossy light); frosted (heavily blurred, nearly solid); clear (see-through) -- then tune any of them", Kind::choice, 0, 4, 1, 0, "", 1,
+         [](const Config&) { const auto n = Config::look_names(); return std::vector<std::string>(n.begin(), n.end()); },
+         GET(c.look()), SET(c.set_look(static_cast<int>(v)))},
+        {"window", "opacity", "background opacity: the desktop shows through the paper (text stays solid)", Kind::number, 0.5f, 1.0f, 0.02f, 0, "%", 100, none,
          GET(c.opacity), SET(c.opacity = v)},
+        {"window", "blur", "blur what shows through a translucent window: frosted glass (macOS)", Kind::number, 0, 80, 2, 0, "px", 1, none,
+         GET(c.blur), SET(c.blur = v)},
+        {"window", "sheen", "a glossy light: a soft glow down from the top, and a bright rim round the edge", Kind::number, 0, 1, 0.05f, 0, "%", 100, none,
+         GET(c.sheen), SET(c.sheen = v)},
 
         {"cursor", "style", "the default shape (apps may change it)", Kind::choice, 0, 2, 1, 0, "", 1,
          [](const Config&) { return std::vector<std::string>{"block", "beam", "underline"}; },
@@ -375,6 +382,38 @@ bool setting_apply(Config& c, const dsl::SettingEdit& e) {
     r.set(c, v);
     return std::fabs(r.get(c) - before) > 1e-6f;
 }
+
+// ── window.look: presets over opacity, blur and sheen ────────────────────────────
+// Picked to read well over any desktop without tuning: the more the
+// desktop shows through, the more it is blurred (sharp detail behind text
+// is what makes a translucent terminal hard to read), and the light is
+// kept low enough that the paper's own colour still leads.
+namespace {
+struct LookPreset { float opacity, blur, sheen; };
+constexpr std::array<LookPreset, 4> kLooks{{
+    {1.00f, 0.0f, 0.00f},    // solid
+    {0.80f, 30.0f, 0.60f},   // glass
+    {0.90f, 64.0f, 0.35f},   // frosted
+    {0.70f, 10.0f, 0.40f},   // clear
+}};
+constexpr std::array<std::string_view, 5> kLookNames{"solid", "glass", "frosted", "clear", "custom"};
+}  // namespace
+
+int Config::look() const noexcept {
+    for (std::size_t i = 0; i < kLooks.size(); ++i)
+        if (std::fabs(opacity - kLooks[i].opacity) < 0.005f && std::fabs(blur - kLooks[i].blur) < 0.5f &&
+            std::fabs(sheen - kLooks[i].sheen) < 0.01f)
+            return static_cast<int>(i);
+    return static_cast<int>(kLooks.size());   // custom
+}
+
+void Config::set_look(int preset) noexcept {
+    if (preset < 0 || preset >= static_cast<int>(kLooks.size())) return;   // custom: keep what is set
+    const auto& p = kLooks[static_cast<std::size_t>(preset)];
+    opacity = p.opacity; blur = p.blur; sheen = p.sheen;
+}
+
+std::span<const std::string_view> Config::look_names() noexcept { return kLookNames; }
 
 Palette palette_of(const Config& c) {
     const auto& p = presets::all[scheme_index(c)];
