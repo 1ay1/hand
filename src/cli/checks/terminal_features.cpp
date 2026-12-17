@@ -312,10 +312,21 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
     settle();
     ok(rt.model().tab().term->scroll_offset() == 0 && rt.model().tab().tail_t == 0.0f, "clicking it glides home and it slides away");
     // the peek: hover the minimap over an old command
+    rt.window().keep_last_frame(true);
     rt.window().move_to(Vec2{size.x - 6.0f, size.y * 0.2f});
     settle();
     ok(rt.model().minimap.hover_y > 0.0f && rt.model().minimap.peek_t == 1.0f, "hovering the minimap brings up the peek");
     ok(rt.node_rect(dsl::node_id("peek.grid")).has_value(), "with the lines from that part of history");
+    {   // the GPU draws only what a hover changed, and exactly what a full draw would (where there is a GPU)
+        rt.window().hold_last_frame();
+        rt.window().move_to(Vec2{size.x - 6.0f, size.y * 0.35f});
+        settle();
+        const auto d = rt.window().gpu_replay_damage(2);
+        ok(d.ms.empty() || (d.wrong_px == 0 && d.shaded > 0.0f && d.shaded < 0.6f),
+           ("...and the GPU re-shades only what the hover moved (" + std::to_string(static_cast<int>(d.shaded * 100.0f)) +
+            "% of the frame), pixel for pixel a full draw").c_str());
+        rt.window().keep_last_frame(false);
+    }
     rt.window().move_to(Vec2{size.x * 0.5f, size.y * 0.5f});
     settle();
     ok(rt.model().minimap.peek_t == 0.0f, "and it fades when the pointer leaves");

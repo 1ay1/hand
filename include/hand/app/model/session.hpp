@@ -142,8 +142,8 @@ struct Session {
     /// memo: the live tail's rows, and what they were cut from (epoch, rows).
     /// Held while a synchronized frame is open, as `grid` is: a tail cut
     /// mid-repaint showed the app's half-drawn rows for a frame.
-    mutable std::shared_ptr<const mayag::dsl::TermGrid> tail_grid;
-    mutable std::uint64_t   tail_key = 0;
+    mutable std::shared_ptr<const mayag::dsl::TermGrid> tail_grid;   // memo: the tail's rows
+    mutable std::uint64_t   tail_key = 0;                            // memo: what `tail_grid` was cut from
 };
 
 }  // namespace hand

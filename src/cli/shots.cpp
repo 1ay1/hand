@@ -119,6 +119,16 @@ if (shot == "bench") {
     run("streaming (a line/frame)", [&](int i) { rt.post(hand::App::Msg{hand::App::Output{"line " + std::to_string(i) + " \x1b[33mwarning\x1b[0m: something\r\n"}}); });
     run("scrolling history", [&](int i) { rt.window().scroll(Vec2{400.0f, 300.0f}, Vec2{0.0f, (i / 30) % 2 ? -48.0f : 48.0f}); });
     run("pointer over tabs", [&](int i) { rt.window().move_to(Vec2{40.0f + static_cast<float>(i % 60) * 6.0f, 14.0f}); });
+    if (in_group({"settings"})) {   // the settings tab: ~600 nodes, every row a hover target
+        rt.send(hand::App::Msg{hand::App::ToggleSettings{}});
+        for (int i = 0; i < 40; ++i) rt.tick();
+        run("settings: pointer over rows", [&](int i) { rt.window().move_to(Vec2{size.x * 0.5f, 120.0f + static_cast<float>((i * 23) % 600)}); });
+        run("settings: pointer over sidebar", [&](int i) { rt.window().move_to(Vec2{size.x * 0.5f - 400.0f, 80.0f + static_cast<float>((i * 7) % 160)}); });
+        run("settings: wheel", [&](int i) { rt.window().scroll(Vec2{size.x * 0.5f, 300.0f}, Vec2{0.0f, (i / 20) % 2 ? -40.0f : 40.0f}); });
+        run("settings: arrow keys", [&](int i) { rt.press_key(i % 2 ? mayag::Key::up : mayag::Key::down); });
+        rt.send(hand::App::Msg{hand::App::ToggleSettings{}});
+        for (int i = 0; i < 40; ++i) rt.tick();
+    }
     if (in_group({"toe resize"})) {   // re-wrapping a FULL scrollback (10k lines of 120 chars)
         std::string hist;
         for (int i = 0; i < 10000; ++i)
@@ -156,6 +166,63 @@ if (shot == "bench") {
         std::printf("  %-26s %6.3f ms/MB   (feed %.3f, worst frame %.2f ms, %.0f MB/s, history %d)\n", "yes (1 MB/frame)",
                     total / N, feed / N, worst, N * 1000.0 / total, rt.model().tab().term->history());
     }
+    return 0;
+}
+if (shot == "gpu") {   // the frame replayed on the real GPU (offscreen, where mayag has one here): what each part of the look costs it
+    {
+        std::string all;
+        for (int i = 0; i < 3000; ++i)
+            all += "\x1b[1m\u25CF\x1b[0m Reading \x1b[36msrc/app/session" + std::to_string(i) + ".cpp\x1b[0m (lines " + std::to_string(i) +
+                   ")\r\n  \u2502 \x1b[38;5;" + std::to_string(16 + i % 200) + "mthe view is rebuilt every frame and each rebuild walks rows\x1b[0m\r\n";
+        rt.send(hand::App::Msg{hand::App::Output{std::move(all)}});
+    }
+    rt.window().keep_last_frame(true);
+    const int pw = static_cast<int>(size.x * shot_dpi), ph = static_cast<int>(size.y * shot_dpi);
+    const int runs = std::getenv("HAND_GPU_RUNS") ? std::atoi(std::getenv("HAND_GPU_RUNS")) : 40;
+    std::printf("gpu: %dx%d px, the GPU's own time per frame (of %d runs)\n", pw, ph, runs);
+    const auto measure = [&](const char* what, auto&& stage) {
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{stage}});
+        for (int i = 0; i < 30; ++i) rt.tick();
+        const auto ms = rt.window().gpu_replay(runs);
+        if (ms.empty()) { std::printf("  %-34s (no GPU backend here)\n", what); return; }
+        // min: what the frame costs; the median also carries whatever else shares the GPU
+        std::printf("  %-34s min %6.2f  median %6.2f ms  (p90 %6.2f)  %zu instances\n", what, ms.front(), ms[ms.size() / 2],
+                    ms[ms.size() * 9 / 10], rt.window().last_frame_instances());
+    };
+    using M = hand::App::Model;
+    measure("solid", [](M& m) { m.cfg.opacity = 1.0f; m.cfg.sheen = 0.0f; m.cfg.blur = 0.0f; });
+    measure("translucent 0.68", [](M& m) { m.cfg.opacity = 0.68f; });
+    measure("translucent + sheen 0.7", [](M& m) { m.cfg.sheen = 0.7f; });
+    measure("solid + sheen 0.7", [](M& m) { m.cfg.opacity = 1.0f; });
+    measure("solid, scrolled (live tail)", [](M& m) { m.cfg.sheen = 0.0f; m.tab().term->set_scroll_offset(400); m.tab().scroll_d = m.tab().scroll_goal = 400.0f; m.tab().scroll_applied = 400; });
+    measure("solid, minimap open + peek", [](M& m) { m.minimap.open = true; m.minimap.width = 96.0f; m.minimap.hover_y = 200.0f; m.minimap.peek_t = 1.0f; });
+    measure("solid, empty screen", [](M& m) {
+        m.minimap.open = false; m.minimap.hover_y = -1.0f; m.minimap.peek_t = 0.0f;
+        m.tab().term->set_scroll_offset(0); m.tab().scroll_d = m.tab().scroll_goal = 0.0f; m.tab().scroll_applied = 0;
+        (void)m.tab().term->feed("\x1b[2J\x1b[H"); });
+    // the damage path: two frames that differ as a hover or a blink makes them differ,
+    // each drawn over the other -- what the GPU re-shades, and that it equals a full draw
+    const auto damage = [&](const char* what, auto&& a, auto&& b) {
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{a}});
+        for (int i = 0; i < 30; ++i) rt.tick();
+        rt.window().hold_last_frame();
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{b}});
+        for (int i = 0; i < 30; ++i) rt.tick();
+        const auto d = rt.window().gpu_replay_damage(runs);
+        if (d.ms.empty()) { std::printf("  %-34s (no GPU backend here)\n", what); return; }
+        std::printf("  %-34s min %6.2f  median %6.2f ms  shades %4.1f%% of the frame  %s\n", what, d.ms.front(), d.ms[d.ms.size() / 2],
+                    100.0 * d.shaded, d.wrong_px == 0 ? "= a full draw" : ("DIFFERS from a full draw in " + std::to_string(d.wrong_px) + " px").c_str());
+    };
+    std::printf("damage path (only what changed between two frames):\n");
+    damage("glass, minimap hover moves", [](M& m) {
+        m.cfg.opacity = 0.68f; m.cfg.sheen = 0.7f; (void)m.tab().term->feed("\x1b[2J\x1b[Hprompt $ ls\r\n");
+        m.minimap.open = true; m.minimap.width = 96.0f; m.minimap.hover_y = 200.0f; m.minimap.peek_t = 1.0f; },
+           [](M& m) { m.minimap.hover_y = 260.0f; });
+    damage("glass, a line of output", [](M& m) { m.minimap.open = false; m.minimap.hover_y = -1.0f; m.minimap.peek_t = 0.0f; },
+           [](M& m) { (void)m.tab().term->feed("one more line\r\n"); });
+    damage("glass, a spinner cell", [](M& m) { (void)m.tab().term->feed("\x1b[5;3H|"); },
+           [](M& m) { (void)m.tab().term->feed("\x1b[5;3H/"); });
+    rt.window().keep_last_frame(false);
     return 0;
 }
 if (shot == "flood") {   // a real shell running a firehose: frames keep coming, memory stays flat, ctrl-C lands
@@ -333,6 +400,18 @@ if (shot == "scrollback") {   // an agent's session: history full to the limit, 
     rt.send(hand::App::Msg{hand::App::ScrollToLine{static_cast<double>(info.total / 3)}});
     for (int i = 0; i < 60; ++i) rt.tick();
     run("pointer over minimap", [&](int i) { rt.window().move_to(Vec2{rt.model().size.x - 4.0f, 50.0f + static_cast<float>(i % 60) * 8.0f}); });
+    // in and out every frame: the minimap opens and closes, the grid gives way under it
+    run("pointer in/out of minimap", [&](int i) { rt.window().move_to(Vec2{i % 2 ? rt.model().size.x - 4.0f : rt.model().size.x - 300.0f, 200.0f}); });
+    // the minimap open and HELD while the eased width settles, then swept
+    run("minimap open, sweeping", [&](int i) { rt.window().move_to(Vec2{rt.model().size.x - 40.0f, 30.0f + static_cast<float>((i * 13) % 500)}); });
+    run("pointer over history text", [&](int i) { rt.window().move_to(Vec2{30.0f + static_cast<float>((i * 37) % 900), 60.0f + static_cast<float>((i * 11) % 400)}); });
+    run("pointer over the live tail", [&](int i) { rt.window().move_to(Vec2{30.0f + static_cast<float>((i * 37) % 900), rt.model().win.y - 30.0f}); });
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.tabs_always = false; hand::App::fit(m); }}});
+    for (int i = 0; i < 60; ++i) rt.tick();
+    run("pointer over corner buttons", [&](int i) { rt.window().move_to(Vec2{2.0f + static_cast<float>(i % 40) * 2.0f, 8.0f}); });
+    run("pointer on/off corner buttons", [&](int i) { rt.window().move_to(Vec2{i % 2 ? 20.0f : 300.0f, 8.0f}); });
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.tabs_always = true; hand::App::fit(m); }}});
+    for (int i = 0; i < 60; ++i) rt.tick();
     {   // the minimap slid along with streaming output must match one binned from scratch
         auto& t = *rt.model().tab().term;
         const int B = 400;

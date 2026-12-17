@@ -48,13 +48,31 @@ Node App::view(const Model& m) {
     const float k = sheen * (m.palette.light ? 0.5f : 1.0f);
     const auto white = colors::white;
     const float W = m.win.x, H = m.win.y, r = m.cfg.window_radius();
+    // What the GPU pays for is pixels SHADED, not pixels lit: a full-window
+    // layer is ~0.3-0.5 ms of an M1's GPU at 1920x1200 whatever it draws,
+    // and these were four of them -- more than the whole terminal under
+    // them, every frame. So each one is clipped (a clip is a scissor: no
+    // fragment runs outside it) to where it can show.
+    const auto clipped = [](Node n, float x, float y, float w, float h) {
+        return (z(std::move(n)) | size(w, h) | absolute(x, y) | clip).build();
+    };
     Node glow = (box() | size(W, std::min(H, std::max(120.0f, H * 0.42f))) | absolute(0.0f, 0.0f)
                  | linear_gradient(white.fade(0.022f * k), white.fade(0.0f))).build();
-    Node pool = (box() | size(W, H) | absolute(0.0f, 0.0f)
-                 | radial_gradient(white.fade(0.014f * k), white.fade(0.0f), {0.18f, 0.0f}, 0.75f)).build();
-    Node rim = (box() | size(W, H) | absolute(0.0f, 0.0f) | radius(r)
+    // the pool's ellipse: centre (0.18, 0), radius 0.75 of the window -- none of it right of 0.93 or below 0.75
+    Node pool = clipped((box() | size(W, H) | absolute(0.0f, 0.0f)
+                         | radial_gradient(white.fade(0.014f * k), white.fade(0.0f), {0.18f, 0.0f}, 0.75f)).build(),
+                        0.0f, 0.0f, std::ceil(W * 0.93f), std::ceil(H * 0.75f));
+    // the rim lights only the edge: the same window-sized box, seen through four strips along it
+    // (each past the corner radius, so a rounded corner's curve is inside one)
+    const auto rim_at = [&](float x, float y) {
+        return (box() | size(W, H) | absolute(-x, -y) | radius(r)
                 | border(1.0f, white.fade(0.035f * k))
                 | inner_shadow(0.0f, white.fade(0.07f * k), {0.0f, 1.0f})).build();   // unnamed: the pointer goes through
+    };
+    const float e = std::min(std::ceil(r) + 2.0f, std::floor(std::min(W, H) * 0.5f));
+    Node rim = (z(clipped(rim_at(0.0f, 0.0f), 0.0f, 0.0f, W, e), clipped(rim_at(0.0f, H - e), 0.0f, H - e, W, e),
+                  clipped(rim_at(0.0f, e), 0.0f, e, e, H - 2.0f * e), clipped(rim_at(W - e, e), W - e, e, e, H - 2.0f * e))
+                | size(W, H) | absolute(0.0f, 0.0f)).build();
     return (z(std::move(pool), std::move(glow), std::move(win), std::move(rim)) | size(W, H)).build();
 }
 
