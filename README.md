@@ -1,92 +1,164 @@
 <h1 align="center">hand</h1>
 
-<p align="center"><b>Probably the most beautiful terminal in the world, and the fastest too.</b></p>
-
 <p align="center">
-  <a href="docs/demo.mp4"><img src="docs/img/demo.webp" alt="hand: scrolling, the minimap, hints, tabs and splits, and the colour schemes" width="800"></a>
-  <br><sub><a href="docs/demo.mp4">the full demo, in sharp video</a></sub>
+  <b>Probably the most beautiful terminal in the world, and the fastest too.</b>
 </p>
 
-A terminal, and only a terminal. Open it and you get a shell, nothing in the
-way. Tabs, splits, search, hints and copy mode are there when you reach for
-them.
+<p align="center">
+  <a href="https://github.com/1ay1/hand/actions/workflows/ci.yml"><img src="https://github.com/1ay1/hand/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
+  <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555.svg" alt="macOS, Linux, Windows">
+  <img src="https://img.shields.io/badge/C%2B%2B-26-00599C.svg" alt="C++26">
+</p>
 
-- **Beautiful.** A glass window over your desktop, blurred behind and lit at
-  the edge. Text drawn sharp at any size, a cursor that glides, and all 913
-  colour schemes, previewed live as you move through them.
-- **Fast.** Drawn on the GPU every frame of the display. Trackpad scrolling
-  follows your fingers 1:1 and coasts out like the system's own, through
-  scrollback of any length, with a minimap to jump anywhere in it.
-- **Knows your shell.** Prompts are marked, so a failed command gets a red
-  mark in the gutter. You can jump prompt to prompt, copy a command's whole
-  output, and see a running command's timer in a sticky header.
-- **Asks before it hurts.** A multi-line or risky paste (`sudo`, `rm -rf`,
-  `curl | sh`, control characters) shows every line first, flagged. Closing
-  a tab or the window while something runs asks too. Both are configurable.
-- **Everything is a setting.** `ctrl+,` opens the settings tab: every setting,
-  edited live, from a table that also writes `hand.vibe`.
+<p align="center">
+  <a href="docs/demo.mp4"><img src="docs/img/demo.webp" alt="hand in motion: trackpad scrolling, the minimap, hints, tabs and splits, the colour schemes" width="860"></a>
+  <br>
+  <sub>52 seconds, unedited, every frame drawn by hand. <a href="docs/demo.mp4"><b>Watch it sharp ▸</b></a></sub>
+</p>
 
-| | |
-|---|---|
-| ![the paste guard](docs/img/paste.png) | ![settings](docs/img/settings-panel.png) |
+---
 
-Built on [toe](external/toe) (the VT engine), [mayag](external/mayag) (the
-GPU UI) and [vibe](external/vibe) (the config format). Linux (Wayland), macOS
-and Windows.
+Most terminals make you choose: pretty, or fast. Pretty ones lag, fast ones
+look like 1985. **hand refuses to choose.** It is a GPU-drawn glass window
+where every pixel is considered, and it never makes you wait for it.
+
+It is a terminal, and only a terminal. No AI sidebar, no account, no
+workspace manager. Open it and you get a shell, with nothing in the way.
+
+## Beautiful
+
+- **Glass.** A translucent window over your desktop, blurred behind and lit
+  at the rim. Four looks (`solid`, `glass`, `frosted`, `clear`), or tune
+  opacity, blur and sheen yourself.
+- **Type, done right.** Sharp text at any size, real ligatures, Nerd Font
+  icons, and a font picker that shows every monospace face on your machine.
+- **A cursor that moves.** It glides from cell to cell and leaves a soft
+  trail behind it. Add ripples, pixie dust or fireworks as you type, if
+  that's your thing.
+- **913 colour schemes**, the whole [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes)
+  catalogue, previewed live as you arrow through them.
+- **Motion everywhere.** Tabs slide in, panes open from the edge, new output
+  fades up. All of it eased, all of it optional.
+
+## Fast
+
+- **Drawn on the GPU** (Metal on macOS) every frame the display shows.
+- **Trackpad scrolling that follows your fingers 1:1** and coasts out like
+  the system's own, through scrollback of any length.
+- **A minimap** of your whole history at the edge: hover to peek anywhere,
+  click to jump there.
+- **A live tail.** Scroll back while a build runs and its newest lines stay
+  in view at the bottom.
+
+<table>
+  <tr>
+    <td><img src="docs/img/panes.jpg" alt="tabs and splits: htop, vim and more side by side"></td>
+    <td><img src="docs/img/minimap.jpg" alt="scrolled back through git history with the minimap"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Tabs and splits. The panes you're not in dim.</sub></td>
+    <td align="center"><sub>Scrollback, the minimap and the live tail.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/hints.jpg" alt="hints: every link, path and hash on screen gets a label"></td>
+    <td><img src="docs/img/schemes.jpg" alt="the settings tab, previewing colour schemes"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Hints: open or copy any link, path or hash without the mouse.</sub></td>
+    <td align="center"><sub>Every setting, live. Schemes preview as you move.</sub></td>
+  </tr>
+</table>
+
+## Smart
+
+- **Knows your shell.** Every prompt is marked in the gutter, and a failed
+  command's mark turns red. Jump prompt to prompt, copy a command's whole
+  output in one key, and see a running command's timer.
+- **Hints.** Press `⌃⇧Space` and every URL, path and git hash on screen gets
+  a label. Type it to open or copy.
+- **Find and copy mode.** Search the scrollback, or walk it with vim keys.
+- **Select, then act.** Select text with the mouse and a small chip offers
+  copy, find or open.
+- **Guards your paste.** A multi-line or risky paste (`sudo`, `rm -rf`,
+  `curl | sh`, control characters) shows you every line first, flagged.
+- **Speaks modern terminal.** Kitty graphics and keyboard protocols, sixel,
+  OSC 8 hyperlinks, OSC 52 clipboard, OSC 133 prompts, synchronized output,
+  undercurl and coloured underlines.
 
 ## Keys
 
-Every hand chord is `ctrl+shift+…`; plain `ctrl+…` goes to the program in the
-terminal.
+On macOS, hand's chords use `⌘`, as in Terminal and iTerm. On Linux and
+Windows they're `ctrl+shift+…`, so plain `ctrl+…` always reaches the program
+you're running.
 
-| keys | |
-|---|---|
-| `ctrl+shift+t` / `w` | new tab / close tab |
-| `ctrl+tab`, `ctrl+pgup/pgdn`, `ctrl+shift+←/→` | previous / next tab |
-| `alt+1` … `alt+9` | go to tab N |
-| `ctrl+shift+pgup/pgdn` | move the tab |
-| `⌘`/`ctrl`+click a link | open it in the system's browser |
-| `ctrl+shift+f` | search the scrollback |
-| `ctrl+shift+space` | hints: pick a URL / path / hash on screen |
-| `ctrl+shift+m` | copy mode (vim keys through the scrollback) |
-| `ctrl+shift+z` / `x` | previous / next prompt |
-| `ctrl+shift+g` | copy the last command's output |
-| `ctrl+shift+c` / `v` | copy / paste |
-| `ctrl+=` / `-` / `0` | font size |
-| `shift+pgup/pgdn`, `shift+home/end` | scroll |
-| `ctrl+,` | settings |
+| | macOS | Linux / Windows |
+|---|---|---|
+| new tab / close | `⌘T` / `⌘W` | `ctrl+shift+t` / `w` |
+| next / previous tab | `⌘⇧]` / `⌘⇧[` | `ctrl+tab` / `ctrl+shift+tab` |
+| tab N | `⌘1` … `⌘9` | `alt+1` … `alt+9` |
+| split beside / below | `⌘D` / `⌘⇧D` | `ctrl+shift+e` / `o` |
+| pane that way | `⌘⌥←↑↓→` | `ctrl+alt+←↑↓→` |
+| zoom the pane | `⌘⇧↩` | `ctrl+shift+enter` |
+| find | `⌘F` | `ctrl+shift+f` |
+| hints | `⌃⇧Space` | `ctrl+shift+space` |
+| copy mode | `⌃⇧M` | `ctrl+shift+m` |
+| previous / next prompt | `⌘↑` / `⌘↓` | `ctrl+shift+z` / `x` |
+| copy last output | `⌃⇧G` | `ctrl+shift+g` |
+| font size | `⌘=` / `⌘-` / `⌘0` | `ctrl+=` / `-` / `0` |
+| settings | `⌘,` | `ctrl+,` |
 
 ## Settings
 
-`ctrl+,` opens the settings tab. Every edit applies live and is saved to
-`~/.config/hand/hand.vibe` (the file is generated from the settings table in
-`src/config/settings.cpp`; every key is a setting). Colours come from all 913
-[iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes);
-regenerate the catalogue with `tools/gen_schemes.py`.
+`⌘,` (`ctrl+,`) opens settings in a tab. Every change applies as you make it
+and is saved to `~/.config/hand/hand.vibe`, a plain text file you can also
+edit by hand:
+
+```
+font {
+  family "JetBrains Mono"
+  size 14
+}
+colors {
+  scheme "Catppuccin Mocha"
+}
+window {
+  look glass
+}
+motion {
+  effect pixiedust
+}
+```
 
 ## Build
 
+hand is pre-release: build it from source. It's written in C++26 and needs a
+recent clang (Homebrew's `llvm` on macOS; clang 22 on Linux).
+
 ```sh
-git submodule update --init --recursive
+git clone --recursive https://github.com/1ay1/hand
+cd hand
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target hand -j12
-./build/hand                              # the terminal
-./build/hand --headless --last-resort     # the self-test (also: ctest)
-./build/hand --png out.png --shot tabs    # a screenshot (tabs, settings, find, ...)
-tools/demo.sh docs/demo.mp4               # film the demo tour (src/cli/demo.cpp)
+cmake --build build --target hand
+./build/hand
 ```
 
-## How it is built
+## Under the hood
 
-One Elm-style program. The state is plain typed data, every event is one
-leaf of a closed tree of message types, and `update` is the only place state
-changes. The code is in three layers, each a library that can only include
-the ones below it:
+hand is one Elm-style program. All of its state is plain typed data, every
+event is a message, and `update` is the only place state changes. That's what
+keeps a terminal this animated predictable. It stands on three libraries built
+alongside it:
 
-```
-core ◀─ config ◀─ app (update, input, view) ◀─ hand (main, run modes)
-```
+- [**toe**](external/toe), the VT engine
+- [**mayag**](external/mayag), the GPU UI toolkit it draws with
+- [**vibe**](external/vibe), the config format
 
-`ctest` runs the headless self-test (real shells on real ptys)
-and the `layering` lint, which fails on an upward include or an anonymous
-model edit. The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+`ctest` runs a headless self-test that drives real shells on real ptys and
+checks what hand draws. The design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+and `tools/demo.sh` films the demo above from a script
+([src/cli/demo.cpp](src/cli/demo.cpp)).
+
+## License
+
+[MIT](LICENSE)
