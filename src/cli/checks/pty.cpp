@@ -26,7 +26,7 @@ using namespace mayag;
 
 void pty([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
     // a real child on a real pty, through toe (bounded: ≤ 2 s)
-    hand::Term t{40, 5, hand::palette_of(hand::Config{})};
+    hand::Term t{40, 5, hand::palette_of(hand::reference_config())};
 #if MAYAG_OS_WINDOWS
     // Our own binary as the child: it writes the SGR from its
     // own stdout (the one path conhost passes through intact)

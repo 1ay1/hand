@@ -135,7 +135,7 @@ if (shot == "bench") {
             hist += "\x1b[32m" + std::to_string(i) + "\x1b[0m " + std::string(110, static_cast<char>('a' + i % 26)) + "\r\n";
         rt.send(hand::App::Msg{hand::App::Output{hist}});
         {
-            hand::Term t{170, 42, hand::palette_of(hand::Config{})};
+            hand::Term t{170, 42, hand::palette_of(hand::reference_config())};
             (void)t.feed(hist);
             const auto a = clk::now();
             for (int i = 0; i < 40; ++i) t.resize(170 - (i % 2), 42);

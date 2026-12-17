@@ -26,7 +26,7 @@ void wide_squeeze([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
     // ── wide output, squeezed thin and back, in a real fish: no gap ────────
     if (const std::string fish_path = plat::find_program("/usr/bin/fish"); !fish_path.empty()) {
         const auto si = hand::shell_integration("/usr/bin/fish");
-        hand::Term t{100, 30, hand::palette_of(hand::Config{})};
+        hand::Term t{100, 30, hand::palette_of(hand::reference_config())};
         t.set_prompt_protect(!si.reflow_aware);
         const hand::Pty pty{{.cols = 100, .rows = 30, .shell = "/usr/bin/fish", .env = si.env, .args = si.args}};
         if (pty.ok()) {

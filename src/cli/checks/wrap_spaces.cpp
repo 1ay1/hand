@@ -21,7 +21,7 @@ using namespace mayag;
 
 void wrap_spaces([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
     // ── toe: a real space at a wrap point survives a rewrap ─────────────
-    hand::Term t{10, 5, hand::palette_of(hand::Config{})};
+    hand::Term t{10, 5, hand::palette_of(hand::reference_config())};
     (void)t.feed("12345 789 abcdefg");   // wraps right after a space
     t.resize(40, 5);
     std::string row;

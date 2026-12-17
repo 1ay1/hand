@@ -22,7 +22,7 @@ void resize_history([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
     const int N = std::getenv("HAND_RESIZE_N") ? std::atoi(std::getenv("HAND_RESIZE_N")) : 300;
     const int W0 = std::getenv("HAND_RESIZE_W") ? std::atoi(std::getenv("HAND_RESIZE_W")) : 100;
     const int H0 = std::getenv("HAND_RESIZE_H") ? std::atoi(std::getenv("HAND_RESIZE_H")) : 30;
-    hand::Term t{W0, H0, hand::palette_of(hand::Config{})};
+    hand::Term t{W0, H0, hand::palette_of(hand::reference_config())};
     // the system shell: cmd / PowerShell / sh print N numbered lines, each "L<n>."
     const std::string shell = Pty::resolve_shell("");
     const bool is_cmd = shell.find("cmd") != std::string::npos;

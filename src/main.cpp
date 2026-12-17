@@ -47,8 +47,8 @@ namespace {
 using namespace mayag;
 
 constexpr std::array<std::string_view, 9> kPreferredMono{
-    "JetBrainsMono Nerd Font", "JetBrains Mono", "Iosevka", "Berkeley Mono", "Geist Mono",
-    "CaskaydiaCove Nerd Font Mono", "Lilex Nerd Font Mono", "Fira Code", "DejaVu Sans Mono"};
+    "Lilex Nerd Font Mono", "JetBrainsMono Nerd Font", "JetBrains Mono", "Iosevka", "Berkeley Mono",
+    "Geist Mono", "CaskaydiaCove Nerd Font Mono", "Fira Code", "DejaVu Sans Mono"};
 
 /// hand's preferred monospace faces, then the platform's own (SF Mono, Menlo
 /// on macOS; Cascadia, Consolas on Windows), so a machine with none of the
@@ -213,9 +213,11 @@ int main(int argc, char** argv) {
     if (const char* cw = std::getenv("HAND_CELL_WIDTH"); cw && *cw && mode != Mode::window) cfg.cell_width = std::strtof(cw, nullptr);
     if (mode != Mode::window) scripted_fonts = load_fonts(system_fonts);
     if (mode == Mode::window) {
-        // the user's hand.vibe; scripted runs use defaults so they are reproducible
+        // the user's hand.vibe; scripted runs use a fixed reference look so they are reproducible
         const std::string problems = hand::config_load(cfg, hand::config_path());
         if (!problems.empty()) std::fprintf(stderr, "hand: %s:\n%s", hand::config_path().c_str(), problems.c_str());
+    } else {
+        cfg = hand::reference_config(std::move(cfg));
     }
     startup::mark("hand: config loaded");
     cfg.demo = mode != Mode::window && shot != "snap" && shot != "flood" && shot != "echo" && shot != "idle" && shot != "drag" && shot != "scrollback";

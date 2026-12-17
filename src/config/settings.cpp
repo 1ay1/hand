@@ -26,7 +26,7 @@ namespace {
 std::size_t default_scheme() {
     static const std::size_t i = [] {
         for (std::size_t k = 0; k < presets::all.size(); ++k)
-            if (presets::all[k].name == "Atom One Dark") return k;
+            if (presets::all[k].name == "Aztec Sunset") return k;
         return std::size_t{0};
     }();
     return i;
@@ -424,6 +424,17 @@ void Config::set_look(int preset) noexcept {
 
 std::span<const std::string_view> Config::look_names() noexcept { return kLookNames; }
 
+Config reference_config(Config c) {
+    for (std::size_t k = 0; k < presets::all.size(); ++k)
+        if (presets::all[k].name == "Atom One Dark") { c.scheme = static_cast<int>(k); break; }
+    c.font_look = 0;
+    c.cursor_trail = 1.0f;
+    c.opacity = 1.0f; c.blur = 0.0f; c.sheen = 0.0f; c.roundness = 1.0f;
+    c.tabs_always = true; c.tab_title = TabTitle::smart; c.tab_height = 26.0f; c.tab_colors = false;
+    c.copy_on_select = false; c.bell_shake = false;
+    return c;
+}
+
 Palette palette_of(const Config& c) {
     const auto& p = presets::all[scheme_index(c)];
     Palette out;
@@ -466,8 +477,8 @@ std::string ui_font_name(const Config& c) {
 namespace {
 /// hand's favourite terminal faces, best first: offered first when installed.
 constexpr std::array<std::string_view, 9> kPreferredMono{
-    "JetBrainsMono Nerd Font", "JetBrains Mono", "Iosevka", "Berkeley Mono", "Geist Mono",
-    "CaskaydiaCove Nerd Font Mono", "Lilex Nerd Font Mono", "Fira Code", "DejaVu Sans Mono"};
+    "Lilex Nerd Font Mono", "JetBrainsMono Nerd Font", "JetBrains Mono", "Iosevka", "Berkeley Mono",
+    "Geist Mono", "CaskaydiaCove Nerd Font Mono", "Fira Code", "DejaVu Sans Mono"};
 constexpr std::array<std::string_view, 5> kPreferredUi{"Inter", "Inter Variable", "Geist", "IBM Plex Sans", "Roboto"};
 }  // namespace
 
@@ -502,8 +513,8 @@ void fill_font_lists(Config& c, const std::vector<InstalledFamily>& installed, s
 //
 //   # hand.vibe -- every key is a setting (ctrl+, edits them live)
 //   main { url_launcher firefox }      (absent: the system's opener)
-//   font { family "JetBrains Mono"  size 13.0  line_height 1.2 }
-//   colors { scheme "Atom One Dark"  bold_is_bright true ... }
+//   font { family "Lilex Nerd Font Mono"  size 13.0  line_height 1.2 }
+//   colors { scheme "Aztec Sunset"  bold_is_bright true ... }
 //
 // The file is GENERATED from the settings table: a row's section is the
 // object, its key the field, its kind the VIBE type (number -> float or

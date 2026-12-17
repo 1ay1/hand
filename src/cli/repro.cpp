@@ -33,7 +33,7 @@ std::optional<int> repro(int argc, char** argv) {
         const std::string_view a = argv[i];
     if (a == "--repro-narrow-fish") {
         const auto si = hand::shell_integration("/usr/bin/fish");
-        hand::Term t{100, 30, hand::palette_of(hand::Config{})};
+        hand::Term t{100, 30, hand::palette_of(hand::reference_config())};
         t.set_prompt_protect(!si.reflow_aware);
         const hand::Pty pty{{.cols = 100, .rows = 30, .shell = "/usr/bin/fish", .env = si.env, .args = si.args}};
         if (!pty.ok()) return 1;
@@ -118,7 +118,7 @@ std::optional<int> repro(int argc, char** argv) {
     }
     if (a == "--repro-narrow") {
         // wide output, then narrow hard, then wide again (no shell: toe alone)
-        hand::Term t{100, 30, hand::palette_of(hand::Config{})};
+        hand::Term t{100, 30, hand::palette_of(hand::reference_config())};
         std::string text = "\x1b]133;A\a$ \x1b]133;B\afastfetch\r\n\x1b]133;C\a";
         for (int k = 0; k < 14; ++k) text += "      line " + std::to_string(k) + " " + std::string(60, static_cast<char>('a' + k)) + "\r\n";
         text += "\x1b]133;D;0\a\x1b]133;A\a~/hand on main\r\n\x1b]133;B\a> ";
@@ -150,7 +150,7 @@ std::optional<int> repro(int argc, char** argv) {
         std::printf("shell: %s\n", shell.c_str());
         const auto si = hand::shell_integration(shell);
         int cols = 80, rows = 24;
-        hand::Term t{cols, rows, hand::palette_of(hand::Config{})};
+        hand::Term t{cols, rows, hand::palette_of(hand::reference_config())};
         t.set_prompt_protect(!si.reflow_aware);
         const hand::Pty pty{{.cols = cols, .rows = rows, .shell = shell, .env = si.env, .args = si.args}};
         if (!pty.ok()) return 1;

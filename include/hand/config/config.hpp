@@ -80,10 +80,10 @@ struct Config {
     /// font.ligatures: the face's programming ligatures (-> != === as one
     /// sign) in the terminal; each still sits on the cells of its characters.
     bool  font_ligatures = true;
-    /// font.look: how glyphs are drawn. 0 macOS weight (the default, drawn the
-    /// same on every platform); 1 the thinner FreeType look: exact outlines
-    /// and light vertical hinting.
-    int   font_look = 0;
+    /// font.look: how glyphs are drawn. 0 macOS weight (drawn the same on
+    /// every platform); 1 the thinner FreeType look (the default): exact
+    /// outlines and light vertical hinting.
+    int   font_look = 1;
     /// font.antialias: 0 greyscale (one coverage per pixel), 1 or 2 subpixel
     /// (LCD) for an RGB or BGR stripe: one coverage per colour channel, three
     /// times the horizontal detail on a display that has the stripe. Off
@@ -101,7 +101,7 @@ struct Config {
     /// Sans CJK JP"). Only in hand.vibe.
     std::string font_fallback;
     // colors
-    int   scheme = -1;              ///< index into the catalogue; -1 = default (One Dark)
+    int   scheme = -1;              ///< index into the catalogue; -1 = default (Aztec Sunset)
     bool  bold_is_bright = true;
     float min_contrast = 1.0f;      ///< every glyph at least this contrast on its background (1 = the scheme as is)
     float dim_unfocused = 0.0f;
@@ -114,15 +114,15 @@ struct Config {
     CursorFx   cursor_fx = CursorFx::none;        ///< a little show at the cursor as you type
     BlinkStyle blink_style = BlinkStyle::fade;
     float      motion_speed = 1.0f;               ///< scales every animation's clock
-    float      cursor_trail = 1.0f;               ///< trail length: scales kitty's decay (0.1 s lead, 0.4 s tail); 0 = none
+    float      cursor_trail = 2.1f;               ///< trail length: scales kitty's decay (0.1 s lead, 0.4 s tail); 0 = none
     bool  cursor_glow = false;
     bool  motion = true;            ///< fades and slides: cursor blink, panels, new lines       ///< a soft light under the cursor
     // window
     float padding = 8.0f;
-    float opacity = 1.0f;
-    float blur = 0.0f;              ///< what shows through a translucent window, blurred, px (the compositor's)
-    float sheen = 0.0f;             ///< glossy light: a soft glow from the top of the window, and a bright rim
-    float roundness = 1.0f;         ///< every corner radius (panels, menus, tabs, controls, the window's own); 0 = square
+    float opacity = 0.68f;
+    float blur = 28.0f;             ///< what shows through a translucent window, blurred, px (the compositor's)
+    float sheen = 0.7f;             ///< glossy light: a soft glow from the top of the window, and a bright rim
+    float roundness = 0.0f;         ///< every corner radius (panels, menus, tabs, controls, the window's own); 0 = square
     /// window.look: the presets over opacity, blur and sheen (solid, glass,
     /// frosted, clear); which one the three match now, else `custom` (the
     /// last). Derived, never stored on its own.
@@ -144,26 +144,26 @@ struct Config {
     bool  shell_marks = true;       ///< prompt marks in the gutter
     float notify_after = 10.0f;     ///< seconds; notify when a longer command ends unfocused (0 = off)
     // behaviour
-    bool  tabs_always = true;       ///< show the tab strip with one tab too (else: from the second)
+    bool  tabs_always = false;      ///< show the tab strip with one tab too (else: from the second)
     bool  decorations = false;      ///< the system title bar; off: the tab strip is the title area (restart to apply)
     bool  option_as_alt = false;    ///< macOS: ⌥ is Alt/Meta for the shell, not a character key (restart to apply)
     /// The strip shows with one tab too. Off on an undecorated window, the
     /// window's buttons float small in the top-left corner instead.
     [[nodiscard]] bool strip_always() const noexcept { return tabs_always; }
     TabStyle tab_style = TabStyle::line;
-    TabTitle tab_title = TabTitle::smart;
+    TabTitle tab_title = TabTitle::folder;
     TabClose tab_close = TabClose::hover;
     TabAnim  tab_anim = TabAnim::slide;    ///< how the active marker moves between tabs
-    float tab_height = 26.0f;
+    float tab_height = 22.0f;
     float tab_width = 220.0f;       ///< the widest a tab grows
     float tab_radius = -1.0f;       ///< tab corners, px; -1 = follow window.roundness
     bool  tab_bottom = false;       ///< the strip under the terminal instead of above
     bool  tab_icon = false;         ///< the process icon with its status ring
     bool  tab_subtitle = false;     ///< the second line: directory / elapsed
     bool  tab_activity = false;     ///< the output sparkline
-    bool  tab_colors = false;       ///< each tab tinted by its directory
+    bool  tab_colors = true;        ///< each tab tinted by its directory
     bool  tab_new_button = true;
-    bool  copy_on_select = false;
+    bool  copy_on_select = true;
     /// selection.follow_output: while text is selected, new output scrolls the
     /// view on as usual (off: the view holds still on the selection, so what
     /// you are selecting from a running build does not scroll out from under you)
@@ -174,7 +174,7 @@ struct Config {
     PasteConfirm paste_confirm = PasteConfirm::multiline;
     CloseConfirm close_confirm = CloseConfirm::running;
     bool  visual_bell = true;
-    bool  bell_shake = false;       ///< the window shakes on BEL
+    bool  bell_shake = true;        ///< the window shakes on BEL
     bool  links_need_ctrl = true;   ///< ctrl+click opens links (plain click selects)
 
     // not settings: launch options
@@ -195,6 +195,11 @@ struct Config {
 [[nodiscard]] std::uint64_t settings_key(const Config& c);
 /// Apply a panel edit. Returns true when the config changed.
 bool setting_apply(Config& c, const mayag::dsl::SettingEdit& e);
+/// The fixed look the scripted runs (the self-test, --png shots) draw and
+/// measure in, whatever the defaults become: a solid window, Atom One Dark,
+/// the macOS glyph weight, the strip with one tab too. Launch options and
+/// fonts are left alone.
+[[nodiscard]] Config reference_config(Config c = {});
 
 // ── derived values ─────────────────────────────────────────────────────────
 [[nodiscard]] Palette palette_of(const Config& c);

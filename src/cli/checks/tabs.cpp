@@ -173,7 +173,7 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
     {
         // ── no system title bar (the default): the strip IS the title area ──
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) {
-            mm.cfg = hand::Config{}; mm.cfg.demo = true; hand::App::fit(mm); }}});
+            mm.cfg = hand::reference_config(); mm.cfg.demo = true; hand::App::fit(mm); }}});
         settle();
         ok(rt.model().tab_count() == 1 && rt.model().strip_h() > 20.0f &&
            rt.node_rect(dsl::part_id("tabs", dsl::tab_part_window + 2)).has_value(),

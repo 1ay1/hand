@@ -26,7 +26,7 @@ void resize_fish([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check
     // ── resize never corrupts: real fish, a drag of sizes (bounded) ───────
     if (const std::string fish_path = plat::find_program("/usr/bin/fish"); !fish_path.empty()) {
         const auto si = hand::shell_integration("/usr/bin/fish");
-        hand::Term t{80, 24, hand::palette_of(hand::Config{})};
+        hand::Term t{80, 24, hand::palette_of(hand::reference_config())};
         t.set_prompt_protect(!si.reflow_aware);
         const hand::Pty pty{{.cols = 80, .rows = 24, .shell = "/usr/bin/fish", .env = si.env, .args = si.args}};
         const bool up = pty.ok();

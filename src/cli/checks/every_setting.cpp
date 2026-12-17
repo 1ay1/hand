@@ -87,6 +87,15 @@ void every_setting([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Che
     for (const auto& s : hand::setting_specs(rt.model().cfg)) mods += s.modified;
     ok(mods == 0 && rt.model().font_size == d.font_size && rt.model().palette.bg == hand::palette_of(d).bg,
        "reset all restores every default, live");
+    {   // the suites after this one draw in the scripted runs' reference look: set it back, through the panel
+        const auto cur = hand::setting_specs(rt.model().cfg);
+        const auto ref = hand::setting_specs(hand::reference_config(rt.model().cfg));
+        rt.send(hand::App::Msg{hand::App::Panel{dsl::SettingsOp{[cur, ref](dsl::SettingsPanelState& x) {
+            for (std::size_t i = 0; i < ref.size() && i < cur.size(); ++i)
+                if (ref[i].value != cur[i].value) x.out.push_back({SE::Op::set, i, ref[i].value, 0});
+        }}}});
+        rt.tick();
+    }
     (void)K::escape;
 }
 
