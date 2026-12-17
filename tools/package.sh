@@ -97,8 +97,11 @@ linux)
     tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
     if command -v nfpm >/dev/null; then
         case "$arch" in x86_64) deb_arch=amd64 ;; aarch64) deb_arch=arm64 ;; *) deb_arch=$arch ;; esac
+        # nfpm expands no variables in contents' paths: the spec is filled in here
+        sed -e "s|\${VERSION}|$version|g" -e "s|\${ARCH}|$deb_arch|g" -e "s|\${BIN}|$d/hand|g" \
+            "$root/res/linux/nfpm.yaml" > "$stage/nfpm.yaml"
         for p in deb rpm archlinux; do
-            (cd "$root" && VERSION=$version ARCH=$deb_arch BIN="$d/hand" nfpm package -f res/linux/nfpm.yaml -p "$p" -t "$out/")
+            (cd "$root" && nfpm package -f "$stage/nfpm.yaml" -p "$p" -t "$out/")
         done
     fi
     ;;
