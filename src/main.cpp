@@ -216,11 +216,16 @@ int main(int argc, char** argv) {
         // the user's hand.vibe; scripted runs use a fixed reference look so they are reproducible
         const std::string problems = hand::config_load(cfg, hand::config_path());
         if (!problems.empty()) std::fprintf(stderr, "hand: %s:\n%s", hand::config_path().c_str(), problems.c_str());
-    } else {
+    } else if (shot != "demo") {   // the demo tour is filmed in hand's own defaults
         cfg = hand::reference_config(std::move(cfg));
     }
+    // HAND_PREVIEW_CONFIG=file: a scripted run (--snap, a shot, the demo) drawn in that hand.vibe's look
+    if (const char* pv = std::getenv("HAND_PREVIEW_CONFIG"); pv && *pv && mode != Mode::window) {
+        const std::string problems = hand::config_load(cfg, pv);
+        if (!problems.empty()) std::fprintf(stderr, "hand: %s:\n%s", pv, problems.c_str());
+    }
     startup::mark("hand: config loaded");
-    cfg.demo = mode != Mode::window && shot != "snap" && shot != "flood" && shot != "echo" && shot != "idle" && shot != "drag" && shot != "scrollback";
+    cfg.demo = mode != Mode::window && shot != "snap" && shot != "flood" && shot != "echo" && shot != "idle" && shot != "drag" && shot != "scrollback" && shot != "demo";
     if (shot == "scrollback") cfg.scrollback = std::getenv("HAND_SB_LINES") ? static_cast<float>(std::atoi(std::getenv("HAND_SB_LINES"))) : 100000.0f;
     // Scripted shots in any colour scheme: HAND_SCHEME="Clu" (by name).
     if (const char* sch = std::getenv("HAND_SCHEME"); sch && *sch && mode != Mode::window)

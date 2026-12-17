@@ -33,6 +33,9 @@ using Runtime = mayag::headless_app<App>;
 [[nodiscard]] int selftest(Runtime& rt, mayag::Vec2 size);
 /// Stage `shot`, render one frame, write it to `out` (bench / flood print stats).
 [[nodiscard]] int shoot(Runtime& rt, mayag::Vec2 size, const std::string& shot, const std::string& out);
+/// --shot demo: a scripted tour of hand in a real shell, filmed frame by
+/// frame to HAND_DEMO_OUT (src/cli/demo.cpp, tools/demo.sh).
+[[nodiscard]] int demo(Runtime& rt, mayag::Vec2 size);
 /// hand --glyphs: every glyph agentty and zero draw, in every installed
 /// monospace family -- none missing, none off the grid (src/cli/glyphs.cpp).
 [[nodiscard]] int glyph_audit();

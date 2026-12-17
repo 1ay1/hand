@@ -48,6 +48,7 @@ using namespace mayag;
 int shoot(Runtime& rt, Vec2 size, const std::string& shot, const std::string& out) {
 const float shot_dpi = std::getenv("HAND_SHOT_DPI") ? static_cast<float>(std::atof(std::getenv("HAND_SHOT_DPI"))) : 2.0f;
 rt.window().resize(size, shot_dpi > 0.0f ? shot_dpi : 2.0f);
+if (shot == "demo") return demo(rt, size);
 if (shot == "bench") {
     // a realistic frame: a screen of colour output, history, the minimap, two tabs
     std::string s;
