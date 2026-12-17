@@ -238,10 +238,11 @@ struct App {
     /// Ask the ptys what runs in them, in a moment (at most one pending).
     static Cmd probe_soon(Model& m);
     /// Smooth scrollback. scroll_by: move the goal by `rows` (+ = into
-    /// history). settle_scroll: anything that moved toe's view directly
-    /// (typing, prompt jumps, search, the minimap) becomes the new goal and
-    /// is animated to instead of jumped to.
-    static void scroll_by(Model& m, float rows);
+    /// history); `now` lands there this frame (a trackpad: the finger is the
+    /// motion, a glide on top of it only lags). settle_scroll: anything that
+    /// moved toe's view directly (typing, prompt jumps, search, the minimap)
+    /// becomes the new goal and is animated to instead of jumped to.
+    static void scroll_by(Model& m, float rows, bool now = false);
     static void settle_scroll(Model& m);
     /// Bring the terminal in line with m.cfg after an edit.
     static void apply(Model& m, const Config& before);

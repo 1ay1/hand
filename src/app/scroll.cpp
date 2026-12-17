@@ -21,7 +21,7 @@ constexpr float kFar = 1e9f;
 }  // namespace
 
 App::Cmd App::update(Model& m, ScrollBy s) {
-    scroll_by(m, s.rows);
+    scroll_by(m, s.rows, s.now);
     return {};
 }
 

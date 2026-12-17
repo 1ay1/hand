@@ -43,27 +43,24 @@ std::optional<App::Msg> App::on(const Model& m, const ScrollEvent& s_win) {
     s.position.x -= term_left(m);
     if (m.settings.open || se.page()) return std::nullopt;   // the page's scroll_view takes it
     const float ch = std::max(m.metrics.cell_h, 1.0f);
-    const int lines = static_cast<int>(std::round(s.delta.y / ch * m.cfg.scroll_lines));
+    // A trackpad moves the content with the finger, a row per row of travel;
+    // a notched wheel moves `wheel_lines` rows a notch, as it always has.
+    float rows = s.delta.y / ch * (s.precise ? 1.0f : m.cfg.scroll_lines);
+    if (rows == 0.0f) return std::nullopt;
     // Passive tracking (2029: zero's bar): the program gets clicks, the wheel
     // stays ours -- hand's own scrollback, smooth by the pixel, as with no app.
     const bool takes_wheel = se.term->mouse_reporting() && !se.term->mouse_passive();
-    if (lines == 0 && (takes_wheel || se.term->alt_screen())) return std::nullopt;
-    if (takes_wheel && !s.mods.shift) {
-        const int col = cell_of(s.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
-        const int row = cell_of(s.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows());
-        std::string out;
-        for (int i = 0; i < std::min(std::abs(lines), 10); ++i)
-            out += se.term->encode_mouse(lines > 0 ? 64 : 65, col, row, true, false, s.mods);
-        if (out.empty()) return std::nullopt;
-        return ReportWheel{std::move(out)};   // not Typed: a wheel tick never snaps the view live
+    if ((takes_wheel && !s.mods.shift) || se.term->alt_screen()) {
+        // To the program, in whole notches: a wheel's own (rounded, as
+        // ever), a trackpad's pixels summed until they make one.
+        if (!s.precise && std::fabs(rows) >= 0.5f) rows = std::round(rows);
+        const bool keys = !(takes_wheel && !s.mods.shift);   // less/man on the alt screen: wheel = arrows
+        return ReportWheel{rows, cell_of(s.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols()),
+                           cell_of(s.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows()), s.mods, keys};
     }
-    if (se.term->alt_screen()) {   // less/man on the alt screen: wheel = arrows
-        std::string out;
-        for (int i = 0; i < std::min(std::abs(lines), 10); ++i) out += se.term->encode_key(lines > 0 ? Key::up : Key::down, {});
-        return send(out);
-    }
-    const float rows = s.delta.y / ch * m.cfg.scroll_lines;   // fractional: trackpads scroll by the pixel
-    return ScrollBy{rows};
+    // fractional: by the pixel. A trackpad lands there this frame (its own
+    // motion is already smooth; easing it again lags the finger), a wheel glides.
+    return ScrollBy{rows, s.precise};
 }
 
 std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {

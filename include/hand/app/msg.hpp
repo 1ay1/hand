@@ -117,7 +117,7 @@ using SearchMsg = std::variant<SearchToggle, SearchStep, SearchKey, SearchText>;
 
 // ── the scrollback ─────────────────────────────────────────────────────────
 /// Where a jump lands.
-struct ScrollBy { float rows = 0.0f; };                            ///< + = into history (fractional: trackpads)
+struct ScrollBy { float rows = 0.0f; bool now = false; };          ///< + = into history (fractional: trackpads); now: no glide, the finger is the motion
 struct ScrollLive {};                                              ///< back to the live screen
 struct ScrollTop {};                                               ///< the oldest line kept
 struct ScrollToPrompt { std::int64_t prompt_row = 0; };            ///< a command's prompt at the top
@@ -150,9 +150,12 @@ using SelectMsg = std::variant<SelectBegin, SelectExtend, SelectOutput, SelectEn
 struct ReportPress { int button = 0; std::string bytes; std::optional<SelectBegin> select; bool paste = false; };   ///< passive (2029): the left press also selects, the middle one pastes
 struct ReportMotion { int col = 0, row = 0; std::string bytes; bool take = false; };   ///< take: the app grabbed the mouse mid-press -- the gesture is its now
 struct ReportRelease { std::string bytes; };
-/// The wheel, to an app that took the mouse (vim, htop): its bytes only --
-/// never Typed, which snaps the view live (a wheel tick is not typing).
-struct ReportWheel { std::string bytes; };
+/// The wheel, to an app that took the mouse (vim, htop) -- or, as arrow
+/// keys, to one on the alternate screen (less, man). Rows are fractional: a
+/// trackpad's small steps add up (Session::wheel_acc) to whole reports
+/// instead of each rounding to none. Never Typed, which snaps the view live
+/// (a wheel tick is not typing).
+struct ReportWheel { float rows = 0.0f; int col = 0, row = 0; mayag::Mods mods{}; bool keys = false; };
 /// url empty: none under the pointer.
 struct HoverLink { int col = 0, row = 0; bool armed = false; std::string url; };
 struct MinimapHover { bool open = false; std::optional<float> y; };             ///< y: the pointer over it

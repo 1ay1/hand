@@ -106,6 +106,7 @@ struct Session {
     float                   scroll_d = 0.0f, scroll_goal = 0.0f;
     int                     scroll_applied = 0;
     int                     new_below = 0;        ///< lines that arrived while scrolled back
+    float                   wheel_acc = 0.0f;     ///< wheel rows owed to an app, not yet a whole notch
     float                   sel_edge = 0.0f;      ///< selection drag past an edge scrolls (rows/s, + = up)
     mayag::Vec2             sel_pos{};
     int                     sel_clicks = 0;       ///< 1 plain, 2 word, 3 line

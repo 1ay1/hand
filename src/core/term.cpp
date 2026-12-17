@@ -1003,11 +1003,18 @@ dsl::TermGrid Term::snapshot(bool above) const {
         // toe's row_version changes whenever the row's cells do (toe's
         // damage_test proves it), so the view keys this row on it instead of
         // hashing every cell; cells also depend on the palette, and versions
-        // only mean something within one Term. 0 (scrolled back): hash.
-        if (const std::uint64_t v = s.row_version(vrow); v != 0) {
-            std::uint64_t z = v ^ id_ ^ (palette_epoch_ << 40) ^ (s.palette_epoch() << 20);
-            z = (z ^ (z >> 31)) * 0x7FB5D329728EA185ull;
-            g.lines[static_cast<std::size_t>(r)].version = (z ^ (z >> 27)) | 1u;
+        // only mean something within one Term. It is per ROW (a full-screen
+        // stamp gives every row the same one), and the view promises equal
+        // versions draw equal cells: the row is mixed in. Scrolled back, a
+        // history row is named by where it is and history_epoch (which moves
+        // with any change to history), so a glide through it hashes nothing;
+        // a live row seen from history has no version (0): hashed.
+        std::uint64_t v = s.row_version(vrow), at = static_cast<std::uint64_t>(vrow);
+        if (v == 0 && abs >= 0 && abs < s.history_rows()) { v = s.history_epoch() | (1ull << 63); at = static_cast<std::uint64_t>(abs); }
+        if (v != 0) {
+            const auto mix = [](std::uint64_t z) { z = (z ^ (z >> 31)) * 0x7FB5D329728EA185ull; return z ^ (z >> 27); };
+            const std::uint64_t z = mix(mix(v ^ id_ ^ (palette_epoch_ << 40) ^ (s.palette_epoch() << 20)) + at * 0x9E3779B97F4A7C15ull);
+            g.lines[static_cast<std::size_t>(r)].version = z | 1u;
         }
     };
     if (above) { s.scroll(1); emit(0, 0); s.scroll(-1); }

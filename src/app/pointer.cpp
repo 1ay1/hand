@@ -123,10 +123,22 @@ App::Cmd App::update(Model& m, ReportRelease r) {
     return {};
 }
 
-/// The wheel, to the app that owns the mouse: the view stays where it is
-/// (snapping live on a wheel tick is what made scrolling jump to the bottom).
+/// The wheel, to the app that owns the mouse (reports) or the alternate
+/// screen (arrow keys): the view stays where it is (snapping live on a wheel
+/// tick is what made scrolling jump to the bottom). Fractional rows add up
+/// to whole notches; turning back starts afresh.
 App::Cmd App::update(Model& m, ReportWheel r) {
-    if (m.tab().pty && !r.bytes.empty()) m.tab().input += r.bytes;
+    Session& se = m.tab();
+    if (r.rows * se.wheel_acc < 0.0f) se.wheel_acc = 0.0f;
+    se.wheel_acc += r.rows;
+    const int n = static_cast<int>(std::trunc(se.wheel_acc));
+    if (n == 0 || !se.term) return {};
+    se.wheel_acc -= static_cast<float>(n);
+    std::string out;
+    for (int i = 0; i < std::min(std::abs(n), 10); ++i)
+        out += r.keys ? se.term->encode_key(n > 0 ? mayag::Key::up : mayag::Key::down, {})
+                      : se.term->encode_mouse(n > 0 ? 64 : 65, r.col, r.row, true, false, r.mods);
+    if (se.pty || se.starting) se.input += out;
     return {};
 }
 

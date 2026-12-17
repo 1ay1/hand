@@ -168,6 +168,57 @@ if (shot == "bench") {
     }
     return 0;
 }
+if (shot == "scroll") {   // gliding through history at steady speeds: what a frame of scrolling costs, and what it rebuilds
+    using clk = std::chrono::steady_clock;
+    std::string all;
+    const int lines = std::getenv("HAND_SB_LINES") ? std::atoi(std::getenv("HAND_SB_LINES")) : 20000;
+    for (int i = 0; i < lines; ++i) {
+        if (i % 40 == 0) all += "\x1b]133;A\a\x1b[1;35m\u276F\x1b[0m \x1b]133;B\amake -j8\r\n\x1b]133;C\a";
+        switch (i % 4) {
+            case 0: all += "\x1b[32m[" + std::to_string(i % 100) + "%]\x1b[0m Building CXX object \x1b[1msrc/app/" + std::to_string(i) + ".cpp.o\x1b[0m\r\n"; break;
+            case 1: all += "  \u2502 \x1b[38;5;" + std::to_string(16 + i % 200) + "m" + std::string(40 + i % 110, static_cast<char>('a' + i % 26)) + "\x1b[0m\r\n"; break;
+            case 2: all += "The view is rebuilt every frame, and \x1b[3meach\x1b[0m rebuild walks rows \u2014 " + std::to_string(i) + " \u2713 \u4e2d\u6587\r\n"; break;
+            default: all += "\x1b[48;5;236m " + std::string(90, '-') + " \x1b[0m\r\n"; break;
+        }
+        if (i % 40 == 39) all += "\x1b]133;D;0\a";
+        if (all.size() > (1u << 20)) { rt.send(hand::App::Msg{hand::App::Output{std::move(all)}}); all.clear(); }
+    }
+    rt.send(hand::App::Msg{hand::App::Output{std::move(all)}});
+    for (int i = 0; i < 10; ++i) rt.tick();
+    const auto info = rt.model().tab().term->scroll_info();
+    std::printf("scroll (%d cols x %d rows, dpi %.0f): history %d rows\n", rt.model().tab().term->cols(), rt.model().tab().term->rows(),
+                static_cast<double>(rt.model().dpi), rt.model().tab().term->history());
+    const int N = std::getenv("HAND_BENCH_LOOP") ? std::atoi(std::getenv("HAND_BENCH_LOOP")) : 240;
+    for (const float speed : {0.15f, 0.6f, 2.5f, 12.0f}) {   // rows per frame: reading, a trackpad, a flick, a fling
+        double line = static_cast<double>(info.total) * 0.5;
+        rt.send(hand::App::Msg{hand::App::ScrollToLine{line, true}});
+        for (int i = 0; i < 5; ++i) rt.tick();
+        const auto st0 = rt.host().memo_stats();
+        std::vector<double> ms;
+        double view = 0, layout = 0, paint = 0, render = 0;
+        for (int i = 0; i < N; ++i) {
+            line -= static_cast<double>(speed);
+            const auto a = clk::now();
+            rt.send(hand::App::Msg{hand::App::ScrollToLine{line, true}});
+            ms.push_back(std::chrono::duration<double, std::milli>(clk::now() - a).count());
+            const auto& f = rt.host().latency().last();
+            view += f.view_ms; layout += f.layout_ms; paint += f.paint_ms; render += f.render_ms;
+        }
+        auto st = rt.host().memo_stats();
+        st.hits -= st0.hits; st.miss_new -= st0.miss_new; st.miss_taken -= st0.miss_taken;
+        st.miss_unready -= st0.miss_unready; st.miss_interaction -= st0.miss_interaction;
+        std::sort(ms.begin(), ms.end());
+        double sum = 0; for (double x : ms) sum += x;
+        std::printf("  %5.2f rows/frame   mean %6.3f  p50 %6.3f  p95 %6.3f  worst %6.2f ms   (view %.3f layout %.3f paint %.3f raster %.3f)  memo %llu hit / %llu miss\n",
+                    static_cast<double>(speed), sum / N, ms[ms.size() / 2], ms[ms.size() * 95 / 100], ms.back(), view / N, layout / N, paint / N, render / N,
+                    static_cast<unsigned long long>(st.hits), static_cast<unsigned long long>(st.miss_new + st.miss_taken + st.miss_unready + st.miss_interaction));
+    }
+    // the PNG: a frame mid-glide, 0.4 of a row between two (what the rows reused from the frame before must draw exactly;
+    // HAND_SCROLL_FRESH=1 comes from far away instead, every row built anew: the two PNGs must be the same)
+    const bool fresh = std::getenv("HAND_SCROLL_FRESH") != nullptr;
+    rt.send(hand::App::Msg{hand::App::ScrollToLine{static_cast<double>(info.total) * (fresh ? 0.1 : 0.5) + 0.6, true}});
+    rt.send(hand::App::Msg{hand::App::ScrollToLine{static_cast<double>(info.total) * 0.5 - 0.4, true}});
+}
 if (shot == "gpu") {   // the frame replayed on the real GPU (offscreen, where mayag has one here): what each part of the look costs it
     {
         std::string all;

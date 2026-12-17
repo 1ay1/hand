@@ -176,6 +176,29 @@ void tui_mouse([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         rt.send(hand::App::Msg{hand::App::Output{"\x1b[?1003l\x1b[?1006l"}});
         rt.send(hand::App::Msg{hand::App::ScrollLive{}});
         for (int i = 0; i < 60; ++i) rt.tick();
+        {   // a trackpad (precise deltas) moves history with the finger, a wheel notch glides
+            rt.window().scroll(at(10, 5), mayag::Vec2{0.0f, 2.5f * chh}, true);
+            rt.tick();
+            const auto& se = rt.model().tab();
+            ok(std::fabs(se.scroll_d - 2.5f) < 0.02f && se.scroll_d == se.scroll_goal && T().scroll_offset() == 2,
+               "a trackpad moves history with the finger: 2.5 rows of travel, 2.5 rows at once, nothing gliding behind it");
+            rt.window().scroll(at(10, 5), mayag::Vec2{0.0f, 16.0f});
+            rt.tick();
+            ok(rt.model().tab().scroll_d < rt.model().tab().scroll_goal - 0.5f, "...while a wheel notch glides to its rows");
+            rt.send(hand::App::Msg{hand::App::ScrollLive{}});
+            for (int i = 0; i < 60; ++i) rt.tick();
+            // ...and into an app that took the mouse, a trackpad's small steps
+            // add up to whole wheel reports (each used to round to none)
+            rt.send(hand::App::Msg{hand::App::Output{"\x1b[?1000h\x1b[?1006h"}});
+            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) {
+                mm.tab().starting = true; mm.tab().input.clear(); mm.tab().wheel_acc = 0.0f; }}});
+            for (int i = 0; i < 7; ++i) { rt.window().scroll(at(10, 5), mayag::Vec2{0.0f, 0.3f * chh}, true); rt.tick(); }
+            std::size_t reports = 0;
+            for (std::size_t p = 0; (p = rt.model().tab().input.find("\x1b[<64;", p)) != std::string::npos; ++p) ++reports;
+            ok(reports == 2 && T().scroll_offset() == 0, "a trackpad's small steps add up to whole wheel reports to the app (7 x 0.3 rows: 2)");
+            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) { mm.tab().starting = false; mm.tab().input.clear(); }}});
+            rt.send(hand::App::Msg{hand::App::Output{"\x1b[?1000l\x1b[?1006l"}});
+        }
         // passive (2029, what zero asks for): the wheel scrolls hand's own
         // scrollback, by the pixel, and new rows under a region keep the view
         auto reply = std::make_shared<std::string>();

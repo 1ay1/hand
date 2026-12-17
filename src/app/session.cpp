@@ -132,15 +132,18 @@ void App::apply(Model& m, const Config& before) {
     se.grid_key = 0;
 }
 
-void App::scroll_by(Model& m, float rows) {
+void App::scroll_by(Model& m, float rows, bool now) {
     Session& se = m.tab();
     if (!se.term) return;
     const float top = static_cast<float>(se.term->history());
     se.scroll_goal = std::clamp(se.scroll_goal + rows, 0.0f, top);
-    if (!m.cfg.smooth_scroll) {
-        se.scroll_goal = std::round(se.scroll_goal);
+    if (!m.cfg.smooth_scroll || now) {
+        // Whole rows (smooth off) keep the fraction in the goal, so a
+        // trackpad's small steps add up instead of each rounding to none.
         se.scroll_d = se.scroll_goal;
-        se.term->set_scroll_offset(se.scroll_applied = static_cast<int>(se.scroll_goal));
+        const int whole = std::clamp(static_cast<int>(m.cfg.smooth_scroll ? std::floor(se.scroll_d) : std::lround(se.scroll_d)), 0,
+                                     se.term->history());
+        if (whole != se.scroll_applied) { se.term->set_scroll_offset(whole); se.scroll_applied = whole; }
     }
     if (se.scroll_goal == 0.0f) se.new_below = 0;
 }
@@ -806,8 +809,8 @@ App::Cmd App::update(Model& m, Tick t) {
         m.minimap.width += (goal - m.minimap.width) * (1.0f - std::exp(-static_cast<float>(t.dt) * 22.0f));
         if (std::fabs(goal - m.minimap.width) < 0.3f) m.minimap.width = goal;
     }
-    if (se.scroll_d != se.scroll_goal) {   // critically damped glide, ~120 ms, frame-rate independent
-        const float k = 1.0f - std::exp(-static_cast<float>(t.dt) * 18.0f);
+    if (se.scroll_d != se.scroll_goal) {   // critically damped glide, ~100 ms, frame-rate independent (a wheel notch, a jump)
+        const float k = 1.0f - std::exp(-static_cast<float>(t.dt) * 22.0f);
         // in rows, a device pixel at a time at the least: 0.004 rows was 0.08 px,
         // and the glide spent its last five frames moving nothing on screen
         ease_on_grid(se.scroll_d, se.scroll_goal, k, 1.0f / std::max(m.metrics.cell_h * m.dpi, 1.0f));
