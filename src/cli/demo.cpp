@@ -130,9 +130,10 @@ struct Tour {
         }
     }
     void key(Key k, Mods m = {}, double after = 0.35) { rt.press_key(k, m); hold(after); }
+    /// A command, there at once (the film is about the look, not typing), then run.
     void run(std::string_view cmd, double after = 1.2) {
-        type(cmd);
-        hold(0.25);
+        rt.type(std::string{cmd});
+        hold(0.15);
         key(Key::enter, {}, after);
     }
 
@@ -196,11 +197,10 @@ int demo(Runtime& rt, mayag::Vec2 size) {
 
     t.hold(0.8);
     if (steps("shell")) {
-        t.caption("hand -- a terminal, nothing else, done well", 3.5);
-        t.run("git log --oneline --graph --decorate -8", 1.3);
-        t.run("ls -G src/app", 1.0);
-        t.caption("every prompt marked in the gutter; a failed command in red", 3.0);
-        t.run("ls /nope", 1.6);
+        t.caption("hand -- a terminal, nothing else, done well", 3.0);
+        t.run("git log --oneline --graph --decorate -8", 1.4);
+        t.caption("every prompt marked in the gutter; a failed command in red", 2.5);
+        t.run("ls /nope", 1.4);
     }
     if (steps("scroll")) {
         t.run("git --no-pager log --stat --color -60", 0.6);
@@ -227,11 +227,11 @@ int demo(Runtime& rt, mayag::Vec2 size) {
         t.hide_pointer(0.2);
     }
     if (steps("find")) {
-        t.caption("\u2318F  find in the scrollback", 3.0);
+        t.caption("\u2318F  find in the scrollback", 2.5);
         t.key(Key::f, cs, 0.3);
-        t.type("fix", 5, 9);
-        t.hold(0.6);
-        for (int i = 0; i < 3; ++i) t.key(Key::enter, {}, 0.6);
+        rt.type("fix");
+        t.hold(0.5);
+        for (int i = 0; i < 2; ++i) t.key(Key::enter, {}, 0.5);
         t.key(Key::escape, {}, 0.3);
         t.caption("\u21E7End  glide back to the prompt", 2.0);
         t.key(Key::end, Mods{.shift = true}, 1.2);
@@ -280,26 +280,15 @@ int demo(Runtime& rt, mayag::Vec2 size) {
     if (steps("settings")) {
         t.caption("\u2318,  every setting, live", 2.5);
         t.key(Key::comma, Mods{.ctrl = true}, 1.2);
-        t.type("/", 6, 6);
-        t.type("scheme", 4, 7);
+        rt.type("/scheme");
+        t.hold(0.3);
         t.key(Key::enter, {}, 0.5);
         t.key(Key::enter, {}, 0.7);
-        t.caption("913 colour schemes, previewed as you move", 4.0);
-        for (int i = 0; i < 7; ++i) t.key(Key::down, {}, 0.55);
+        t.caption("913 colour schemes, previewed as you move", 4.5);
+        for (int i = 0; i < 8; ++i) t.key(Key::down, {}, 0.5);
         t.key(Key::escape, {}, 0.6);   // back to the one we had
-        t.key(Key::escape, {}, 0.3);   // the filter
-        t.type("/", 6, 6);
-        t.type("effect", 4, 7);
-        t.key(Key::enter, {}, 0.5);
-        t.caption("cursor effects as you type", 2.5);
-        for (int i = 0; i < 4; ++i) t.key(Key::right, {}, 0.35);   // pixiedust
-        t.hold(0.6);
         t.key(Key::escape, {}, 0.3);
         t.key(Key::escape, {}, 0.8);   // closes the settings tab
-        t.key(Key::n1, Mods{.alt = true}, 0.8);
-        t.type("echo 'hand: fast, and a joy to use'", 5, 9);
-        t.hold(0.3);
-        t.key(Key::enter, {}, 2.0);
     }
     t.hold(1.5);
     if (t.out) std::fclose(t.out);

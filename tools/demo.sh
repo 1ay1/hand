@@ -7,13 +7,14 @@
 #    frame (60 a second of the tour's clock) into a fifo; ffmpeg keeps them
 #    losslessly, with the window's alpha (window.mkv).
 # 2. The captions become pills (tools/demo_captions.swift).
-# 3. The window goes onto a moving desktop -- one of macOS's aerial wallpapers
-#    if there is one, else a gradient -- the desktop blurred behind the glass as
-#    the compositor would (window.blur), a shadow under it, the captions below.
+# 3. Only the window is shot: behind its glass a moving desktop -- one of macOS's
+#    aerial wallpapers if there is one, else a gradient -- blurred as the
+#    compositor would (window.blur) and dimmed; the captions over its foot.
 #
 # Env: HAND (the binary, build-rel/hand), DEMO_DIR (/tmp/hand-demo), DEMO_W /
 # DEMO_H (the window, logical px: 1040x600), DEMO_BG (a video or image for the
 # desktop), DEMO_BG_AT (seconds into it), DEMO_BLUR (gaussian sigma, device px),
+# DEMO_DIM (the desktop's brightness behind the glass, 0..1: 0.6),
 # HAND_DEMO_ONLY (a subset of the tour: shell,scroll,find,hints,select,tabs,settings).
 set -eu
 
@@ -29,8 +30,9 @@ ch=1440
 pw=$((ww * dpi))
 ph=$((wh * dpi))
 wx=$(((cw - pw) / 2))
-wy=90
+wy=$(((ch - ph) / 2))
 blur=${DEMO_BLUR:-30}
+dim=${DEMO_DIM:-0.6}
 
 mkdir -p "$dir"
 rm -f "$dir/frames.fifo" "$dir"/cap_*.png
@@ -90,28 +92,22 @@ else
     set -- -f lavfi -t "$dur" -i "gradients=s=${cw}x${ch}:c0=0x1d2b64:c1=0xf8cdda:c2=0x5f2c82:n=3:speed=0.004"
 fi
 
-# the shadow: one still, drawn once, the window's size and a margin
-m=160
-ffmpeg -v error -y -f lavfi -i "color=black@0:s=$((pw + 2 * m))x$((ph + 2 * m)),format=rgba" -frames:v 1 \
-    -vf "drawbox=x=$m:y=$((m + 22)):w=$pw:h=$ph:color=black@0.6:t=fill,gblur=sigma=44" "$dir/shadow.png"
-
-# the desktop, moving; under the window it is blurred (at a quarter size: the
-# same gaussian, 16x less work) as the compositor blurs it behind the glass
+# the desktop behind the window, moving, blurred (at a quarter size: the same
+# gaussian, 16x less work) as the compositor blurs it behind the glass, and dimmed
 qw=$((pw / 4))
 qh=$((ph / 4))
 qs=$(echo "$blur / 4" | bc -l)
-inputs="-i $dir/window.mkv -loop 1 -framerate 60 -i $dir/shadow.png"
-graph="[0:v]fps=60,scale=${cw}:${ch}:force_original_aspect_ratio=increase:flags=bicubic,crop=${cw}:${ch},setpts=PTS-STARTPTS,format=yuv420p,split=2[bg][bgc];"
-graph="$graph[bgc]crop=${pw}:${ph}:${wx}:${wy},scale=${qw}:${qh}:flags=area,gblur=sigma=${qs}:steps=3,scale=${pw}:${ph}:flags=bicubic[blur];"
-graph="$graph[2:v]format=yuva420p[sh];[bg][sh]overlay=$((wx - m)):$((wy - m)):shortest=1[b1];[b1][blur]overlay=${wx}:${wy}[b2];"
-graph="$graph[1:v]format=yuva420p[win];[b2][win]overlay=${wx}:${wy}:eof_action=endall[v0]"
+inputs="-i $dir/window.mkv"
+graph="[0:v]fps=60,scale=${cw}:${ch}:force_original_aspect_ratio=increase:flags=bicubic,crop=${cw}:${ch},setpts=PTS-STARTPTS,format=yuv420p,"
+graph="${graph}crop=${pw}:${ph}:${wx}:${wy},scale=${qw}:${qh}:flags=area,gblur=sigma=${qs}:steps=3,scale=${pw}:${ph}:flags=bicubic,lutyuv=y=val*${dim}[blur];"
+graph="$graph[1:v]format=yuva420p[win];[blur][win]overlay=0:0:eof_action=endall[v0]"
 
 # the captions: each pill fades in and out on one small transparent track
-capw=2200
+capw=$pw
 caph=140
 graph="$graph;color=black@0:s=${capw}x${caph}:r=60:d=$dur,format=yuva420p[k0]"
 n=0
-i=3
+i=2
 last=k0
 while IFS=' ' read -r s e text; do
     [ -f "$dir/cap_$n.png" ] || { n=$((n + 1)); continue; }
@@ -123,7 +119,7 @@ while IFS=' ' read -r s e text; do
     i=$((i + 1))
     n=$((n + 1))
 done < "$dir/captions.txt"
-graph="$graph;[v0][$last]overlay=(W-w)/2:$((wy + ph + (ch - wy - ph - caph) / 2)),format=yuv420p[out]"
+graph="$graph;[v0][$last]overlay=(W-w)/2:H-h-$((12 * dpi)),format=yuv420p[out]"
 
 # shellcheck disable=SC2086
 ffmpeg -v error -stats -y "$@" $inputs -filter_complex "$graph" -map "[out]" -t "$dur" \
