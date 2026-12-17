@@ -26,14 +26,16 @@ macos)
     minos=$(vtool -show-build "$build/hand" | awk '/minos/ {print $2; exit}')
     sed -e "s/@VERSION@/$version/g" -e "s/@MINOS@/${minos:-11.0}/g" "$root/res/macos/Info.plist" > "$app/Contents/Info.plist"
 
-    # every dylib not the system's (Homebrew LLVM's libc++, libunwind) goes in
-    # Frameworks, and every reference to it through @rpath
+    # every dylib not the system's (the toolchain's libc++, libc++abi,
+    # libunwind: Homebrew's or conda-forge's) goes in Frameworks, and every
+    # reference to it through @rpath
     fw="$app/Contents/Frameworks"
+    rpaths=$(otool -l "$build/hand" | awk '/LC_RPATH/ {getline; getline; print $2}')   # where the linker was told to look
     resolve() {   # a load command's path -> the file on this machine
         case "$1" in
             @rpath/*)
                 local n=${1#@rpath/} d
-                for d in /opt/homebrew/opt/llvm/lib/c++ /opt/homebrew/opt/llvm/lib/unwind /opt/homebrew/opt/llvm/lib \
+                for d in $rpaths /opt/homebrew/opt/llvm/lib/c++ /opt/homebrew/opt/llvm/lib/unwind /opt/homebrew/opt/llvm/lib \
                          /usr/local/opt/llvm/lib/c++ /usr/local/opt/llvm/lib/unwind /usr/local/opt/llvm/lib; do
                     [ -f "$d/$n" ] && { echo "$d/$n"; return; }
                 done ;;
@@ -69,7 +71,9 @@ macos)
     done
     rmdir "$fw" 2>/dev/null || true
     echo "hand.app links:"; otool -L "$exe" | sed 1d
-    if otool -L "$exe" "$fw"/*.dylib 2>/dev/null | grep -E '/opt/homebrew|/usr/local'; then
+    linked=("$exe")
+    for l in "$fw"/*.dylib; do [ -f "$l" ] || continue; linked+=("$l"); done
+    if otool -L "${linked[@]}" | awk '/^[[:space:]]/ {print $1}' | grep -vE '^(/usr/lib/|/System/|@rpath/|@executable_path/|@loader_path/)'; then
         echo "package: hand.app still loads a dylib from outside itself" >&2
         exit 1
     fi

@@ -48,11 +48,21 @@ jobs:
             os: macos-15-intel
             pkg: macos x86_64
             cache: macos-intel-clang
-            install: brew install llvm ninja ccache
-            cxx: /usr/local/opt/llvm/bin/clang++
-            cc: /usr/local/opt/llvm/bin/clang
+            # Homebrew no longer bottles for Intel Macs: `brew install llvm`
+            # there compiles LLVM from source, hours, and held the whole
+            # release. conda-forge still ships clang and libc++ for osx-64,
+            # prebuilt (seconds). SDKROOT: CMake 4 passes no -isysroot, and
+            # conda's clang has no default SDK of its own.
+            install: >-
+              curl -fsSL --retry 5 https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba &&
+              "$RUNNER_TEMP/bin/micromamba" create -y -r "$RUNNER_TEMP/mamba" -p "$HOME/llvm" -c conda-forge --override-channels
+              clang=23 clangxx=23 compiler-rt=23 libcxx=23 libcxx-devel=23 ninja ccache &&
+              echo "$HOME/llvm/bin" >> "$GITHUB_PATH" &&
+              echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+            cxx: $HOME/llvm/bin/clang++
+            cc: $HOME/llvm/bin/clang
             cmake_extra: >-
-              "-DCMAKE_EXE_LINKER_FLAGS=-L/usr/local/opt/llvm/lib/c++ -Wl,-rpath,/usr/local/opt/llvm/lib/c++ -L/usr/local/opt/llvm/lib/unwind -lunwind"
+              "-DCMAKE_EXE_LINKER_FLAGS=-L$HOME/llvm/lib -Wl,-rpath,$HOME/llvm/lib"
 
           - name: linux-x86_64
             os: ubuntu-24.04
@@ -103,6 +113,13 @@ jobs:
         with:
           submodules: recursive
           ref: ${{ inputs.tag || github.ref }}
+
+      # A re-run of an older tag packages with THIS commit's scripts (the
+      # tag's own may predate a packaging fix); a tag push is the same commit.
+      - name: Packaging scripts from the workflow's commit
+        if: inputs.tag
+        shell: bash
+        run: git fetch --depth=1 origin "$GITHUB_SHA" && git checkout FETCH_HEAD -- tools res
 
       - uses: actions/cache/restore@v4
         if: matrix.cache
