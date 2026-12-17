@@ -280,8 +280,10 @@ int demo(Runtime& rt, mayag::Vec2 size) {
     if (steps("settings")) {
         t.caption("\u2318,  every setting, live", 2.5);
         t.key(Key::comma, Mods{.ctrl = true}, 1.2);
-        rt.type("/scheme");
-        t.hold(0.3);
+        rt.type("/");   // opens the filter, which then takes the word
+        t.hold(0.25);
+        rt.type("scheme");
+        t.hold(0.4);
         t.key(Key::enter, {}, 0.5);
         t.key(Key::enter, {}, 0.7);
         t.caption("913 colour schemes, previewed as you move", 4.5);
