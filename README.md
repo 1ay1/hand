@@ -5,6 +5,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/1ay1/hand/releases/latest"><img src="https://img.shields.io/github/v/release/1ay1/hand?color=2ec4b6" alt="latest release"></a>
   <a href="https://github.com/1ay1/hand/actions/workflows/ci.yml"><img src="https://github.com/1ay1/hand/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555.svg" alt="macOS, Linux, Windows">
@@ -130,10 +131,22 @@ motion {
 }
 ```
 
+## Install
+
+Grab hand for your platform from the [**latest release**](https://github.com/1ay1/hand/releases/latest):
+
+- **macOS** (Apple silicon, Intel): `.dmg`
+- **Windows** (x64, ARM): `.zip`, a single `hand.exe`
+- **Linux** (x86_64, aarch64): `.deb`, `.rpm`, Arch `.pkg.tar.zst`, or a `.tar.gz` for anything else
+
+On macOS, hand isn't notarized yet. Run
+`xattr -dr com.apple.quarantine /Applications/hand.app` once, before opening
+it the first time.
+
 ## Build
 
-hand is pre-release: build it from source. It's written in C++26 and needs a
-recent clang (Homebrew's `llvm` on macOS; clang 22 on Linux).
+hand is written in C++26 and needs a recent clang (Homebrew's `llvm` on
+macOS, clang 22 on Linux) or MSVC.
 
 ```sh
 git clone --recursive https://github.com/1ay1/hand

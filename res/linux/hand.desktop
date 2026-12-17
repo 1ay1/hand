@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=hand
+GenericName=Terminal
+Comment=Probably the most beautiful terminal in the world, and the fastest too
+Exec=hand
+Icon=hand
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;terminal;
+StartupNotify=true
+StartupWMClass=mayag

@@ -130,7 +130,7 @@ std::shared_ptr<typo::FontStack> load_fonts(bool system) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc > 1 && std::string_view{argv[1]} == "--version") { std::puts("hand"); return 0; }
+    if (argc > 1 && std::string_view{argv[1]} == "--version") { std::puts("hand " HAND_VERSION); return 0; }
     // inline pictures: toe links no codec. PNG is mayag's (kitty's f=100), o=z
     // its inflater; iTerm2's any-format files add the system's JPEG / WebP / GIF
     toe::term::set_png_decoder([](const std::uint8_t* data, std::size_t len, int& w, int& h, std::vector<std::uint8_t>& rgba) {

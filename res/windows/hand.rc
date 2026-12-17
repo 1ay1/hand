@@ -3,6 +3,7 @@
 #include <winver.h>
 
 1 24 "hand.manifest"   // CREATEPROCESS_MANIFEST_RESOURCE_ID, RT_MANIFEST
+IDI_HAND ICON "hand.ico"   // the first icon group: Explorer's, the taskbar's (tools/release_icons.sh)
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION     0, 1, 0, 0

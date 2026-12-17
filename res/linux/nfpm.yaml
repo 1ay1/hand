@@ -1,0 +1,28 @@
+# nfpm (https://nfpm.goreleaser.com): hand as .deb, .rpm and Arch packages.
+# tools/package.sh fills the environment: VERSION, ARCH (amd64 | arm64), BIN.
+name: hand
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: x11
+priority: optional
+maintainer: Ayush Bhat <tfeayush@gmail.com>
+description: |
+  Probably the most beautiful terminal in the world, and the fastest too.
+  GPU-drawn glass, 1:1 trackpad scrolling, tabs, splits, hints and 913 schemes.
+vendor: hand
+homepage: https://github.com/1ay1/hand
+license: MIT
+provides:
+  - x-terminal-emulator
+contents:
+  - src: ${BIN}
+    dst: /usr/bin/hand
+    file_info:
+      mode: 0755
+  - src: res/linux/hand.desktop
+    dst: /usr/share/applications/hand.desktop
+  - src: res/linux/hand.png
+    dst: /usr/share/icons/hicolor/512x512/apps/hand.png
+  - src: LICENSE
+    dst: /usr/share/licenses/hand/LICENSE

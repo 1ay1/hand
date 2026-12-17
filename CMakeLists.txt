@@ -121,6 +121,7 @@ file(GLOB HAND_CLI CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/cli/*.cpp $
 add_executable(hand src/main.cpp ${HAND_CLI})   # main + its run modes (src/cli)
 target_link_libraries(hand PRIVATE hand_app)
 target_compile_options(hand PRIVATE ${HAND_WARNINGS})
+set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAND_VERSION="${PROJECT_VERSION}")   # hand --version
 
 # ── build speed: one precompiled header ──────────────────────────────────────────────────────────
 # mayag is header-only and big: without this, every app/view/cli file parses
@@ -214,7 +215,7 @@ if(MAYAG_SYSTEM STREQUAL "windows")
     enable_language(RC)
     target_sources(hand PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/res/windows/hand.rc)
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/res/windows/hand.rc PROPERTIES
-                                OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/res/windows/hand.manifest)
+                                OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/windows/hand.manifest;${CMAKE_CURRENT_SOURCE_DIR}/res/windows/hand.ico")
     if(MSVC)
         target_link_options(hand PRIVATE /MANIFEST:NO)   # ours is in the .rc; no second, generated one
     endif()
