@@ -1,5 +1,5 @@
 # hand's releases: push a tag (v0.1.0) and every platform hand runs on is
-# built, packaged (tools/package.sh) and published as one GitHub release.
+# built, packaged (tools/package.sh) and published to one GitHub release, each platform as soon as it is done (no job waits on another).
 #
 #   macOS    arm64, x86_64     .dmg, .zip (hand.app, ad-hoc signed)
 #   Linux    x86_64, aarch64   .tar.gz, .deb, .rpm, Arch .pkg.tar.zst
@@ -149,39 +149,28 @@ jobs:
           tag="${{ inputs.tag || github.ref_name }}"
           VERSION="${tag#v}" tools/package.sh ${{ matrix.pkg }} build dist
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hand-${{ matrix.name }}
-          path: dist/*
-          if-no-files-found: error
-
-  release:
-    needs: build
-    # whatever platforms built are published; a failed one can follow later
-    if: always() && !cancelled()
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
-
+      # Each platform publishes the moment it is built: the release waits on
+      # no other job, and a slow or failed runner only holds back its own files.
       - name: Publish
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ inputs.tag || github.ref_name }}"
           notes="docs/releases/${tag#v}.md"
           [ -f "$notes" ] || notes=/dev/null
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/* --clobber
-          else
-            gh release create "$tag" dist/* --title "hand ${tag#v}" --notes-file "$notes"
-          fi
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum * > "SHA256SUMS-${{ matrix.name }}.txt"
+          else shasum -a 256 * > "SHA256SUMS-${{ matrix.name }}.txt"; fi
+          cat "SHA256SUMS-${{ matrix.name }}.txt"
+          cd ..
+          for try in 1 2 3 4 5; do
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" dist/* --clobber && exit 0
+            else
+              # two platforms can finish together: the loser of the create uploads instead
+              gh release create "$tag" dist/* --title "hand ${tag#v}" --notes-file "$notes" && exit 0
+            fi
+            echo "publish attempt $try failed; retrying"
+          done
+          exit 1
