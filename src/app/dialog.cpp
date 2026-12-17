@@ -49,7 +49,7 @@ std::string one_line(const std::string& text) {
 App::Cmd App::update(Model& m, RequestQuit) {
     if (m.cfg.close_confirm != CloseConfirm::never && !m.dialog.ask) {
         bool busy = false;
-        for (std::size_t i = 0; i < m.tab_count(); ++i) busy = busy || !busy_of(m, m.at(i), nullptr).empty();
+        m.each_session([&](const Session& s) { busy = busy || !busy_of(m, s, nullptr).empty(); });
         if (busy || m.cfg.close_confirm == CloseConfirm::always) {
             m.dialog.ask = Ask{.kind = Ask::Kind::quit, .focus = 1};
             return {};
@@ -79,7 +79,7 @@ App::Cmd App::update(Model& m, Answer a) {
     const std::size_t action = choice ? choice->action : 0;   // dismissing is cancelling
     const bool yes = action != 0;
     // the tab the question is about, wherever it is now (nullopt: it closed meanwhile)
-    const std::optional<std::size_t> at = m.tabs.find(asked.sid);
+    const std::optional<std::size_t> at = m.tab_of(asked.sid);
     // "don't ask again": saved before whatever the answer does (a quit saves anyway)
     Cmd saved = yes && asked.remember && asked.kind != Ask::Kind::quit ? remember(m, asked.kind) : Cmd{};
     if (yes && asked.remember && asked.kind == Ask::Kind::quit) (void)remember(m, asked.kind);
@@ -92,7 +92,9 @@ App::Cmd App::update(Model& m, Answer a) {
         }
         case Ask::Kind::close_tab:
             if (!at) return saved;   // it closed by itself while asked
-            return yes ? Cmd::batch(std::move(saved), update(m, CloseTab{TabIndex{*at}, Confirm::given})) : Cmd{};
+            if (!yes) return {};
+            return Cmd::batch(std::move(saved), asked.pane ? update(m, ClosePane{asked.sid, Confirm::given})
+                                                           : update(m, CloseTab{TabIndex{*at}, Confirm::given}));
         case Ask::Kind::quit:
             return yes ? save_and_quit(m) : Cmd{};
     }

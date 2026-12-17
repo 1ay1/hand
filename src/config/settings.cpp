@@ -196,11 +196,15 @@ const std::vector<Row>& rows() {
          GET(c.tab_colors), SET(c.tab_colors = v > 0.5f)},
         {"tabs", "new_button", "the + button at the end of the strip", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.tab_new_button), SET(c.tab_new_button = v > 0.5f)},
+        {"panes", "dim", "how far an inactive pane fades back ({split} splits right, {splitdown} down, {panefocus} moves between them)", Kind::number, 0, 0.8f, 0.05f, 2, "", 1, none,
+         GET(c.pane_dim), SET(c.pane_dim = v)},
 
         {"selection", "toolbar", "a chip by the selection: its size, and copy / find / open", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.sel_toolbar), SET(c.sel_toolbar = v > 0.5f)},
         {"selection", "flash", "the selection flashes when it is copied", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.sel_flash), SET(c.sel_flash = v > 0.5f)},
+        {"selection", "follow_output", "while text is selected, new output scrolls the view on (off: the view holds still on what you selected)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.sel_follow), SET(c.sel_follow = v > 0.5f)},
 
         {"confirm", "paste", "ask before pasting: never, risky (sudo, rm -rf, curl|sh, control chars), any multi-line, or only into programs without bracketed paste", Kind::choice, 0, 3, 1, 0, "", 1,
          [](const Config&) { return std::vector<std::string>{"never", "risky", "multiline", "unbracketed"}; },
@@ -237,6 +241,7 @@ const char* icon_of(std::string_view section, const Config& c) {
         if (section == "shell") return "$";
         if (section == "motion") return "~";
         if (section == "tabs") return "#";
+        if (section == "panes") return "\u25EB";
         if (section == "selection") return "[";
         if (section == "confirm") return "?";
         return "\u2022";
@@ -251,6 +256,7 @@ const char* icon_of(std::string_view section, const Config& c) {
     if (section == "shell") return "\uF489";
     if (section == "motion") return "\uF135";
     if (section == "tabs") return "\uF2D2";
+    if (section == "panes") return "\uF0DB";
     if (section == "selection") return "\uF246";
     if (section == "confirm") return "\uF071";
     return "\u2022";
@@ -278,6 +284,9 @@ std::string key_words(std::string_view hint, mayag::Keymap k) {
         for (std::size_t at; (at = s.find(tag)) != std::string::npos;) s.replace(at, tag.size(), with);
     };
     put("{newtab}", mac ? "\u2318T" : "ctrl+shift+t");
+    put("{splitdown}", mac ? "\u2318\u21E7D" : "ctrl+shift+o");
+    put("{split}", mac ? "\u2318D" : "ctrl+shift+e");
+    put("{panefocus}", mac ? "\u2318\u2325 arrows" : "ctrl+alt+arrows");
     put("{cmd}", mac ? "\u2318" : "ctrl");
     put("{alt}", mac ? "\u2325" : "alt+");
     return s;
@@ -293,7 +302,7 @@ dsl::SettingSpec spec_of(const Row& r, const Config& c, const Config& d, mayag::
     if (sec == "font" || sec == "colors" || sec == "window") { s.page = "Appearance"; s.page_icon = I::eye; }
     else if (sec == "cursor" || sec == "motion") { s.page = "Cursor & motion"; s.page_icon = I::sparkles; }
     else if (sec == "scrollback" || sec == "shell") { s.page = "Terminal"; s.page_icon = I::terminal; }
-    else if (sec == "tabs") { s.page = "Tabs"; s.page_icon = I::layout; }
+    else if (sec == "tabs" || sec == "panes") { s.page = "Tabs & panes"; s.page_icon = I::layout; }
     else { s.page = "Behaviour"; s.page_icon = I::settings; }
     s.key = r.key;
     // clearer names where a key alone is ambiguous or terse (the file keys stay)

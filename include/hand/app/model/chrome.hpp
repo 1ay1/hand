@@ -58,6 +58,7 @@ struct Ask {
     /// up, tabs close (a shell exits, a link drops) and move, so a position
     /// would name another tab, or none (a crash reading a freed session)
     SessionId   sid = kNoSession;
+    bool        pane = false;       ///< close_tab: only that pane of a split tab
     std::size_t focus = 0;          ///< the focused action (0 = cancel)
     bool        remember = false;   ///< "don't ask again" ticked
     std::string paste;              ///< paste: what is about to be pasted

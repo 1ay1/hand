@@ -11,6 +11,8 @@ namespace hand::view {
 [[nodiscard]] mayag::Node tabs(const mayag::Ctx& c, const Model& m, float height);
 /// The terminal: the grid, the cursor's motion, and what sits over the cells.
 [[nodiscard]] mayag::Node terminal(const mayag::Ctx& c, const Model& m);
+/// The front tab: its terminal, or its panes (a split tab) and the dividers between them.
+[[nodiscard]] mayag::Node panes(const mayag::Ctx& c, const Model& m);
 /// What floats over the whole window: dialog, toasts, search, HUD. Posted
 /// as overlays.
 void overlays(const mayag::Ctx& c, const Model& m);

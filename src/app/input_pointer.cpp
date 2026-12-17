@@ -35,8 +35,12 @@ using namespace hand::detail;
 std::optional<App::Msg> App::on(const Model& m, const ScrollEvent& s_win) {
     const Session& se = m.tab();
     if (in_strip(m, s_win.position)) return std::nullopt;   // the tab strip's
+    if (m.split()) {   // over another pane: it takes the focus (and the next tick of the wheel)
+        if (const auto p = pane_at(m, s_win.position); p && *p != se.sid) return FocusPane{*p};
+    }
     ScrollEvent s = s_win;
     s.position.y -= term_top(m);   // terminal coordinates from here on
+    s.position.x -= term_left(m);
     if (m.settings.open || se.page()) return std::nullopt;   // the page's scroll_view takes it
     const float ch = std::max(m.metrics.cell_h, 1.0f);
     const int lines = static_cast<int>(std::round(s.delta.y / ch * m.cfg.scroll_lines));
@@ -65,8 +69,14 @@ std::optional<App::Msg> App::on(const Model& m, const ScrollEvent& s_win) {
 std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
     const Session& se = m.tab();
     if (in_strip(m, e_win.position) || in_corner(m, e_win.position)) return std::nullopt;   // the tab strip's / the buttons'
+    if (m.split()) {
+        if (divider_at(m, e_win.position)) return std::nullopt;   // the divider's own (a drag: Pressed / Dragged)
+        // a press in another pane focuses it -- and is not a click into it
+        if (const auto p = pane_at(m, e_win.position); p && *p != se.sid) return FocusPane{*p};
+    }
     MouseDown e = e_win;
     e.position.y -= term_top(m);   // terminal coordinates from here on
+    e.position.x -= term_left(m);
     if (m.settings.open || se.page()) return std::nullopt;   // a page tab: its widgets' own handlers
     if (minimap_on(m) && e.position.x > m.size.x - std::max(m.minimap.width, kMinimapRest)) return std::nullopt;   // the minimap's
     const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
@@ -140,13 +150,17 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
 std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     const Session& se = m.tab();
     if (in_strip(m, e_win.position) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's
+    if (m.pane_drag) return std::nullopt;   // a divider being dragged: its gesture's
     MouseMove e = e_win;
     e.position.y -= term_top(m);   // terminal coordinates from here on
+    e.position.x -= term_left(m);
+    // in the focused pane (a split tab's other panes are not its)
+    const bool in_pane = e.position.x >= 0.0f && e.position.y >= 0.0f && e.position.x < m.size.x && e.position.y < m.size.y;
     if (m.settings.open || se.page()) return std::nullopt;   // no links, minimap or reporting over a page
     if (!minimap_on(m) && (m.minimap.open || m.minimap.hover_y >= 0.0f))
         return MinimapHover{false, std::nullopt};
     if (minimap_on(m) && se.mouse_button < 0 && !se.selecting) {
-        const bool adjacent = !in_corner(m, e_win.position)   // the buttons beside it are theirs
+        const bool adjacent = in_pane && !in_corner(m, e_win.position)   // the buttons beside it are theirs
                            && e.position.x > m.size.x - (m.minimap.open ? kMinimapOpen + 8.0f : kMinimapRest + 4.0f);
         const bool over = adjacent && e.position.x > m.size.x - std::max(m.minimap.width, kMinimapRest);
         const float y = over ? e.position.y : -1.0f;
@@ -177,6 +191,10 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
         }
     }
     if (!se.selecting && se.mouse_button < 0) {
+        if (!in_pane) {   // over another pane or a divider: nothing of this one is hovered
+            if (se.hover_url.empty()) return std::nullopt;
+            return HoverLink{0, 0, false, {}};
+        }
         // links read as clickable while the accelerator is held (⌘ / ctrl), or
         // always when they need none
         const bool armed = e.mods.primary() || !m.cfg.links_need_ctrl;
@@ -222,6 +240,7 @@ std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
     if (in_strip(m, e_win.position) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's
     MouseUp e = e_win;
     e.position.y -= term_top(m);   // terminal coordinates from here on
+    e.position.x -= term_left(m);
     if (se.page()) return std::nullopt;
     if (se.mouse_button >= 0) {
         const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());

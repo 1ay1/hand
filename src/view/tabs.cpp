@@ -101,7 +101,7 @@ Node tabs(const Ctx& c, const Model& m, float height) {
     // they share what there is -- down to an icon's width -- instead of the
     // last ones (the active one, even) being clipped off the end.
     const float reserve = (cfg.tab_new_button ? 40.0f : 0.0f) + (!cfg.decorations ? 3.0f * std::round(height * 1.55f) : 0.0f) + 16.0f;
-    const float fit = (m.size.x - reserve) / static_cast<float>(std::max<std::size_t>(m.tab_count(), 1)) - 4.0f;
+    const float fit = (m.area.x - reserve) / static_cast<float>(std::max<std::size_t>(m.tab_count(), 1)) - 4.0f;
     const float floor = std::clamp(fit, 34.0f, std::min(96.0f, cfg.tab_width));
     // a translucent window: the strip is the same glass, a little denser
     // (its paper lies over the window's: alpha 0.35 over 0.8 reads ~0.87)

@@ -22,6 +22,20 @@
 
 namespace hand {
 
+/// A tab's panes (splits), as a tree. A leaf is one shell, by its session
+/// id; a split puts its two children side by side (`across`) or one above
+/// the other, `ratio` of the room to the first. Empty (no sid, no kids):
+/// the tab is a single pane.
+struct PaneTree {
+    SessionId             sid = kNoSession;   ///< a leaf: whose pane
+    bool                  across = true;      ///< a split: side by side (else stacked)
+    float                 ratio = 0.5f;       ///< the first child's share of the room
+    float                 shown = 0.5f;       ///< ...as drawn: eases to `ratio` (a new pane slides open)
+    std::vector<PaneTree> kids;               ///< none (a leaf) or two
+    [[nodiscard]] bool leaf() const noexcept { return kids.empty(); }
+    [[nodiscard]] bool empty() const noexcept { return kids.empty() && sid == kNoSession; }
+};
+
 /// A tab's pty, owned JOINTLY by the tab and its reader thread. The fd is
 /// closed (and the child hung up) only when the last of them lets go, so a
 /// tab closed mid-read can never leave the reader on a closed -- or reused --
@@ -144,6 +158,14 @@ struct Session {
     /// mid-repaint showed the app's half-drawn rows for a frame.
     mutable std::shared_ptr<const mayag::dsl::TermGrid> tail_grid;   // memo: the tail's rows
     mutable std::uint64_t   tail_key = 0;                            // memo: what `tail_grid` was cut from
+    // ── splits ── The session in a tab's slot is the tab's FOCUSED pane (so
+    // m.tab() is what the keyboard, the mouse and the view act on, split or
+    // not); it holds the tab's other panes and how they share the tab.
+    // Focusing another pane swaps the two sessions; these move with the slot.
+    std::vector<Session>    panes;                ///< the tab's other panes (on the slot's session only)
+    PaneTree                layout;               ///< how the tab's panes share it (empty: one pane)
+    bool                    zoomed = false;       ///< the focused pane fills the tab
+    float                   focus_t = 1.0f;       ///< 1 focused .. 0 not, eased: an inactive pane fades back
 };
 
 }  // namespace hand

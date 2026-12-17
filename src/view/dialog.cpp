@@ -51,7 +51,20 @@ TermDialogSpec close_dialog(const Ctx& c, const Model& m, const Ask& a) {
     const bool quit = a.kind == Ask::Kind::quit;
     std::vector<std::size_t> which;
     if (quit) for (std::size_t i = 0; i < m.tab_count(); ++i) which.push_back(i);
-    const std::optional<std::size_t> at = m.tabs.find(a.sid);   // where that tab is now (it may have moved)
+    const std::optional<std::size_t> at = m.tab_of(a.sid);   // where that tab is now (it may have moved)
+    if (!quit && a.pane) {   // one pane of a split tab
+        const Session* s = m.session(a.sid);
+        std::string el;
+        const std::string what = s ? busy_of(m, *s, &el) : std::string{};
+        d.preview.push_back({"pane  " + (what.empty() ? std::string{"(idle)"} : "\u276F " + what), false, el});
+        d.tag = "CLOSE";
+        d.tone = c.theme.danger;
+        d.title = "Close this pane?";
+        d.body = what.empty() ? "Nothing is running in it." : "Something is still running \u2014 closing ends it.";
+        d.actions = {{"cancel", "esc", T::normal}, {"close pane", "\u23CE", T::danger}};
+        d.remember = "don't ask again";
+        return d;
+    }
     if (!quit && at) which.push_back(*at);
     int busy = 0;
     for (std::size_t i : which) {
@@ -81,7 +94,7 @@ void dialog(const Ctx& c, const Model& m) {
     TermDialogSpec d = a.kind == Ask::Kind::paste ? paste_dialog(c, m, a) : close_dialog(c, m, a);
     d.focused = static_cast<int>(a.focus);
     d.remember_on = a.remember;
-    d.width = std::min(600.0f, m.size.x - 40.0f);
+    d.width = std::min(600.0f, m.area.x - 40.0f);
     d.appear = m.dialog.t;
     c.overlay(Overlay{.content = term_dialog(c, "ask", d), .id = part_id("ask", part_menu),
                       .placement = Placement::centered, .dismiss = Dismiss::never, .layer = 40,

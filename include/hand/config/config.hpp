@@ -164,6 +164,11 @@ struct Config {
     bool  tab_colors = false;       ///< each tab tinted by its directory
     bool  tab_new_button = true;
     bool  copy_on_select = false;
+    /// selection.follow_output: while text is selected, new output scrolls the
+    /// view on as usual (off: the view holds still on the selection, so what
+    /// you are selecting from a running build does not scroll out from under you)
+    bool  sel_follow = false;
+    float pane_dim = 0.3f;          ///< panes.dim: how far an inactive pane fades back (0 = not at all)
     bool  sel_toolbar = true;       ///< a chip by the selection: size, copy, find, open
     bool  sel_flash = true;         ///< the selection flashes when it is copied
     PasteConfirm paste_confirm = PasteConfirm::multiline;

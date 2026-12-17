@@ -3,6 +3,7 @@
 //
 //   Msg ─┬─ ShellMsg     Output Exited Spawned Probe Probed    a pty spoke
 //        ├─ TabMsg       NewTab CloseTab SelectTab StepTab MoveTab
+//        ├─ PaneMsg      SplitPane ClosePane FocusPane FocusDir ResizePane ZoomPane Divider*
 //        ├─ ClockMsg     Blink TextBlink PictureFrame Tick Clock ToastExpired HudExpired
 //        ├─ TextMsg      Copy PasteReq Pasted CopyOutput CopyKey OpenUrl HintPick Dropped
 //        ├─ SearchMsg    SearchToggle SearchStep SearchKey SearchText
@@ -66,6 +67,19 @@ struct TabPress { TabIndex tab; };                                 ///< pressed 
 struct TabDrag { mayag::DragTravel travel; };                     ///< the pressed tab, dragged this far since the press
 struct TabRelease {};                                              ///< the drag ends
 using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, TabPress, TabDrag, TabRelease>;
+
+// ── panes: a tab split into several shells ──────────────────────────────────────────────────────
+enum class Dir : std::uint8_t { left, right, up, down };
+struct SplitPane { bool across = true; };                          ///< a new shell beside the focused pane (across) or below it
+struct ClosePane { SessionId sid; Confirm confirm = Confirm::asking; };   ///< one pane (the last one: its tab)
+struct FocusPane { SessionId sid; };                               ///< a click in another pane
+struct FocusDir { Dir dir; };                                      ///< the pane that way
+struct ResizePane { Dir dir; };                                    ///< move the nearest divider that way
+struct ZoomPane {};                                                ///< the focused pane fills the tab, or back
+struct DividerPress { std::size_t divider = 0; };                  ///< pressed on a divider (pane_layout order)
+struct DividerDrag { mayag::DragTravel travel; };                 ///< ...dragged this far since
+struct DividerRelease {};
+using PaneMsg = std::variant<SplitPane, ClosePane, FocusPane, FocusDir, ResizePane, ZoomPane, DividerPress, DividerDrag, DividerRelease>;
 
 // ── clocks ─────────────────────────────────────────────────────────────────
 struct Blink { std::uint64_t serial = 0; };                         ///< the blink timer armed as `serial` fired
@@ -195,7 +209,7 @@ using WindowMsg = std::variant<RequestQuit, WindowAct, Panel, ToggleSettings, Fo
 /// itself names every change (tests/layering.cmake rejects E{...} in src/app
 /// and src/view).
 using Edit = mayag::Edit<Model>;
-using AnyBase = std::variant<ShellMsg, TabMsg, ClockMsg, TextMsg, SearchMsg, ScrollMsg, SelectMsg, PointerMsg, KeyboardMsg,
+using AnyBase = std::variant<ShellMsg, TabMsg, PaneMsg, ClockMsg, TextMsg, SearchMsg, ScrollMsg, SelectMsg, PointerMsg, KeyboardMsg,
                              ModeMsg, DialogMsg, WindowMsg, Edit>;
 /// The message. Derived (not an alias) so it is one nominal type in errors and
 /// forward declarations. A leaf converts straight in -- `Any m = NewTab{}` --

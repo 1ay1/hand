@@ -23,11 +23,10 @@ using namespace mayag::dsl;
 using namespace hand::detail;
 
 void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
-    // every tab's shell keeps running: one reader per session, keyed by its id
-    for (std::size_t i = 0; i < m.tab_count(); ++i) {
-        const Session& se = m.at(i);
+    // every shell keeps running (each pane of each tab): one reader per session, keyed by its id
+    m.each_session([&](const Session& se) {
         if (se.pty) s.push_back(Sub::stream("pty." + std::to_string(se.sid.get()), fx::read_pty, se.pty.share(), se.sid));
-    }
+    });
     if (m.tab_count() > 1) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));   // activity sparklines
     // (the blink is a one-shot timer the update seam re-arms each time its
     // phase restarts -- a key, output, focus -- and stops once it rests: an
@@ -61,6 +60,7 @@ std::string frames_wanted_by(const Model& m) {
         {"strip slide", m.strip.t != (strip_goal ? 1.0f : 0.0f)},
         {"tab switch", m.strip.switch_t < 1.0f},
         {"tab drag", m.strip.drag_tab >= 0},
+        {"panes", !panes_settled(m)},
         {"tab numbers", m.strip.show_numbers},
         {"scroll glide", m.tab().scroll_d != m.tab().scroll_goal},
         {"output glide", m.tab().out_shift != 0.0f},

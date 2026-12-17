@@ -15,9 +15,12 @@ namespace hand::detail {
 using namespace mayag;
 using namespace mayag::dsl;
 
-/// Where the terminal starts (the strip may sit above it or below it; the
-/// corner band, when the window's own buttons show, is always above).
-float term_top(const Model& m) { return (m.cfg.tab_bottom ? 0.0f : m.strip_h()) + corner_band(m); }
+/// Where the terminal area starts (the strip may sit above it or below it;
+/// the corner band, when the window's own buttons show, is always above) --
+/// and the focused pane, in it.
+float area_top(const Model& m) { return (m.cfg.tab_bottom ? 0.0f : m.strip_h()) + corner_band(m); }
+float term_top(const Model& m) { return area_top(m) + m.pane.origin.y; }
+float term_left(const Model& m) { return m.pane.origin.x; }
 bool in_strip(const Model& m, float y) {
     return m.cfg.tab_bottom ? y >= m.win.y - m.strip_h() : y < m.strip_h();
 }
@@ -205,6 +208,7 @@ float cell_width(const Model& m, float size) { return cell_metrics(m, size).cell
 /// Bring tab `i` to the front: it is read, and its cursor appears where it is.
 void activate(Model& m, std::size_t i) {
     if (i == m.active() || i >= m.tab_count()) return;
+    const bool split_before = m.split();
     m.tabs.select(i);
     m.tab().unread = m.tab().bell = false;
     m.tab().grid_key = 0;
@@ -215,6 +219,10 @@ void activate(Model& m, std::size_t i) {
     wake_blink(m);
     m.tab().cur_a = 1.0f;
     m.settings.open = m.tab().settings;   // the settings have the keyboard exactly while their tab is in front
+    if (split_before || m.split()) {   // the focused pane moved: the grid takes its place at once
+        m.origin_goal = -1.0f;
+        App::fit(m);
+    }
 }
 
 std::optional<App::Msg> send(std::string bytes) {

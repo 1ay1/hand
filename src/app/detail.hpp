@@ -100,6 +100,36 @@ mayag::dsl::TermCellMetrics cell_metrics(const Model& m, float size);
 // mechanics shared by several update files
 /// Bring tab `i` to the front.
 void activate(Model& m, std::size_t i);
+
+// ── panes (src/app/panes.cpp) ──
+/// One pane's place, and a divider: the split it belongs to (child indices
+/// from the root), its axis, where the boundary runs, and the room it divides.
+struct PaneBox { SessionId sid; mayag::Rect r; };
+struct Divider { std::vector<int> path; bool across = true; float at = 0.0f; mayag::Rect room; };
+struct PaneLayout { std::vector<PaneBox> panes; std::vector<Divider> dividers; };
+/// A tab's panes in `area`: as sized (every split at its ratio) or as drawn
+/// (`shown`: mid-slide). Zoomed: the focused pane alone. Not split: one pane.
+PaneLayout pane_layout(const Session& tab, mayag::Rect area, float dpi, bool shown);
+/// A pane tree's rooms in `area`, whatever is zoomed (empty tree: none).
+PaneLayout tree_layout(const PaneTree& t, mayag::Rect area, float dpi, bool shown);
+/// The front tab's panes as drawn, in window coordinates.
+PaneLayout window_panes(const Model& m);
+/// The divider under window point `p` (an index into window_panes().dividers).
+std::optional<std::size_t> divider_at(const Model& m, mayag::Vec2 p);
+/// The pane under window point `p`.
+std::optional<SessionId> pane_at(const Model& m, mayag::Vec2 p);
+/// Where the terminal area starts in the window (the strip / corner band above it).
+float area_top(const Model& m);
+/// Where the focused pane starts in the window, left.
+float term_left(const Model& m);
+/// Focus pane `id` of tab `t`: it moves into the tab's slot (the tab's
+/// other panes and layout go with the slot).
+void focus_in_tab(Model& m, std::size_t t, SessionId id);
+/// How far either side of a divider the pointer takes it, px.
+inline constexpr float kDividerGrab = 4.0f;
+/// The front tab's splits slide to their ratios, its panes fade to their focus.
+void ease_panes(Model& m, double dt);
+bool panes_settled(const Model& m);
 /// A selection drag reached edge column `edge` (0..cols) of view row `row`:
 /// a plain drag selects between its anchor's edge and this one; a word/line
 /// or block drag extends by cells.

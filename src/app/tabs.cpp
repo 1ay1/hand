@@ -37,7 +37,8 @@ App::Cmd App::update(Model& m, CloseTab c) {
     const std::size_t i = c.tab.get();
     if (i >= m.tab_count()) return {};
     if (c.confirm == Confirm::asking && m.cfg.close_confirm != CloseConfirm::never && !m.dialog.ask) {
-        const bool busy = !busy_of(m, m.at(i), nullptr).empty();
+        bool busy = !busy_of(m, m.at(i), nullptr).empty();
+        for (const Session& p : m.at(i).panes) busy = busy || !busy_of(m, p, nullptr).empty();
         if (busy || m.cfg.close_confirm == CloseConfirm::always) {
             m.dialog.ask = Ask{.kind = m.tab_count() == 1 ? Ask::Kind::quit : Ask::Kind::close_tab, .sid = m.at(i).sid, .focus = 1};
             return {};
@@ -101,7 +102,7 @@ App::Cmd App::update(Model& m, TabDrag d) {
     if (m.strip.drag_tab < 0) return {};
     // by position: the pointer's travel since the press, less the slots the
     // tab has already moved (so the tab stays under the pointer)
-    const float tab_w = std::clamp(m.size.x / static_cast<float>(m.tab_count()), 34.0f, std::max(34.0f, m.cfg.tab_width));
+    const float tab_w = std::clamp(m.area.x / static_cast<float>(m.tab_count()), 34.0f, std::max(34.0f, m.cfg.tab_width));
     m.strip.drag_dx = d.travel.x() - m.strip.drag_shift;
     // past half a tab: swap with the neighbour (the pill slides after it)
     while (m.strip.drag_dx > tab_w * 0.5f && m.active() + 1 < m.tab_count()) {

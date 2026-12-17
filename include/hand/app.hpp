@@ -71,6 +71,10 @@ struct App {
     using Spawned = msg::Spawned;       using Probe = msg::Probe;           using Probed = msg::Probed;
     using ResizeSettle = msg::ResizeSettle;
     using FrameDue = msg::FrameDue;
+    using SplitPane = msg::SplitPane;   using ClosePane = msg::ClosePane;   using FocusPane = msg::FocusPane;
+    using FocusDir = msg::FocusDir;     using ResizePane = msg::ResizePane; using ZoomPane = msg::ZoomPane;
+    using DividerPress = msg::DividerPress; using DividerDrag = msg::DividerDrag; using DividerRelease = msg::DividerRelease;
+    using Dir = msg::Dir;
 
     /// What a run starts with (Elm's flags): the configuration main loaded
     /// and the fonts mayag loaded, and the world it started in. Data in,
@@ -130,6 +134,16 @@ struct App {
     static Cmd update(Model& m, TabPress p);
     static Cmd update(Model& m, TabDrag d);
     static Cmd update(Model& m, TabRelease);
+    // PaneMsg (src/app/panes.cpp)
+    static Cmd update(Model& m, SplitPane s);
+    static Cmd update(Model& m, ClosePane c);
+    static Cmd update(Model& m, FocusPane f);
+    static Cmd update(Model& m, FocusDir f);
+    static Cmd update(Model& m, ResizePane r);
+    static Cmd update(Model& m, ZoomPane);
+    static Cmd update(Model& m, DividerPress p);
+    static Cmd update(Model& m, DividerDrag d);
+    static Cmd update(Model& m, DividerRelease);
     // TextMsg, SearchMsg (src/app/clipboard.cpp)
     static Cmd update(Model& m, Copy);
     static Cmd update(Model& m, PasteReq);

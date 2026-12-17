@@ -32,7 +32,14 @@ static std::optional<KeyEvent> mac_chord(const KeyEvent& k) {
     if (!md.mac() || !md.super || md.ctrl) return std::nullopt;   // the PC's Super is the desktop's, never ours
     const auto as = [&](Key key, Mods mods) { mods.keymap = md.keymap; return KeyEvent{key, mods, k.repeat}; };
     const Mods cs{.shift = true, .ctrl = true}, c{.ctrl = true};
+    // ⌘⌥ arrows: the pane that way (as ctrl+alt+arrow)
+    if (md.alt && (k.key == Key::left || k.key == Key::right || k.key == Key::up || k.key == Key::down))
+        return as(k.key, {.ctrl = true, .alt = true});
     switch (k.key) {
+        case Key::d: return as(md.shift ? Key::o : Key::e, cs);  // split: beside (⌘D) / below (⌘⇧D), as iTerm
+        case Key::enter:
+            if (md.shift) return as(Key::enter, cs);              // ⌘⇧↩: zoom the pane
+            break;
         case Key::c: return as(Key::c, cs);                       // copy
         case Key::v: return as(Key::v, cs);                       // paste
         case Key::t: return as(Key::t, cs);                       // new tab
@@ -102,7 +109,24 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     // ── tabs: kitty/foot-style chords, plus the browser ones ──────────────
     if (k.key == Key::alt && m.tab_count() > 1 && !m.strip.show_numbers) return ModifierDown{Modifier::alt};
     if (cs && k.key == Key::t) return NewTab{};
-    if (cs && k.key == Key::w) return CloseTab{TabIndex{m.active()}};
+    if (cs && k.key == Key::w) {   // the focused pane of a split tab, else the tab
+        if (m.split()) return ClosePane{se.sid};
+        return CloseTab{TabIndex{m.active()}};
+    }
+    // ── panes: Terminator's split chords, iTerm's on the Mac (mac_chord) ──
+    if (cs && k.key == Key::e) return SplitPane{true};    // beside
+    if (cs && k.key == Key::o) return SplitPane{false};   // below
+    if (cs && k.key == Key::enter && m.split()) return ZoomPane{};
+    {
+        const std::optional<Dir> dir = k.key == Key::left ? std::optional{Dir::left} : k.key == Key::right ? std::optional{Dir::right}
+                                     : k.key == Key::up ? std::optional{Dir::up} : k.key == Key::down ? std::optional{Dir::down} : std::nullopt;
+        // ctrl+alt+arrows: the pane that way; with shift, or ⌘⌃ arrows on the Mac: move the divider
+        const bool mac_resize = md.super && md.ctrl && !md.alt && !md.shift;
+        if (dir && m.split() && ((md.ctrl && md.alt && !md.super) || mac_resize)) {
+            if (md.shift || mac_resize) return ResizePane{*dir};
+            return FocusDir{*dir};
+        }
+    }
     if (md.ctrl && k.key == Key::tab) return StepTab{md.shift ? Step::backward : Step::forward};
     if (cs && (k.key == Key::page_down || k.key == Key::page_up)) return MoveTab{k.key == Key::page_down ? Step::forward : Step::backward};
     if (md.ctrl && !md.shift && (k.key == Key::page_down || k.key == Key::page_up)) return StepTab{k.key == Key::page_down ? Step::forward : Step::backward};

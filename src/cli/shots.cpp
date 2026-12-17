@@ -582,6 +582,10 @@ if (shot == "snap") {   // a REAL program, driven and photographed as it runs: H
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[look](hand::App::Model& m) { m.cfg.set_look(look); }}});
     }
     rt.settle([](const auto& m) { return static_cast<bool>(m.tab().pty); }, std::chrono::seconds(3));
+    if (const char* sp = std::getenv("HAND_SNAP_SPLIT")) {   // "e": a pane beside, "o": below -- a second real shell, running the same
+        rt.press_key(*sp == 'o' ? mayag::Key::o : mayag::Key::e, mayag::Mods{.shift = true, .ctrl = true});
+        rt.settle([](const auto& m) { return static_cast<bool>(m.tab().pty); }, std::chrono::seconds(3));
+    }
     rt.window().drive_frames(true);
     const bool trace = std::getenv("HAND_SNAP_TRACE") != nullptr;   // HAND_SNAP_TRACE=secs: instead of photographs, how many of the program's frames reach the screen
     if (trace) {
@@ -1294,6 +1298,22 @@ if (shot == "find") {
         m.toast.card = mayag::dsl::Toast{.title = "\u2713 done in 41.2s", .body = "cargo build --release",
                                     .kind = mayag::dsl::Toast::Kind::success};
         ++m.toast.serial; }}});
+}
+if (shot == "panes") {   // a tab in three panes: a shell, a build log, a listing; the right column's divider hovered
+    rt.window().drive_frames(true);
+    const auto feed = [&](const char* s) { rt.send(hand::App::Msg{hand::App::Output{std::string{s}}}); };
+    feed("\x1b[2J\x1b[H\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m git status\r\nOn branch main\r\n\x1b[32m  modified:   src/app/panes.cpp\x1b[0m\r\n\x1b[32m  new file:   src/cli/checks/panes.cpp\x1b[0m\r\n\r\n\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m ");
+    rt.press_key(mayag::Key::e, mayag::Mods{.shift = true, .ctrl = true});
+    for (int i = 0; i < 40; ++i) rt.tick();
+    feed("\x1b[2J\x1b[H\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m make -j8\r\n");
+    for (int i = 0; i < 14; ++i)
+        feed(("\x1b[32m[" + std::to_string(i * 7) + "%]\x1b[0m Building CXX object src/app/" + std::to_string(i) + ".cpp.o\r\n").c_str());
+    rt.press_key(mayag::Key::o, mayag::Mods{.shift = true, .ctrl = true});
+    for (int i = 0; i < 40; ++i) rt.tick();
+    feed("\x1b[2J\x1b[H\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m ls\r\n\x1b[1;34minclude\x1b[0m  \x1b[1;34msrc\x1b[0m  \x1b[1;34mtests\x1b[0m  CMakeLists.txt  README.md\r\n\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m ");
+    if (const auto d = rt.node_rect(dsl::part_id("panes", 1))) rt.window().move_to(Vec2{d->left() + d->size.x * 0.3f, d->center().y});
+    for (int i = 0; i < 40; ++i) rt.tick();
+    rt.window().drive_frames(false);
 }
 if (shot == "minimap-short")
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.minimap.open = true; m.minimap.width = 96.0f; }}});

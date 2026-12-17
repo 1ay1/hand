@@ -71,7 +71,13 @@ struct Model {
     Palette                 palette;
     mayag::Vec2             win{800, 540};        ///< the window
     float                   dpi = 1.0f;           ///< the window's device px per logical px: cells are whole device px
-    mayag::Vec2             size{800, 500};       ///< the terminal area (the window below the tab strip)
+    mayag::Vec2             size{800, 500};       ///< the focused pane (the whole terminal area when the tab is not split)
+    mayag::Vec2             area{800, 500};       ///< the terminal area: the window below the tab strip, every pane of the tab
+    mayag::Rect             pane{0, 0, 800, 500}; ///< where the focused pane sits in `area` (its size is `size`)
+    /// A divider between panes being dragged: which split (child indices from
+    /// the root), its ratio at the press, and the room it divides (px).
+    struct PaneDrag { std::vector<int> path; float ratio0 = 0.5f; float span = 1.0f; bool across = true; };
+    std::optional<PaneDrag> pane_drag;
     float                   font_size = 13.0f;    ///< cfg.font_size, or zoomed
     float                   ui_font_size = 12.5f; ///< cfg.ui_font_size, or zoomed (ctrl+shift +/-)
     bool                    focused = true;
@@ -136,6 +142,38 @@ struct Model {
     [[nodiscard]] Session& at(std::size_t i) noexcept { return tabs[i]; }
     [[nodiscard]] const Session& at(std::size_t i) const noexcept { return tabs[i]; }
     [[nodiscard]] float strip_h() const noexcept;
+
+    /// Every session: each tab's focused pane, then its other panes.
+    template <class F> void each_session(F&& f) {
+        for (std::size_t i = 0; i < tabs.size(); ++i) { Session& s = tabs[i]; f(s); for (Session& p : s.panes) f(p); }
+    }
+    template <class F> void each_session(F&& f) const {
+        for (std::size_t i = 0; i < tabs.size(); ++i) { const Session& s = tabs[i]; f(s); for (const Session& p : s.panes) f(p); }
+    }
+    /// The tab a session is in (as its focused pane or another), by identity.
+    [[nodiscard]] std::optional<std::size_t> tab_of(SessionId id) const noexcept {
+        for (std::size_t i = 0; i < tabs.size(); ++i) {
+            if (tabs[i].sid == id) return i;
+            for (const Session& p : tabs[i].panes) if (p.sid == id) return i;
+        }
+        return std::nullopt;
+    }
+    [[nodiscard]] Session* session(SessionId id) noexcept {
+        const auto i = tab_of(id);
+        if (!i) return nullptr;
+        if (tabs[*i].sid == id) return &tabs[*i];
+        for (Session& p : tabs[*i].panes) if (p.sid == id) return &p;
+        return nullptr;
+    }
+    [[nodiscard]] const Session* session(SessionId id) const noexcept {
+        const auto i = tab_of(id);
+        if (!i) return nullptr;
+        if (tabs[*i].sid == id) return &tabs[*i];
+        for (const Session& p : tabs[*i].panes) if (p.sid == id) return &p;
+        return nullptr;
+    }
+    /// The front tab is split into panes.
+    [[nodiscard]] bool split() const noexcept { return !tab().panes.empty(); }
 };
 
 }  // namespace hand

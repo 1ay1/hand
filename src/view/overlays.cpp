@@ -27,8 +27,8 @@ void overlays(const Ctx& c, const Model& m) {
         resize_hud(c, "hud", se.term->cols(), se.term->rows(),
                    std::to_string(static_cast<int>(m.size.x)) + "\u00D7" + std::to_string(static_cast<int>(m.size.y)) + "px");
     if (m.toast.card)   // it leaves by ToastExpired
-        toasts(c, "toasts", {*m.toast.card}, m.size);
-    if (se.hint && !se.page()) hint_bar(c, "hint.tip", {.count = se.hint->hints.size(), .typed = se.hint->typed, .font_size = m.font_size, .y = m.size.y - 40.0f});
+        toasts(c, "toasts", {*m.toast.card}, m.area);
+    if (se.hint && !se.page()) hint_bar(c, "hint.tip", {.count = se.hint->hints.size(), .typed = se.hint->typed, .font_size = m.font_size, .y = m.area.y - 40.0f});
     dialog(c, m);
 }
 

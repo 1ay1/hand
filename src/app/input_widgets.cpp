@@ -45,6 +45,9 @@ std::optional<App::Msg> App::on(const Model& m, const Pressed& p) {
     for (std::size_t i = 0; i < m.tab_count(); ++i)
         if (p.node == part_id("tabs", i) && p.button == MouseButton::left)
             return TabPress{TabIndex{i}};
+    if (m.split() && p.button == MouseButton::left)   // a divider between panes: drag it
+        for (std::size_t k = 0, n = window_panes(m).dividers.size(); k < n; ++k)
+            if (p.node == part_id("panes", k)) return DividerPress{k};
     return std::nullopt;
 }
 
@@ -56,11 +59,13 @@ std::optional<App::Msg> App::on(const Model& m, const Dragged& d) {
         for (const char* bar : {"tabs", "corner"})
             for (std::size_t k = 0; k < 3; ++k)
                 if (d.node == part_id(bar, tab_part_window + k)) return WindowAct{WindowAction::Kind::move};
+    if (m.pane_drag) return DividerDrag{d.travel};
     if (m.strip.drag_tab < 0) return std::nullopt;
     return TabDrag{d.travel};
 }
 
 std::optional<App::Msg> App::on(const Model& m, const Released&) {
+    if (m.pane_drag) return DividerRelease{};
     if (m.strip.drag_tab < 0) return std::nullopt;
     return TabRelease{};
 }

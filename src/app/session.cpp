@@ -43,7 +43,15 @@ float App::Model::strip_h() const noexcept {
 }
 
 void App::fit(Model& m) {
-    m.size = Vec2{std::max(m.win.x, 1.0f), std::max(m.win.y - m.strip_h() - detail::corner_band(m), 1.0f)};
+    m.area = Vec2{std::max(m.win.x, 1.0f), std::max(m.win.y - m.strip_h() - detail::corner_band(m), 1.0f)};
+    // the focused pane: its place in the area (the whole of it when the tab is not split)
+    const Rect whole{0.0f, 0.0f, m.area.x, m.area.y};
+    {
+        const detail::PaneLayout l = detail::pane_layout(m.tab(), whole, m.dpi, false);
+        m.pane = whole;
+        for (const auto& b : l.panes) if (b.sid == m.tab().sid) m.pane = b.r;
+    }
+    m.size = Vec2{std::max(m.pane.size.x, 1.0f), std::max(m.pane.size.y, 1.0f)};
     // the cell terminal_view draws: the face's advance and the line height,
     // each a whole number of device pixels
     const mayag::dsl::TermCellMetrics cm = detail::cell_metrics(m, m.font_size);
@@ -79,15 +87,36 @@ void App::fit(Model& m) {
     const int rows = std::max(1, static_cast<int>((m.size.y - 2.0f * pad) / ch));
     m.metrics.fit_cols = cols;
     m.metrics.fit_rows = rows;
-    // every tab, not just the visible one: a background shell sees the real size
+    // every pane of every tab, not just the visible one: a background shell sees the real size
     const int cell_px_w = static_cast<int>(std::lround(cw * m.dpi)), cell_px_h = static_cast<int>(std::lround(ch * m.dpi));
-    for (std::size_t i = 0; i < m.tab_count(); ++i)
-        if (Session& s = m.at(i); s.term) s.term->set_cell_pixels(cell_px_w, cell_px_h);   // pictures size in these
-    for (std::size_t i = 0; i < m.tab_count(); ++i) {
-        Session& se = m.at(i);
-        if (!se.term || (cols == se.term->cols() && rows == se.term->rows())) continue;
-        se.term->resize(cols, rows);   // the pty is told by the drain after this step
+    m.each_session([&](Session& s) { if (s.term) s.term->set_cell_pixels(cell_px_w, cell_px_h); });   // pictures size in these
+    const auto grid_of = [&](Vec2 room) {
+        return std::pair{std::max(2, static_cast<int>(std::max(room.x - strip - 2.0f * side_gap, cw) / cw)),
+                         std::max(1, static_cast<int>((room.y - 2.0f * pad) / ch))};
+    };
+    const auto size_to = [&](Session& se, int c, int r) {
+        if (!se.term || (c == se.term->cols() && r == se.term->rows())) return;
+        se.term->resize(c, r);   // the pty is told by the drain after this step
         se.grid_key = 0;
+    };
+    for (std::size_t i = 0; i < m.tab_count(); ++i) {
+        Session& tab = m.at(i);
+        if (tab.panes.empty()) {   // one pane: the whole area (the front tab's is the focused one's, computed above)
+            if (i == m.active()) size_to(tab, cols, rows);
+            else { const auto [c, r] = grid_of(whole.size); size_to(tab, c, r); }
+            continue;
+        }
+        // a split tab: each pane its own room (zoomed: the focused one the whole tab)
+        const detail::PaneLayout l = detail::pane_layout(tab, whole, m.dpi, false);
+        const detail::PaneLayout all = detail::tree_layout(tab.layout, whole, m.dpi, false);   // the rooms a zoom hides
+        const auto room_of = [&](SessionId id) {
+            for (const auto& b : l.panes) if (b.sid == id) return b.r.size;
+            for (const auto& b : all.panes) if (b.sid == id) return b.r.size;
+            return whole.size;
+        };
+        if (i == m.active()) size_to(tab, cols, rows);
+        else { const auto [c, r] = grid_of(room_of(tab.sid)); size_to(tab, c, r); }
+        for (Session& p : tab.panes) { const auto [c, r] = grid_of(room_of(p.sid)); size_to(p, c, r); }
     }
 }
 
@@ -96,8 +125,8 @@ void App::apply(Model& m, const Config& before) {
     const Config& c = m.cfg;
     if (c.font_size != before.font_size) m.font_size = c.font_size;
     if (c.ui_font_size != before.ui_font_size) m.ui_font_size = c.ui_font_size;
-    if (c.scheme != before.scheme) { m.palette = palette_of(c); se.term->set_palette(m.palette); }
-    if (c.scrollback != before.scrollback) se.term->set_scrollback(static_cast<int>(c.scrollback));
+    if (c.scheme != before.scheme) { m.palette = palette_of(c); m.each_session([&](Session& s) { if (s.term) { s.term->set_palette(m.palette); s.grid_key = 0; } }); }
+    if (c.scrollback != before.scrollback) m.each_session([&](Session& s) { if (s.term) s.term->set_scrollback(static_cast<int>(c.scrollback)); });
     if (!c.cursor_blink) m.cursor_on = true;
     fit(m);   // font family / size / line height / padding
     se.grid_key = 0;
@@ -271,8 +300,7 @@ App::Cmd frame_due(const Session& se, std::uint64_t opened_before) {
 /// window either way; o=unfocused / o=invisible ones only when you are not
 /// looking. A flood reaches the desktop at most once a second per tab (the
 /// card always shows the latest).
-App::Cmd take_notes(Model& m, std::size_t i, const Effects& fx) {
-    Session& se = m.at(i);
+App::Cmd take_notes(Model& m, std::size_t i, Session& se, const Effects& fx) {
     if (fx.progress) se.progress = *fx.progress;
     if (fx.notes.empty()) return {};
     std::vector<App::Cmd> cmds;
@@ -295,16 +323,17 @@ App::Cmd take_notes(Model& m, std::size_t i, const Effects& fx) {
     return App::Cmd::batch(std::move(cmds));
 }
 
-App::Cmd feed_background(Model& m, std::size_t i, const std::string& bytes) {
-    Session& se = m.at(i);
+/// `se` is in tab `i`: that tab's focused pane, or another of its panes
+/// (shown beside the focused one when `i` is in front: not unread).
+App::Cmd feed_background(Model& m, std::size_t i, Session& se, const std::string& bytes) {
     const Effects fx = se.term->feed(bytes, m.wall_ms);
     se.input += fx.reply;   // query answers go back to the program
     if (fx.title_set) se.title = fx.title.empty() ? "hand" : fx.title;
     if (fx.bell) se.bell = true;
-    se.unread = true;
+    if (i != m.active()) se.unread = true;
     se.bytes += bytes.size();
     se.grid_key = 0;
-    App::Cmd notes = take_notes(m, i, fx);
+    App::Cmd notes = take_notes(m, i, se, fx);
     // a long command finished in a background tab: say so, naming the tab
     for (const auto& c : se.term->finished_since(se.notified)) {
         se.notified = c.id;
@@ -328,10 +357,11 @@ App::Cmd App::update(Model& m, Output o) {
     } give_back{o.credit};
     if (o.sid != kNoSession && o.sid != m.tab().sid) {   // a background tab (or a shell already gone)
         Cmd due, notes;
-        if (const auto i = m.tabs.find(o.sid)) {
-            const std::uint64_t opened = m.at(*i).term->frames_opened();
-            notes = feed_background(m, *i, o.bytes);
-            due = frame_due(m.at(*i), opened);
+        if (const auto i = m.tab_of(o.sid)) {
+            Session& bg = *m.session(o.sid);
+            const std::uint64_t opened = bg.term->frames_opened();
+            notes = feed_background(m, *i, bg, o.bytes);
+            due = frame_due(bg, opened);
         }
         return Cmd::batch(std::move(due), std::move(notes), probe_soon(m));
     }
@@ -350,7 +380,12 @@ App::Cmd App::update(Model& m, Output o) {
             m.tab().scroll_applied = off1;
         } else if (off1 == 0 && off0 == 0) {
             const int grew = std::max(m.tab().term->history() - hist0, 0);
-            if (m.tab().scroll_goal > 0.0f && !m.tab().term->alt_screen()) {
+            // text selected at the live screen (selection.follow_output off):
+            // the view holds on it while output arrives, as when scrolled back,
+            // instead of carrying what you are selecting up and away. Not under a
+            // program that has the mouse (zero, a TUI): its live rows are its UI.
+            const bool hold = !m.cfg.sel_follow && grew > 0 && m.tab().term->has_selection() && !m.tab().term->mouse_reporting();
+            if ((m.tab().scroll_goal > 0.0f || hold) && !m.tab().term->alt_screen()) {
                 // A glide up that has not reached its first whole row yet: toe is
                 // still following the bottom, so anchor to the CONTENT the user is
                 // moving toward -- otherwise streaming output resets every frame and
@@ -392,7 +427,7 @@ App::Cmd App::update(Model& m, Output o) {
     if (fx.title_set) { m.tab().title = fx.title.empty() ? "hand" : fx.title; cmds.push_back(SetTitle{m.tab().title}); }
     if (fx.bell) m.tab().bell = false;   // seen: it is the tab you are looking at
     if (fx.clipboard_set) cmds.push_back(WriteClipboard{fx.clipboard});
-    cmds.push_back(take_notes(m, m.active(), fx));   // the program's own notifications and progress
+    cmds.push_back(take_notes(m, m.active(), m.tab(), fx));   // the program's own notifications and progress
     // shell integration: a long command finished while you were away -> tell you
     for (const auto& c : m.tab().term->finished_since(m.tab().notified)) {
         m.tab().notified = c.id;
@@ -420,8 +455,8 @@ App::Cmd App::update(Model& m, Output o) {
 /// A synchronized frame (DEC 2026) still open when its timeout fires is let
 /// show: a program that died mid-frame, or never closes, can't freeze the tab.
 App::Cmd App::update(Model& m, FrameDue d) {
-    if (const auto i = m.tabs.find(d.sid)) {
-        Term& t = *m.at(*i).term;
+    if (Session* s = m.session(d.sid)) {
+        Term& t = *s->term;
         if (t.frame_open() && t.frames_opened() == d.serial) t.let_frame_show();
     }
     return {};
@@ -429,8 +464,9 @@ App::Cmd App::update(Model& m, FrameDue d) {
 
 App::Cmd App::update(Model& m, Exited e) {
     // whose program ended (kNoSession: the front tab's, from a scripted run)
-    const auto found = e.sid == kNoSession ? std::optional{m.active()} : m.tabs.find(e.sid);
-    if (found) return update(m, CloseTab{TabIndex{*found}, Confirm::given});   // the shell left: nothing to ask
+    if (e.sid == kNoSession) return update(m, CloseTab{TabIndex{m.active()}, Confirm::given});
+    // the shell left: nothing to ask. A pane of a split tab closes alone.
+    if (m.tab_of(e.sid)) return update(m, ClosePane{e.sid, Confirm::given});
     (void)e.code;
     return {};
 }
@@ -476,9 +512,10 @@ App::Cmd App::update(Model& m, Msg msg, Time now) {
     cmd = Cmd::batch(std::move(cmd), sync_pictures(m));
     if (!m.pic_frame_armed) {
         std::uint64_t due = 0;
-        for (std::size_t i = 0; i < m.tab_count(); ++i)
-            if (const Session& s = m.at(i); s.term)
-                if (const std::uint64_t d = s.term->next_picture_frame(); d != 0 && (due == 0 || d < due)) due = d;
+        m.each_session([&](const Session& x) {
+            if (!x.term) return;
+            if (const std::uint64_t d = x.term->next_picture_frame(); d != 0 && (due == 0 || d < due)) due = d;
+        });
         if (due != 0) {
             m.pic_frame_armed = true;
             const auto now_ms = static_cast<std::uint64_t>(std::max<std::int64_t>(m.wall_ms, 0));
@@ -507,19 +544,19 @@ App::Cmd App::step(Model& m, Msg msg) {
 
 App::Cmd App::drain(Model& m) {
     std::vector<Cmd> cmds;
-    for (std::size_t i = 0; i < m.tab_count(); ++i) {
-        Session& se = m.at(i);
+    m.each_session([&](Session& se) {
         if (auto l = std::exchange(se.launch, std::nullopt)) {
             // a new program for this session: whatever it had is gone with its sid
             se.pty.reset();
             se.starting = true;
+            if (se.term) { l->spec.cols = se.term->cols(); l->spec.rows = se.term->rows(); }   // the size fit() gave its pane
             se.pty_cols = l->spec.cols;
             se.pty_rows = l->spec.rows;
             cmds.push_back(Cmd::run(fx::spawn, se.sid, std::move(*l)));
         }
         if (!se.pty) {   // nobody to tell yet: keys typed while it starts wait for it; with no program, they go nowhere
             if (!se.starting) se.input.clear();
-            continue;
+            return;
         }
         if (se.term && (se.term->cols() != se.pty_cols || se.term->rows() != se.pty_rows)) {
             // the pty hears a size once it has held Env::resize_settle_ms (a
@@ -543,7 +580,8 @@ App::Cmd App::drain(Model& m) {
                 se.pty_cols = se.term->cols();
                 se.pty_rows = se.term->rows();
                 cmds.push_back(Cmd::run(fx::pty_resize, se.pty.share(), se.pty_cols, se.pty_rows,
-                                        static_cast<int>(m.size.x), static_cast<int>(m.size.y)));
+                                        static_cast<int>(static_cast<float>(se.pty_cols) * m.metrics.cell_w),
+                                        static_cast<int>(static_cast<float>(se.pty_rows) * m.metrics.cell_h)));
             } else if (!m.resize_due) {
                 m.resize_due = true;
                 cmds.push_back(Cmd::after(std::chrono::duration_cast<std::chrono::milliseconds>(settle - held) + std::chrono::milliseconds(1),
@@ -551,14 +589,14 @@ App::Cmd App::drain(Model& m) {
             }
         }
         if (!se.input.empty()) cmds.push_back(Cmd::run(fx::pty_write, se.pty.share(), std::exchange(se.input, {})));
-    }
+    });
     return Cmd::batch(std::move(cmds));
 }
 
 App::Cmd App::update(Model& m, Spawned s) {
-    const auto i = m.tabs.find(s.sid);
-    if (!i) return {};   // closed while it started (its pty dies with this message)
-    Session& se = m.at(*i);
+    Session* found = m.session(s.sid);
+    if (!found) return {};   // closed while it started (its pty dies with this message)
+    Session& se = *found;
     se.starting = false;
     if (!s.pty) {
         (void)se.term->feed("\x1b[31mhand: could not start a shell\x1b[0m\r\n", m.wall_ms);
@@ -587,21 +625,17 @@ App::Cmd App::update(Model& m, Probe) {
     m.probe_due = false;
     if (m.cfg.demo) return {};
     std::vector<fx::ProbeTab> tabs;
-    for (std::size_t i = 0; i < m.tab_count(); ++i) {
-        const Session& se = m.at(i);
+    m.each_session([&](const Session& se) {
         fx::ProbeTab t{.sid = se.sid, .was = se.proc};
         if (se.pty) t.pty = se.pty.share();
         tabs.push_back(std::move(t));
-    }
+    });
     return Cmd::run(fx::probe, std::move(tabs));
 }
 
 App::Cmd App::update(Model& m, Probed p) {
-    for (auto& t : p.tabs) {
-        const auto i = m.tabs.find(t.sid);
-        if (!i) continue;
-        m.at(*i).proc = std::move(t.proc);
-    }
+    for (auto& t : p.tabs)
+        if (Session* s = m.session(t.sid)) s->proc = std::move(t.proc);
     return {};
 }
 
@@ -609,12 +643,11 @@ App::Cmd App::update(Model& m, Second) {
     ++m.clock;
     m.tab().grid_key = 0;
     // one activity sample a second per tab: bytes in, as a 0..1 rate
-    for (std::size_t i = 0; i < m.tab_count(); ++i) {
-        Session& se = m.at(i);
+    m.each_session([&](Session& se) {
         se.activity.push_back(std::clamp(std::log1p(static_cast<float>(se.bytes - se.bytes_sampled)) / 9.0f, 0.0f, 1.0f));
         if (se.activity.size() > 20) se.activity.erase(se.activity.begin());
         se.bytes_sampled = se.bytes;
-    }
+    });
     return {};
 }
 
@@ -639,19 +672,17 @@ App::Cmd App::update(Model& m, PictureFrame f) {
     if (f.serial != m.pic_frame_serial) return {};
     m.pic_frame_armed = false;   // the seam arms the next one while something animates
     const auto now_ms = static_cast<std::uint64_t>(std::max<std::int64_t>(m.wall_ms, 0));
-    for (std::size_t i = 0; i < m.tab_count(); ++i)
-        if (Session& s = m.at(i); s.term && s.term->tick_pictures(now_ms)) s.grid_key = 0;
+    m.each_session([&](Session& s) { if (s.term && s.term->tick_pictures(now_ms)) s.grid_key = 0; });
     return {};
 }
 
 App::Cmd App::sync_pictures(Model& m) {
     std::vector<Cmd> cmds;
-    for (std::size_t i = 0; i < m.tab_count(); ++i) {
-        Session& s = m.at(i);
-        if (!s.term) continue;
+    m.each_session([&](Session& s) {
+        if (!s.term) return;
         s.term->sync_picture_colors();   // f=8/16 pictures follow the palette
         const std::uint64_t rev = s.term->pictures_revision();
-        if (rev == s.pics_rev) continue;
+        if (rev == s.pics_rev) return;
         s.pics_rev = rev;
         const auto placed = s.term->placed_images();
         // gone: nothing places it any more
@@ -674,7 +705,7 @@ App::Cmd App::sync_pictures(Model& m) {
             t.version = version;
             cmds.push_back(mayag::upload(t.tex, mayag::ImageData{*px, w, h}));
         }
-    }
+    });
     return Cmd::batch(std::move(cmds));
 }
 
@@ -769,6 +800,7 @@ App::Cmd App::update(Model& m, Tick t) {
         if (st && st->id != se.sticky_id) { se.sticky_id = st->id; se.sticky_t = std::min(se.sticky_t, 0.35f); }   // a new command: re-slide
         ease(se.sticky_t, st.has_value(), 20.0f);
     }
+    ease_panes(m, t.dt);   // a new split slides open; inactive panes fade back
     {   // the minimap slides open / shut
         const float goal = m.minimap.open ? kMinimapOpen : kMinimapRest;
         m.minimap.width += (goal - m.minimap.width) * (1.0f - std::exp(-static_cast<float>(t.dt) * 22.0f));

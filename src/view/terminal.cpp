@@ -25,8 +25,10 @@ using namespace hand::detail;
 namespace {
 
 /// The grid to draw, cached until the screen (or what decorates it) changes.
-const TermGrid& snapshot(const Model& m, bool above) {
-    const Session& se = m.tab();
+/// `se` is the focused pane (hints and the input method's text are its) or
+/// another pane of the tab.
+const TermGrid& snapshot(const Model& m, const Session& se, bool above) {
+    const bool front = &se == &m.tab();
     const Config& cfg = m.cfg;
     // DEC 2026: the program is mid-frame (a multiplexer's bar, an inline TUI's
     // repaint). Draw the last whole frame until it closes, as kitty does --
@@ -35,14 +37,14 @@ const TermGrid& snapshot(const Model& m, bool above) {
     if (!above && se.grid && se.term->frame_held() && se.term->scroll_offset() == 0 && se.grid_live) return *se.grid;
     const bool app_shape = se.term->app_cursor_shape();
     std::uint64_t key = (se.term->epoch() * 8 + (app_shape ? 7 : static_cast<std::uint64_t>(cfg.cursor))) * 2 + (above ? 1 : 0);
-    if (se.hint) key ^= std::hash<std::string>{}(se.hint->typed) * 31 + 0x9E37;
-    if (!m.preedit.empty()) key ^= std::hash<std::string>{}(m.preedit) * 131 + 0x51ED;
+    if (se.hint && front) key ^= std::hash<std::string>{}(se.hint->typed) * 31 + 0x9E37;
+    if (!m.preedit.empty() && front) key ^= std::hash<std::string>{}(m.preedit) * 131 + 0x51ED;
     if (!se.grid || se.grid_key != key) {
         auto g = se.term->snapshot(above);
         if (!app_shape)
             g.cursor_shape = cfg.cursor == CursorShape::beam ? TermCursorShape::beam
                            : cfg.cursor == CursorShape::underline ? TermCursorShape::underscore : TermCursorShape::block;
-        if (se.hint) {
+        if (se.hint && front) {
             for (std::size_t i = 0; i < se.hint->hints.size(); ++i) {
                 const auto& h = se.hint->hints[i];
                 g.hints.push_back({TermSpan{h.row, h.col, h.len}, se.hint->labels[i]});
@@ -50,7 +52,7 @@ const TermGrid& snapshot(const Model& m, bool above) {
             }
             g.hint_typed = se.hint->typed;
         }
-        g.preedit = m.preedit;
+        if (front) g.preedit = m.preedit;
         se.grid = std::make_shared<const TermGrid>(std::move(g));
         se.grid_key = key;
         se.grid_live = se.term->scroll_offset() == 0 && !above;
@@ -282,7 +284,7 @@ Node terminal(const Ctx& c, const Model& m) {
     const Session& se = m.tab();
     const float frac = draw_frac(m);
     const bool above = frac > 0.001f;
-    const TermGrid& grid = snapshot(m, above);
+    const TermGrid& grid = snapshot(m, se, above);
     const TermViewOptions o = term_options(m, frac, above);
     const TermBox b = box_of(m, o);
     // The pointer, as kitty decides it: hand's own gestures first (a
@@ -347,6 +349,82 @@ Node terminal(const Ctx& c, const Model& m) {
     push_all(layers, std::move(history_layers));
     minimap(layers, c, m, b, o);
     return (z(std::move(layers)) | size(m.size.x, m.size.y)).build();
+}
+
+/// Another pane of the tab: its screen as it is (no glide, no minimap, no
+/// overlays -- those are the focused pane's), a hollow cursor where it
+/// would type.
+static Node other_pane(const Ctx& c, const Model& m, const Session& se, Vec2 room) {
+    const Config& cfg = m.cfg;
+    const TermGrid& grid = snapshot(m, se, false);
+    // centred in its room, as fit() centres the focused pane
+    const float strip = cfg.minimap ? kMinimapRest : 0.0f;
+    const float side_gap = cfg.padding + (cfg.shell_marks ? 10.0f : 0.0f);
+    const float avail = std::max(room.x - strip - 2.0f * side_gap, m.metrics.cell_w);
+    const int cols = se.term ? se.term->cols() : 2;
+    const float ox = side_gap + std::round((avail - static_cast<float>(cols) * m.metrics.cell_w) * 0.5f * m.dpi) / m.dpi;
+    TermViewOptions o{.font_size = m.font_size, .line_height = cfg.line_height, .cell_width = cfg.cell_width, .padding = cfg.padding,
+                      .origin_x = ox, .focused = false, .cursor_on = true, .dim_unfocused = 0.0f,
+                      .marks = cfg.shell_marks, .opacity = 0.0f, .family = family_of(cfg)};
+    o.ligatures = cfg.font_ligatures;
+    o.text_blink_on = m.text_blink_on;
+    if (m.fonts) o.font_key = m.fonts->generation();
+    return (node(terminal_view(c, "pane." + std::to_string(se.sid.get()), grid, term_theme(m), o)) | size(room.x, room.y)).build();
+}
+
+Node panes(const Ctx& c, const Model& m) {
+    if (!m.split()) return terminal(c, m);
+    const Session& tab = m.tab();
+    const Rect whole{0.0f, 0.0f, m.area.x, m.area.y};
+    const PaneLayout shown = pane_layout(tab, whole, m.dpi, true);
+    const PaneLayout sized = pane_layout(tab, whole, m.dpi, false);
+    const auto room_of = [&](SessionId id) {
+        for (const auto& p : sized.panes) if (p.sid == id) return p.r.size;
+        return whole.size;
+    };
+    const Palette& p = m.palette;
+    const float dim = std::clamp(m.cfg.pane_dim, 0.0f, 0.9f);
+    std::vector<Node> layers;
+    for (const auto& box : shown.panes) {
+        const Session* se = box.sid == tab.sid ? &tab : m.session(box.sid);
+        if (!se || box.r.size.x < 1.0f || box.r.size.y < 1.0f) continue;
+        // each pane drawn at its own size and shown through its room as it is
+        // now: a new pane slides open over its final grid, never reflowing mid-slide
+        Node inner = se == &tab ? terminal(c, m) : other_pane(c, m, *se, room_of(box.sid));
+        const float fade = 1.0f - dim * (1.0f - std::clamp(se->focus_t, 0.0f, 1.0f));
+        Node pane = (z(std::move(inner)) | size(box.r.size.x, box.r.size.y) | clip | absolute(box.r.origin.x, box.r.origin.y)).build();
+        if (fade < 0.999f) pane = (node(std::move(pane)) | opacity(fade)).build();
+        layers.push_back(std::move(pane));
+    }
+    // the dividers: a hairline, and the grip the pointer finds -- the line
+    // warms to the accent under the pointer and while dragged, and a small
+    // pill marks where to take it
+    const auto ink = rgb(p.fg), accent = rgb(p.ansi[4]);
+    for (std::size_t k = 0; k < shown.dividers.size(); ++k) {
+        const Divider& d = shown.dividers[k];
+        const std::uint64_t id = part_id("panes", k);
+        const bool hot = c.hovered(id) || (m.pane_drag && m.pane_drag->path == d.path);
+        const float g = kDividerGrab;
+        const Rect line = d.across ? Rect{d.at - 0.5f, d.room.top(), 1.0f, d.room.size.y}
+                                   : Rect{d.room.left(), d.at - 0.5f, d.room.size.x, 1.0f};
+        const Rect hit = d.across ? Rect{d.at - g, d.room.top(), 2.0f * g, d.room.size.y}
+                                  : Rect{d.room.left(), d.at - g, d.room.size.x, 2.0f * g};
+        layers.push_back((box() | size(line.size.x, line.size.y) | absolute(line.origin.x, line.origin.y)
+                          | bg(hot ? accent.fade(0.85f) : ink.fade(p.light ? 0.16f : 0.13f))).build());
+        if (hot) {   // the grip: a short pill across the middle of the line, and a soft glow along it
+            const float len = 28.0f, th = 4.0f;
+            const Rect glow = d.across ? Rect{d.at - 1.5f, d.room.top(), 3.0f, d.room.size.y} : Rect{d.room.left(), d.at - 1.5f, d.room.size.x, 3.0f};
+            layers.push_back((box() | size(glow.size.x, glow.size.y) | absolute(glow.origin.x, glow.origin.y) | bg(accent.fade(0.22f))).build());
+            const Vec2 mid = d.across ? Vec2{d.at, d.room.top() + d.room.size.y * 0.5f} : Vec2{d.room.left() + d.room.size.x * 0.5f, d.at};
+            const Vec2 sz = d.across ? Vec2{th, len} : Vec2{len, th};
+            layers.push_back((box() | size(sz.x, sz.y) | absolute(mid.x - sz.x * 0.5f, mid.y - sz.y * 0.5f) | radius(th * 0.5f)
+                              | bg(accent) | shadow(6.0f, accent.fade(0.45f), {0.0f, 0.0f})).build());
+        }
+        layers.push_back((box() | size(hit.size.x, hit.size.y) | absolute(hit.origin.x, hit.origin.y)
+                          | cursor(d.across ? mayag::CursorShape::resize_h : mayag::CursorShape::resize_v)
+                          | role(a11y::Role::separator) | label("resize panes") | id_of_raw(id)).build());
+    }
+    return (z(std::move(layers)) | size(m.area.x, m.area.y)).build();
 }
 
 }  // namespace hand::view
