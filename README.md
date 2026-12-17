@@ -136,7 +136,7 @@ motion {
 Grab hand for your platform from the [**latest release**](https://github.com/1ay1/hand/releases/latest):
 
 - **macOS** (Apple silicon, Intel): `.dmg`
-- **Windows** (x64, ARM): `.zip`, a single `hand.exe`
+- **Windows** (x64, ARM): a per-user `-setup.exe` (no admin needed), or a `.zip` with a single `hand.exe`
 - **Linux** (x86_64, aarch64): `.deb`, `.rpm`, Arch `.pkg.tar.zst`, or a `.tar.gz` for anything else
 
 On macOS, hand isn't notarized yet. Run

@@ -3,7 +3,8 @@
 #
 #   macos   ARCH=arm64|x86_64   hand.app (its non-system dylibs inside), in a .dmg and a .zip
 #   linux   ARCH=x86_64|aarch64 a .tar.gz, and .deb / .rpm / Arch packages (nfpm, if installed)
-#   windows ARCH=x64|arm64      a .zip with hand.exe (one file: ConPTY rides inside)
+#   windows ARCH=x64|arm64      a .zip with hand.exe (one file: ConPTY rides inside), and a
+#                               per-user installer, no administrator (Inno Setup, if installed)
 #
 # VERSION comes from the environment, else CMakeLists.txt's project().
 # .github/workflows/release.yml runs it on each platform's runner.
@@ -112,6 +113,17 @@ windows)
         (cd "$stage" && 7z a -tzip -bso0 "$out/$name.zip" "$name")
     else
         powershell -NoProfile -Command "Compress-Archive -Path '$(cygpath -w "$d")' -DestinationPath '$(cygpath -w "$out/$name.zip")' -Force"
+    fi
+    # the installer: per user, no administrator (res/windows/hand.iss, Inno Setup 6)
+    iscc=$(command -v iscc || command -v ISCC || true)
+    for p in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe"; do
+        [ -z "$iscc" ] && [ -f "$p" ] && iscc=$p
+    done
+    if [ -n "$iscc" ]; then
+        # MSYS_NO_PATHCONV: Git Bash would turn /DVersion=... into a path
+        MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$iscc" /Q "/DVersion=$version" "/DArch=$arch" "/DSrc=$(cygpath -w "$d")" "/DOut=$(cygpath -w "$out")" "$(cygpath -w "$root/res/windows/hand.iss")"
+    else
+        echo "package: no Inno Setup (ISCC.exe): no installer" >&2
     fi
     ;;
 

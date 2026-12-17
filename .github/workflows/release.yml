@@ -3,7 +3,7 @@
 #
 #   macOS    arm64, x86_64     .dmg, .zip (hand.app, ad-hoc signed)
 #   Linux    x86_64, aarch64   .tar.gz, .deb, .rpm, Arch .pkg.tar.zst
-#   Windows  x64, arm64        .zip (hand.exe, one file)
+#   Windows  x64, arm64        per-user installer (no admin), .zip (hand.exe, one file)
 #
 # Same toolchains as ci.yml (C++26: clang 22 / Homebrew LLVM / MSVC); the
 # tests are ci.yml's job, this one only builds `hand` and smoke-runs it.
@@ -83,7 +83,7 @@ jobs:
             os: windows-2022
             pkg: windows x64
             msvc_arch: x64
-            install: choco install ninja -y
+            install: choco install ninja innosetup -y
             cxx: cl
             cc: cl
             # the CRT inside hand.exe: no Visual C++ redistributable to install
@@ -93,7 +93,7 @@ jobs:
             os: windows-11-arm
             pkg: windows arm64
             msvc_arch: arm64
-            install: choco install ninja -y
+            install: choco install ninja innosetup -y
             cxx: cl
             cc: cl
             cmake_extra: -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
