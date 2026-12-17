@@ -1,13 +1,22 @@
-# hand
+<h1 align="center">hand</h1>
 
-A terminal, and only a terminal. As plain as foot: open it and you get a
-shell, nothing in the way. Tabs, search, hints and copy mode are there when
-you reach for them.
+<p align="center"><b>Probably the most beautiful terminal in the world, and the fastest too.</b></p>
 
-Built on [toe](external/toe) (the VT engine), [mayag](external/mayag) (the
-GPU UI) and [vibe](external/vibe) (the config format). Linux (Wayland), macOS
-and Windows.
+<p align="center">
+  <a href="docs/demo.mp4"><img src="docs/img/demo.webp" alt="hand: scrolling, the minimap, hints, tabs and splits, and the colour schemes" width="800"></a>
+  <br><sub><a href="docs/demo.mp4">the full demo, in sharp video</a></sub>
+</p>
 
+A terminal, and only a terminal. Open it and you get a shell, nothing in the
+way. Tabs, splits, search, hints and copy mode are there when you reach for
+them.
+
+- **Beautiful.** A glass window over your desktop, blurred behind and lit at
+  the edge. Text drawn sharp at any size, a cursor that glides, and all 913
+  colour schemes, previewed live as you move through them.
+- **Fast.** Drawn on the GPU every frame of the display. Trackpad scrolling
+  follows your fingers 1:1 and coasts out like the system's own, through
+  scrollback of any length, with a minimap to jump anywhere in it.
 - **Knows your shell.** Prompts are marked, so a failed command gets a red
   mark in the gutter. You can jump prompt to prompt, copy a command's whole
   output, and see a running command's timer in a sticky header.
@@ -20,6 +29,10 @@ and Windows.
 | | |
 |---|---|
 | ![the paste guard](docs/img/paste.png) | ![settings](docs/img/settings-panel.png) |
+
+Built on [toe](external/toe) (the VT engine), [mayag](external/mayag) (the
+GPU UI) and [vibe](external/vibe) (the config format). Linux (Wayland), macOS
+and Windows.
 
 ## Keys
 
@@ -60,6 +73,7 @@ cmake --build build --target hand -j12
 ./build/hand                              # the terminal
 ./build/hand --headless --last-resort     # the self-test (also: ctest)
 ./build/hand --png out.png --shot tabs    # a screenshot (tabs, settings, find, ...)
+tools/demo.sh docs/demo.mp4               # film the demo tour (src/cli/demo.cpp)
 ```
 
 ## How it is built
