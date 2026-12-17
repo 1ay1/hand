@@ -82,7 +82,7 @@ const std::vector<Row>& rows() {
          GET(c.ui_font_size), SET(c.ui_font_size = v)},
         {"font", "ui_follows", "{cmd} +/- zooms the interface too, like a browser", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.ui_follows), SET(c.ui_follows = v > 0.5f)},
-        {"font", "look", "how glyphs are drawn: macos (heavier stems, as on a Mac) or freetype (thin, exact outlines, light hinting)", Kind::choice, 0, 1, 1, 0, "", 1,
+        {"font", "look", "how glyphs are drawn: macos (heavier stems, as on a Mac) or freetype (exact outlines, light hinting, light text blended in linear light as kitty and ghostty draw it)", Kind::choice, 0, 1, 1, 0, "", 1,
          [](const Config&) { return std::vector<std::string>{"macos", "freetype"}; },
          GET(c.font_look), SET(c.font_look = std::clamp(static_cast<int>(v), 0, 1))},
         {"font", "antialias", "greyscale, or subpixel (lcd-rgb / lcd-bgr: the colour stripe of your display; sharper, off over a translucent window)", Kind::choice, 0, 2, 1, 0, "", 1,
