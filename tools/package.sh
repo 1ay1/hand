@@ -77,13 +77,57 @@ macos)
         echo "package: hand.app still loads a dylib from outside itself" >&2
         exit 1
     fi
-    # ad-hoc signed: arm64 runs nothing unsigned, and install_name_tool broke the linker's signature
-    codesign --force --deep --sign - "$app"
+    # Developer ID signed and notarized when the release has the credentials
+    # (MACOS_SIGN_IDENTITY; NOTARY_KEY = an App Store Connect API key file,
+    # NOTARY_KEY_ID, NOTARY_ISSUER), else ad-hoc: arm64 runs nothing
+    # unsigned, and install_name_tool broke the linker's signature.
+    ident=${MACOS_SIGN_IDENTITY:-}
+    if [ -n "$ident" ]; then
+        # inside out (--deep is not for signing): the bundled dylibs, then the
+        # app; hardened runtime and a secure timestamp, as notarization requires
+        for l in "$fw"/*.dylib; do
+            [ -f "$l" ] || continue
+            codesign --force --timestamp --options runtime --sign "$ident" "$l"
+        done
+        codesign --force --timestamp --options runtime --entitlements "$root/res/macos/hand.entitlements" \
+                 --sign "$ident" "$app"
+        codesign --verify --strict --verbose=2 "$app"
+    else
+        codesign --force --deep --sign - "$app"
+    fi
     "$exe" --version
+
+    notarize() {   # FILE (.zip/.dmg): Apple's verdict, its log when it is not "Accepted"
+        [ -n "$ident" ] && [ -n "${NOTARY_KEY:-}" ] || return 0
+        local res id status
+        res=$(xcrun notarytool submit "$1" --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" \
+                                       --wait --timeout 60m --output-format json)
+        id=$(printf '%s' "$res" | plutil -extract id raw -o - -)
+        status=$(printf '%s' "$res" | plutil -extract status raw -o - -)
+        echo "notarization of $(basename "$1"): $status ($id)"
+        if [ "$status" != "Accepted" ]; then
+            xcrun notarytool log "$id" --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" || true
+            exit 1
+        fi
+    }
+    if [ -n "$ident" ] && [ -n "${NOTARY_KEY:-}" ]; then
+        # the app's ticket is stapled to it, so it opens offline from the .zip too
+        ditto -c -k --keepParent "$app" "$stage/notarize.zip"
+        notarize "$stage/notarize.zip"
+        rm "$stage/notarize.zip"
+        xcrun stapler staple "$app"
+    fi
 
     ditto -c -k --keepParent "$app" "$out/$name.zip"
     ln -s /Applications "$stage/Applications"
     hdiutil create -quiet -volname "hand $version" -srcfolder "$stage" -ov -format UDZO "$out/$name.dmg"
+    if [ -n "$ident" ]; then
+        codesign --force --timestamp --sign "$ident" "$out/$name.dmg"
+        if [ -n "${NOTARY_KEY:-}" ]; then
+            notarize "$out/$name.dmg"
+            xcrun stapler staple "$out/$name.dmg"
+        fi
+    fi
     ;;
 
 linux)
