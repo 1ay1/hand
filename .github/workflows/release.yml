@@ -51,8 +51,10 @@ jobs:
             # Homebrew no longer bottles for Intel Macs: `brew install llvm`
             # there compiles LLVM from source, hours, and held the whole
             # release. conda-forge still ships clang and libc++ for osx-64,
-            # prebuilt (seconds). SDKROOT: CMake 4 passes no -isysroot, and
-            # conda's clang has no default SDK of its own.
+            # prebuilt (seconds). The SDK reaches clang through SDKROOT (conda's
+            # clang has no default of its own), and CMake's sysroot stays empty
+            # as on arm64: with one set, mayag compiles against the SDK's old
+            # libc++ headers (no std::stop_token), not the libc++ 23 linked.
             install: >-
               curl -fsSL --retry 5 https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba &&
               "$RUNNER_TEMP/bin/micromamba" create -y -r "$RUNNER_TEMP/mamba" -p "$HOME/llvm" -c conda-forge --override-channels
@@ -62,6 +64,7 @@ jobs:
             cxx: $HOME/llvm/bin/clang++
             cc: $HOME/llvm/bin/clang
             cmake_extra: >-
+              -DCMAKE_OSX_SYSROOT=
               "-DCMAKE_EXE_LINKER_FLAGS=-L$HOME/llvm/lib -Wl,-rpath,$HOME/llvm/lib"
 
           - name: linux-x86_64
