@@ -1,5 +1,5 @@
 #!/bin/sh
-# tools/release_icons.sh -- hand's icons for every OS, cut from res/hand.svg:
+# tools/release_icons.sh -- hand's icons for every OS, cut from res/hand.svg (tools/logo.py):
 #   res/macos/hand.icns   res/windows/hand.ico   res/linux/hand.png (512)
 # Needs rsvg-convert, ImageMagick (magick) and python3; runs anywhere.
 set -eu

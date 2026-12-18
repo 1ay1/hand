@@ -1,4 +1,4 @@
-<h1 align="center">hand</h1>
+<h1 align="center"><img src="res/wordmark.svg" alt="hand" height="56"></h1>
 
 <p align="center">
   <b>A terminal, and only a terminal.</b><br>

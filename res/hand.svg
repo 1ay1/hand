@@ -1,28 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="-6.3107 -6.3107 64.6214 64.6214">
-  <!-- hand's app icon: a lowercase h whose right leg is the back of an AND
-       gate, so it reads h + and. The mark sits on a 52-unit tile in the
-       margins macOS icons sit in; mayag's hand_mark (include/mayag/widget/
-       marks.hpp) draws the same shapes in the app. tools/release_icons.sh
-       cuts the .icns, .ico and Linux PNG from this file. -->
+  <!-- hand: the app icon, from tools/logo.py -->
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3ed0bd"/>
-      <stop offset="1" stop-color="#3a9ed9"/>
-    </linearGradient>
-    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff" stop-opacity="0.18"/>
-      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
-    </linearGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="0.78" stdDeviation="1.0" flood-opacity="0.35"/>
-    </filter>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="10" y1="10" x2="42" y2="42"><stop offset="0" stop-color="#74e6d2"/><stop offset="1" stop-color="#3f9edb"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dy="0.78" stdDeviation="1" flood-opacity="0.4"/></filter>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.6"/></filter>
+    <clipPath id="tile"><rect width="52" height="52" rx="11.5"/></clipPath>
   </defs>
-  <rect width="52" height="52" rx="11.5" fill="url(#tile)" filter="url(#shadow)"/>
-  <path d="M0 11.5A11.5 11.5 0 0 1 11.5 0H40.5A11.5 11.5 0 0 1 52 11.5V26H0Z" fill="url(#sheen)"/>
-  <g fill="none" stroke="#f7fdfc" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M9.5 8V44"/>                                  <!-- the h's stem -->
-    <path d="M9.5 26A7 7 0 0 1 23.5 26V44"/>               <!-- its shoulder and leg -->
-    <path d="M23.5 26H28.5A9 9 0 0 1 28.5 44H23.5"/>       <!-- the gate, the leg its back -->
-    <path d="M37.5 35H42.5"/>                              <!-- the gate's output -->
-  </g>
+  <rect width="52" height="52" rx="11.5" fill="#151a21" filter="url(#shadow)"/>
+  <g filter="url(#glow)" opacity="0.5"><path fill="url(#ink)" d="M7.3 12.4h3.4v3.4h-3.4zM10.7 12.4h3.4v3.4h-3.4zM7.3 15.8h3.4v3.4h-3.4zM10.7 15.8h3.4v3.4h-3.4zM7.3 19.2h3.4v3.4h-3.4zM10.7 19.2h3.4v3.4h-3.4zM7.3 22.6h3.4v3.4h-3.4zM10.7 22.6h3.4v3.4h-3.4zM14.1 22.6h3.4v3.4h-3.4zM17.5 22.6h3.4v3.4h-3.4zM20.9 22.6h3.4v3.4h-3.4zM24.3 22.6h3.4v3.4h-3.4zM7.3 26h3.4v3.4h-3.4zM10.7 26h3.4v3.4h-3.4zM20.9 26h3.4v3.4h-3.4zM24.3 26h3.4v3.4h-3.4zM7.3 29.4h3.4v3.4h-3.4zM10.7 29.4h3.4v3.4h-3.4zM20.9 29.4h3.4v3.4h-3.4zM24.3 29.4h3.4v3.4h-3.4zM7.3 32.8h3.4v3.4h-3.4zM10.7 32.8h3.4v3.4h-3.4zM20.9 32.8h3.4v3.4h-3.4zM24.3 32.8h3.4v3.4h-3.4zM7.3 36.2h3.4v3.4h-3.4zM10.7 36.2h3.4v3.4h-3.4zM20.9 36.2h3.4v3.4h-3.4zM24.3 36.2h3.4v3.4h-3.4z"/><path fill="#3f9edb" d="M31.1 36.2h3.4v3.4h-3.4zM34.5 36.2h3.4v3.4h-3.4zM37.9 36.2h3.4v3.4h-3.4zM41.3 36.2h3.4v3.4h-3.4z"/></g>
+  <path fill="url(#ink)" d="M7.3 12.4h3.4v3.4h-3.4zM10.7 12.4h3.4v3.4h-3.4zM7.3 15.8h3.4v3.4h-3.4zM10.7 15.8h3.4v3.4h-3.4zM7.3 19.2h3.4v3.4h-3.4zM10.7 19.2h3.4v3.4h-3.4zM7.3 22.6h3.4v3.4h-3.4zM10.7 22.6h3.4v3.4h-3.4zM14.1 22.6h3.4v3.4h-3.4zM17.5 22.6h3.4v3.4h-3.4zM20.9 22.6h3.4v3.4h-3.4zM24.3 22.6h3.4v3.4h-3.4zM7.3 26h3.4v3.4h-3.4zM10.7 26h3.4v3.4h-3.4zM20.9 26h3.4v3.4h-3.4zM24.3 26h3.4v3.4h-3.4zM7.3 29.4h3.4v3.4h-3.4zM10.7 29.4h3.4v3.4h-3.4zM20.9 29.4h3.4v3.4h-3.4zM24.3 29.4h3.4v3.4h-3.4zM7.3 32.8h3.4v3.4h-3.4zM10.7 32.8h3.4v3.4h-3.4zM20.9 32.8h3.4v3.4h-3.4zM24.3 32.8h3.4v3.4h-3.4zM7.3 36.2h3.4v3.4h-3.4zM10.7 36.2h3.4v3.4h-3.4zM20.9 36.2h3.4v3.4h-3.4zM24.3 36.2h3.4v3.4h-3.4z"/><path fill="#3f9edb" d="M31.1 36.2h3.4v3.4h-3.4zM34.5 36.2h3.4v3.4h-3.4zM37.9 36.2h3.4v3.4h-3.4zM41.3 36.2h3.4v3.4h-3.4z"/>
+  <g clip-path="url(#tile)" fill="#000" fill-opacity="0.1"><rect y="0" width="52" height=".45"/><rect y="1.2" width="52" height=".45"/><rect y="2.4" width="52" height=".45"/><rect y="3.6" width="52" height=".45"/><rect y="4.8" width="52" height=".45"/><rect y="6" width="52" height=".45"/><rect y="7.2" width="52" height=".45"/><rect y="8.4" width="52" height=".45"/><rect y="9.6" width="52" height=".45"/><rect y="10.8" width="52" height=".45"/><rect y="12" width="52" height=".45"/><rect y="13.2" width="52" height=".45"/><rect y="14.4" width="52" height=".45"/><rect y="15.6" width="52" height=".45"/><rect y="16.8" width="52" height=".45"/><rect y="18" width="52" height=".45"/><rect y="19.2" width="52" height=".45"/><rect y="20.4" width="52" height=".45"/><rect y="21.6" width="52" height=".45"/><rect y="22.8" width="52" height=".45"/><rect y="24" width="52" height=".45"/><rect y="25.2" width="52" height=".45"/><rect y="26.4" width="52" height=".45"/><rect y="27.6" width="52" height=".45"/><rect y="28.8" width="52" height=".45"/><rect y="30" width="52" height=".45"/><rect y="31.2" width="52" height=".45"/><rect y="32.4" width="52" height=".45"/><rect y="33.6" width="52" height=".45"/><rect y="34.8" width="52" height=".45"/><rect y="36" width="52" height=".45"/><rect y="37.2" width="52" height=".45"/><rect y="38.4" width="52" height=".45"/><rect y="39.6" width="52" height=".45"/><rect y="40.8" width="52" height=".45"/><rect y="42" width="52" height=".45"/><rect y="43.2" width="52" height=".45"/><rect y="44.4" width="52" height=".45"/><rect y="45.6" width="52" height=".45"/><rect y="46.8" width="52" height=".45"/><rect y="48" width="52" height=".45"/><rect y="49.2" width="52" height=".45"/><rect y="50.4" width="52" height=".45"/><rect y="51.6" width="52" height=".45"/></g>
+  <rect x="0.35" y="0.35" width="51.3" height="51.3" rx="11.2" fill="none" stroke="#fff" stroke-opacity="0.1" stroke-width="0.7"/>
 </svg>
