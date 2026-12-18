@@ -279,3 +279,7 @@ if(HAND_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+# tools/bench: hand's model throughput on vtebench's workloads (vs.sh compares terminals)
+add_executable(hand_feed_bench EXCLUDE_FROM_ALL tools/bench/feed_bench.cpp)
+target_link_libraries(hand_feed_bench PRIVATE hand_config)

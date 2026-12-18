@@ -452,6 +452,14 @@ App::Cmd App::update(Model& m, Output o) {
     }
     cmds.push_back(frame_due(m.tab(), opened0));     // a synchronized frame just opened: its timeout
     cmds.push_back(probe_soon(m));                   // what runs there may have changed
+    // A flood is ahead of us (the reader had more behind this slice): the
+    // host spaces frames so folding it gets the time (mayag SetBacklog). On
+    // while it lasts -- the host lets it lapse on its own, so a closed tab or
+    // a switch never leaves it on -- and off the moment we catch up.
+    if (o.more || m.backlog) {
+        m.backlog = o.more;
+        cmds.push_back(mayag::SetBacklog{o.more});
+    }
     return Cmd::batch(std::move(cmds));
 }
 

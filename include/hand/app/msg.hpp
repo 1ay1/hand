@@ -42,7 +42,9 @@ namespace hand::msg {
 // ── the shells ─────────────────────────────────────────────────────────────
 /// A pty printed something. `credit` is the reader's flow control: the UI
 /// gives it back once the bytes are fed, and only then does the next chunk come.
-struct Output { std::string bytes; SessionId sid = kNoSession; std::optional<mayag::CoOwned<OutputCredit>> credit; };
+/// `more`: the reader already holds output behind this slice (a flood is
+/// ahead of the UI).
+struct Output { std::string bytes; SessionId sid = kNoSession; std::optional<mayag::CoOwned<OutputCredit>> credit; bool more = false; };
 struct Exited { int code = 0; SessionId sid = kNoSession; };        ///< a pty's program ended
 /// A spawn effect finished: the session's pty (empty: it did not start), and
 /// whether its shell rewraps its own prompt (fish with hand's integration).

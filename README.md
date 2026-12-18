@@ -44,6 +44,13 @@ workspace manager. Open it and you get a shell, with nothing in the way.
 
 ## Fast
 
+- **Best overall score on [vtebench](https://github.com/alacritty/vtebench)**
+  against ten other terminals (alacritty, kitty, ghostty, wezterm, foot, rio,
+  konsole, xterm, st, contour), and the fastest at drawing a busy screen:
+  full-screen colour twice as fast as anyone. [The numbers, and how to run
+  them yourself.](docs/benchmarks.md)
+- **Floods never freeze it.** `cat` a huge file of anything, CJK included,
+  and keys still land at once.
 - **Drawn on the GPU** (Metal on macOS) every frame the display shows.
 - **Trackpad scrolling that follows your fingers 1:1** and coasts out like
   the system's own, through scrollback of any length.

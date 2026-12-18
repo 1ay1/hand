@@ -110,6 +110,8 @@ struct Model {
     /// has stayed so.
     std::uint64_t           blink_seen = 0;
     int                     blinks_idle = 0;
+    /// The host was told a flood is ahead of the UI (mayag SetBacklog; session.cpp).
+    bool                    backlog = false;
     std::uint64_t           keys_typed = 0;
     double                  time = 0.0;
     mayag::dsl::TermMetrics metrics{};            ///< cell size, from the font (fit())

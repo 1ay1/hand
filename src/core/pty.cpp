@@ -84,6 +84,15 @@ Pty::Started Pty::start(const PtySpec& spec) {
         ::setenv("MAYA_FORCE_SYNC", "1", 0);
         ::unsetenv("COLUMNS");
         ::unsetenv("LINES");
+        // The line discipline knows input is UTF-8 (as foot, alacritty and
+        // kitty set it): backspace at a cooked-mode prompt (`read`, `cat`)
+        // erases a whole multibyte character, not its last byte.
+#ifdef IUTF8
+        if (termios t{}; ::tcgetattr(STDIN_FILENO, &t) == 0) {
+            t.c_iflag |= IUTF8;
+            (void)::tcsetattr(STDIN_FILENO, TCSANOW, &t);
+        }
+#endif
         reset_signals();
         for (const auto& [k, v] : env) ::setenv(k.c_str(), v.c_str(), 1);
         if (!cwd.empty() && ::chdir(cwd.c_str()) != 0) { /* keep the inherited directory */ }

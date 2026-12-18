@@ -27,23 +27,57 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
     // frame is late the reader piles up an even bigger next one -- a
     // feedback loop that once ran a `yes` flood down to 8 fps.
     auto credit = mayag::CoOwned<OutputCredit>::make();   // this reader's, shared with the UI through each Output
+    // What was read and not yet shipped is buf[head, end): a slice moves
+    // `head`, and the shipped prefix is dropped only when it is most of the
+    // buffer -- not erased off the front of up to 4 MB after every slice.
     std::string buf;
+    std::size_t head = 0;
+    const auto pending = [&] { return buf.size() - head; };
     bool alive = true;
     const auto ship = [&] {
         // a slice is bounded by its parse cost, not its size (output_slice.hpp)
+        const std::string_view rest = std::string_view{buf}.substr(head);
+        const std::size_t n = output_slice(rest);
         std::string chunk;
-        const std::size_t n = output_slice(buf);
-        if (n >= buf.size()) chunk = std::exchange(buf, std::string{});
+        if (head == 0 && n >= buf.size()) chunk = std::exchange(buf, std::string{});
         else {
-            chunk.assign(buf, 0, n);
-            buf.erase(0, n);
+            chunk.assign(rest.substr(0, n));
+            head += n;
+            if (head >= buf.size()) { buf.clear(); head = 0; }
         }
         credit->spend();
-        if (!out.send(App::Output{std::move(chunk), sid, credit})) credit->refund();
+        if (!out.send(App::Output{std::move(chunk), sid, credit, pending() > 0})) credit->refund();
+    };
+    const auto compact = [&] {   // before reading more: the shipped prefix goes
+        if (head > 0 && head * 2 >= buf.size()) { buf.erase(0, head); head = 0; }
+    };
+    // Streaming (a slice went out under a millisecond ago): gather, don't
+    // ship every few hundred bytes the pty hands over. Each Output is two
+    // thread wakes (to the UI and the credit back); shipped a read at a time
+    // a flood cost ~66k context switches a second, two cores ping-ponging
+    // for what one slice does. A lone echo after a quiet spell still goes at
+    // once; a stream waits at most kGather for kBatch to pile up.
+    using clock = std::chrono::steady_clock;
+    constexpr std::chrono::microseconds kGather{1000};
+    constexpr std::size_t kBatch = 64u << 10;
+    clock::time_point last_ship{}, gather_since{};
+    const auto gathering = [&](clock::time_point now) {
+        if (pending() >= kBatch || !alive) return false;
+        if (now - last_ship > kGather) return false;   // quiet before: this is an echo, not a stream
+        if (gather_since == clock::time_point{}) gather_since = now;
+        return now - gather_since < kGather;
     };
     while (!st.stop_requested()) {
         const bool busy = !credit->free();
-        if (!busy && !buf.empty()) { ship(); continue; }
+        if (!busy && pending() > 0) {
+            const auto now = clock::now();
+            if (!gathering(now)) {
+                ship();
+                last_ship = now;
+                gather_since = {};
+                continue;
+            }
+        }
         if (!alive) {
             if (busy) {   // the last output lands before the exit
                 (void)credit->wait(-1, 50);
@@ -58,18 +92,19 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
             out.send(App::Exited{std::max(code, 0), sid});
             return;
         }
-        const bool room = buf.size() < kCap;
+        const bool room = pending() < kCap;
         // 50 ms: stop is always prompt. pty = -1 while back-pressured, so a
         // stalled reader waits only on the credit, never on the pty.
-        const plat::Ready r = credit->wait(room ? pty_handle(fd) : -1, 50);
+        // gathering: back within the gather window to ship what came
+        const plat::Ready r = credit->wait(room ? pty_handle(fd) : -1, gather_since != clock::time_point{} ? 1 : 50);
         if (r.error) { alive = false; continue; }
         if (r.woke) credit->settle();
-        if (room && r.data) alive = pty_read(fd, buf, 0);
+        if (room && r.data) { compact(); alive = pty_read(fd, buf, 0); }
         // A quiet pty: ask whether the child is gone. On POSIX a dead child
         // breaks the pty (r.data, then EOF above); a ConPTY pipe stays open
         // until the pseudoconsole is closed, so only pty_read can tell, and
         // without this `exit` left the tab (and the window) open forever.
-        else if (room && !r.woke) alive = pty_read(fd, buf, 0);
+        else if (room && !r.woke) { compact(); alive = pty_read(fd, buf, 0); }
     }
 }
 
