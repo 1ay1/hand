@@ -13,7 +13,8 @@
 #include <string_view>
 
 #if MAYAG_OS_WINDOWS
-// <windows.h> comes through platform.hpp (its quarantine); WIN32_LEAN_AND_MEAN leaves the registry out
+// platform.hpp set the quarantine macros (lean, no min/max); then the Win32 headers, the registry's too
+#include <windows.h>
 #include <winreg.h>
 #elif MAYAG_OS_APPLE
 #include <CoreFoundation/CoreFoundation.h>
