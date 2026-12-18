@@ -126,12 +126,18 @@ struct Config {
     /// window, as kitty's transparent_background_colors / Ghostty's
     /// background-opacity-cells. Off: the scheme's black, opaque.
     bool  black_is_paper = true;
+    /// A program's bright-black background (a TUI's selected row, panels,
+    /// chips, meter grooves: rockbottom's and btop's native themes) drawn as
+    /// a quiet tint of the paper on a dark scheme, the text on it at full
+    /// strength; bright black as text stays the scheme's. Off: the scheme's
+    /// bright black, a grey slab on most schemes.
+    bool  quiet_panels = true;
     float min_contrast = 1.0f;      ///< every glyph at least this contrast on its background (1 = the scheme as is)
     /// Faint (SGR 2) text: how much of it shows over its background, 0.2..1
     /// (kitty's dim_opacity, Ghostty's faint-opacity), mixed in Oklab.
     float faint = 0.6f;
     /// Text in a palette colour on a palette ground it vanishes into (the
-    /// same slot as both, under 1.5:1) is lifted to readable (3:1), hue kept;
+    /// same slot as both, under 2:1) is lifted to readable (3:1), hue kept;
     /// true colours are never touched (Windows Terminal's
     /// adjustIndistinguishableColors). A TUI's grey label on a grey chip.
     bool  distinguish = true;

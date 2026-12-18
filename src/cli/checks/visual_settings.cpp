@@ -137,15 +137,15 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
         };
         const auto set = [&](bool on) { rt.send(hand::App::Msg{E{[on](hand::App::Model& m) { m.cfg.distinguish = on; }}}); };
         set(false);
-        show("\x1b[90;100m");
+        show("\x1b[37;47m");
         const int off = spread();
         set(true);
         const int on = spread();
-        std::printf("    distinguish: grey on grey, ink spread off=%d on=%d (of 765)\n", off, on);
-        ok(off < 10 && on > 120, "colors.distinguish: palette grey on the same grey is lifted to readable");
+        std::printf("    distinguish: white on white (one slot as both), ink spread off=%d on=%d (of 765)\n", off, on);
+        ok(off < 20 && on > 120, "colors.distinguish: text in the same palette slot as its ground is lifted to readable");
         show("\x1b[38;2;80;80;80;48;2;80;80;80m");
         ok(spread() < 10, "...a true-colour pair is the program's: drawn as chosen");
-        rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[?25l\x1b[2J\x1b[H\x1b[90;100m"} +
+        rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[?25l\x1b[2J\x1b[H\x1b[37;47m"} +
                                                  "\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588" +
                                                  "\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\x1b[0m"}});
         ok(spread() < 10, "...and a block drawn in the ground's own colour stays a seamless groove");

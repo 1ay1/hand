@@ -75,6 +75,21 @@ void theme_editor([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
         g = t.snapshot();
         ok(!g.lines[0].cells[0].default_bg && g.lines[0].cells[0].bg == pal.ansi[0], "off: the scheme's black, opaque");
     }
+    // ── quiet panels: a TUI's bright-black ground (selected row, chip, groove) is a tint of the paper ──
+    {
+        hand::Palette pal = hand::palette_of(hand::reference_config());
+        pal.bg = 0x21252B; pal.fg = 0xABB2BF; pal.ansi[8] = 0x7F848E;   // a scheme whose bright black reads as text (4:1)
+        hand::Term t{20, 3, pal};
+        (void)t.set_quiet_panels(1.45f);
+        (void)t.feed("\x1b[100mA\x1b[48;5;8mB\x1b[0;90mC\x1b[0;7;100mD\x1b[0;48;2;127;132;142mE\x1b[0m");
+        auto g = t.snapshot();
+        const auto& r = g.lines[0].cells;
+        const float q = th::wcag(r[0].bg, pal.bg);
+        ok(r[0].bg == r[1].bg && q > 1.2f && q <= 1.46f && r[2].fg == pal.ansi[8] && r[3].bg == pal.ansi[8] && r[4].bg == 0x7F848E,
+           "quiet panels: SGR 100 and 48;5;8 grounds are a quiet tint (~1.45:1); bright-black text, inverse and a true colour as named");
+        std::printf("    quiet panel: #%06x on #%06x, %.2f:1 (the scheme's bright black %.2f:1)\n", r[0].bg, pal.bg, q, th::wcag(pal.ansi[8], pal.bg));
+        ok(t.set_quiet_panels(0.0f) && t.snapshot().lines[0].cells[0].bg == pal.ansi[8], "off: the scheme's bright black");
+    }
     // ── a program's own colours over the scheme, and the way back to it ──
     {
         const hand::Palette pal = hand::palette_of(hand::reference_config());

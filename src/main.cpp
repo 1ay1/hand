@@ -221,8 +221,11 @@ int main(int argc, char** argv) {
     }
     // HAND_PREVIEW_CONFIG=file: a scripted run (--snap, a shot, the demo) drawn in that hand.vibe's look
     if (const char* pv = std::getenv("HAND_PREVIEW_CONFIG"); pv && *pv && mode != Mode::window) {
+        auto cli = cfg.shell_cli;
+        auto args = cfg.shell_args;   // --snap CMD: the program is the command line's, not the file's
         const std::string problems = hand::config_load(cfg, pv);
         if (!problems.empty()) std::fprintf(stderr, "hand: %s:\n%s", pv, problems.c_str());
+        if (!cli.empty()) { cfg.shell_cli = std::move(cli); cfg.shell_args = std::move(args); }
     }
     startup::mark("hand: config loaded");
     cfg.demo = mode != Mode::window && shot != "snap" && shot != "flood" && shot != "echo" && shot != "idle" && shot != "drag" && shot != "scrollback" && shot != "demo";

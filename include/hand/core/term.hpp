@@ -101,6 +101,11 @@ class Term {
     /// A background in ANSI black draws as the paper (see-through when the
     /// window is): cmatrix, htop's meters and the like paint SGR 40 everywhere.
     void set_black_is_paper(bool on);
+    /// A background in ANSI bright black (a TUI's selected row, panel, chip,
+    /// meter groove) draws as a quiet tint of the paper, at most `target`:1
+    /// on it; text in bright black keeps the scheme's colour. <= 1: off.
+    /// True when that changed (the rows are drawn again).
+    bool set_quiet_panels(float target);
     /// Change scrollback capacity (drops history beyond it).
     void set_scrollback(int lines);
     /// Crop (don't rewrap) the prompt on resize -- for shells that repaint by counting rows.
@@ -321,6 +326,7 @@ class Term {
     std::uint64_t         palette_epoch_ = 1;   ///< set_palette()s
     bool                  bold_bright_ = true;  ///< set_bold_is_bright
     bool                  black_paper_ = false; ///< set_black_is_paper
+    float                 panel_target_ = 0.0f; ///< set_quiet_panels
     std::uint64_t         id_ = 0;              ///< tells this Term's row versions from another's
     // DEC 2026: the cursor as the last whole frame left it (cursor() while a
     // frame is held), whether the open frame overstayed, and a count of opens

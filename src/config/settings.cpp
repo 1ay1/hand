@@ -159,6 +159,8 @@ const std::vector<Row>& rows() {
          GET(c.bold_is_bright), SET(c.bold_is_bright = v > 0.5f)},
         {"colors", "black_is_paper", "a program's black background (cmatrix, meters) is the window's own on a dark scheme: see-through when the window is, not a slab of the scheme's black", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.black_is_paper), SET(c.black_is_paper = v > 0.5f)},
+        {"colors", "quiet_panels", "a program's bright-black background (selected rows, panels, chips, meter grooves) is a quiet tint of the paper on a dark scheme, its text at full strength; bright black text keeps its colour", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.quiet_panels), SET(c.quiet_panels = v > 0.5f)},
         {"colors", "min_contrast", "lift text to at least this contrast on its background, keeping its hue (1 = off, 4.5 = WCAG body text)",
          Kind::number, 1, 7, 0.1f, 1, ":1", 1, none,
          GET(c.min_contrast), SET(c.min_contrast = v)},

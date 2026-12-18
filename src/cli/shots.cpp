@@ -705,7 +705,7 @@ if (shot == "snap") {   // a REAL program, driven and photographed as it runs: H
                 rt.type(typed.substr(k, len));
                 k += len;
             }
-            rt.press_key(mayag::Key::enter);
+            if (!std::getenv("HAND_SNAP_NO_ENTER")) rt.press_key(mayag::Key::enter);   // _NO_ENTER: keys alone (a TUI's own shortcut)
             sent = true;
         }
         if (now < next || !sent) continue;

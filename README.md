@@ -204,6 +204,15 @@ and stays see-through on a translucent window (kitty's
 `transparent_background_colors`, on by default). `colors.black_is_paper false`
 gives the scheme's black, opaque.
 
+**Panels are quiet, their text is not.** A TUI's native theme (rockbottom,
+btop, many others) paints its selected row, chips, headers and meter grooves
+in ANSI bright black (`ESC[100m`). Most schemes make bright black a readable
+grey for dim *text*, so as a *background* it turns into a grey slab. On a dark
+scheme hand draws a bright-black background as a quiet tint of the paper (at
+most 1.45:1, about what a hand-tuned kitty scheme gives) and leaves bright
+black text as the scheme has it, so both work. `colors.quiet_panels false`
+gives the scheme's bright black.
+
 **Text never vanishes into its ground.** When a program draws text in a
 palette colour on a palette background it disappears into (a grey label on a
 grey chip, which happens whenever a scheme's bright black doubles as a TUI's
