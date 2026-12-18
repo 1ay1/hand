@@ -77,6 +77,33 @@ void pty([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         }
         ok(stopped, "ctrl-C stops a child even when hand itself ignores SIGINT");
     }
+    {   // LineFeeds (core/pty.hpp): a flood's LF -> CR LF taken over from the
+        // kernel reads exactly as the kernel's would; ONLCR is back when the
+        // flood rests; a raw-mode (-opost) program's LF stays bare.
+        const hand::Pty fl{{.cols = 40, .rows = 5, .shell = "/bin/sh",
+                            .args = {"-c", "yes yyyyyyyyyyyyyyy | head -n 40000; sleep 0.2; "
+                                           "stty -a | tr ' ;' '\\n\\n' | grep 'onlcr'; stty -opost; printf 'a\\nb\\n'; stty opost; sleep 0.2"}}};
+        std::string buf;
+        bool alive = fl.ok();
+        {
+            hand::LineFeeds lf{fl.fd()};
+            int quiet = 0;
+            for (int i = 0; i < 4000 && alive && buf.find("a\nb") == std::string::npos; ++i) {
+                const std::size_t was = buf.size();
+                alive = lf.read(buf);
+                if (buf.size() != was) { quiet = 0; continue; }
+                if (++quiet == 20) alive = lf.rest(buf);   // 20 ms quiet: the flood is over
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        const std::size_t end = buf.find("onlcr");
+        std::size_t bare = 0, lines = 0;
+        for (std::size_t i = 0; i < std::min(end, buf.size()); ++i)
+            if (buf[i] == '\n') { ++lines; bare += i == 0 || buf[i - 1] != '\r'; }
+        ok(lines >= 40000 && bare == 0, "a flood's line feeds come as CR LF, as the kernel's ONLCR makes them");
+        ok(end != std::string::npos && end > 0 && buf[end - 1] != '-', "ONLCR is the kernel's again once the flood rests");
+        ok(buf.find("a\nb") != std::string::npos, "a -opost program's LF stays a bare LF");
+    }
 #endif
 }
 

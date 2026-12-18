@@ -13,7 +13,9 @@
 # recorded too (`stty size`), since a bigger grid is more work.
 #
 # Env: VTEBENCH (binary), VTEBENCH_DIR (its benchmarks/), SECS (per benchmark,
-# default 10), HAND (binary, default build-rel/hand).
+# default 10), HAND (binary, default build-rel/hand), PIN_TERM / PIN_BENCH
+# (taskset: a CPU mask for the terminal, a CPU list for vtebench; unpinned
+# by default).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -66,7 +68,7 @@ while [ \$i -lt 50 ] && [ \$same -lt 5 ]; do
     sleep 0.1; i=\$((i + 1))
 done
 stty size > "$out/\$t.size"
-"$VTEBENCH" -s -b "$VTEBENCH_DIR" --max-secs $SECS --dat "$out/\$t.dat" 2> "$out/\$t.log"
+${PIN_BENCH:+taskset -c $PIN_BENCH} "$VTEBENCH" -s -b "$VTEBENCH_DIR" --max-secs $SECS --dat "$out/\$t.dat" 2> "$out/\$t.log"
 echo \$? > "$out/\$t.done"
 EOF
 chmod +x "$run"
@@ -93,6 +95,7 @@ for t in $terms; do
     command -v "$t" >/dev/null 2>&1 || [ "$t" = hand ] || { echo "$t: not installed"; continue; }
     rm -f "$out/$t.done" "$out/$t.dat" "$out/$t.size" "$out/$t.log"
     cmd=$(launch "$t") || { echo "$t: no launcher"; continue; }
+    [ -n "${PIN_TERM:-}" ] && cmd="taskset $PIN_TERM $cmd"   # a hex mask: sway splits commands at commas
     swaymsg -q "exec $cmd"
     # bounded: 12 benchmarks x SECS, plus warmups and startup
     limit=$((12 * SECS * 2 + 60)); waited=0

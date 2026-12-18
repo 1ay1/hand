@@ -44,11 +44,12 @@ workspace manager. Open it and you get a shell, with nothing in the way.
 
 ## Fast
 
-- **Best overall score on [vtebench](https://github.com/alacritty/vtebench)**
-  against ten other terminals (alacritty, kitty, ghostty, wezterm, foot, rio,
-  konsole, xterm, st, contour), and the fastest at drawing a busy screen:
-  full-screen colour twice as fast as anyone. [The numbers, and how to run
-  them yourself.](docs/benchmarks.md)
+- **The fastest on [vtebench](https://github.com/alacritty/vtebench)** at
+  eleven of its twelve workloads, against ten other terminals (alacritty,
+  kitty, ghostty, wezterm, foot, rio, konsole, xterm, st, contour), and by
+  far the best overall. Output a line at a time 3.5–5× faster than the
+  next best, a busy full-colour screen twice as fast as anyone, CJK on par
+  with the best. [The numbers, and how to run them yourself.](docs/benchmarks.md)
 - **Floods never freeze it.** `cat` a huge file of anything, CJK included,
   and keys still land at once.
 - **Drawn on the GPU** (Metal on macOS) every frame the display shows.

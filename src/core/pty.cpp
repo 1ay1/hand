@@ -155,6 +155,112 @@ bool pty_read(int fd, std::string& out, int timeout_ms) {
 /// On POSIX the fd IS the waitable object; nothing to translate.
 std::intptr_t pty_handle(int fd) { return fd; }
 
+namespace {
+#if MAYAG_OS_LINUX
+/// The pty's output flags, read through the master (the slave's termios:
+/// tty_mode_ioctl hands a master's TCGETS to its slave). false: unknown.
+bool output_flags(int fd, bool& opost, bool& onlcr) {
+    termios t{};
+    if (::tcgetattr(fd, &t) != 0) return false;
+    opost = (t.c_oflag & OPOST) != 0;
+    onlcr = (t.c_oflag & ONLCR) != 0;
+    return true;
+}
+bool set_onlcr(int fd, bool on) {
+    termios t{};
+    if (::tcgetattr(fd, &t) != 0) return false;
+    if (((t.c_oflag & ONLCR) != 0) == on) return true;
+    if (on) t.c_oflag |= ONLCR;
+    else t.c_oflag &= ~static_cast<tcflag_t>(ONLCR);
+    return ::tcsetattr(fd, TCSANOW, &t) == 0;
+}
+/// LF -> CR LF in out[from, end) (an LF already after a CR left alone).
+void crlf(std::string& out, std::size_t from) {
+    std::size_t add = 0;
+    for (std::size_t i = from; i < out.size(); ++i) {
+        const void* nl = std::memchr(out.data() + i, '\n', out.size() - i);
+        if (nl == nullptr) break;
+        i = static_cast<std::size_t>(static_cast<const char*>(nl) - out.data());
+        if (i == 0 || out[i - 1] != '\r') ++add;
+    }
+    if (add == 0) return;
+    std::size_t r = out.size();
+    out.resize(out.size() + add);
+    std::size_t w = out.size();
+    while (r > from) {   // back to front, in place
+        const char ch = out[--r];
+        out[--w] = ch;
+        if (ch == '\n' && (r == 0 || out[r - 1] != '\r')) out[--w] = '\r';
+    }
+}
+std::int64_t now_ms() {
+    timespec ts{};
+    ::clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<std::int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+#endif
+}  // namespace
+
+LineFeeds::~LineFeeds() {
+#if MAYAG_OS_LINUX
+    if (cleared_) (void)set_onlcr(fd_, true);
+#endif
+}
+
+bool LineFeeds::read(std::string& out) {
+#if MAYAG_OS_LINUX
+    // Translate while ONLCR is off with OPOST on -- once hand has cleared it
+    // (a program may since have saved and restored that state).
+    bool opost = true, onlcr = true;
+    const bool translate = ever_ && output_flags(fd_, opost, onlcr) && opost && !onlcr;
+    const std::size_t from = out.size();
+    const bool alive = pty_read(fd_, out, 0);
+    if (translate) crlf(out, from);
+    // A flood: kBurst bytes inside kBurstMs. Take the line feeds over.
+    const std::int64_t now = now_ms();
+    if (now - burst_at_ms_ > kBurstMs) { burst_ = 0; burst_at_ms_ = now; }
+    burst_ += out.size() - from;
+    static const bool off = [] { const char* e = std::getenv("HAND_KERNEL_ONLCR"); return e != nullptr && *e == '1'; }();
+    if (!off && !cleared_ && burst_ >= kBurst && output_flags(fd_, opost, onlcr) && opost && onlcr && set_onlcr(fd_, false)) {
+        cleared_ = true;
+        ever_ = true;
+    }
+    return alive;
+#else
+    return pty_read(fd_, out, 0);
+#endif
+}
+
+bool LineFeeds::rest(std::string& out) {
+#if MAYAG_OS_LINUX
+    burst_ = 0;
+    // As read() decides: once hand has cleared ONLCR, OPOST on and ONLCR off
+    // means hand translates -- whether hand cleared it just now or a program
+    // saved that state during a flood and restored it since.
+    bool opost = true, onlcr = true;
+    const bool translate = ever_ && output_flags(fd_, opost, onlcr) && opost && !onlcr;
+    if (!cleared_ && !translate) return pty_read(fd_, out, 0);
+    // Hand ONLCR back (or heal the restored copy): the kernel translates
+    // again from here on.
+    (void)set_onlcr(fd_, true);
+    cleared_ = false;
+    // What the kernel holds was written untranslated (CR CR LF for what it
+    // translated after the switch back: drawn the same). Bounded: with
+    // ONLCR on again the writer is ~100x slower than this drain.
+    const std::size_t from = out.size();
+    bool alive = true;
+    for (int i = 0; i < 16 && alive; ++i) {
+        const std::size_t before = out.size();
+        alive = pty_read(fd_, out, 0);
+        if (out.size() == before) break;
+    }
+    if (translate) crlf(out, from);
+    return alive;
+#else
+    return pty_read(fd_, out, 0);
+#endif
+}
+
 int Pty::reap() {
     if (reaped.read([](const bool& r) { return r; })) return -1;
     const int code = pty_reap(child);

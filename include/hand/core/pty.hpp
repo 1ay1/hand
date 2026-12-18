@@ -98,6 +98,51 @@ bool pty_read(int fd, std::string& out, int timeout_ms);
 /// table index). Feed it to plat::wait_readable; -1 when the pty is closed.
 [[nodiscard]] std::intptr_t pty_handle(int fd);
 
+/// The reader's pty reads, with the line discipline's LF -> CR LF taken
+/// over by hand while a flood runs (Linux; elsewhere plain pty_read).
+///
+/// With ONLCR on (every pty starts so) the kernel writes each line a
+/// program prints as two driver writes, each a flip-buffer push and a
+/// worker kick: `yes` into ANY terminal costs ~100 ms a MB of the writer's
+/// own time, in the kernel, whatever the terminal does -- measured: the
+/// same megabyte with ONLCR off takes ~1.3 ms. So once a burst passes
+/// kBurst bytes, hand clears ONLCR on the pty and reads every LF as the CR
+/// LF the kernel would have made of it (only while OPOST is on and ONLCR
+/// off: a raw-mode program's LF stays a bare LF). CR CR LF draws as CR LF,
+/// so bytes the kernel did translate (written before the switch) come out
+/// the same.
+///
+/// The translation is decided when bytes are READ, the kernel's when they
+/// were written, so ONLCR goes back to the kernel whenever the reader
+/// rests -- the pty quiet, or the reader stopping at its cap -- draining
+/// what the kernel holds first: no untranslated byte waits in the kernel
+/// across a mode change hand did not see (`cat big; vim`).
+class LineFeeds {
+  public:
+    explicit LineFeeds(int fd) noexcept : fd_(fd) {}
+    ~LineFeeds();
+    LineFeeds(const LineFeeds&) = delete;
+    LineFeeds& operator=(const LineFeeds&) = delete;
+
+    /// pty_read(fd, out, 0), translating what it appends while a flood
+    /// runs. False on EOF/error (the child is gone).
+    bool read(std::string& out);
+    /// The reader rests (quiet, or held at its cap): ONLCR back to the
+    /// kernel, and what the kernel holds drained into `out` (translated).
+    /// False on EOF/error.
+    bool rest(std::string& out);
+
+    static constexpr std::size_t kBurst = 64u << 10;   ///< a flood: this much inside kBurstMs
+    static constexpr int kBurstMs = 50;
+
+  private:
+    const int fd_;
+    [[maybe_unused]] bool cleared_ = false;   ///< hand turned ONLCR off (and owes it back)
+    [[maybe_unused]] bool ever_ = false;      ///< ...at some point: a program may have saved that state and restored it
+    [[maybe_unused]] std::size_t burst_ = 0;
+    [[maybe_unused]] std::int64_t burst_at_ms_ = 0;
+};
+
 /// Reap the child; its exit code, or -1 if still running.
 int pty_reap(pid_t pid);
 

@@ -756,6 +756,11 @@ std::intptr_t pty_handle(int fd) {
     return reinterpret_cast<std::intptr_t>(s->ev);
 }
 
+// ConPTY re-renders the console itself: no line discipline to take over.
+LineFeeds::~LineFeeds() = default;
+bool LineFeeds::read(std::string& out) { return pty_read(fd_, out, 0); }
+bool LineFeeds::rest(std::string& out) { return pty_read(fd_, out, 0); }
+
 int Pty::reap() {
     if (reaped.read([](const bool& r) { return r; })) return -1;
     const int code = pty_reap(child);

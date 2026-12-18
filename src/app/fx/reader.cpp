@@ -67,6 +67,8 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
         if (gather_since == clock::time_point{}) gather_since = now;
         return now - gather_since < kGather;
     };
+    LineFeeds lines{fd};   // (core/pty.hpp: LF -> CR LF taken over from the kernel during a flood)
+    bool held = false;     // stopped at kCap (and the kernel's ONLCR handed back for it)
     while (!st.stop_requested()) {
         const bool busy = !credit->free();
         if (!busy && pending() > 0) {
@@ -93,18 +95,24 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
             return;
         }
         const bool room = pending() < kCap;
+        // At the cap the reader stops reading: what the kernel holds must
+        // not wait there untranslated across a mode change (LineFeeds).
+        if (!room && !held) { held = true; alive = lines.rest(buf); continue; }
+        if (room) held = false;
         // 50 ms: stop is always prompt. pty = -1 while back-pressured, so a
         // stalled reader waits only on the credit, never on the pty.
         // gathering: back within the gather window to ship what came
-        const plat::Ready r = credit->wait(room ? pty_handle(fd) : -1, gather_since != clock::time_point{} ? 1 : 50);
+        const bool gather = gather_since != clock::time_point{};
+        const plat::Ready r = credit->wait(room ? pty_handle(fd) : -1, gather ? 1 : 50);
         if (r.error) { alive = false; continue; }
         if (r.woke) credit->settle();
-        if (room && r.data) { compact(); alive = pty_read(fd, buf, 0); }
+        if (room && r.data) { compact(); alive = lines.read(buf); }
         // A quiet pty: ask whether the child is gone. On POSIX a dead child
         // breaks the pty (r.data, then EOF above); a ConPTY pipe stays open
         // until the pseudoconsole is closed, so only pty_read can tell, and
         // without this `exit` left the tab (and the window) open forever.
-        else if (room && !r.woke) { compact(); alive = pty_read(fd, buf, 0); }
+        // Quiet for the whole wait: a flood is over (LineFeeds::rest).
+        else if (room && !r.woke) { compact(); alive = gather ? lines.read(buf) : lines.rest(buf); }
     }
 }
 

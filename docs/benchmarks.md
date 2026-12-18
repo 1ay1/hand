@@ -8,41 +8,41 @@ workload off the pty. **Lower is faster**, and the fastest in each row is bold.
 
 | benchmark (ms) | **hand** | alacritty | kitty | ghostty | wezterm | foot | rio | konsole | xterm | st | contour |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| cursor_motion | **5** | 9 | 12 | 7 | 36 | 8 | 8 | 35 | 831 | 22 | 28 |
-| dense_cells | **14** | 29 | 34 | 29 | 148 | 26 | 22 | 98 | 1243 | 228 | 42 |
-| light_cells | **1** | 6 | 3 | **1** | 47 | 3 | 2 | 39 | 36 | 10 | 53 |
-| medium_cells | **3** | 7 | 8 | 6 | 47 | 6 | 5 | 122 | 370 | 15 | 33 |
-| scrolling | 132 | 112 | 161 | 121 | 150 | **96** | 112 | 146 | 338 | 146 | 241 |
-| scrolling_bottom_region | 133 | 114 | 134 | 134 | 165 | **98** | 133 | 155 | 151 | 147 | 172 |
-| scrolling_bottom_small_region | 124 | 120 | 137 | 135 | 170 | **102** | 121 | 156 | 154 | 158 | 338 |
-| scrolling_fullscreen | **4** | 7 | 8 | 19 | 32 | **4** | **4** | 33 | 25 | 12 | 9 |
-| scrolling_top_region | 134 | 120 | 148 | 131 | 165 | **104** | 117 | 159 | 159 | 154 | 334 |
-| scrolling_top_small_region | 129 | 116 | 146 | 130 | 164 | **95** | 122 | 158 | 156 | 151 | 340 |
-| sync_medium_cells | **4** | 8 | 22 | 6 | 66 | 7 | 5 | 955 | 373 | 18 | 34 |
-| unicode | 5 | 6 | 6 | **1** | 529 | 11 | 8 | 25 | 297 | 8 | 27 |
-| **× the fastest, geometric mean** | **1.28** | 1.92 | 2.28 | 1.53 | 7.75 | 1.63 | 1.57 | 7.58 | 15.76 | 3.49 | 5.55 |
+| cursor_motion | **4** | 9 | 12 | 6 | 38 | 7 | 8 | 35 | 831 | 22 | 28 |
+| dense_cells | **14** | 29 | 34 | 28 | 151 | 24 | 22 | 98 | 1302 | 227 | 38 |
+| light_cells | **1** | 6 | 3 | **1** | 49 | 3 | 3 | 40 | 36 | 10 | 53 |
+| medium_cells | **4** | 7 | 8 | 6 | 48 | 6 | 5 | 130 | 372 | 15 | 35 |
+| scrolling | **25** | 116 | 160 | 120 | 157 | 88 | 121 | 147 | 337 | 148 | 232 |
+| scrolling_bottom_region | **22** | 116 | 148 | 132 | 165 | 96 | 130 | 156 | 155 | 149 | 170 |
+| scrolling_bottom_small_region | **22** | 122 | 157 | 134 | 168 | 104 | 130 | 159 | 157 | 155 | 329 |
+| scrolling_fullscreen | 7 | 7 | 13 | 22 | 32 | **4** | **4** | 24 | 25 | 11 | 9 |
+| scrolling_top_region | **22** | 124 | 143 | 135 | 171 | 104 | 114 | 159 | 159 | 149 | 338 |
+| scrolling_top_small_region | **23** | 123 | 150 | 136 | 166 | 114 | 124 | 165 | 161 | 155 | 337 |
+| sync_medium_cells | **4** | 8 | 22 | 5 | 64 | 8 | 5 | 962 | 370 | 18 | 35 |
+| unicode | **1** | 6 | 6 | **1** | 509 | 11 | 8 | 26 | 291 | 9 | 28 |
+| **× the fastest, geometric mean** | **1.05** | 3.56 | 4.46 | 2.76 | 14.38 | 2.99 | 3.01 | 13.78 | 29.13 | 6.41 | 10.13 |
 
-**hand has the best score overall**: across all twelve workloads it is, on
-average, 1.28× the time of the fastest terminal on each, and the next best
-are ghostty (1.53×), rio (1.57×) and foot (1.63×). It is fastest at every
-workload that is about the terminal drawing a busy screen: full-screen
-colour (`dense_cells`, twice as fast as anyone), cursor movement, partial
-updates, synchronized frames.
+**hand is the fastest at eleven of the twelve workloads**, and by far the
+best overall: across all twelve it is, on average, 1.05× the time of the
+fastest terminal on each; the next best are ghostty (2.76×), foot (2.99×)
+and rio (3.01×).
 
-Where it is not first:
+- **Output a line at a time** (the five `scrolling*` workloads, `y\n` as
+  fast as the program can write it): **3.5–5× faster than foot**, the next
+  best, and about 5× faster than alacritty, ghostty and rio.
+- **Busy screens** (`dense_cells`, every cell its own colours): **twice as
+  fast as anyone**. Cursor movement, partial updates and synchronized
+  frames: fastest too.
+- **Unicode** (46,607 different characters, most of them CJK and Hangul):
+  tied with ghostty for first, 6× faster than the rest.
 
-- **The five `scrolling*` workloads** (a line at a time, `y\n`, as fast as
-  the program can write it). Every terminal lands within ~35% here, because
-  the cost is mostly the Linux kernel's own pty path: the writing program
-  was 100% busy in the kernel under every terminal we measured. foot gets
-  the most out of it (~96 ms against hand's ~130). We traced why: the
-  writing program runs ~18% more instructions per cycle under foot, which
-  reads the pty less often and so contends less with the writer inside the
-  kernel. We tried a dozen ways of reading differently; none beat hand's
-  current reader on this machine, and the gap is the next thing to close.
-- **`unicode`** (46,607 different characters, most of them CJK): ghostty 1 ms,
-  hand 5 ms. Here hand is limited by parsing on its UI thread; ghostty parses
-  on a thread of its own.
+The one it is not first at is **`scrolling_fullscreen`** (7 ms, foot and rio
+4). That workload writes 100,000 short lines before each sample (not
+timed), then the sample: 6,600 full-width lines. hand gets through the whole
+round about three times sooner than it used to (10 ms instead of 30), but
+now the untimed lines arrive as fast as the timed ones, and hand is still
+drawing them when the timed sample starts; before, the kernel slowed the
+writer down during the untimed part and hand had caught up by then.
 
 ## How it was measured
 
@@ -64,12 +64,32 @@ tools/bench/vs.sh out hand foot # or just some of them
   kitty 0.51.1, ghostty 1.4.0, wezterm 20260716, foot 1.28.0, rio 0.5.32,
   konsole 26.08.3, xterm 411, st 0.9.3, contour 0.7.0.
 
-The numbers move with the machine: the scrolling ones by up to ±15% from run
-to run (they are mostly the kernel's scheduler), the others by a millisecond
-or two. Run it on yours.
+The numbers move with the machine: the other terminals' scrolling ones by up
+to ±15% from run to run (they are mostly the kernel's scheduler), the rest by
+a millisecond or two. Run it on yours.
 
 ## What made the difference
 
+- **hand does the kernel's line-ending work itself during a flood** (Linux).
+  Every pty starts with `ONLCR` on: the kernel turns each `\n` a program
+  writes into `\r\n`, and it does so one line at a time, two driver writes
+  and a wakeup per line. That, not the terminal, set the pace of every
+  `scrolling*` workload in every terminal: the writing program spent ~100
+  ms per megabyte inside the kernel, whoever was reading. Once a burst of
+  output passes 64 KB, hand turns `ONLCR` off on the pty and reads each
+  `\n` as the `\r\n` the kernel would have made of it (only while output
+  processing is on: a raw-mode program's `\n` stays a bare line feed). It
+  hands `ONLCR` back to the kernel as soon as the output pauses or hand
+  stops reading to catch up, draining what the kernel holds first, so no
+  line crosses a mode change untranslated. The same megabyte of `y\n` now
+  leaves the writer in ~1.3 ms instead of ~120. `scrolling`: 132 ms → 25.
+  (`HAND_KERNEL_ONLCR=1` leaves it to the kernel.)
+- **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
+  Hangul, kana, box drawing) are decoded four characters at a time with
+  SIMD; CJK ideographs and Hangul syllables skip the width and grapheme
+  tables, which they never need; a wide character's two cells are written
+  as three 16-byte stores. 240 → 730 MB/s in the model
+  (`tools/bench/feed_bench.cpp`). `unicode`: 5 ms → 1.
 - **A terminal row is one canvas, not a node per run of text.** A screen
   where every cell has its own colours (`dense_cells`) built ~8,000 styled
   text nodes a frame; now each row draws its runs from one canvas, exactly as
@@ -78,10 +98,8 @@ or two. Run it on yours.
   draw, frames are spaced so drawing takes at most a quarter of the time,
   and a frame rasterises at most 4 ms of never-seen glyphs (the rest appear
   in the next frames). A screen of new CJK glyphs took 100–230 ms to draw in
-  one go, and everything waited behind it. `unicode`: 386 ms → 5 ms. Typing
-  during a flood still draws at once, and the final screen is the same,
-  pixel for pixel.
+  one go, and everything waited behind it. Typing during a flood still draws
+  at once, and the final screen is the same, pixel for pixel.
 - **Scroll regions move no cells.** A scroll inside a region (a status bar,
   vim, tmux) rotates the rows' positions instead of copying them: four times
-  faster in the model (`tools/bench/feed_bench.cpp`), though the end-to-end
-  benchmarks above are bound by the kernel.
+  faster in the model.
