@@ -2,7 +2,8 @@
 
 <p align="center">
   <b>A terminal, and only a terminal.</b><br>
-  <b>Probably the most beautiful in the world. Definitely the fastest.</b>
+  <b>Probably the most beautiful in the world. Definitely the fastest.</b><br>
+  <sub>Fastest at 11 of vtebench's 12 workloads against ten other terminals. <a href="docs/benchmarks.md">See the benchmarks.</a></sub>
 </p>
 
 <p align="center">
