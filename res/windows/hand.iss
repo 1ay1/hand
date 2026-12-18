@@ -1,10 +1,10 @@
 ; hand's Windows installer (Inno Setup 6): per user, no administrator.
 ; Installs into %LOCALAPPDATA%\Programs\hand, a Start menu entry, optionally a
 ; desktop icon and `hand` on the user's PATH; Settings > Apps uninstalls it.
-; tools/package.sh compiles it: iscc /DVersion=0.1.0 /DArch=x64|arm64 /DSrc=... /DOut=...
+; tools/package.sh compiles it: iscc /DVersion=0.2.0 /DArch=x64|arm64 /DSrc=... /DOut=...
 
 #ifndef Version
-  #define Version "0.1.0"
+  #define Version "0.2.0"
 #endif
 #ifndef Arch
   #define Arch "x64"
