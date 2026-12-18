@@ -252,6 +252,7 @@ Node theme_editor(const Ctx& c, const Model& m) {
         const TermGrid g = sample(p, cfg.bold_is_bright, 62);
         TermTheme tt = term_theme_of(p, cfg);
         tt.min_contrast = 1.0f;   // the colours as set: lifting them here would hide what the contrast readout shows
+        tt.distinguish = 0.0f;
         const float fs = 13.0f;
         TermViewOptions o{.font_size = fs, .line_height = cfg.line_height, .cell_width = cfg.cell_width, .padding = 12.0f,
                           .focused = true, .cursor_on = true, .marks = false, .opacity = 1.0f, .family = family_of(cfg)};

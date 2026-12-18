@@ -259,6 +259,29 @@ themes {
            "saved: the base and your red, nothing else (the rest follows the catalogue)");
         ok(!back.themes.empty() && back.themes[0].pal == c.themes[0].pal, "and it loads back the same");
     }
+    {
+        // a whole copy Randomize made before it kept surfaces quiet (bright black 4.2:1, no catalogue colour to match)
+        hand::Config c;
+        const std::string problems = load_text(R"(themes {
+  "Rolled" {
+    base "Aztec Sunset"
+    foreground "#e4eced"
+    background "#0c1415"
+    palette ["#212c2d" "#ff7f7a" "#5bba58" "#dfbb07" "#64a2ff" "#e27cd2" "#00b6c6" "#b5c0c1"
+             "#707d7e" "#ffa6a0" "#66d463" "#f9d100" "#8bb9ff" "#ff8ded" "#00cfe1" "#edf3f3"]
+  }
+  "Keyed" {
+    base "Aztec Sunset"
+    bright_black "#707d7e"
+  }
+}
+)", c);
+        const bool two = problems.empty() && c.themes.size() == 2;
+        const th::Surfaces rolled = two ? th::surfaces(c.themes[0].pal) : th::Surfaces{true, true};
+        ok(two && !rolled.black && !rolled.bright_black && c.themes[0].pal.ansi[1] == 0xFF7F7A,
+           "an old whole copy with a light bright black loads with quiet surfaces (rockbottom's native rows), its hues kept");
+        ok(two && c.themes[1].pal.ansi[8] == 0x707D7E, "a bright_black set by key is the user's: left as set");
+    }
     // ── the Theme page ──
     {
         const auto specs = hand::setting_specs(rt.model().cfg);

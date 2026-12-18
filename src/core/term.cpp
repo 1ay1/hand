@@ -195,6 +195,8 @@ void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::ter
     if (has(pen.attr, Attr::Strike)) f |= dsl::term_attr::strike;
     if (has(pen.attr, Attr::Overline)) f |= dsl::term_attr::overline;
     if (has(pen.attr, Attr::Blink)) f |= dsl::term_attr::blink;
+    if (pen.fg.is<toe::term::TrueColor>()) f |= dsl::term_attr::rgb_fg;   // the program's exact choice: never adjusted
+    if (pen.bg.is<toe::term::TrueColor>()) f |= dsl::term_attr::rgb_bg;
     if (cell.link != 0) {
         f |= dsl::term_attr::link;
         d.link = cell.link;

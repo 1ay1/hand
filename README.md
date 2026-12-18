@@ -204,6 +204,19 @@ and stays see-through on a translucent window (kitty's
 `transparent_background_colors`, on by default). `colors.black_is_paper false`
 gives the scheme's black, opaque.
 
+**Text never vanishes into its ground.** When a program draws text in a
+palette colour on a palette background it disappears into (a grey label on a
+grey chip, which happens whenever a scheme's bright black doubles as a TUI's
+panel), hand lifts the text to readable and keeps its hue, as Windows
+Terminal's `adjustIndistinguishableColors` does. Colours a program names
+exactly (true colour) and drawn shapes (box drawing, blocks, braille) are left
+alone. `colors.distinguish false` turns it off.
+
+**Faint text dims evenly.** SGR 2 text is mixed toward the colour behind it in
+Oklab, so every hue dims by the same perceived step, and faint text on a
+program's panel dims toward the panel. `colors.faint` (default 0.6) sets how
+much of it shows, like kitty's `dim_opacity`.
+
 ## Install
 
 Grab hand for your platform from the [**latest release**](https://github.com/1ay1/hand/releases/latest):

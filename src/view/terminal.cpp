@@ -27,7 +27,7 @@ TermTheme term_theme_of(const Palette& p, const Config& cfg) {
     // bright twins), so the view lightens nothing itself
     TermTheme th{.fg = p.fg, .bg = p.bg, .cursor = p.cursor, .cursor_text = p.cursor_text_or_bg(), .selection_bg = p.selection,
                  .selection_fg = p.selection_fg == kNoColor ? 0u : p.selection_fg | 0x01000000u,
-                 .bold_brighten = 0.0f, .min_contrast = cfg.min_contrast};
+                 .bold_brighten = 0.0f, .min_contrast = cfg.min_contrast, .faint = cfg.faint, .distinguish = cfg.distinguish ? 3.0f : 0.0f};
     th.mark_prompt = p.ansi[8]; th.mark_ok = p.ansi[2]; th.mark_error = p.ansi[1]; th.mark_running = p.ansi[4];
     th.match_bg = p.selection; th.hint_bg = p.ansi[3]; th.hint_fg = p.bg; th.link = p.ansi[6];
     return th;

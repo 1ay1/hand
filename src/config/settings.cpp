@@ -3,6 +3,7 @@
 
 #include <hand/config/config.hpp>
 #include <hand/config/schemes_gen.hpp>
+#include <hand/config/theme.hpp>
 #include <mayag/font/features.hpp>
 #include <vibe.h>
 
@@ -161,6 +162,12 @@ const std::vector<Row>& rows() {
         {"colors", "min_contrast", "lift text to at least this contrast on its background, keeping its hue (1 = off, 4.5 = WCAG body text)",
          Kind::number, 1, 7, 0.1f, 1, ":1", 1, none,
          GET(c.min_contrast), SET(c.min_contrast = v)},
+        {"colors", "distinguish", "text a program draws in a palette colour on a palette ground it vanishes into (a grey label on a grey chip) is lifted to readable; colours named exactly are left alone",
+         Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.distinguish), SET(c.distinguish = v > 0.5f)},
+        {"colors", "faint", "how much of faint (dim) text shows over its background, mixed evenly for every hue",
+         Kind::number, 0.2f, 1, 0.05f, 0, "%", 100, none,
+         GET(c.faint), SET(c.faint = v)},
         {"colors", "dim_unfocused", "darken the terminal when the window loses focus", Kind::number, 0, 0.6f, 0.05f, 0, "%", 100, none,
          GET(c.dim_unfocused), SET(c.dim_unfocused = v)},
 
@@ -834,8 +841,16 @@ void load_themes(Config& c, VibeObject* root, std::string& problems) {
             }
         }
         for (std::size_t k = 0; k < kAnsiKeys.size(); ++k) colour(kAnsiKeys[k], t.pal.ansi[k]);
-        if (whole) migrate_theme(t, bi);
         t.pal.light = light_paper(t.pal.bg, t.pal.fg);
+        if (whole) {
+            // a whole palette was written by an older hand (copied from a preset, or Randomize
+            // before it kept surfaces quiet), not picked colour by colour: bring it up to date,
+            // surfaces included -- a grey black / second-white bright black is what draws every
+            // TUI's panels and selected rows as light slabs. Saved back as base + changes, so
+            // this runs once; a bright_black the user sets by key is left as they set it.
+            migrate_theme(t, bi);
+            theme::settle_surfaces(t.pal);
+        }
         c.themes.push_back(std::move(t));
     }
 }
