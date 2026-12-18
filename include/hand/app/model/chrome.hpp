@@ -45,7 +45,9 @@ struct MinimapModel {
 /// field being typed, and the edits to step back through.
 struct ThemeEditor {
     int   slot = 17;                    ///< theme::Slot: 0..15 ANSI, then fg bg cursor ...; the paper first
-    float l = 0.0f, c = 0.0f, h = 0.0f; ///< the picker in Oklch: kept, so a grey keeps the hue it was dragged at
+    float h = 0.0f, s = 0.0f, v = 0.0f; ///< the picker in Okhsv: kept, so a grey keeps the hue it was dragged at
+    std::uint64_t rolls = 0;            ///< schemes generated so far (each one's seed)
+    std::string generated;              ///< the name the last generated scheme was given (it is renamed as it is rolled again)
     enum class Field : std::uint8_t { none, hex, name } field = Field::none;
     std::string draft;                  ///< what is typed into `field`
     std::vector<Palette> undo, redo;    ///< the theme's palettes before each edit (and after each undo)

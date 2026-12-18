@@ -22,7 +22,7 @@ Node settings_page(const Ctx& c, const Model& m) {
         .add(ui.scroll.offset.y).add(ui.menu).add(ui.menu_query).add(ui.menu_hot).add(ui.menu_scroll.offset.y)
         .add(ui.menu_origin).add(m.size.x).add(m.size.y).add(m.cursor_on).add(m.cfg.roundness).add(m.env.config_path).add(static_cast<int>(m.env.keymap))
         // the Theme page: what it is editing and how
-        .add(te.slot).add(te.l).add(te.c).add(te.h).add(static_cast<int>(te.field)).add(te.draft).add(te.undo.size()).add(te.redo.size())
+        .add(te.slot).add(te.h).add(te.s).add(te.v).add(static_cast<int>(te.field)).add(te.draft).add(te.undo.size()).add(te.redo.size())
         .add(m.palette.fg).add(m.palette.bg).add(m.palette.cursor).add(m.palette.cursor_text).add(m.palette.selection)
         .add(m.palette.selection_fg).add(m.cfg.bold_is_bright).add(m.cfg.line_height).add(m.cfg.cell_width);
     for (const auto a : m.palette.ansi) key.add(a);

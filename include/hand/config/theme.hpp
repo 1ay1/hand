@@ -58,6 +58,21 @@ struct Lch { float l = 0.0f, c = 0.0f, h = 0.0f; };
 /// `light` from the paper.
 void settle(Palette& p);
 
+/// Okhsv (Ottosson): the picker's square -- hue degrees, saturation and
+/// value 0..1, every one of them a colour sRGB has.
+struct Hsv { float h = 0.0f, s = 0.0f, v = 0.0f; };
+/// A colour in Okhsv; a grey keeps `keep_h` (it has no hue of its own).
+[[nodiscard]] Hsv hsv_of(std::uint32_t rgb, float keep_h = 0.0f);
+[[nodiscard]] std::uint32_t rgb_of(Hsv v);
+
+/// A whole scheme from a seed: a tinted paper and text, black and white a
+/// step off them, the six colours where each reads as itself at one
+/// lightness and chroma, brights a step on, a cursor and selection in an
+/// accent, every colour readable (fix_contrast). `hue`: the paper's tint
+/// ("from this colour"); else the seed's. Light or dark as asked.
+struct Generated { Palette pal; std::string name; };
+[[nodiscard]] Generated generate(std::uint64_t seed, bool light, std::optional<float> hue = std::nullopt);
+
 /// A scheme pasted from anywhere: hand.vibe's themes block, kitty, Ghostty,
 /// Alacritty (TOML or YAML), Windows Terminal (JSON), Xresources, base16
 /// (YAML), or an iTerm2 .itermcolors file. Needs

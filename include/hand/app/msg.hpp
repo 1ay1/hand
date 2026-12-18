@@ -211,7 +211,7 @@ struct FontIn { mayag::FontFamily role = mayag::FontFamily::ui; std::string fami
 struct ThemeAct {
     enum class Do : std::uint8_t {
         pick,         ///< edit `slot`
-        lch,          ///< the picker moved: the slot becomes oklch(l, c, h) (`held`: a drag goes on)
+        hsv,          ///< the picker moved: the slot becomes okhsv(h, s, v) (`held`: a drag goes on)
         release,      ///< the drag let go
         set,          ///< the slot becomes `rgb`
         follow,       ///< cursor text / selection text: back to following (the paper; the text's own)
@@ -229,11 +229,13 @@ struct ThemeAct {
         paste,        ///< read the clipboard for a scheme (then import)
         import,       ///< `text`: a scheme from another terminal (theme::parse_scheme) becomes a theme, picked
         copy,         ///< the theme in use to the clipboard, as hand.vibe writes it
+        randomize,    ///< a whole new scheme (theme::generate); `slot` -1 its side as now, 0 dark, 1 light
+        from_colour,  ///< a whole new scheme tinted by the colour being edited
     };
     Do            what = Do::pick;
     int           slot = -1;
     std::uint32_t rgb = 0;
-    float         l = 0.0f, c = 0.0f, h = 0.0f;
+    float         h = 0.0f, s = 0.0f, v = 0.0f;   ///< Okhsv
     bool          held = false;
     std::string   text;
 };

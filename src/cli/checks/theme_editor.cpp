@@ -32,7 +32,7 @@ void theme_editor([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
         ok(th::lch_of(0xFFFFFF).l > 0.999f && th::lch_of(0x000000).l < 0.001f && th::lch_of(0x808080).c < 0.002f,
            "white is L 1, black L 0, a grey has no chroma");
         ok(!th::in_gamut({0.5f, 0.35f, 140.0f}) && th::in_gamut(th::lch_of(0x22AA55)), "the gamut test knows sRGB's edge");
-        const std::uint32_t clipped = th::rgb_of({0.7f, 0.4f, 150.0f});
+        const std::uint32_t clipped = th::rgb_of(th::Lch{0.7f, 0.4f, 150.0f});
         ok(std::fabs(th::lch_of(clipped).l - 0.7f) < 0.02f, "out of gamut: chroma gives way, lightness is kept");
         ok(std::fabs(th::wcag(0x000000, 0xFFFFFF) - 21.0f) < 0.01f && std::fabs(th::wcag(0x777777, 0x777777) - 1.0f) < 1e-4f,
            "WCAG 2: black on white is 21:1");
@@ -208,7 +208,7 @@ themes {
         if (!rt.model().settings.open) rt.send(hand::App::Msg{hand::App::ToggleSettings{}});
         rt.send(hand::App::Msg{Edit<hand::App::Model>{[at](hand::App::Model& m) { m.settings.ui.selected = static_cast<int>(at); }}});
         rt.tick();
-        ok(hand::detail::theme_page(rt.model()) && rt.node_rect(dsl::node_id("theme.plane")).has_value(),
+        ok(hand::detail::theme_page(rt.model()) && rt.node_rect(dsl::node_id("theme.area")).has_value(),
            "it shows: the picker is on screen");
         const std::size_t themes0 = rt.model().cfg.themes.size();
         const std::string base{hand::preset_name(hand::scheme_in_use(rt.model().cfg))};
@@ -216,15 +216,17 @@ themes {
         rt.press_key(Key::right);   // from the paper to the foreground
         ok(rt.model().settings.theme.slot == th::kFg, "→ moves to the next colour");
         rt.send(hand::App::Msg{A{.what = D::pick, .slot = 1}});
-        rt.send(hand::App::Msg{A{.what = D::lch, .l = 0.55f, .c = 0.2f, .h = 25.0f, .held = true}});
-        rt.send(hand::App::Msg{A{.what = D::lch, .l = 0.6f, .c = 0.2f, .h = 25.0f, .held = true}});
+        rt.send(hand::App::Msg{A{.what = D::hsv, .h = 25.0f, .s = 0.8f, .v = 0.7f, .held = true}});
+        rt.send(hand::App::Msg{A{.what = D::hsv, .h = 25.0f, .s = 0.8f, .v = 0.75f, .held = true}});
         rt.send(hand::App::Msg{A{.what = D::release}});
         rt.tick();
+        const std::uint32_t dragged = th::rgb_of(th::Hsv{25.0f, 0.8f, 0.75f});
         const auto& m = rt.model();
         const hand::UserTheme* mine = hand::theme_in_use(m.cfg);
         ok(mine && m.cfg.themes.size() == themes0 + 1 && mine->name == base + " (edited)" && mine->base == base,
            "editing a catalogue scheme makes a theme of your own from it");
-        ok(m.palette.ansi[1] != red0 && m.palette.ansi[1] == th::rgb_of({0.6f, 0.2f, 25.0f}), "the drag sets the colour");
+        ok(m.palette.ansi[1] != red0 && m.palette.ansi[1] == dragged && rt.node_rect(dsl::node_id("theme.area")).has_value(),
+           "a drag on the square sets the colour");
         ok(m.settings.theme.undo.size() == 1, "a whole drag is one undo step");
         {   // the terminals are in it: a red cell now draws the new red
             hand::Term& term = *rt.model().tab().term;
@@ -240,7 +242,7 @@ themes {
         rt.press_key(Key::escape);
         ok(rt.model().settings.theme.field == hand::ThemeEditor::Field::none && rt.model().settings.open, "esc leaves the field, not the settings");
         rt.press_key(Key::z, Mods{.ctrl = true});
-        ok(rt.model().palette.ansi[1] == th::rgb_of({0.6f, 0.2f, 25.0f}), "ctrl+z undoes the hex");
+        ok(rt.model().palette.ansi[1] == dragged, "ctrl+z undoes the hex");
         rt.press_key(Key::z, Mods{.shift = true, .ctrl = true});
         ok(rt.model().palette.ansi[1] == 0x12ABEF, "ctrl+shift+z redoes it");
         rt.send(hand::App::Msg{A{.what = D::field, .slot = 2}});
@@ -257,18 +259,18 @@ themes {
         ok(rt.model().palette.cursor_text == 0x00FF00, "cursor text takes a colour of its own");
         rt.send(hand::App::Msg{A{.what = D::follow, .slot = th::kCursorText}});
         ok(rt.model().palette.cursor_text == hand::kNoColor, "and follows the paper again");
-        {   // the picker from the keyboard: hue, lightness, chroma; the run is one undo step
+        {   // the picker from the keyboard: hue, value, saturation; the run is one undo step
             rt.send(hand::App::Msg{A{.what = D::pick, .slot = 4}});
             const auto& ed = rt.model().settings.theme;
-            const float h0 = ed.h, l0 = ed.l;
+            const float h0 = ed.h, v0 = ed.v, s0 = ed.s;
             const std::size_t u0 = ed.undo.size();
             const auto blue0 = rt.model().palette.ansi[4];
             for (int i = 0; i < 3; ++i) rt.press_key(Key::right, Mods{.shift = true});
             rt.press_key(Key::down, Mods{.shift = true});
-            rt.press_key(Key::down, Mods{.alt = true});
-            ok(std::abs(ed.h - std::fmod(h0 + 6.0f, 360.0f)) < 0.01f && std::abs(ed.l - (l0 - 0.01f)) < 0.001f &&
-                   rt.model().palette.ansi[4] != blue0 && ed.slot == 4,
-               "shift+arrows turn the hue and lightness, alt+arrows the chroma");
+            rt.press_key(Key::left, Mods{.alt = true});
+            ok(std::abs(ed.h - std::fmod(h0 + 6.0f, 360.0f)) < 0.01f && std::abs(ed.v - (v0 - 0.01f)) < 0.001f &&
+                   std::abs(ed.s - std::max(s0 - 0.01f, 0.0f)) < 0.001f && rt.model().palette.ansi[4] != blue0 && ed.slot == 4,
+               "shift+arrows turn the hue and value, alt+arrows the saturation");
             ok(ed.undo.size() == u0 + 1, "a run of nudges is one undo step");
             rt.press_key(Key::z, Mods{.ctrl = true});
             ok(rt.model().palette.ansi[4] == blue0, "and one ctrl+z takes it back");
@@ -309,6 +311,42 @@ themes {
             ok(hand::theme_in_use(rt.model().cfg) == t && rt.model().toast.card && rt.model().toast.card->kind == mayag::dsl::Toast::Kind::error,
                "and text that is no scheme changes nothing, and says so");
             rt.send(hand::App::Msg{A{.what = D::remove}});
+            {   // a new scheme in a click: readable, on the side asked, a theme of its own, named, undoable
+                const auto readable = [](const hand::Palette& g) {
+                    bool ok_ = th::wcag(g.fg, g.bg) >= 4.5f && th::wcag(g.ansi[8], g.bg) >= 2.4f && th::wcag(g.ansi[0], g.bg) >= 1.12f;
+                    for (int i : {1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14}) ok_ = ok_ && th::wcag(g.ansi[i], g.bg) >= 2.99f;
+                    return ok_;
+                };
+                const std::size_t n0 = rt.model().cfg.themes.size();
+                rt.send(hand::App::Msg{A{.what = D::randomize, .slot = 0}});
+                const hand::UserTheme* rolled = hand::theme_in_use(rt.model().cfg);
+                const hand::Palette first = rt.model().palette;
+                ok(rolled && !first.light && readable(first) && rolled->name == rt.model().settings.theme.generated && rt.model().cfg.themes.size() == n0 + 1,
+                   "Randomize: a readable dark scheme, a theme of its own with a name of its own");
+                rt.press_key(Key::r, Mods{.ctrl = true});
+                const hand::UserTheme* t2 = hand::theme_in_use(rt.model().cfg);
+                ok(t2 && !(rt.model().palette == first) && !rt.model().palette.light && rt.model().cfg.themes.size() == n0 + 1 &&
+                       t2->name == rt.model().settings.theme.generated,
+                   "ctrl+r again: another, in the same theme (renamed with it)");
+                rt.press_key(Key::z, Mods{.ctrl = true});
+                ok(rt.model().palette == first, "ctrl+z: the one before");
+                rt.send(hand::App::Msg{A{.what = D::randomize, .slot = 1}});
+                ok(rt.model().palette.light && readable(rt.model().palette), "light: a readable light scheme");
+                rt.send(hand::App::Msg{A{.what = D::pick, .slot = 4}});
+                const float blue_h = th::lch_of(rt.model().palette.ansi[4]).h;
+                rt.send(hand::App::Msg{A{.what = D::from_colour}});
+                const float paper_h = th::lch_of(rt.model().palette.bg).h;
+                const float dh = std::abs(std::fmod(paper_h - blue_h + 540.0f, 360.0f) - 180.0f);
+                ok(dh < 25.0f && readable(rt.model().palette), "from this colour: the paper takes its hue");
+                int bad = 0;
+                for (std::uint64_t seed = 1; seed <= 300; ++seed)
+                    for (const bool lit : {false, true}) {
+                        const auto g = th::generate(seed * 0x9E3779B97F4A7C15ull, lit);
+                        if (!readable(g.pal) || g.pal.light != lit || g.name.empty()) ++bad;
+                    }
+                ok(bad == 0, "600 generated schemes, every one readable and on its side");
+                rt.send(hand::App::Msg{A{.what = D::remove}});
+            }
             // (no base: the default scheme came back) the suite's scheme again, through apply
             rt.send(hand::App::Msg{Edit<hand::App::Model>{[s0](hand::App::Model& m) { m.cfg.scheme = s0; }}});
             rt.send(hand::App::Msg{hand::App::Desktop{hand::Appearance::dark}});

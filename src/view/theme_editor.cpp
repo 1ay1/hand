@@ -195,6 +195,46 @@ Node theme_editor(const Ctx& c, const Model& m) {
                           | gap(12.0f) | align(Align::center) | width(pct(100))).build());
     }
 
+    // ── make one: a whole new scheme in a click, the preview below showing it at once ──
+    {
+        const std::string cmd = m.env.keymap == mayag::Keymap::mac ? "\u2318" : "ctrl+";
+        const bool lit = p.light;
+        // the button that matters most here: filled in the accent
+        const bool hov = c.hovered(node_id("theme.roll"));
+        const auto ink = readable_on(t.accent);
+        auto roll = (h(node(icon_node(Icon::sparkles, 14.0f, ink)), text_owned("Randomize") | font(t.type(Tier::small)) | semibold | fg(ink))
+                     | gap(7.0f) | align(Align::center) | height(32.0f) | pad(0, 14.0f) | radius(t.rounded(8.0f))
+                     | bg(hov ? mix(t.accent, colors::white, 0.12f) : t.accent)
+                     | shadow(hov ? 10.0f : 6.0f, t.accent.fade(0.4f), {0.0f, 2.0f}) | id_of("theme.roll") | pointer_cursor
+                     | tooltip("a whole new scheme, readable everywhere (" + cmd + "r; again for another, " + cmd + "z for the last)")
+                     | on_click([] { return App::Msg{App::ThemeAct{.what = D::randomize}}; })).build();
+        // dark or light: the side the next one is made on (picking the other side makes one there)
+        const auto side = [&](std::string id, std::string_view word, bool on, int s) {
+            const bool sh = c.hovered(node_id(id));
+            return (h(text_owned(std::string{word}) | font(t.type(Tier::small)) | fg(on ? t.text_primary : sh ? t.text_primary : muted)
+                      | Weight{on ? FontWeight::semi_bold : FontWeight::regular})
+                    | height(26.0f) | pad(0, 12.0f) | center | radius(t.rounded(6.0f))
+                    | bg(on ? mix(t.background, t.text_primary, 0.12f) : t.background.fade(0.0f)) | id_of(id) | pointer_cursor
+                    | tooltip(on ? std::string{"new schemes are made "} + std::string{word} : "a new " + std::string{word} + " scheme")
+                    | on_click([s] { return App::Msg{App::ThemeAct{.what = D::randomize, .slot = s}}; })).build();
+        };
+        auto sides = (h(side("theme.dark", "dark", !lit, 0), side("theme.light", "light", lit, 1)) | gap(2.0f) | pad(3.0f)
+                      | radius(t.rounded(8.0f)) | bg(mix(t.background, t.text_primary, 0.045f))
+                      | border(t.stroke(1), mix(t.background, t.text_primary, 0.1f))).build();
+        std::vector<Node> row;
+        row.push_back(std::move(roll));
+        row.push_back(std::move(sides));
+        row.push_back(pill(c, "theme.from", Icon::palette, "From this colour", act(D::from_colour), true,
+                           "a new scheme tinted by the colour being edited (" + cmd + "shift+r)"));
+        row.push_back((box() | grow()).build());
+        row.push_back(pill(c, "theme.paste", Icon::arrow_down, "Paste", act(D::paste), true,
+                           "a scheme copied from kitty, Ghostty, Alacritty, Windows Terminal, iTerm2, base16 or Xresources "
+                           "becomes a theme of your own (" + cmd + "v)"));
+        row.push_back(pill(c, "theme.copy", Icon::copy, "Copy", act(D::copy), true,
+                           "this theme to the clipboard, as hand.vibe writes it (" + cmd + "c)"));
+        blocks.push_back(card((h(std::move(row)) | gap(8.0f) | align(Align::center) | width(pct(100)) | mayag::dsl::wrap).build()));
+    }
+
     // ── the sample terminal, in the colours as they are ──
     {
         const TermGrid g = sample(p, cfg.bold_is_bright, 62);
@@ -216,11 +256,14 @@ Node theme_editor(const Ctx& c, const Model& m) {
             const std::uint32_t col = th::slot_get(p, s);
             // text read on the paper and too faint there: marked (the blacks, whites and grounds are exempt)
             const bool coloured = (s >= 1 && s <= 6) || (s >= 9 && s <= 14);
-            const bool weak = (s == th::kFg && th::wcag(col, p.bg) < 4.5f) || (coloured && th::wcag(col, p.bg) < 3.0f);
+            const bool grey_black = s == 0 && !p.light && th::wcag(col, p.bg) > 3.0f;   // black backgrounds come out grey slabs
+            const bool weak = (s == th::kFg && th::wcag(col, p.bg) < 4.5f) || (coloured && th::wcag(col, p.bg) < 3.0f) || grey_black;
             return (color_chip(c, "theme.chip", static_cast<std::size_t>(s), rgb(col),
                                {.width = w, .height = 34.0f, .label = label_inside ? std::string{th::slot_key(s)} : std::string{},
                                 .selected = s == slot, .follows = !th::slot_set(p, s), .warn = weak})
-                    | tooltip(std::string{th::slot_name(s)} + "  " + hex6(col) + (weak ? "  \u00B7  hard to read on the background" : ""))
+                    | tooltip(std::string{th::slot_name(s)} + "  " + hex6(col) +
+                              (grey_black ? "  \u00B7  a light black: programs' black backgrounds come out grey (Fix contrast)"
+                               : weak ? "  \u00B7  hard to read on the background" : ""))
                     | on_click([s] { return App::Msg{App::ThemeAct{.what = D::pick, .slot = s}}; })).build();
         };
         const auto labelled = [&](int s, float w) {
@@ -241,30 +284,41 @@ Node theme_editor(const Ctx& c, const Model& m) {
                                | gap(10.0f) | width(pct(100))).build()));
     }
 
-    // ── the picker: a lightness x chroma plane at the hue, a strip per axis, the hex and the contrast ──
+    // ── the picker: Okhsv's square and hue, shades of the colour, its values, the hex and the contrast ──
     {
-        const OklchPick pick{ed.l, ed.c, ed.h};
-        const auto on = [](OklchPick n, bool held) {
-            return App::Msg{App::ThemeAct{.what = D::lch, .l = n.l, .c = n.c, .h = n.h, .held = held}};
+        const Okhsv hv{ed.h, ed.s, ed.v};
+        const auto on = [](Okhsv n, bool held) {
+            return App::Msg{App::ThemeAct{.what = D::hsv, .h = n.h, .s = n.s, .v = n.v, .held = held}};
         };
-        const auto axis = [&](std::string name, std::string value, Node strip) {
-            return (h(text_owned(std::move(name)) | font(t.type(Tier::fine)) | semibold | tracking(1.0f) | fg(muted) | width(66.0f),
-                      text_owned(std::move(value)) | font(t.type(Tier::small)) | monospace | fg(t.text_secondary) | width(50.0f)
-                          | text_align(TextAlign::right),
-                      node(std::move(strip)))
-                    | gap(10.0f) | align(Align::center)).build();
-        };
-        char hb[16], cb[16], lb[16];
-        std::snprintf(hb, sizeof hb, "%.0f\u00B0", static_cast<double>(pick.h));
-        std::snprintf(cb, sizeof cb, "%.3f", static_cast<double>(pick.c));
-        std::snprintf(lb, sizeof lb, "%.1f%%", static_cast<double>(pick.l * 100.0f));
-        constexpr float kStrip = 214.0f;
-        auto axes = v(axis("HUE", hb, color_channel(c, "theme.hue", ColorChannel::hue, pick, on, {.width = kStrip})),
-                      axis("CHROMA", cb, color_channel(c, "theme.chroma", ColorChannel::chroma, pick, on, {.width = kStrip})),
-                      axis("LIGHTNESS", lb, color_channel(c, "theme.light", ColorChannel::lightness, pick, on, {.width = kStrip})))
-                  | gap(16.0f);
-        auto plane = color_plane(c, "theme.plane", pick, on, {.width = 216.0f, .height = 150.0f});
+        constexpr float kW = 280.0f;
+        // shades: the colour's own hue and chroma at eleven lightnesses -- a darker or lighter one in a click
+        const th::Lch base = th::lch_of(cur);
+        std::vector<Node> shades;
+        for (int i = 0; i < 11; ++i) {
+            const float l = 0.14f + 0.08f * static_cast<float>(i);
+            const std::uint32_t col = th::rgb_of(th::Lch{l, base.c, base.h});
+            const bool here = std::abs(l - base.l) < 0.04f;
+            const bool hov = c.hovered(part_id("theme.shade", static_cast<std::size_t>(i)));
+            shades.push_back((box() | size(22.0f, 22.0f) | radius(t.rounded(5.0f)) | bg(rgb(col))
+                              | border(here || hov ? 2.0f : t.stroke(1), here ? t.accent : hov ? t.text_primary.fade(0.6f) : colors::black.fade(0.2f),
+                                       here ? StrokeAlign::outside : StrokeAlign::inside)
+                              | pointer_cursor | tooltip(hex6(col)) | id_of("theme.shade", static_cast<std::size_t>(i))
+                              | on_click([col] { return App::Msg{App::ThemeAct{.what = D::set, .rgb = col}}; })).build());
+        }
+        auto left = v(color_area(c, "theme.area", hv, on, {.width = kW, .height = 180.0f}),
+                      hue_slider(c, "theme.hue", hv, on, {.width = kW}),
+                      h(std::move(shades)) | gap(3.5f) | tooltip("shades: this hue and chroma, lighter and darker"))
+                  | gap(12.0f);
 
+        // what it is: its name, the swatch, the hex (click or # to type), its values in three spaces
+        char ok[48], hs[48], rg[48];
+        std::snprintf(ok, sizeof ok, "oklch  %.1f%%  %.3f  %.0f\u00B0", static_cast<double>(base.l * 100.0f), static_cast<double>(base.c),
+                      static_cast<double>(base.h));
+        std::snprintf(hs, sizeof hs, "okhsv  %.0f\u00B0  %.0f%%  %.0f%%", static_cast<double>(ed.h), static_cast<double>(ed.s * 100.0f),
+                      static_cast<double>(ed.v * 100.0f));
+        std::snprintf(rg, sizeof rg, "rgb    %u  %u  %u", cur >> 16 & 255u, cur >> 8 & 255u, cur & 255u);
+        const auto value = [&](const char* s) { return (text_owned(s) | font(t.type(Tier::small)) | monospace | fg(t.text_secondary)).build(); };
+        const bool typing = ed.field == ThemeEditor::Field::hex;
         // contrast where the colour is read: text on the paper (or on its own ground); a ground with the text on it
         const std::uint32_t ground = th::slot_ground(p, slot);
         const bool is_ground = slot == th::kBg || slot == th::kSelection || slot == th::kCursor;
@@ -273,26 +327,36 @@ Node theme_editor(const Ctx& c, const Model& m) {
         const std::string where = slot == th::kBg ? "the foreground on it" : slot == th::kSelection ? "text on the selection"
                                 : slot == th::kCursor ? "the cursor's text on it" : slot == th::kCursorText ? "on the cursor"
                                 : slot == th::kSelectionText ? "on the selection" : "on the background";
-        const bool typing = ed.field == ThemeEditor::Field::hex;
-        std::vector<Node> facts;
-        facts.push_back((hex_well(c, "theme.hex", rgb(cur), typing ? std::optional<std::string>{ed.draft} : std::nullopt)
+        std::vector<Node> right;
+        right.push_back((h(box() | size(44.0f, 44.0f) | radius(t.rounded(10.0f)) | bg(rgb(cur)) | border(t.stroke(1), colors::black.fade(0.25f)),
+                           v(text_owned(std::string{th::slot_name(slot)}) | font(t.type(Tier::large)) | semibold | fg(t.text_primary),
+                             text_owned(slot < 16 ? "ANSI colour " + std::string{th::slot_key(slot)} : std::string{"the scheme's own"})
+                                 | font(t.type(Tier::fine)) | fg(muted))
+                               | gap(1.0f))
+                         | gap(12.0f) | align(Align::center)).build());
+        right.push_back((hex_well(c, "theme.hex", rgb(cur), typing ? std::optional<std::string>{ed.draft} : std::nullopt, 170.0f)
                          | tooltip("type a hex colour (# or enter)")
                          | on_click([] { return App::Msg{App::ThemeAct{.what = D::field, .slot = 1}}; })).build());
-        facts.push_back((v(contrast_readout(c, rgb(txt), rgb(under)), text_owned(where) | font(t.type(Tier::fine)) | fg(muted))
-                         | gap(3.0f)).build());
-        facts.push_back((box() | grow()).build());
-        if (slot == th::kCursorText || slot == th::kSelectionText) {
-            const bool follows = !th::slot_set(p, slot);
-            facts.push_back(pill(c, "theme.follow", follows ? Icon::check : Icon::link,
-                                 follows ? (slot == th::kCursorText ? "Follows the paper" : "Keeps its colour") : "Follow",
-                                 act(D::follow, slot), !follows,
-                                 slot == th::kCursorText ? "the cell under a block cursor in the background colour"
-                                                         : "selected text keeps its own colour"));
+        right.push_back((v(value(ok), value(hs), value(rg)) | gap(3.0f)).build());
+        right.push_back((v(contrast_readout(c, rgb(txt), rgb(under)), text_owned(where) | font(t.type(Tier::fine)) | fg(muted))
+                         | gap(4.0f)).build());
+        {
+            std::vector<Node> acts;
+            const bool based = mine && preset_find(mine->base) >= 0;
+            acts.push_back(pill(c, "theme.revert1", Icon::undo, "Reset", act(D::revert_slot, slot), based,
+                                "this colour back to the base scheme's (delete)"));
+            if (slot == th::kCursorText || slot == th::kSelectionText) {
+                const bool follows = !th::slot_set(p, slot);
+                acts.push_back(pill(c, "theme.follow", follows ? Icon::check : Icon::link,
+                                    follows ? (slot == th::kCursorText ? "Follows the paper" : "Keeps its colour") : "Follow",
+                                    act(D::follow, slot), !follows,
+                                    slot == th::kCursorText ? "the cell under a block cursor in the background colour"
+                                                            : "selected text keeps its own colour"));
+            }
+            right.push_back((h(std::move(acts)) | gap(6.0f) | mayag::dsl::wrap).build());
         }
-        auto body = v(head(std::string{th::slot_name(slot)} + "  \u00B7  OKLCH"),
-                      h(node(std::move(plane)), std::move(axes)) | gap(20.0f) | align(Align::center),
-                      h(std::move(facts)) | gap(16.0f) | align(Align::center) | width(pct(100)))
-                  | gap(14.0f) | width(pct(100));
+        auto body = h(std::move(left), v(std::move(right)) | gap(14.0f) | grow() | min_size(0, 0))
+                  | gap(24.0f) | align(Align::start) | width(pct(100)) | mayag::dsl::wrap;
         blocks.push_back(card(std::move(body).build()));
     }
 
@@ -301,21 +365,17 @@ Node theme_editor(const Ctx& c, const Model& m) {
         const bool based = mine && preset_find(mine->base) >= 0;
         const std::string cmd = m.env.keymap == mayag::Keymap::mac ? "\u2318" : "ctrl+";
         std::vector<Node> tools;
-        tools.push_back(pill(c, "theme.revert1", Icon::undo, "Reset colour", act(D::revert_slot, slot), based,
-                             "this colour back to the base scheme's (delete)"));
         tools.push_back(pill(c, "theme.revert", Icon::refresh, "Reset all", act(D::revert_all), based, "every colour back to the base scheme's"));
         tools.push_back(pill(c, "theme.fix", Icon::eye, "Fix contrast", act(D::fix_contrast), true,
-                             "text to 4.5:1 and colours to 3:1 on the paper, hues kept"));
+                             "text to 4.5:1 and colours to 3:1 on the paper, hues kept; a grey black back to dark"));
         tools.push_back(pill(c, "theme.brights", Icon::sparkles, "Brights from normals", act(D::brights), true,
                              "bright red..cyan from red..cyan, a step further from the paper"));
-        tools.push_back(pill(c, "theme.paste", Icon::arrow_down, "Paste a scheme", act(D::paste), true,
-                             "a scheme copied from kitty, Ghostty, Alacritty, Windows Terminal, iTerm2, base16 or Xresources "
-                             "becomes a theme of your own (" + cmd + "v)"));
-        tools.push_back(pill(c, "theme.copy", Icon::copy, "Copy", act(D::copy), true,
-                             "this theme to the clipboard, as hand.vibe writes it (" + cmd + "c)"));
         blocks.push_back((v(h(std::move(tools)) | gap(8.0f) | mayag::dsl::wrap,
-                            text_owned("\u2190 \u2192 colour  \u00B7  \u2191 \u2193 row  \u00B7  shift+\u2190 \u2192 hue  \u00B7  shift+\u2191 \u2193 lightness  \u00B7  "
-                                       "alt+\u2191 \u2193 chroma  \u00B7  # hex  \u00B7  " + cmd + "z undo  \u00B7  " + cmd + "v paste a scheme")
+                            text_owned("\u2190 \u2192 colour  \u00B7  \u2191 \u2193 row  \u00B7  shift+\u2190 \u2192 hue  \u00B7  shift+\u2191 \u2193 brighter / darker  \u00B7  "
+                                       "alt+\u2190 \u2192 saturation  \u00B7  # hex")
+                                | font(t.type(Tier::fine)) | fg(muted),
+                            text_owned(cmd + "r a new scheme  \u00B7  " + cmd + "shift+r one from this colour  \u00B7  " + cmd + "z undo  \u00B7  " + cmd +
+                                       "v paste a scheme")
                                 | font(t.type(Tier::fine)) | fg(muted),
                             text_owned("saved to hand.vibe as themes { \u2026 } when the settings close")
                                 | font(t.type(Tier::fine)) | fg(muted))

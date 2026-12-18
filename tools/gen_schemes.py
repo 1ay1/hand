@@ -24,7 +24,10 @@ Upstream colours are kept as they are, with one exception: a selection
 background that is invisible (on the paper, or under the text drawn on it:
 the theme's selection foreground, else the ink) is replaced by 30% of the
 accent over the paper -- and then the theme's selection foreground, chosen
-for the other background, is dropped (kUnset).
+for the other background, is dropped (kUnset). And on a dark scheme whose
+black is a light grey (a second text colour in some schemes), black is moved
+to just off the paper (dark_black): it is what full-screen programs paint
+backgrounds with, and a grey black made every one of them a grey slab.
 
 Schemes whose ink/paper contrast is below MIN_INK_CONTRAST are unreadable and
 left out; the header lists them. A validation report (WCAG contrast, cursor
@@ -192,6 +195,27 @@ def validate(rows, excluded) -> list:
     return r
 
 
+def dark_black(pal, bg, fg):
+    """Black is what full-screen programs paint behind things (cmatrix's rain,
+    a meter's empty track, a selected row): on a dark scheme it is a step off
+    the paper. Some schemes set it to a light grey (as a second text colour);
+    there every black background came out a grey slab. Such a black is moved
+    toward the paper, keeping its tint, until it sits just off it."""
+    if lum(bg) >= lum(fg) or contrast(pal[0], bg) <= 3.0:
+        return pal
+    c0 = pal[0]
+    for i in range(1, 100):
+        t = i / 100
+        out = 0
+        for sh in (16, 8, 0):
+            x = (bg >> sh) & 255
+            y = (c0 >> sh) & 255
+            out |= int(round(x + (y - x) * t)) << sh
+        if contrast(out, bg) >= 1.3:
+            return [out] + list(pal[1:])
+    return pal
+
+
 def main() -> int:
     args = sys.argv[1:]
     commit = date = None
@@ -242,7 +266,7 @@ def main() -> int:
             sel_fg = UNSET       # chosen for a background we threw away
             derived = True
         rows.append(dict(name=name, light=lum(bg) > LIGHT_LUM, bg=bg, fg=fg, cur=cursor, sel=sel,
-                         pal=p["palette"], acc=accent_of(p), ct=cursor_text, sfg=sel_fg,
+                         pal=dark_black(p["palette"], bg, fg), acc=accent_of(p), ct=cursor_text, sfg=sel_fg,
                          derived_sel=derived))
 
     def col(c: int) -> str:

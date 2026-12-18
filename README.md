@@ -146,17 +146,19 @@ motion {
 ```
 
 **Your own themes.** The Theme page edits every colour of the scheme in use,
-live: a sample terminal shows the colours as they are, and a picker works in
-Oklch (a lightness × chroma plane at the hue, whose shape is sRGB's gamut,
-plus hue, chroma and lightness strips). It shows each colour's contrast where
-it is read, as a WCAG ratio and an APCA Lc, and marks the ones that read
-poorly. Fix contrast and brights-from-normals act on the whole palette, and
-every edit can be undone. The keyboard works too: arrows pick a colour,
-shift+arrows turn its hue and lightness, alt+↑↓ its chroma. Paste a scheme
-copied from another terminal (kitty, Ghostty, Alacritty, Windows Terminal,
-an iTerm2 `.itermcolors` file, base16, Xresources) and it becomes a theme of
-your own; Copy puts yours on the clipboard. Changing a catalogue scheme makes
-a theme of your own from it, saved beside your settings:
+live in a sample terminal. **Randomize** (`ctrl+r`) makes a whole new scheme,
+dark or light, every colour readable on its paper; *From this colour* tints
+one around the colour you are editing. The picker is a design tool's: a
+saturation × value square and a hue slider in Okhsv (perceptual, so a hue
+holds as it pales or darkens), shades of the colour a click away, its hex and
+its Oklch, Okhsv and RGB values, and its contrast where it is read (a WCAG
+ratio and an APCA Lc). Fix contrast and brights-from-normals act on the whole
+palette, and every edit can be undone. The keyboard works too: arrows pick a
+colour, shift+arrows turn its hue and value, alt+arrows its saturation. Paste
+a scheme copied from another terminal (kitty, Ghostty, Alacritty, Windows
+Terminal, an iTerm2 `.itermcolors` file, base16, Xresources) and it becomes a
+theme of your own; Copy puts yours on the clipboard. Changing a catalogue
+scheme makes a theme of your own from it, saved beside your settings:
 
 ```
 colors {

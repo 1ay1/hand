@@ -1504,8 +1504,15 @@ if (shot == "theme") {   // the Theme page, a colour picked (HAND_THEME_SLOT, de
     using D = hand::App::ThemeAct::Do;
     const int slot = std::getenv("HAND_THEME_SLOT") ? std::atoi(std::getenv("HAND_THEME_SLOT")) : 1;
     rt.send(hand::App::Msg{hand::App::ThemeAct{.what = D::pick, .slot = slot}});
-    if (std::getenv("HAND_THEME_EDIT"))   // a drag on the plane: a deeper, more saturated colour
-        rt.send(hand::App::Msg{hand::App::ThemeAct{.what = D::lch, .l = 0.62f, .c = 0.2f, .h = rt.model().settings.theme.h}});
+    if (std::getenv("HAND_THEME_EDIT"))   // a drag on the square: a deeper, more saturated colour
+        rt.send(hand::App::Msg{hand::App::ThemeAct{.what = D::hsv, .h = rt.model().settings.theme.h, .s = 0.85f, .v = 0.8f}});
+    if (const char* r = std::getenv("HAND_THEME_ROLL"))   // a generated scheme: HAND_THEME_ROLL=dark|light, HAND_THEME_ROLLS=n of them
+        for (int i = 0, n = std::max(std::getenv("HAND_THEME_ROLLS") ? std::atoi(std::getenv("HAND_THEME_ROLLS")) : 1, 1); i < n; ++i)
+            rt.send(hand::App::Msg{hand::App::ThemeAct{.what = D::randomize, .slot = r[0] == 'l' ? 1 : 0}});
+    if (const char* y = std::getenv("HAND_THEME_SCROLL"))   // further down the page (px)
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[dy = std::strtof(y, nullptr)](hand::App::Model& m) {
+            m.settings.ui.scroll.offset.y = dy;
+        }}});
     for (int i = 0; i < 4; ++i) rt.tick();
 }
 if (shot == "settings-panel")

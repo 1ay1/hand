@@ -46,17 +46,19 @@ static std::optional<App::Msg> theme_key(const Model& m, Key key, Mods md) {
     // a scheme from another terminal, pasted; this one copied out (as hand.vibe writes it)
     if ((md.ctrl || md.super) && !md.alt && key == Key::v) return A{.what = D::paste};
     if ((md.ctrl || md.super) && !md.alt && key == Key::c) return A{.what = D::copy};
-    // the picker from the keyboard: shift+arrows hue and lightness, alt+up/down chroma;
+    // the picker from the keyboard: shift+arrows hue and value, alt+arrows saturation;
     // a run of nudges is one undo step (held), ended by any other act
     const bool lr = key == Key::left || key == Key::right, ud = key == Key::up || key == Key::down;
     const float sign = key == Key::right || key == Key::up ? 1.0f : -1.0f;
     if (md.shift && !md.ctrl && !md.super && !md.alt && (lr || ud)) {
-        A a{.what = D::lch, .l = ed.l, .c = ed.c, .h = ed.h, .held = true};
-        if (lr) a.h += sign * 2.0f; else a.l += sign * 0.01f;
+        A a{.what = D::hsv, .h = ed.h, .s = ed.s, .v = ed.v, .held = true};
+        if (lr) a.h += sign * 2.0f; else a.v += sign * 0.01f;
         return a;
     }
-    if (md.alt && !md.ctrl && !md.super && !md.shift && ud)
-        return A{.what = D::lch, .l = ed.l, .c = std::max(ed.c + sign * 0.005f, 0.0f), .h = ed.h, .held = true};
+    if (md.alt && !md.ctrl && !md.super && !md.shift && (lr || ud))
+        return A{.what = D::hsv, .h = ed.h, .s = ed.s + sign * 0.01f, .v = ed.v, .held = true};
+    // a new scheme: ctrl+r (⌘R), held down to roll through them
+    if ((md.ctrl || md.super) && !md.alt && key == Key::r) return A{.what = md.shift ? D::from_colour : D::randomize};
     if (md.ctrl || md.super || md.alt) return std::nullopt;
     switch (key) {
         case Key::left: return go(at - 1);
@@ -116,6 +118,9 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         if (k_in.key == Key::g && !se.search_open) return std::nullopt;   // nothing to step through
         if (k_in.key >= Key::n1 && k_in.key <= Key::n9 && m.tab_count() < 2) return std::nullopt;
     }
+    // the Theme page hears its own ⌘ keys (⌘Z, ⌘R, ⌘V) before they are mapped onto the PC's chords
+    if (m.settings.open && !m.dialog.ask && theme_page(m) && k_in.mods.super && !k_in.mods.ctrl && k_in.key != Key::comma)
+        if (auto a = theme_key(m, k_in.key, k_in.mods)) return std::move(*a);
     const auto mac = mac_chord(k_in);
     if (mac && mac->key == Key::unknown) return std::nullopt;
     const KeyEvent k = mac.value_or(k_in);

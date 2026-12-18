@@ -24,10 +24,10 @@ namespace {
 /// The picker's place from the slot's colour: a grey keeps the hue the
 /// picker had, so dragging chroma back up returns to it.
 void sync_picker(ThemeEditor& ed, const Palette& p) {
-    const th::Lch v = th::lch_of(th::slot_get(p, ed.slot));
-    ed.l = v.l;
-    ed.c = v.c;
-    if (v.c > 0.002f) ed.h = v.h;
+    const th::Hsv v = th::hsv_of(th::slot_get(p, ed.slot), ed.h);
+    ed.h = v.h;
+    ed.s = v.s;
+    ed.v = v.v;
 }
 
 constexpr std::size_t kUndoDepth = 200;
@@ -39,7 +39,7 @@ App::Cmd App::update(Model& m, ThemeAct a) {
     auto& ed = m.settings.theme;
     const Config before = m.cfg;
     ed.slot = std::clamp(ed.slot, 0, static_cast<int>(th::kSlots) - 1);
-    if (a.what != D::lch) ed.dragging = false;   // a drag or a run of nudges ends at anything else
+    if (a.what != D::hsv) ed.dragging = false;   // a drag or a run of nudges ends at anything else
     // the theme in use, made editable; its palette before the edit kept for undo
     const auto edit = [&](auto&& change, bool snapshot = true) {
         UserTheme& t = theme_to_edit(m.cfg);
@@ -92,6 +92,36 @@ App::Cmd App::update(Model& m, ThemeAct a) {
             sync_picker(ed, m.palette);
             return {};
         }
+        case D::randomize: case D::from_colour: {
+            // a new scheme, live: a catalogue scheme in use makes a theme of its own (named by the
+            // generator); one's own theme takes the new colours (one undo step), and its name too
+            // while it is still the last one generated
+            const bool light = a.slot == 0 ? false : a.slot == 1 ? true : m.palette.light;
+            const std::uint64_t seed = (m.env.entropy ^ 0x5EEDu) + (++ed.rolls) * 0x9E3779B97F4A7C15ull;
+            std::optional<float> tint;
+            if (a.what == D::from_colour) tint = th::lch_of(th::slot_get(m.palette, ed.slot)).h;
+            th::Generated g = th::generate(seed, light, tint);
+            if (UserTheme* t = theme_in_use(m.cfg)) {
+                if (const std::size_t now = scheme_in_use(m.cfg); ed.undo_of != now) { ed.undo.clear(); ed.redo.clear(); ed.undo_of = now; }
+                ed.undo.push_back(t->pal);
+                if (ed.undo.size() > kUndoDepth) ed.undo.erase(ed.undo.begin());
+                ed.redo.clear();
+                t->pal = g.pal;
+                if (!ed.generated.empty() && t->name == ed.generated) {
+                    t->name.clear();   // its own name never counts as taken
+                    t->name = ed.generated = theme_name_free(m.cfg, g.name);
+                }
+            } else {
+                ed.generated = theme_name_free(m.cfg, g.name);
+                m.cfg.themes.push_back(UserTheme{.name = ed.generated, .base = {}, .pal = g.pal});
+                set_scheme_in_use(m.cfg, preset_count() + m.cfg.themes.size() - 1);
+                ed.undo.clear(); ed.redo.clear();
+                ed.undo_of = scheme_in_use(m.cfg);
+            }
+            apply(m, before);
+            sync_picker(ed, m.palette);
+            return {};
+        }
         default: break;
     }
     switch (a.what) {
@@ -100,15 +130,14 @@ App::Cmd App::update(Model& m, ThemeAct a) {
             ed.field = ThemeEditor::Field::none;
             sync_picker(ed, m.palette);
             return {};
-        case D::lch: {
+        case D::hsv: {
             // a drag is one undo step: the palette before it, kept at its first move
             const bool first = !ed.dragging;
             ed.dragging = a.held;
-            ed.l = std::clamp(a.l, 0.0f, 1.0f);
-            ed.c = std::max(a.c, 0.0f);
-            ed.h = std::fmod(a.h + 360.0f, 360.0f);
-            const std::uint32_t rgb = th::rgb_of({ed.l, ed.c, ed.h});
-            ed.c = std::min(ed.c, th::max_chroma(ed.l, ed.h));   // the knob sits where the colour is
+            ed.h = std::fmod(std::fmod(a.h, 360.0f) + 360.0f, 360.0f);
+            ed.s = std::clamp(a.s, 0.0f, 1.0f);
+            ed.v = std::clamp(a.v, 0.0f, 1.0f);
+            const std::uint32_t rgb = th::rgb_of(th::Hsv{ed.h, ed.s, ed.v});
             edit([&](Palette& p) { th::slot_put(p, ed.slot, rgb); }, first);
             break;
         }
@@ -205,10 +234,10 @@ App::Cmd App::update(Model& m, ThemeAct a) {
             from.pop_back();
             break;
         }
-        case D::paste: case D::import: case D::copy: return {};   // above
+        case D::paste: case D::import: case D::copy: case D::randomize: case D::from_colour: return {};   // above
     }
     apply(m, before);
-    if (a.what != D::lch) sync_picker(ed, m.palette);
+    if (a.what != D::hsv) sync_picker(ed, m.palette);
     return {};
 }
 
