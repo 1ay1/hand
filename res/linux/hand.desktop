@@ -2,7 +2,7 @@
 Type=Application
 Name=hand
 GenericName=Terminal
-Comment=Probably the most beautiful terminal in the world, and the fastest too
+Comment=Probably the most beautiful terminal in the world. Definitely the fastest.
 Exec=hand
 Icon=hand
 Terminal=false
