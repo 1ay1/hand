@@ -173,7 +173,17 @@ Node theme_editor(const Ctx& c, const Model& m) {
                      | on_click([] { return App::Msg{App::ThemeAct{.what = D::field, .slot = 2}}; })).build();
         }
         std::string from = mine ? (mine->base.empty() ? std::string{"your theme"} : "your theme, from " + mine->base)
-                                : std::string{"from the catalogue: change a colour and it becomes your own"};
+                                : std::string{"a catalogue scheme: edit any colour to make it yours"};
+        if (cfg.scheme_pair >= 0 && cfg.desktop != Appearance::unknown) {   // colors.pair: which side of it this is
+            const bool lit = scheme_is_light(cfg, scheme_in_use(cfg));
+            title = (h(std::move(title),
+                       h(node(icon_node(Icon::link, 11.0f, t.accent)),
+                         text_owned(lit ? "light side of the pair" : "dark side of the pair") | font(t.type(Tier::fine)) | fg(t.text_secondary))
+                           | gap(5.0f) | align(Align::center) | height(22.0f) | pad(0, 9.0f) | radius(t.rounded(11.0f))
+                           | bg(mix(t.background, t.accent, 0.1f)) | border(t.stroke(1), mix(t.background, t.accent, 0.25f))
+                           | tooltip("colors.pair: hand switches scheme as the desktop turns light or dark"))
+                     | gap(10.0f) | align(Align::center)).build();
+        }
         auto left = v(std::move(title), text_owned(std::move(from)) | font(t.type(Tier::small)) | fg(muted) | pad(0, 8.0f))
                   | gap(2.0f) | grow() | min_size(0, 0);
         std::vector<Node> tools;
@@ -289,6 +299,7 @@ Node theme_editor(const Ctx& c, const Model& m) {
     // ── tools over the whole palette ──
     {
         const bool based = mine && preset_find(mine->base) >= 0;
+        const std::string cmd = m.env.keymap == mayag::Keymap::mac ? "\u2318" : "ctrl+";
         std::vector<Node> tools;
         tools.push_back(pill(c, "theme.revert1", Icon::undo, "Reset colour", act(D::revert_slot, slot), based,
                              "this colour back to the base scheme's (delete)"));
@@ -297,11 +308,18 @@ Node theme_editor(const Ctx& c, const Model& m) {
                              "text to 4.5:1 and colours to 3:1 on the paper, hues kept"));
         tools.push_back(pill(c, "theme.brights", Icon::sparkles, "Brights from normals", act(D::brights), true,
                              "bright red..cyan from red..cyan, a step further from the paper"));
+        tools.push_back(pill(c, "theme.paste", Icon::arrow_down, "Paste a scheme", act(D::paste), true,
+                             "a scheme copied from kitty, Ghostty, Alacritty, Windows Terminal, iTerm2, base16 or Xresources "
+                             "becomes a theme of your own (" + cmd + "v)"));
+        tools.push_back(pill(c, "theme.copy", Icon::copy, "Copy", act(D::copy), true,
+                             "this theme to the clipboard, as hand.vibe writes it (" + cmd + "c)"));
         blocks.push_back((v(h(std::move(tools)) | gap(8.0f) | mayag::dsl::wrap,
-                            text_owned("\u2190 \u2192 colour  \u00B7  \u2191 \u2193 row  \u00B7  # hex  \u00B7  ctrl+z undo  \u00B7  "
-                                       "saved to hand.vibe as themes { \u2026 } when the settings close")
+                            text_owned("\u2190 \u2192 colour  \u00B7  \u2191 \u2193 row  \u00B7  shift+\u2190 \u2192 hue  \u00B7  shift+\u2191 \u2193 lightness  \u00B7  "
+                                       "alt+\u2191 \u2193 chroma  \u00B7  # hex  \u00B7  " + cmd + "z undo  \u00B7  " + cmd + "v paste a scheme")
+                                | font(t.type(Tier::fine)) | fg(muted),
+                            text_owned("saved to hand.vibe as themes { \u2026 } when the settings close")
                                 | font(t.type(Tier::fine)) | fg(muted))
-                          | gap(10.0f) | width(pct(100))).build());
+                          | gap(6.0f) | width(pct(100))).build());
     }
     return (v(std::move(blocks)) | gap(16.0f) | width(pct(100))).build();
 }

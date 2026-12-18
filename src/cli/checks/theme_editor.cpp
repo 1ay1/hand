@@ -79,6 +79,96 @@ void theme_editor([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
         (void)t.feed("\x1b]4;1;#00ff00\x07\x1b]104\x07\x1b[31mS");
         ok(t.snapshot().lines[0].cells[1].fg == pal.ansi[1], "OSC 104 restores the scheme's red");
     }
+    // ── a scheme pasted from another terminal ──
+    {
+        const auto is = [](const std::optional<th::Imported>& x, std::uint32_t bg, std::uint32_t fg, std::uint32_t red, std::uint32_t bright_blue) {
+            return x && x->pal.bg == bg && x->pal.fg == fg && x->pal.ansi[1] == red && x->pal.ansi[12] == bright_blue;
+        };
+        const auto kitty = th::parse_scheme("## name: Tokyo Night\n# a comment #ffffff\nforeground #c0caf5\nbackground #1a1b26\n"
+                                            "selection_background #283457\nselection_foreground none\ncursor #c0caf5\nurl_color #73daca\n"
+                                            "color0 #15161e\ncolor1 #f7768e\ncolor2 #9ece6a\ncolor3 #e0af68\ncolor4 #7aa2f7\ncolor5 #bb9af7\n"
+                                            "color6 #7dcfff\ncolor7 #a9b1d6\ncolor8 #414868\ncolor12 #7aa2f7\n");
+        ok(is(kitty, 0x1a1b26, 0xc0caf5, 0xf7768e, 0x7aa2f7) && kitty->name == "Tokyo Night" && kitty->format == "kitty" &&
+               kitty->pal.selection == 0x283457 && kitty->pal.selection_fg == hand::kNoColor && kitty->pal.ansi[9] == 0xf7768e,
+           "kitty: colours, its name, a missing bright from its normal");
+        const auto ghostty = th::parse_scheme("palette = 0=#45475a\npalette = 1=#f38ba8\npalette = 2=#a6e3a1\npalette = 3=#f9e2af\n"
+                                              "palette = 4=#89b4fa\npalette = 5=#f5c2e7\npalette = 6=#94e2d5\npalette = 7=#bac2de\n"
+                                              "palette = 12=#89b4fa\nbackground = 1e1e2e\nforeground = cdd6f4\ncursor-color = f5e0dc\n"
+                                              "selection-background = 585b70\n");
+        ok(is(ghostty, 0x1e1e2e, 0xcdd6f4, 0xf38ba8, 0x89b4fa) && ghostty->pal.cursor == 0xf5e0dc && ghostty->format == "Ghostty",
+           "Ghostty: palette = N=#.., bare hex");
+        const auto alacritty = th::parse_scheme("[colors.primary]\nbackground = '#24273a'\nforeground = '#cad3f5'\n"
+                                                "[colors.hints.start]\nforeground = '#000000'\nbackground = '#eed49f'\n"
+                                                "[colors.normal]\nblack = '#494d64'\nred = '#ed8796'\ngreen = '#a6da95'\nyellow = '#eed49f'\n"
+                                                "blue = '#8aadf4'\nmagenta = '#f5bde6'\ncyan = '#8bd5ca'\nwhite = '#b8c0e0'\n"
+                                                "[colors.bright]\nblue = '#8aadf4'\n[colors.dim]\nred = '#111111'\n"
+                                                "[colors.cursor]\ntext = '#24273a'\ncursor = '#f4dbd6'\n");
+        ok(is(alacritty, 0x24273a, 0xcad3f5, 0xed8796, 0x8aadf4) && alacritty->pal.cursor == 0xf4dbd6 && alacritty->pal.cursor_text == 0x24273a,
+           "Alacritty TOML: sections; hints and dim colours left alone");
+        const auto yaml = th::parse_scheme("colors:\n  primary:\n    background: '0x002b36'\n    foreground: '0x839496'\n"
+                                           "  normal:\n    black: '0x073642'\n    red: '0xdc322f'\n    green: '0x859900'\n    yellow: '0xb58900'\n"
+                                           "    blue: '0x268bd2'\n    magenta: '0xd33682'\n    cyan: '0x2aa198'\n    white: '0xeee8d5'\n"
+                                           "  bright:\n    blue: '0x839496'\n");
+        ok(is(yaml, 0x002b36, 0x839496, 0xdc322f, 0x839496), "Alacritty YAML: nested mappings, 0x colours");
+        const auto wt = th::parse_scheme("{\n  \"name\": \"Campbell\",\n  \"background\": \"#0C0C0C\",\n  \"foreground\": \"#CCCCCC\",\n"
+                                         "  \"black\": \"#0C0C0C\",\n  \"red\": \"#C50F1F\",\n  \"green\": \"#13A10E\",\n  \"yellow\": \"#C19C00\",\n"
+                                         "  \"blue\": \"#0037DA\",\n  \"purple\": \"#881798\",\n  \"cyan\": \"#3A96DD\",\n  \"white\": \"#CCCCCC\",\n"
+                                         "  \"brightBlack\": \"#767676\",\n  \"brightBlue\": \"#3B78FF\",\n  \"cursorColor\": \"#FFFFFF\",\n"
+                                         "  \"selectionBackground\": \"#FFFFFF\"\n}\n");
+        ok(is(wt, 0x0C0C0C, 0xCCCCCC, 0xC50F1F, 0x3B78FF) && wt->name == "Campbell" && wt->pal.ansi[5] == 0x881798 && wt->format == "Windows Terminal",
+           "Windows Terminal JSON: purple is magenta, its name");
+        const auto xres = th::parse_scheme("! Xresources\n*.foreground: #c5c8c6\n*.background: #1d1f21\n*.cursorColor: #c5c8c6\n"
+                                           "*.color0: #1d1f21\n*.color1: #cc6666\n*.color2: #b5bd68\n*.color3: #f0c674\nURxvt*color4: #81a2be\n"
+                                           "*.color5: #b294bb\n*.color6: #8abeb7\n*.color7: #c5c8c6\n*.color12: #81a2be\n");
+        ok(is(xres, 0x1d1f21, 0xc5c8c6, 0xcc6666, 0x81a2be) && xres->format == "Xresources", "Xresources: *.colorN and class*colorN");
+        std::string b16 = "scheme: \"Ocean\"\n";
+        static constexpr const char* kBases[16] = {"2b303b", "343d46", "4f5b66", "65737e", "a7adba", "c0c5ce", "dfe1e8", "eff1f5",
+                                                   "bf616a", "d08770", "ebcb8b", "a3be8c", "96b5b4", "8fa1b3", "b48ead", "ab7967"};
+        for (int i = 0; i < 16; ++i) { char l[40]; std::snprintf(l, sizeof l, "base%02X: \"%s\"\n", i, kBases[i]); b16 += l; }
+        const auto base16 = th::parse_scheme(b16);
+        ok(is(base16, 0x2b303b, 0xc0c5ce, 0xbf616a, 0x8fa1b3) && base16->name == "Ocean" && base16->format == "base16" &&
+               base16->pal.ansi[2] == 0xa3be8c && base16->pal.selection == 0x4f5b66,
+           "base16: the bases on base16-shell's slots");
+        std::string plist = "<?xml version=\"1.0\"?>\n<plist version=\"1.0\">\n<dict>\n";
+        const auto entry = [&](const char* key, double r, double g, double b) {
+            char e[400];
+            std::snprintf(e, sizeof e, "\t<key>%s</key>\n\t<dict>\n\t\t<key>Alpha Component</key>\n\t\t<real>1</real>\n\t\t<key>Blue Component</key>\n"
+                          "\t\t<real>%.6f</real>\n\t\t<key>Green Component</key>\n\t\t<real>%.6f</real>\n\t\t<key>Red Component</key>\n\t\t<real>%.6f</real>\n\t</dict>\n",
+                          key, b, g, r);
+            plist += e;
+        };
+        for (int i = 0; i < 16; ++i) { char k[24]; std::snprintf(k, sizeof k, "Ansi %d Color", i); entry(k, i == 1 ? 1.0 : 0.1, 0.2, i == 12 ? 1.0 : 0.3); }
+        entry("Background Color", 0.0, 0.0, 0.0);
+        entry("Foreground Color", 1.0, 1.0, 1.0);
+        entry("Selected Text Color", 1.0, 0.0, 0.0);
+        plist += "</dict>\n</plist>\n";
+        const auto iterm = th::parse_scheme(plist);
+        ok(is(iterm, 0x000000, 0xFFFFFF, 0xFF334D, 0x1A33FF) && iterm->pal.selection_fg == 0xFF0000 && iterm->format == "iTerm2",
+           "iTerm2 .itermcolors: each colour a dict of components");
+        ok(!th::parse_scheme("hello world\nls -la\n") && !th::parse_scheme("background #000000\nforeground #ffffff\n"),
+           "no scheme: prose, or too few colours, is not imported");
+        // out and back: Copy's text reads back as the same palette
+        hand::Palette p = hand::preset_palette(static_cast<std::size_t>(hand::preset_find("Dracula")));
+        p.cursor_text = 0x123456;
+        const auto back = th::parse_scheme(th::to_vibe("My \"Dracula\"", "Dracula", p));
+        ok(back && back->pal == p && back->format == "hand.vibe" && back->name == "My \"Dracula\"",
+           "Copy's hand.vibe block pastes back to the same colours and name");
+    }
+    // ── light or dark: what nvim / helix ask (CSI ? 996 n) and are told (mode 2031) ──
+    {
+        hand::Palette dark = hand::palette_of(hand::reference_config());
+        dark.bg = 0x101418; dark.fg = 0xE0E0E0;
+        hand::Palette light = dark;
+        light.bg = 0xFAF8F0; light.fg = 0x303030;
+        hand::Term t{20, 3, dark};
+        ok(t.feed("\x1b[?996n").reply == "\x1b[?997;1n", "996 on a dark scheme: dark");
+        ok(t.set_palette(light).empty(), "no notice for a program that did not ask");
+        ok(t.feed("\x1b[?996n").reply == "\x1b[?997;2n", "996 on a light scheme: light");
+        (void)t.feed("\x1b[?2031h");
+        ok(t.set_palette(dark) == "\x1b[?997;1n", "2031: going dark is announced");
+        ok(t.set_palette(dark).empty(), "2031: dark again is no news");
+        ok(t.set_palette(light) == "\x1b[?997;2n", "2031: going light is announced");
+    }
     // ── a theme written by hand (the README's example) loads ──
     {
         const std::string text = R"(colors {
@@ -167,6 +257,22 @@ themes {
         ok(rt.model().palette.cursor_text == 0x00FF00, "cursor text takes a colour of its own");
         rt.send(hand::App::Msg{A{.what = D::follow, .slot = th::kCursorText}});
         ok(rt.model().palette.cursor_text == hand::kNoColor, "and follows the paper again");
+        {   // the picker from the keyboard: hue, lightness, chroma; the run is one undo step
+            rt.send(hand::App::Msg{A{.what = D::pick, .slot = 4}});
+            const auto& ed = rt.model().settings.theme;
+            const float h0 = ed.h, l0 = ed.l;
+            const std::size_t u0 = ed.undo.size();
+            const auto blue0 = rt.model().palette.ansi[4];
+            for (int i = 0; i < 3; ++i) rt.press_key(Key::right, Mods{.shift = true});
+            rt.press_key(Key::down, Mods{.shift = true});
+            rt.press_key(Key::down, Mods{.alt = true});
+            ok(std::abs(ed.h - std::fmod(h0 + 6.0f, 360.0f)) < 0.01f && std::abs(ed.l - (l0 - 0.01f)) < 0.001f &&
+                   rt.model().palette.ansi[4] != blue0 && ed.slot == 4,
+               "shift+arrows turn the hue and lightness, alt+arrows the chroma");
+            ok(ed.undo.size() == u0 + 1, "a run of nudges is one undo step");
+            rt.press_key(Key::z, Mods{.ctrl = true});
+            ok(rt.model().palette.ansi[4] == blue0, "and one ctrl+z takes it back");
+        }
         {   // hand.vibe: the theme and its pick survive save and load
             hand::Config a = rt.model().cfg;
             th::slot_put(hand::theme_in_use(a)->pal, th::kSelectionText, 0x000000);   // black: a real colour, not "unset"
@@ -192,9 +298,27 @@ themes {
         ok(rt.model().cfg.themes.size() == themes0 && std::string{hand::preset_name(hand::scheme_in_use(rt.model().cfg))} == base &&
                rt.model().palette == hand::preset_palette(hand::scheme_in_use(rt.model().cfg)),
            "delete: the theme goes, its base scheme comes back");
+        {   // a scheme pasted in becomes a theme of one's own, in use
+            const int s0 = rt.model().cfg.scheme;
+            const hand::Palette nord = hand::preset_palette(static_cast<std::size_t>(hand::preset_find("Nord")));
+            rt.send(hand::App::Msg{A{.what = D::import, .text = th::to_vibe("Pasted", "", nord)}});
+            const hand::UserTheme* t = hand::theme_in_use(rt.model().cfg);
+            ok(t && t->name == "Pasted" && rt.model().palette == nord && rt.model().toast.card.has_value(),
+               "paste a scheme: it becomes a theme of your own, in use, and says what it read");
+            rt.send(hand::App::Msg{A{.what = D::import, .text = "not a scheme"}});
+            ok(hand::theme_in_use(rt.model().cfg) == t && rt.model().toast.card && rt.model().toast.card->kind == mayag::dsl::Toast::Kind::error,
+               "and text that is no scheme changes nothing, and says so");
+            rt.send(hand::App::Msg{A{.what = D::remove}});
+            // (no base: the default scheme came back) the suite's scheme again, through apply
+            rt.send(hand::App::Msg{Edit<hand::App::Model>{[s0](hand::App::Model& m) { m.cfg.scheme = s0; }}});
+            rt.send(hand::App::Msg{hand::App::Desktop{hand::Appearance::dark}});
+            rt.send(hand::App::Msg{hand::App::Desktop{hand::Appearance::unknown}});
+            ok(rt.model().palette == hand::palette_of(rt.model().cfg), "(the suite's scheme back)");
+        }
         rt.send(hand::App::Msg{hand::App::ToggleSettings{}});
         rt.tick();
     }
+    desktop_pair(rt, ok);
 }
 
 }  // namespace hand::cli::checks

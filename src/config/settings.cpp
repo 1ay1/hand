@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <sstream>
+#include <utility>
 
 namespace hand {
 
@@ -32,9 +33,55 @@ std::size_t default_scheme() {
     }();
     return i;
 }
-std::size_t scheme_index(const Config& c) {
+/// colors.scheme itself, whatever the desktop says.
+std::size_t primary_index(const Config& c) {
     const std::size_t n = presets::all.size() + c.themes.size();
     return c.scheme < 0 || static_cast<std::size_t>(c.scheme) >= n ? default_scheme() : static_cast<std::size_t>(c.scheme);
+}
+std::optional<std::size_t> pair_index(const Config& c) {
+    const std::size_t n = presets::all.size() + c.themes.size();
+    if (c.scheme_pair < 0 || static_cast<std::size_t>(c.scheme_pair) >= n) return std::nullopt;
+    return static_cast<std::size_t>(c.scheme_pair);
+}
+/// The pair is drawn when the desktop is on its side and the scheme is not.
+bool pair_active(const Config& c) {
+    const auto p = pair_index(c);
+    if (!p || c.desktop == Appearance::unknown) return false;
+    const bool want_light = c.desktop == Appearance::light;
+    return scheme_is_light(c, primary_index(c)) != want_light && scheme_is_light(c, *p) == want_light;
+}
+std::size_t scheme_index(const Config& c) { return pair_active(c) ? *pair_index(c) : primary_index(c); }
+
+/// colors.pair as its row shows it: "none", then every scheme. While the
+/// pair is in use the row shows (and sets) the other one, colors.scheme:
+/// the scheme row is always the one on screen.
+float pair_row_get(const Config& c) {
+    if (pair_active(c)) return static_cast<float>(primary_index(c) + 1);
+    const auto p = pair_index(c);
+    return p ? static_cast<float>(*p + 1) : 0.0f;
+}
+void pair_row_set(Config& c, float v) {
+    const int i = static_cast<int>(v) - 1;
+    if (!pair_active(c)) { c.scheme_pair = i; return; }
+    if (i < 0) { c.scheme = c.scheme_pair; c.scheme_pair = -1; return; }   // none: the one on screen stays
+    c.scheme = i;
+}
+std::string pair_hint(const Config& c) {
+    const auto p = pair_index(c);
+    if (!p) return "a second scheme for the desktop's other side (a light one to a dark scheme); hand switches as the desktop turns";
+    const std::size_t a = primary_index(c);
+    const auto name = [&](std::size_t i) {
+        return std::string{i < presets::all.size() ? presets::all[i].name : std::string_view{c.themes[i - presets::all.size()].name}};
+    };
+    const bool la = scheme_is_light(c, a), lp = scheme_is_light(c, *p);
+    if (la == lp) return name(a) + " and " + name(*p) + " are both " + (la ? "light" : "dark") + ": pair a " + (la ? "dark" : "light") + " one";
+    const char* side = la ? "dark" : "light";   // the side the pair is for
+    if (c.desktop == Appearance::unknown)
+        return name(a) + " (" + (la ? "light" : "dark") + ") and " + name(*p) + " (" + side + ") as the desktop turns; it has not said which it is";
+    const std::size_t now = scheme_index(c), other = now == a ? *p : a;
+    const bool light_now = c.desktop == Appearance::light;
+    return std::string{"the desktop is "} + (light_now ? "light" : "dark") + ": " + name(now) + " now, " + name(other) + " when it turns " +
+           (light_now ? "dark" : "light");
 }
 
 /// Every scheme the menu offers: the catalogue, then the user's own themes.
@@ -43,6 +90,11 @@ std::vector<std::string> scheme_names(const Config& c = {}) {
     v.reserve(presets::all.size() + c.themes.size());
     for (const auto& p : presets::all) v.emplace_back(p.name);
     for (const auto& t : c.themes) v.push_back(t.name);
+    return v;
+}
+std::vector<std::string> pair_names(const Config& c) {
+    std::vector<std::string> v = scheme_names(c);
+    v.insert(v.begin(), "none");
     return v;
 }
 
@@ -99,7 +151,9 @@ const std::vector<Row>& rows() {
          GET(c.font_antialias), SET(c.font_antialias = std::clamp(static_cast<int>(v), 0, 2))},
 
         {"colors", "scheme", "", Kind::cycle, 0, 0, 0, 0, "", 1, scheme_names,
-         GET(scheme_index(c)), SET(c.scheme = static_cast<std::size_t>(v) == default_scheme() ? -1 : static_cast<int>(v))},
+         GET(scheme_index(c)), SET(set_scheme_in_use(c, static_cast<std::size_t>(v)))},
+        {"colors", "pair", "", Kind::cycle, 0, 0, 0, 0, "", 1, pair_names,
+         GET(pair_row_get(c)), SET(pair_row_set(c, v))},
         {"colors", "bold_is_bright", "bold text in the bright ANSI colours (red as bright red), as xterm does; colours a program names exactly stay as named", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.bold_is_bright), SET(c.bold_is_bright = v > 0.5f)},
         {"colors", "min_contrast", "lift text to at least this contrast on its background, keeping its hue (1 = off, 4.5 = WCAG body text)",
@@ -355,6 +409,13 @@ dsl::SettingSpec spec_of(const Row& r, const Config& c, const Config& d, mayag::
     if (r.options) s.options = r.options(c);
     const std::string_view key = r.key;
     if (key == "scheme") { s.option_swatches = scheme_swatches(c); s.hint = scheme_hint(c); }
+    if (key == "pair") {
+        s.label = "Light / dark pair";
+        s.option_swatches = scheme_swatches(c);
+        s.option_swatches.insert(s.option_swatches.begin(), std::array<std::uint32_t, 8>{0x808080, 0x808080, 0x808080, 0x808080,
+                                                                                         0x808080, 0x808080, 0x808080, 0x808080});
+        s.hint = pair_hint(c);
+    }
     // a typeface menu previews its options in their own faces: the rows on
     // screen borrow preview roles (App::sync_font_previews loads them); the
     // rest set their name in the menu's face until they come into view
@@ -419,6 +480,7 @@ bool setting_apply(Config& c, const dsl::SettingEdit& e) {
         d.font_fallback = c.font_fallback;
         d.fonts = c.fonts; d.ui_fonts = c.ui_fonts;   // what this machine has: not a setting
         d.themes = c.themes;   // the user's themes are their work, not settings: kept (the scheme goes back to the default)
+        d.desktop = c.desktop;   // the desktop's say, not a setting
         c = d;
         return true;
     }
@@ -528,6 +590,29 @@ int preset_find(std::string_view name) {
 }
 
 std::size_t scheme_in_use(const Config& c) { return scheme_index(c); }
+bool pair_in_use(const Config& c) { return pair_active(c); }
+
+bool scheme_is_light(const Config& c, std::size_t i) {
+    if (i < presets::all.size()) return light_paper(presets::all[i].paper, presets::all[i].ink);
+    const auto& t = c.themes[std::min(i - presets::all.size(), c.themes.size() - 1)];
+    return light_paper(t.pal.bg, t.pal.fg);
+}
+
+void set_scheme_in_use(Config& c, std::size_t i) {
+    if (pair_active(c)) c.scheme_pair = static_cast<int>(i);
+    else c.scheme = i == default_scheme() ? -1 : static_cast<int>(i);
+}
+
+void remove_theme(Config& c, std::size_t t) {
+    if (t >= c.themes.size()) return;
+    const int gone = static_cast<int>(presets::all.size() + t);
+    const int base = preset_find(c.themes[t].base);   // -1: the default scheme / no pair
+    for (int* s : {&c.scheme, &c.scheme_pair}) {
+        if (*s == gone) *s = base;
+        else if (*s > gone) --*s;
+    }
+    c.themes.erase(c.themes.begin() + static_cast<std::ptrdiff_t>(t));
+}
 
 const UserTheme* theme_in_use(const Config& c) {
     const std::size_t i = scheme_index(c);
@@ -554,7 +639,7 @@ UserTheme& theme_to_edit(Config& c) {
     UserTheme t{.name = theme_name_free(c, std::string{presets::all[i].name} + " (edited)"), .base = std::string{presets::all[i].name},
             .pal = preset_palette(i)};
     c.themes.push_back(std::move(t));
-    c.scheme = static_cast<int>(presets::all.size() + c.themes.size() - 1);
+    set_scheme_in_use(c, presets::all.size() + c.themes.size() - 1);
     return c.themes.back();
 }
 
@@ -751,6 +836,12 @@ VibeObject* section_of(VibeObject* root, const char* name) {
 }  // namespace
 
 std::string config_load(Config& c, const std::string& path) {
+    // the rows read and write colors.scheme itself, not the desktop's pick
+    struct Neutral {
+        Config& c;
+        Appearance was;
+        ~Neutral() { c.desktop = was; }
+    } neutral{c, std::exchange(c.desktop, Appearance::unknown)};
     std::ifstream in{path, std::ios::binary};
     if (!in) return {};
     std::ostringstream ss;
@@ -845,8 +936,10 @@ std::string config_load(Config& c, const std::string& path) {
     return problems;
 }
 
-bool config_save(const Config& c, const std::string& path) {
+bool config_save(const Config& given, const std::string& path) {
     namespace fs = std::filesystem;
+    Config c = given;
+    c.desktop = Appearance::unknown;   // colors.scheme and colors.pair as set, not as the desktop picks between them
     std::error_code ec;
     fs::create_directories(fs::path{path}.parent_path(), ec);
     Doc doc{vibe_value_new_object()};

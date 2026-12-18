@@ -40,6 +40,7 @@ Env read_env(bool scripted) {
     // scripted runs are reproducible: a fixed seed and a fixed epoch
     if (scripted) {
         e.entropy = 0x68616E64;   // "hand"
+        e.watch_desktop = false;  // told, not asked
     } else {
         std::random_device rd;
         e.entropy = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();

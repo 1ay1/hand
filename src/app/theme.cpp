@@ -17,6 +17,7 @@ namespace hand {
 
 using namespace detail;
 namespace th = hand::theme;
+using mayag::dsl::Toast;
 
 namespace {
 
@@ -38,6 +39,7 @@ App::Cmd App::update(Model& m, ThemeAct a) {
     auto& ed = m.settings.theme;
     const Config before = m.cfg;
     ed.slot = std::clamp(ed.slot, 0, static_cast<int>(th::kSlots) - 1);
+    if (a.what != D::lch) ed.dragging = false;   // a drag or a run of nudges ends at anything else
     // the theme in use, made editable; its palette before the edit kept for undo
     const auto edit = [&](auto&& change, bool snapshot = true) {
         UserTheme& t = theme_to_edit(m.cfg);
@@ -58,6 +60,40 @@ App::Cmd App::update(Model& m, ThemeAct a) {
         if (b < 0) return std::nullopt;
         return preset_palette(static_cast<std::size_t>(b));
     };
+    switch (a.what) {
+        case D::paste:
+            return mayag::ReadClipboard<Msg>{[](std::string s) -> Msg { return ThemeAct{.what = D::import, .text = std::move(s)}; }};
+        case D::copy: {
+            const UserTheme* t = theme_in_use(m.cfg);
+            const std::string name = t ? t->name : std::string{preset_name(scheme_in_use(m.cfg))};
+            m.toast.card = Toast{.title = "Copied " + name, .body = "as hand.vibe's themes { } block: paste it into a hand.vibe, or back here",
+                                 .kind = Toast::Kind::info};
+            ++m.toast.serial;
+            return mayag::WriteClipboard{th::to_vibe(name, t ? std::string_view{t->base} : std::string_view{}, m.palette)};
+        }
+        case D::import: {
+            const auto got = th::parse_scheme(a.text);
+            if (!got) {
+                m.toast.card = Toast{.title = "No scheme on the clipboard",
+                                     .body = "copy a scheme from kitty, Ghostty, Alacritty, Windows Terminal, Xresources, base16, "
+                                             "an .itermcolors file or hand.vibe, then paste",
+                                     .kind = Toast::Kind::error};
+                ++m.toast.serial;
+                return {};
+            }
+            const std::string name = theme_name_free(m.cfg, got->name.empty() ? std::string{"Imported"} : got->name);
+            m.cfg.themes.push_back(UserTheme{.name = name, .base = {}, .pal = got->pal});
+            set_scheme_in_use(m.cfg, preset_count() + m.cfg.themes.size() - 1);
+            ed.undo.clear(); ed.redo.clear();
+            m.toast.card = Toast{.title = "Imported " + name, .body = "read as " + got->format + "; every colour is yours to edit",
+                                 .kind = Toast::Kind::info};
+            ++m.toast.serial;
+            apply(m, before);
+            sync_picker(ed, m.palette);
+            return {};
+        }
+        default: break;
+    }
     switch (a.what) {
         case D::pick:
             ed.slot = std::clamp(a.slot, 0, static_cast<int>(th::kSlots) - 1);
@@ -148,16 +184,14 @@ App::Cmd App::update(Model& m, ThemeAct a) {
             const std::string name = now ? now->name : std::string{preset_name(scheme_in_use(m.cfg))};
             UserTheme t{.name = theme_name_free(m.cfg, name + " copy"), .base = now ? now->base : name, .pal = palette_of(m.cfg)};
             m.cfg.themes.push_back(std::move(t));
-            m.cfg.scheme = static_cast<int>(preset_count() + m.cfg.themes.size() - 1);
+            set_scheme_in_use(m.cfg, preset_count() + m.cfg.themes.size() - 1);
             ed.undo.clear(); ed.redo.clear();
             break;
         }
         case D::remove: {
             const std::size_t i = scheme_in_use(m.cfg);
             if (i < preset_count()) return {};
-            const int base = preset_find(m.cfg.themes[i - preset_count()].base);
-            m.cfg.themes.erase(m.cfg.themes.begin() + static_cast<std::ptrdiff_t>(i - preset_count()));
-            m.cfg.scheme = base;   // -1 (none): the default scheme
+            remove_theme(m.cfg, i - preset_count());   // what picked it (the scheme, the pair): its base scheme
             ed.undo.clear(); ed.redo.clear();
             break;
         }
@@ -171,9 +205,19 @@ App::Cmd App::update(Model& m, ThemeAct a) {
             from.pop_back();
             break;
         }
+        case D::paste: case D::import: case D::copy: return {};   // above
     }
     apply(m, before);
     if (a.what != D::lch) sync_picker(ed, m.palette);
+    return {};
+}
+
+App::Cmd App::update(Model& m, Desktop d) {
+    if (m.cfg.desktop == d.now) return {};
+    const Config before = m.cfg;
+    m.cfg.desktop = d.now;
+    apply(m, before);   // the pair's side: the other scheme, everywhere, live (and 2031 tells the programs)
+    sync_picker(m.settings.theme, m.palette);
     return {};
 }
 

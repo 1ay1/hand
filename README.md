@@ -151,8 +151,12 @@ Oklch (a lightness × chroma plane at the hue, whose shape is sRGB's gamut,
 plus hue, chroma and lightness strips). It shows each colour's contrast where
 it is read, as a WCAG ratio and an APCA Lc, and marks the ones that read
 poorly. Fix contrast and brights-from-normals act on the whole palette, and
-every edit can be undone. Changing a catalogue scheme makes a theme of your
-own from it, saved beside your settings:
+every edit can be undone. The keyboard works too: arrows pick a colour,
+shift+arrows turn its hue and lightness, alt+↑↓ its chroma. Paste a scheme
+copied from another terminal (kitty, Ghostty, Alacritty, Windows Terminal,
+an iTerm2 `.itermcolors` file, base16, Xresources) and it becomes a theme of
+your own; Copy puts yours on the clipboard. Changing a catalogue scheme makes
+a theme of your own from it, saved beside your settings:
 
 ```
 colors {
@@ -170,6 +174,20 @@ themes {
     palette ["#011627" "#ef5350" "#22da6e" "#c5e478" "#82aaff" "#c792ea" "#21c7a8" "#ffffff"
              "#575656" "#ef5350" "#22da6e" "#ffeb95" "#82aaff" "#c792ea" "#7fdbca" "#ffffff"]
   }
+}
+```
+
+**Light by day, dark by night.** Give a scheme a pair from the other side and
+hand follows the desktop as it turns, live, in every tab: the XDG portal's
+colour scheme on Linux (GNOME, KDE, Hyprland, sway...), Auto appearance on
+macOS, and the apps' light/dark setting on Windows. Programs that ask (mode
+2031: Neovim, Helix) are told when it changes, and `CSI ? 996 n` answers from
+the scheme in use.
+
+```
+colors {
+  scheme "Catppuccin Mocha"
+  pair "Catppuccin Latte"
 }
 ```
 

@@ -352,12 +352,13 @@ void Term::resize(int cols, int rows) {
 
 // ── keys ───────────────────────────────────────────────────────────────────
 
-void Term::set_palette(const Palette& pal) {
+std::string Term::set_palette(const Palette& pal) {
     auto& s = p_->m.screen;
     Impl::set_base(s, pal);   // a new scheme: the app's own colours (OSC 4/10/11...) give way to it
     p_->m.cfg.default_fg = rgb_of(pal.fg);
     p_->m.cfg.default_bg = rgb_of(pal.bg);
     ++epoch_; ++content_epoch_; ++palette_epoch_;
+    return s.take_color_scheme_report();   // mode 2031: nvim, helix... re-read the paper
 }
 
 Term::Overrides Term::overrides() const {

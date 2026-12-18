@@ -207,7 +207,7 @@ endif()
 # Which OS: mayag's one answer (MAYAG_SYSTEM: apple | windows | freedesktop |
 # other), never WIN32 / APPLE again here.
 if(MAYAG_SYSTEM STREQUAL "windows")
-    target_link_libraries(hand_core PUBLIC shell32 ole32)   # shell32 + ole32: ShellExecute for links (proc::open_url)
+    target_link_libraries(hand_core PUBLIC shell32 ole32 advapi32)   # shell32 + ole32: ShellExecute for links (proc::open_url); advapi32: the light/dark key (core/appearance.cpp)
     # The manifest + version block (res/windows): no stray console from
     # Explorer, per-monitor DPI before the first window, and the UTF-8 code
     # page -- every std::string in hand is UTF-8, and with this so are the

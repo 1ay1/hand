@@ -238,6 +238,9 @@ int main(int argc, char** argv) {
     // ... and font.antialias / font.look: HAND_ANTIALIAS=0|1|2 HAND_LOOK=0|1
     if (const char* aa = std::getenv("HAND_ANTIALIAS"); aa && *aa && mode != Mode::window) cfg.font_antialias = std::clamp(*aa - '0', 0, 2);
     if (const char* lk = std::getenv("HAND_LOOK"); lk && *lk && mode != Mode::window) cfg.font_look = std::clamp(*lk - '0', 0, 1);
+    // ... and a scheme pair's side: HAND_APPEARANCE=light|dark (scripted runs never ask the desktop)
+    if (const char* ap = std::getenv("HAND_APPEARANCE"); ap && *ap && mode != Mode::window)
+        cfg.desktop = std::string_view{ap} == "light" ? hand::Appearance::light : hand::Appearance::dark;
     // every installed family, for the font menus (the database is cached:
     // ~10 ms, no face opened); the chosen ones the stack is built with
     const auto system_ui = typo::system::ui_font_families();
@@ -259,7 +262,11 @@ int main(int argc, char** argv) {
             ac.font_loader = system_fonts ? +[] { return load_fonts(true); } : +[] { return load_fonts(false); };
             return mayag::run<hand::App>(std::move(ac), [cfg](std::shared_ptr<typo::FontStack> fonts) {
                 startup::mark("hand: fonts loaded");
-                return hand::App::Flags{cfg, std::move(fonts), hand::cli::read_env(false)};
+                // colors.pair: the desktop's side before the first frame (no flash of the
+                // other scheme); asked here, alongside the fonts, never on the window's path
+                hand::Config c = cfg;
+                if (c.scheme_pair >= 0) c.desktop = hand::appearance_now(std::chrono::milliseconds{80});
+                return hand::App::Flags{std::move(c), std::move(fonts), hand::cli::read_env(false)};
             });
         case Mode::headless:
             return hand::cli::run_scripted(std::move(ac), {cfg, scripted_fonts, hand::cli::read_env(true)}, size, {});

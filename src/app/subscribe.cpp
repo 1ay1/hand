@@ -28,6 +28,8 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
         if (se.pty) s.push_back(Sub::stream("pty." + std::to_string(se.sid.get()), fx::read_pty, se.pty.share(), se.sid));
     });
     if (m.tab_count() > 1) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));   // activity sparklines
+    // colors.pair: the desktop's light / dark, watched only while there is a pair to switch to
+    if (m.cfg.scheme_pair >= 0 && m.env.watch_desktop) s.push_back(Sub::stream("desktop", fx::watch_desktop));
     // (the blink is a one-shot timer the update seam re-arms each time its
     // phase restarts -- a key, output, focus -- and stops once it rests: an
     // idle window has no timer left and draws nothing)

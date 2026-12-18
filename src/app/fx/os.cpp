@@ -2,6 +2,7 @@
 
 #include "fx.hpp"
 
+#include <hand/core/appearance.hpp>
 #include <hand/core/proc.hpp>
 
 namespace hand::fx {
@@ -12,6 +13,10 @@ void open_url(std::string launcher, std::string url) {
     // many saved files) means "the system's opener": on a Mac that is `open`.
     if (launcher.empty() || launcher == "xdg-open") return proc::open_url(url);
     spawn_detached({launcher, url});
+}
+
+void watch_desktop(Sink out, std::stop_token st) {
+    watch_appearance(st, [&](Appearance a) { (void)out.send(App::Desktop{a}); });
 }
 
 }  // namespace hand::fx

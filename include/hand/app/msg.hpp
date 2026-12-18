@@ -226,6 +226,9 @@ struct ThemeAct {
         duplicate,    ///< a copy of the theme in use, picked
         remove,       ///< delete the theme in use; its base scheme is picked
         undo, redo,
+        paste,        ///< read the clipboard for a scheme (then import)
+        import,       ///< `text`: a scheme from another terminal (theme::parse_scheme) becomes a theme, picked
+        copy,         ///< the theme in use to the clipboard, as hand.vibe writes it
     };
     Do            what = Do::pick;
     int           slot = -1;
@@ -234,7 +237,9 @@ struct ThemeAct {
     bool          held = false;
     std::string   text;
 };
-using WindowMsg = std::variant<RequestQuit, WindowAct, Panel, ToggleSettings, FontIn, ThemeAct>;
+/// The desktop turned light or dark (or said so first): a scheme pair follows.
+struct Desktop { Appearance now = Appearance::unknown; };
+using WindowMsg = std::variant<RequestQuit, WindowAct, Panel, ToggleSettings, FontIn, ThemeAct, Desktop>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

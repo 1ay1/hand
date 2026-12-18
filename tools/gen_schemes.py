@@ -21,9 +21,10 @@ cursor's text colour and the selection's foreground, or kUnset when the theme
 leaves them to the terminal.
 
 Upstream colours are kept as they are, with one exception: a selection
-background that is invisible (on the paper, or under the ink) is replaced by
-30% of the accent over the paper -- and then the theme's selection foreground,
-chosen for the other background, is dropped (kUnset).
+background that is invisible (on the paper, or under the text drawn on it:
+the theme's selection foreground, else the ink) is replaced by 30% of the
+accent over the paper -- and then the theme's selection foreground, chosen
+for the other background, is dropped (kUnset).
 
 Schemes whose ink/paper contrast is below MIN_INK_CONTRAST are unreadable and
 left out; the header lists them. A validation report (WCAG contrast, cursor
@@ -227,7 +228,10 @@ def main() -> int:
         sel = p.get("selection-background", None)
         sel_fg = p.get("selection-foreground", UNSET)
         derived = False
-        if sel is None or contrast(sel, bg) < 1.05 or contrast(sel, fg) < 2.5:
+        # the selection is read with the theme's own selection text when it has one
+        # (a light selection under dark text on a dark scheme is a choice, not a bug)
+        sel_text = fg if sel_fg == UNSET else sel_fg
+        if sel is None or contrast(sel, bg) < 1.05 or contrast(sel, sel_text) < 2.5:
             # derive: 30% of the accent over the paper
             a = accent_of(p)
             sel = 0

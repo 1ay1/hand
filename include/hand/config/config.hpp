@@ -6,6 +6,7 @@
 // settings panel (mayag settings_panel), reads and writes ~/.config/hand/
 // hand.vibe, and validates input. Adding a setting is adding a row.
 
+#include <hand/core/appearance.hpp>
 #include <hand/core/palette.hpp>
 
 #include <mayag/widget/settings_panel.hpp>
@@ -113,6 +114,12 @@ struct Config {
     /// The user's own themes (hand.vibe: themes { "Name" { ... } }), made
     /// in the settings' Theme page. scheme >= the catalogue's size picks one.
     std::vector<UserTheme> themes;
+    /// colors.pair: a second scheme for the desktop's other side -- a light
+    /// one to a dark scheme, or a dark one to a light -- that hand switches
+    /// to and back as the desktop turns (appearance.hpp). -1 = none.
+    int   scheme_pair = -1;
+    /// The desktop's light / dark now: watched while a pair is set. Never saved.
+    Appearance desktop = Appearance::unknown;
     bool  bold_is_bright = true;
     float min_contrast = 1.0f;      ///< every glyph at least this contrast on its background (1 = the scheme as is)
     float dim_unfocused = 0.0f;
@@ -231,8 +238,19 @@ bool setting_apply(Config& c, const mayag::dsl::SettingEdit& e);
 [[nodiscard]] Palette preset_palette(std::size_t i);
 /// The index of a catalogue scheme by name (exact, then case-insensitive), or -1.
 [[nodiscard]] int preset_find(std::string_view name);
-/// The scheme in use: its index in catalogue-then-themes order.
+/// The scheme in use: its index in catalogue-then-themes order (colors.scheme,
+/// or colors.pair while the desktop is on the pair's side).
 [[nodiscard]] std::size_t scheme_in_use(const Config& c);
+/// The pair is the one in use now (the desktop turned to its side).
+[[nodiscard]] bool pair_in_use(const Config& c);
+/// Pick scheme `i` (catalogue-then-themes) for the side in use: the pair
+/// while it is, else colors.scheme.
+void set_scheme_in_use(Config& c, std::size_t i);
+/// Delete the user's theme `t` (an index into themes): whatever picked it
+/// (the scheme, the pair) goes to its base scheme.
+void remove_theme(Config& c, std::size_t t);
+/// A light scheme by index (catalogue-then-themes).
+[[nodiscard]] bool scheme_is_light(const Config& c, std::size_t i);
 /// The user's theme in use, or nullptr when it is a catalogue scheme.
 [[nodiscard]] const UserTheme* theme_in_use(const Config& c);
 [[nodiscard]] UserTheme* theme_in_use(Config& c);

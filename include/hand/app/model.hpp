@@ -51,6 +51,9 @@ struct Env {
     /// themselves carry theirs (Mods.keymap); a test sets this to draw the
     /// other platform's hints on any machine.
     mayag::Keymap keymap = mayag::native_keymap();
+    /// The desktop's light / dark is watched (colors.pair). Off in scripted
+    /// runs: they are told it (HAND_APPEARANCE, Desktop messages).
+    bool          watch_desktop = true;
 };
 
 /// The window: config, its tabs, and what sits over and beside them.

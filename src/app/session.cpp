@@ -127,7 +127,7 @@ void App::apply(Model& m, const Config& before) {
     if (c.ui_font_size != before.ui_font_size) m.ui_font_size = c.ui_font_size;
     if (const Palette p = palette_of(c); !(p == m.palette)) {   // another scheme, or a colour of this one edited
         m.palette = p;
-        m.each_session([&](Session& s) { if (s.term) { s.term->set_palette(m.palette); s.grid_key = 0; } });
+        m.each_session([&](Session& s) { if (s.term) { s.input += s.term->set_palette(m.palette); s.grid_key = 0; } });
     }
     if (c.bold_is_bright != before.bold_is_bright)
         m.each_session([&](Session& s) { if (s.term) { s.term->set_bold_is_bright(c.bold_is_bright); s.grid_key = 0; } });

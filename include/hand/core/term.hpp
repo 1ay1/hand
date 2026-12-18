@@ -82,8 +82,10 @@ class Term {
     /// Cells moved by re-wraps so far (history + screen, per resize): the
     /// cost a caller must keep out of interactive frames.
     [[nodiscard]] std::uint64_t reflowed_cells() const noexcept { return reflowed_cells_; }
-    /// Swap the colour scheme live (keeps colours the app set via OSC 4).
-    void set_palette(const Palette& p);
+    /// Swap the colour scheme live (the app's OSC 4/10/11... give way to it).
+    /// Returns what the program is owed for it: the DSR 997 light/dark notice
+    /// when it asked (mode 2031) and the scheme changed sides; else empty.
+    [[nodiscard]] std::string set_palette(const Palette& p);
     /// What the program running here set over the scheme: OSC 10 / 11 / 12 /
     /// 17 / 19 (text, paper, cursor, selection), and DECSCNM (?5, the screen
     /// in reverse). The view draws them; a scheme change clears them.

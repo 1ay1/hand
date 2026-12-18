@@ -7,6 +7,8 @@
 #include <hand/core/palette.hpp>
 
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace hand::theme {
@@ -55,5 +57,20 @@ struct Lch { float l = 0.0f, c = 0.0f, h = 0.0f; };
 [[nodiscard]] Palette brights_from_normals(Palette p);
 /// `light` from the paper.
 void settle(Palette& p);
+
+/// A scheme pasted from anywhere: hand.vibe's themes block, kitty, Ghostty,
+/// Alacritty (TOML or YAML), Windows Terminal (JSON), Xresources, base16
+/// (YAML), or an iTerm2 .itermcolors file. Needs
+/// the text, the paper and the eight normal colours; the brights default to
+/// the normals, the cursor to the text, the selection to a mix of the two.
+struct Imported {
+    Palette     pal;
+    std::string name;     ///< as the text names it ("" when it does not)
+    std::string format;   ///< what it was read as: "kitty", "iTerm2", ...
+};
+[[nodiscard]] std::optional<Imported> parse_scheme(std::string_view text);
+/// A theme as hand.vibe writes it (themes { "name" { ... } }): what Copy
+/// puts on the clipboard; parse_scheme reads it back.
+[[nodiscard]] std::string to_vibe(std::string_view name, std::string_view base, const Palette& p);
 
 }  // namespace hand::theme

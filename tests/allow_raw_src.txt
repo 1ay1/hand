@@ -17,3 +17,8 @@ core/pty_win.cpp: thread mutex
 # POSIX exec* takes char* const argv[]; the strings outlive the call and exec
 # never writes them. The C API's signature, not a mutation.
 core/pty.cpp: const_cast
+
+# The self-test's stand-in session bus (colors.pair's portal client): one
+# thread answers as the D-Bus daemon would while the client runs on the test's
+# own; joined before the check reads what it saw (every wait in it bounded).
+cli/checks/desktop_pair.cpp: thread

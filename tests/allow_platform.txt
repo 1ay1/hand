@@ -14,3 +14,7 @@ src/cli/checks/pty.cpp: 2
 # --cat-v as a run mode: the console headers for raw mode.
 src/cli/shots.cpp: 1
 src/main.cpp: 1
+
+# colors.pair's portal client is freedesktop's alone: its check runs against
+# a stand-in session bus on a unix socket (macOS and Windows read a preference).
+src/cli/checks/desktop_pair.cpp: 1

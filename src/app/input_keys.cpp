@@ -43,6 +43,20 @@ static std::optional<App::Msg> theme_key(const Model& m, Key key, Mods md) {
     const auto go = [](int i) { return App::Msg{A{.what = D::pick, .slot = kOrder[std::clamp(i, 0, 21)]}}; };
     if ((md.ctrl || md.super) && key == Key::z) return A{.what = md.shift ? D::redo : D::undo};
     if ((md.ctrl || md.super) && key == Key::y) return A{.what = D::redo};
+    // a scheme from another terminal, pasted; this one copied out (as hand.vibe writes it)
+    if ((md.ctrl || md.super) && !md.alt && key == Key::v) return A{.what = D::paste};
+    if ((md.ctrl || md.super) && !md.alt && key == Key::c) return A{.what = D::copy};
+    // the picker from the keyboard: shift+arrows hue and lightness, alt+up/down chroma;
+    // a run of nudges is one undo step (held), ended by any other act
+    const bool lr = key == Key::left || key == Key::right, ud = key == Key::up || key == Key::down;
+    const float sign = key == Key::right || key == Key::up ? 1.0f : -1.0f;
+    if (md.shift && !md.ctrl && !md.super && !md.alt && (lr || ud)) {
+        A a{.what = D::lch, .l = ed.l, .c = ed.c, .h = ed.h, .held = true};
+        if (lr) a.h += sign * 2.0f; else a.l += sign * 0.01f;
+        return a;
+    }
+    if (md.alt && !md.ctrl && !md.super && !md.shift && ud)
+        return A{.what = D::lch, .l = ed.l, .c = std::max(ed.c + sign * 0.005f, 0.0f), .h = ed.h, .held = true};
     if (md.ctrl || md.super || md.alt) return std::nullopt;
     switch (key) {
         case Key::left: return go(at - 1);
