@@ -238,10 +238,17 @@ void minimap(std::vector<Node>& layers, const Ctx& c, const Model& m, const Term
                             : cmd.exit_code != 0 ? ScrollbackSpan::Kind::error : ScrollbackSpan::Kind::ok});
     }
     const float hgt = m.size.y;
-    sb.rest_width = kMinimapRest;
-    sb.expanded = m.minimap.width > kMinimapRest + 0.5f;
-    sb.width = std::max(m.minimap.width, kMinimapRest);
+    const float rest = mm_rest(m.cfg);
+    sb.rest_width = rest;
+    sb.expanded = m.minimap.width > rest + 0.5f;
+    sb.width = std::max(m.minimap.width, rest);
     sb.line_px = 2.0f;
+    sb.text = m.cfg.minimap_text;
+    sb.status = m.cfg.minimap_status;
+    sb.prompts = m.cfg.minimap_prompts;
+    sb.matches = m.cfg.minimap_matches;
+    sb.shade = std::clamp(m.cfg.minimap_shade, 0.0f, 0.8f);
+    sb.opacity = std::clamp(m.cfg.minimap_opacity, 0.3f, 1.0f);
     const float used = std::min(hgt, scrollback_scale(sb, hgt) * static_cast<float>(std::max(info.total, 1)));
     sb.buckets = scrollback_buckets(info.total, used, 2.0f);
     sb.runs = se.term->minimap(sb.buckets);
@@ -358,7 +365,7 @@ static Node other_pane(const Ctx& c, const Model& m, const Session& se, Vec2 roo
     const Config& cfg = m.cfg;
     const TermGrid& grid = snapshot(m, se, false);
     // centred in its room, as fit() centres the focused pane
-    const float strip = cfg.minimap ? kMinimapRest : 0.0f;
+    const float strip = mm_reserve(cfg);
     const float side_gap = cfg.padding + (cfg.shell_marks ? 10.0f : 0.0f);
     const float avail = std::max(room.x - strip - 2.0f * side_gap, m.metrics.cell_w);
     const int cols = se.term ? se.term->cols() : 2;

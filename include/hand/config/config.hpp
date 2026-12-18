@@ -138,7 +138,17 @@ struct Config {
     bool  minimap = true;
     bool  smooth_scroll = true;     ///< glide through history, pixel by pixel
     float live_tail = 4.0f;         ///< rows of live output kept at the bottom while scrolled back (0 = off)
-    bool  peek = true;              ///< hovering the minimap previews the command and lines there           ///< scrollbar map: prompts, failures, search hits
+    bool  peek = true;              ///< hovering the minimap previews the command and lines there
+    // the minimap: scrollback.minimap_* (src/config/settings.cpp)
+    int   minimap_open = 0;         ///< 0 on hover, 1 always (the grid gives it room), 2 never (a slim scrollbar)
+    float minimap_width = 96.0f;    ///< open, px
+    float minimap_rest = 14.0f;     ///< at rest, px: the strip the grid gives up
+    bool  minimap_text = true;      ///< the history's own text in its colours (off: marks only)
+    bool  minimap_status = true;    ///< a stripe per command: green ok, red failed, blue running
+    bool  minimap_prompts = true;   ///< a line at each prompt, open
+    bool  minimap_matches = true;   ///< search hits on the right edge
+    float minimap_shade = 0.38f;    ///< open: dims the history outside the view, 0..0.8
+    float minimap_opacity = 0.97f;  ///< open: its background over the terminal
     // shell
     bool  shell_integration = true; ///< inject OSC 133/7 into fish/zsh/bash
     bool  shell_marks = true;       ///< prompt marks in the gutter

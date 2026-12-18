@@ -4,6 +4,7 @@
 
 #include <hand/app.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <stop_token>
@@ -17,7 +18,18 @@ namespace hand::detail {
 using mayag::Sink;
 using mayag::FontFamily;
 
-inline constexpr float kMinimapRest = 14.0f, kMinimapOpen = 96.0f;
+/// The minimap's widths, from the settings (scrollback.minimap_*): at rest,
+/// open ("never" opens no wider than at rest), where it's heading now, and
+/// what the grid gives up for it (all of it when it's always open: the map
+/// never covers text then).
+inline float mm_rest(const Config& c) { return std::clamp(c.minimap_rest, 4.0f, 24.0f); }
+inline float mm_open(const Config& c) {
+    return c.minimap_open == 2 ? mm_rest(c) : std::max(std::clamp(c.minimap_width, 48.0f, 240.0f), mm_rest(c));
+}
+inline float mm_goal(const Model& m) {
+    return m.cfg.minimap_open == 1 || (m.cfg.minimap_open == 0 && m.minimap.open) ? mm_open(m.cfg) : mm_rest(m.cfg);
+}
+inline float mm_reserve(const Config& c) { return !c.minimap ? 0.0f : c.minimap_open == 1 ? mm_open(c) : mm_rest(c); }
 /// The settings page's widest: past it, a centred column (sidebar + rows).
 inline constexpr float kSettingsColumn = 920.0f;
 

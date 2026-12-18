@@ -1,7 +1,7 @@
 // hand::cli::checks — every setting, stepped through the panel, takes effect.
 
 #include "suites.hpp"
-#include "../../app/detail.hpp"   // kMinimapRest
+#include "../../app/detail.hpp"   // mm_reserve, mm_open
 
 #include <algorithm>
 #include <cmath>
@@ -68,11 +68,30 @@ void every_setting([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Che
         // of column 0 equals the gap right of the last column (to the minimap
         // strip), within the one pixel a centred half-cell rounds by
         const float gutter = mm.cfg.shell_marks ? 10.0f : 0.0f;
-        const float strip = mm.cfg.minimap ? hand::detail::kMinimapRest : 0.0f;
+        const float strip = hand::detail::mm_reserve(mm.cfg);
         const float left = mm.metrics.origin_x - gutter;
         const float right = mm.size.x - strip - (mm.metrics.origin_x + static_cast<float>(mm.metrics.fit_cols) * mm.metrics.cell_w) - gutter;
         ok(left >= mm.cfg.padding && mm.cfg.padding != d.padding, "window.padding moves the grid");
         ok(std::fabs(left - right) <= 1.0f, "the grid sits centred: the same space left and right");
+    }
+    {   // stepped once, scrollback.minimap_open is "always" (and the loop turned
+        // the minimap off): on again, through the panel, the grid gives up the
+        // map's whole open width -- it never covers text -- and stays centred
+        const auto sp = hand::setting_specs(rt.model().cfg);
+        std::size_t on = sp.size();
+        for (std::size_t k = 0; k < sp.size(); ++k) if (sp[k].section == "scrollback" && sp[k].key == "minimap") on = k;
+        rt.send(hand::App::Msg{hand::App::Panel{dsl::SettingsOp{[on](dsl::SettingsPanelState& x) {
+            x.out.push_back({SE::Op::set, on, 1.0f, 0});
+        }}}});
+        for (int f = 0; f < 4; ++f) rt.tick();
+        const auto& m2 = rt.model();
+        const float gutter = m2.cfg.shell_marks ? 10.0f : 0.0f;
+        const float strip = hand::detail::mm_reserve(m2.cfg);
+        const float left = m2.metrics.origin_x - gutter;
+        const float right = m2.size.x - strip - (m2.metrics.origin_x + static_cast<float>(m2.metrics.fit_cols) * m2.metrics.cell_w) - gutter;
+        ok(m2.cfg.minimap && m2.cfg.minimap_open == 1 && strip == hand::detail::mm_open(m2.cfg) && strip > hand::detail::mm_rest(m2.cfg) &&
+               std::fabs(left - right) <= 1.0f && right >= 0.0f,
+           "scrollback.minimap_open always: the grid makes room for the whole map");
     }
     ok(mm.palette.bg != hand::palette_of(d).bg, "colors.scheme recolours the terminal");
     ok(mm.tab().grid && mm.tab().grid->cursor_shape != dsl::TermCursorShape::block, "cursor.style reaches the cursor");

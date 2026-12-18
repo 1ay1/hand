@@ -1352,7 +1352,9 @@ if (shot == "minimap") {
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
         (void)m.tab().term->search("FAILED");
         m.tab().term->set_scroll_offset(120); m.tab().scroll_d = m.tab().scroll_goal = 120.0f; m.tab().scroll_applied = 120;
-        m.minimap.open = true; m.minimap.width = 96.0f;
+        // open as the settings open it (HAND_MINIMAP_REST: the resting strip, scrolled back)
+        m.minimap.open = !std::getenv("HAND_MINIMAP_REST");
+        m.minimap.width = m.minimap.open ? hand::detail::mm_goal(m) : hand::detail::mm_rest(m.cfg);
         m.tab().tail_t = 1.0f; m.tab().new_below = 3; }}});
     if (std::getenv("HAND_PEEK"))
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
@@ -1385,7 +1387,7 @@ if (shot == "panes") {   // a tab in three panes: a shell, a build log, a listin
     rt.window().drive_frames(false);
 }
 if (shot == "minimap-short")
-    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.minimap.open = true; m.minimap.width = 96.0f; }}});
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.minimap.open = true; m.minimap.width = hand::detail::mm_goal(m); }}});
 if (shot.rfind("fx-", 0) == 0) {
     static const char* fxn[] = {"none", "ripple", "sonicboom", "wireframe", "pixiedust", "railgun", "torpedo", "fireworks"};
     int k = 0;

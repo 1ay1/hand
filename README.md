@@ -58,7 +58,10 @@ workspace manager. Open it and you get a shell, with nothing in the way.
 - **Trackpad scrolling that follows your fingers 1:1** and coasts out like
   the system's own, through scrollback of any length.
 - **A minimap** of your whole history at the edge: hover to peek anywhere,
-  click to jump there.
+  click to jump there. Every part of it is a setting (Settings → Terminal, or
+  `scrollback { minimap_* }` in hand.vibe): when it opens (on hover, always,
+  never), how wide, and whether it draws the text, the command stripes, the
+  prompt lines and the search hits.
 - **A live tail.** Scroll back while a build runs and its newest lines stay
   in view at the bottom.
 

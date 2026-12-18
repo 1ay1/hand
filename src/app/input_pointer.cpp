@@ -75,7 +75,7 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
     e.position.y -= term_top(m);   // terminal coordinates from here on
     e.position.x -= term_left(m);
     if (m.settings.open || se.page()) return std::nullopt;   // a page tab: its widgets' own handlers
-    if (minimap_on(m) && e.position.x > m.size.x - std::max(m.minimap.width, kMinimapRest)) return std::nullopt;   // the minimap's
+    if (minimap_on(m) && e.position.x > m.size.x - std::max(m.minimap.width, mm_rest(m.cfg))) return std::nullopt;   // the minimap's
     const int col = cell_of(e.position.x, m.metrics.origin_x, m.metrics.cell_w, se.term->cols());
     const int row = cell_of(e.position.y, m.metrics.origin_y, m.metrics.cell_h, se.term->rows());
     const int btn = e.button == MouseButton::left ? 0 : e.button == MouseButton::middle ? 1 : e.button == MouseButton::right ? 2 : -1;
@@ -158,8 +158,8 @@ std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
         return MinimapHover{false, std::nullopt};
     if (minimap_on(m) && se.mouse_button < 0 && !se.selecting) {
         const bool adjacent = in_pane && !in_corner(m, e_win.position)   // the buttons beside it are theirs
-                           && e.position.x > m.size.x - (m.minimap.open ? kMinimapOpen + 8.0f : kMinimapRest + 4.0f);
-        const bool over = adjacent && e.position.x > m.size.x - std::max(m.minimap.width, kMinimapRest);
+                           && e.position.x > m.size.x - (m.minimap.open ? mm_open(m.cfg) + 8.0f : mm_rest(m.cfg) + 4.0f);
+        const bool over = adjacent && e.position.x > m.size.x - std::max(m.minimap.width, mm_rest(m.cfg));
         const float y = over ? e.position.y : -1.0f;
         if (adjacent != m.minimap.open || y != m.minimap.hover_y) return MinimapHover{adjacent, y >= 0.0f ? std::optional<float>{y} : std::nullopt};
         if (adjacent) return std::nullopt;

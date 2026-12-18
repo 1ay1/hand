@@ -68,7 +68,7 @@ void App::fit(Model& m) {
     // its own (the configured minimap, not whether it shows: entering a
     // full-screen program must not resize it), and the leftover fraction of a
     // cell is split evenly.
-    const float strip = m.cfg.minimap ? detail::kMinimapRest : 0.0f;
+    const float strip = detail::mm_reserve(m.cfg);
     const float side_gap = pad + gutter;
     const float avail = std::max(m.size.x - strip - 2.0f * side_gap, cw);
     const int cols = std::max(2, static_cast<int>(avail / cw));
@@ -813,7 +813,7 @@ App::Cmd App::update(Model& m, Tick t) {
     }
     ease_panes(m, t.dt);   // a new split slides open; inactive panes fade back
     {   // the minimap slides open / shut
-        const float goal = m.minimap.open ? kMinimapOpen : kMinimapRest;
+        const float goal = mm_goal(m);
         m.minimap.width += (goal - m.minimap.width) * (1.0f - std::exp(-static_cast<float>(t.dt) * 22.0f));
         if (std::fabs(goal - m.minimap.width) < 0.3f) m.minimap.width = goal;
     }

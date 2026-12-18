@@ -127,7 +127,7 @@ std::string busy_of(const Model& m, const Session& se, std::string* elapsed) {
 
 bool minimap_on(const Model& m) { return m.cfg.minimap && m.tab().term && !m.tab().term->alt_screen(); }
 
-float minimap_w(const Model& m) { return minimap_on(m) ? std::max(m.minimap.width, kMinimapRest) : 0.0f; }
+float minimap_w(const Model& m) { return minimap_on(m) ? std::max(m.minimap.width, mm_rest(m.cfg)) : 0.0f; }
 
 bool corner_buttons(const Model& m) { return !m.cfg.decorations && m.strip.t <= 0.0f; }
 
