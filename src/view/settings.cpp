@@ -58,7 +58,7 @@ namespace view {
 SettingsPanelProps settings_props(const Ctx& c, const Model& m) {
     const std::string cfgp = detail::short_path(m, m.env.config_path);
     return SettingsPanelProps{.title = "hand", .subtitle = "terminal settings", .brand = "h",
-                              .logo = hand_mark(c, 44.0f, {.cursor = m.cursor_on, .roundness = m.cfg.roundness}),
+                              .logo = hand_mark(c, 44.0f, {.lit = m.cursor_on, .roundness = m.cfg.roundness}),
                               .footer = cfgp,
                               .width = std::min(960.0f, m.win.x - 48.0f),
                               .height = std::min(680.0f, m.win.y - 48.0f)};
