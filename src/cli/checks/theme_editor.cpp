@@ -60,6 +60,21 @@ void theme_editor([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
         g = t.snapshot();
         ok(g.lines[0].cells[0].fg == pal.ansi[1], "bold is bright off: bold red stays red");
     }
+    // ── black is the paper: cmatrix paints SGR 40 everywhere; on a dark scheme that is the window's own ──
+    {
+        hand::Palette pal = hand::palette_of(hand::reference_config());
+        pal.bg = 0x101418; pal.fg = 0xE0E0E0; pal.ansi[0] = 0xA9A19F;   // a grey black, as some schemes have
+        hand::Term t{20, 3, pal};
+        t.set_black_is_paper(true);
+        (void)t.feed("\x1b[32;40mX\x1b[48;5;0mY\x1b[41mZ\x1b[48;2;0;0;0mW");
+        auto g = t.snapshot();
+        const auto& r = g.lines[0].cells;
+        ok(r[0].default_bg && r[1].default_bg && !r[2].default_bg && r[2].bg == pal.ansi[1] && !r[3].default_bg && r[3].bg == 0,
+           "black is the paper: SGR 40 and 48;5;0 draw as the window's own (see-through), red and an exact #000 as named");
+        t.set_black_is_paper(false);
+        g = t.snapshot();
+        ok(!g.lines[0].cells[0].default_bg && g.lines[0].cells[0].bg == pal.ansi[0], "off: the scheme's black, opaque");
+    }
     // ── a program's own colours over the scheme, and the way back to it ──
     {
         const hand::Palette pal = hand::palette_of(hand::reference_config());

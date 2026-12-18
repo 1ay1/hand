@@ -193,6 +193,13 @@ colors {
 }
 ```
 
+**Black is the paper.** Programs like cmatrix and many TUIs paint their
+background in ANSI black (`ESC[40m`), not the terminal's own background. On a
+dark scheme hand draws that black as the window's background, so it matches
+and stays see-through on a translucent window (kitty's
+`transparent_background_colors`, on by default). `colors.black_is_paper false`
+gives the scheme's black, opaque.
+
 ## Install
 
 Grab hand for your platform from the [**latest release**](https://github.com/1ay1/hand/releases/latest):

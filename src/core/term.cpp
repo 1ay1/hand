@@ -148,7 +148,11 @@ bool toe_key(mayag::Key key, mayag::KeyLocation loc, char32_t typed, char32_t un
 }
 
 /// One toe cell as a mayag cell: text (with combining marks), colours, attributes.
-void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::term::Cell& cell, dsl::TermCell& d, bool bold_bright) {
+/// `black_paper`: a background in ANSI black (SGR 40, 48;5;0) is drawn as the
+/// paper itself -- see-through on a translucent window -- not as a slab of
+/// the scheme's black (colors.black_is_paper; dark schemes).
+void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::term::Cell& cell, dsl::TermCell& d, bool bold_bright,
+                  bool black_paper) {
     using toe::term::Attr;
     using toe::term::has;
     if (cell.spacer()) {
@@ -176,7 +180,8 @@ void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::ter
         d.fg = u32(pal.resolve(fg, true));
         d.default_fg = false;
     }
-    if (!pen.bg.is<toe::term::DefaultColor>()) {
+    const auto ix = pen.bg.as<toe::term::IndexedColor>();
+    if (!pen.bg.is<toe::term::DefaultColor>() && !(black_paper && ix && ix->index == 0)) {
         d.bg = u32(pal.resolve(pen.bg, false));
         d.default_bg = false;
     }
@@ -379,6 +384,12 @@ void Term::set_bold_is_bright(bool on) {
     if (bold_bright_ == on) return;
     bold_bright_ = on;
     ++epoch_; ++content_epoch_; ++palette_epoch_;   // every row's colours: drawn again
+}
+
+void Term::set_black_is_paper(bool on) {
+    if (black_paper_ == on) return;
+    black_paper_ = on;
+    ++epoch_; ++content_epoch_; ++palette_epoch_;
 }
 
 void Term::set_prompt_protect(bool on) { p_->m.cfg.protect_prompt_on_resize = on; }
@@ -949,7 +960,7 @@ dsl::TermGrid Term::grid_at(std::int64_t first_abs, int rows, int max_cols) cons
         out.resize(static_cast<std::size_t>(g.cols));
         const auto cells = s.abs_row_cells(first_abs + r);
         for (int c = 0; c < g.cols && c < static_cast<int>(cells.size()); ++c)
-            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], out[static_cast<std::size_t>(c)], bold_bright_);
+            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], out[static_cast<std::size_t>(c)], bold_bright_, black_paper_);
     }
     // prompt marks in the peek too -- their rows are the NORMAL screen's; the
     // alternate screen (vim, htop, cmatrix) has its own rows and no prompts
@@ -1020,7 +1031,7 @@ dsl::TermGrid Term::snapshot(bool above) const {
                 hit_start = -1;
             }
             if (c >= static_cast<int>(cells.size())) continue;
-            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], d, bold_bright_);
+            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], d, bold_bright_, black_paper_);
             if ((d.flags & dsl::term_attr::blink) != 0 && !d.text.empty() && d.text != " ") g.lines[static_cast<std::size_t>(r)].blinks = true;
         }
         if (sel_start >= 0) g.selection.push_back({r, sel_start, g.cols - sel_start});

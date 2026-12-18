@@ -121,6 +121,11 @@ struct Config {
     /// The desktop's light / dark now: watched while a pair is set. Never saved.
     Appearance desktop = Appearance::unknown;
     bool  bold_is_bright = true;
+    /// A program's ANSI-black background (SGR 40: cmatrix, meters, TUIs) is
+    /// drawn as the paper on a dark scheme -- see-through on a translucent
+    /// window, as kitty's transparent_background_colors / Ghostty's
+    /// background-opacity-cells. Off: the scheme's black, opaque.
+    bool  black_is_paper = true;
     float min_contrast = 1.0f;      ///< every glyph at least this contrast on its background (1 = the scheme as is)
     float dim_unfocused = 0.0f;
     // cursor
