@@ -1,8 +1,8 @@
 <h1 align="center">hand</h1>
 
 <p align="center">
-  <b>Probably the most beautiful terminal in the world. Definitely the fastest.</b><br>
-  <b>A terminal, and only a terminal.</b>
+  <b>A terminal, and only a terminal.</b><br>
+  <b>Probably the most beautiful in the world. Definitely the fastest.</b>
 </p>
 
 <p align="center">

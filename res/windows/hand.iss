@@ -56,7 +56,7 @@ Source: "{#Src}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Src}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\hand"; Filename: "{app}\hand.exe"; WorkingDir: "{%USERPROFILE}"; Comment: "Probably the most beautiful terminal in the world. Definitely the fastest."
+Name: "{autoprograms}\hand"; Filename: "{app}\hand.exe"; WorkingDir: "{%USERPROFILE}"; Comment: "A terminal, and only a terminal. Probably the most beautiful in the world. Definitely the fastest."
 Name: "{autodesktop}\hand"; Filename: "{app}\hand.exe"; WorkingDir: "{%USERPROFILE}"; Tasks: desktopicon
 
 [Run]

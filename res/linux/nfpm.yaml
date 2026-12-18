@@ -8,8 +8,8 @@ section: x11
 priority: optional
 maintainer: Ayush Bhat <tfeayush@gmail.com>
 description: |
-  Probably the most beautiful terminal in the world. Definitely the fastest.
   A terminal, and only a terminal.
+  Probably the most beautiful in the world. Definitely the fastest.
   GPU-drawn glass, 1:1 trackpad scrolling, tabs, splits, hints and 913 schemes.
 vendor: hand
 homepage: https://github.com/1ay1/hand
