@@ -24,6 +24,37 @@ using namespace mayag;
 using namespace mayag::dsl;
 using namespace hand::detail;
 
+/// The Theme page's keys: its open field first, then the palette under the
+/// arrows, undo, and delete for "back to the base scheme's".
+static std::optional<App::Msg> theme_key(const Model& m, Key key, Mods md) {
+    using D = App::ThemeAct::Do;
+    using A = App::ThemeAct;
+    const auto& ed = m.settings.theme;
+    if (ed.field != ThemeEditor::Field::none) {
+        if (key == Key::escape) return A{.what = D::field, .slot = 0};
+        if (key == Key::enter) return A{.what = D::commit};
+        if (key == Key::backspace) return A{.what = D::erase};
+        if (!md.ctrl && !md.super && !md.alt) return App::Swallow{};
+        return std::nullopt;
+    }
+    // the chips in reading order: the scheme's six, then normal and bright
+    static constexpr int kOrder[] = {17, 16, 18, 19, 20, 21, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    const int at = static_cast<int>(std::ranges::find(kOrder, ed.slot) - std::begin(kOrder));
+    const auto go = [](int i) { return App::Msg{A{.what = D::pick, .slot = kOrder[std::clamp(i, 0, 21)]}}; };
+    if ((md.ctrl || md.super) && key == Key::z) return A{.what = md.shift ? D::redo : D::undo};
+    if ((md.ctrl || md.super) && key == Key::y) return A{.what = D::redo};
+    if (md.ctrl || md.super || md.alt) return std::nullopt;
+    switch (key) {
+        case Key::left: return go(at - 1);
+        case Key::right: return go(at + 1);
+        case Key::down: return go(at < 6 ? 6 : at + 8 > 21 ? at : at + 8);
+        case Key::up: return go(at < 6 ? at : at < 14 ? 0 : at - 8);
+        case Key::del: case Key::backspace: return A{.what = D::revert_slot};
+        case Key::enter: return A{.what = D::field, .slot = 1};
+        default: return std::nullopt;
+    }
+}
+
 /// The Mac's ⌘ shortcuts, as the chord hand already binds for the same
 /// action -- one implementation each. ⌘ never reaches the shell (it has no
 /// encoding), so a ⌘ key that maps to nothing is simply consumed.
@@ -76,6 +107,8 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     const KeyEvent k = mac.value_or(k_in);
     const Mods md = k.mods;
     if (md.ctrl && !md.shift && !md.alt && k.key == Key::comma) return ToggleSettings{};
+    if (m.settings.open && !m.dialog.ask && theme_page(m))
+        if (auto a = theme_key(m, k.key, md)) return std::move(*a);
     if (m.settings.open && !m.dialog.ask) {
         if (auto op = settings_panel_key(m.settings.ui, setting_specs(m.cfg), k.key, md)) return Panel{std::move(*op)};
         // a tab like any other: the window's chords (tabs, zoom) still work; nothing reaches a shell
@@ -200,6 +233,10 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
         for (std::size_t i = 0; i < se.hint->labels.size(); ++i)
             if (se.hint->labels[i] == typed) return HintPick{i, upper ? HintUse::insert : HintUse::act};
         return HintTyped{std::move(typed)};
+    }
+    if (m.settings.open && theme_page(m)) {   // the Theme page: its field, or # to type a hex
+        if (m.settings.theme.field != ThemeEditor::Field::none) return App::ThemeAct{.what = App::ThemeAct::Do::type, .text = t.text};
+        if (t.text == "#") return App::ThemeAct{.what = App::ThemeAct::Do::field, .slot = 1};
     }
     if (m.settings.open) {
         if (auto op = settings_panel_text(m.settings.ui, setting_specs(m.cfg), t.text)) return Panel{std::move(*op)};

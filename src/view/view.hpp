@@ -20,6 +20,10 @@ void overlays(const mayag::Ctx& c, const Model& m);
 /// widgets, so they compile in parallel).
 mayag::Node settings_page(const mayag::Ctx& c, const Model& m);   ///< settings_page.cpp: the settings tab
 void dialog(const mayag::Ctx& c, const Model& m);             ///< dialog.cpp
+/// settings_page's Theme page (theme_editor.cpp).
+[[nodiscard]] mayag::Node theme_editor(const mayag::Ctx& c, const Model& m);
+/// A terminal theme from a palette and the config (term_theme is this over m.palette).
+[[nodiscard]] mayag::dsl::TermTheme term_theme_of(const Palette& p, const Config& cfg);
 /// The settings panel's props.
 [[nodiscard]] mayag::dsl::SettingsPanelProps settings_props(const mayag::Ctx& c, const Model& m);
 

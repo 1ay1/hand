@@ -43,6 +43,7 @@ void caches_exact(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< every cache 
 void keystroke(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< a typed key's echo leaves nothing animating
 void tui_mouse(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< the mouse in a TUI: hover (1003) and drags (1002)
 void mac(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< the Mac: command shortcuts, the input method
+void theme_editor(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< colours: Oklch maths, bold is bright, the Theme page end to end
 void config_roundtrip(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< hand.vibe: every row survives save and load
 
 }  // namespace hand::cli::checks

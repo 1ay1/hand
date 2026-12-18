@@ -67,6 +67,7 @@ struct App {
     using Answer = msg::Answer;         using RememberToggle = msg::RememberToggle;
     using RequestQuit = msg::RequestQuit; using WindowAct = msg::WindowAct;
     using Panel = msg::Panel;           using ToggleSettings = msg::ToggleSettings;  using FontIn = msg::FontIn;
+    using ThemeAct = msg::ThemeAct;
     using Dropped = msg::Dropped;
     using Spawned = msg::Spawned;       using Probe = msg::Probe;           using Probed = msg::Probed;
     using ResizeSettle = msg::ResizeSettle;
@@ -123,6 +124,7 @@ struct App {
     static Cmd update(Model& m, RequestQuit);
     static Cmd update(Model&, WindowAct w) { return mayag::WindowAction{.kind = w.kind}; }
     static Cmd update(Model& m, Panel p);
+    static Cmd update(Model& m, ThemeAct a);
     static Cmd update(Model& m, ToggleSettings);
     static Cmd update(Model& m, FontIn f);
     // TabMsg (src/app/tabs.cpp)

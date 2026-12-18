@@ -39,8 +39,9 @@ workspace manager. Open it and you get a shell, with nothing in the way.
 - **A cursor that moves.** It glides from cell to cell and leaves a soft
   trail behind it. Add ripples, pixie dust or fireworks as you type, if
   that's your thing.
-- **913 colour schemes**, the whole [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes)
-  catalogue, previewed live as you arrow through them.
+- **1,298 colour schemes**, the whole [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes)
+  catalogue, previewed live as you arrow through them, and a theme editor to
+  make your own.
 - **Motion everywhere.** Tabs slide in, panes open from the edge, new output
   fades up. All of it eased, all of it optional.
 
@@ -141,6 +142,34 @@ window {
 }
 motion {
   effect pixiedust
+}
+```
+
+**Your own themes.** The Theme page edits every colour of the scheme in use,
+live: a sample terminal shows the colours as they are, and a picker works in
+Oklch (a lightness × chroma plane at the hue, whose shape is sRGB's gamut,
+plus hue, chroma and lightness strips). It shows each colour's contrast where
+it is read, as a WCAG ratio and an APCA Lc, and marks the ones that read
+poorly. Fix contrast and brights-from-normals act on the whole palette, and
+every edit can be undone. Changing a catalogue scheme makes a theme of your
+own from it, saved beside your settings:
+
+```
+colors {
+  scheme "Night Owl Mine"
+}
+themes {
+  "Night Owl Mine" {
+    base "Night Owl"
+    foreground "#d6deeb"
+    background "#011627"
+    cursor "#80a4c2"
+    cursor_text auto
+    selection "#1d3b53"
+    selection_text auto
+    palette ["#011627" "#ef5350" "#22da6e" "#c5e478" "#82aaff" "#c792ea" "#21c7a8" "#ffffff"
+             "#575656" "#ef5350" "#22da6e" "#ffeb95" "#82aaff" "#c792ea" "#7fdbca" "#ffffff"]
+  }
 }
 ```
 

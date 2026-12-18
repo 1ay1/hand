@@ -3,6 +3,7 @@
 // panel, the dialog and the toast. Each owns its eased 0..1 `t` and whatever
 // it must remember between frames; the widgets themselves live in mayag.
 
+#include <hand/core/palette.hpp>
 #include <hand/core/types.hpp>
 
 #include <mayag/widget/settings_panel.hpp>
@@ -12,6 +13,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace hand {
 
@@ -38,9 +41,22 @@ struct MinimapModel {
 
 /// The settings (ctrl+,), a tab: settings_panel owns the interaction, we own
 /// its state. No easing of its own: the tab switch is the motion.
+/// The Theme page: which colour is being edited, the picker's place, a
+/// field being typed, and the edits to step back through.
+struct ThemeEditor {
+    int   slot = 17;                    ///< theme::Slot: 0..15 ANSI, then fg bg cursor ...; the paper first
+    float l = 0.0f, c = 0.0f, h = 0.0f; ///< the picker in Oklch: kept, so a grey keeps the hue it was dragged at
+    enum class Field : std::uint8_t { none, hex, name } field = Field::none;
+    std::string draft;                  ///< what is typed into `field`
+    std::vector<Palette> undo, redo;    ///< the theme's palettes before each edit (and after each undo)
+    std::size_t undo_of = ~std::size_t{0};   ///< the scheme they belong to
+    bool  dragging = false;             ///< a slider or the plane is held: one undo step for the whole drag
+};
+
 struct SettingsModel {
     bool                           open = false;
     mayag::dsl::SettingsPanelState ui;
+    ThemeEditor                    theme;
 };
 
 /// A typeface menu row's face, in a preview role: which family, and whether

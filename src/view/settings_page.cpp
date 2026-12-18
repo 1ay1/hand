@@ -16,12 +16,19 @@ Node settings_page(const Ctx& c, const Model& m) {
     // changed. The key is everything the panel reads; hover inside it is
     // tracked by memo().
     const auto& ui = m.settings.ui;
-    const MemoKey key = MemoKey{}
+    const auto& te = m.settings.theme;
+    MemoKey key = MemoKey{}
         .add(settings_key(m.cfg)).add(ui.selected).add(ui.query).add(ui.filtering)
         .add(ui.scroll.offset.y).add(ui.menu).add(ui.menu_query).add(ui.menu_hot).add(ui.menu_scroll.offset.y)
-        .add(ui.menu_origin).add(m.size.x).add(m.size.y).add(m.cursor_on).add(m.cfg.roundness).add(m.env.config_path).add(static_cast<int>(m.env.keymap));
+        .add(ui.menu_origin).add(m.size.x).add(m.size.y).add(m.cursor_on).add(m.cfg.roundness).add(m.env.config_path).add(static_cast<int>(m.env.keymap))
+        // the Theme page: what it is editing and how
+        .add(te.slot).add(te.l).add(te.c).add(te.h).add(static_cast<int>(te.field)).add(te.draft).add(te.undo.size()).add(te.redo.size())
+        .add(m.palette.fg).add(m.palette.bg).add(m.palette.cursor).add(m.palette.cursor_text).add(m.palette.selection)
+        .add(m.palette.selection_fg).add(m.cfg.bold_is_bright).add(m.cfg.line_height).add(m.cfg.cell_width);
+    for (const auto a : m.palette.ansi) key.add(a);
     return memo(key, [&] {
         SettingsPanelProps p = settings_props(c, m);
+        if (theme_page(m)) p.page_body = theme_editor(c, m);
         p.windowed = true;
         p.width = m.size.x;
         p.height = m.size.y;

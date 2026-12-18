@@ -286,7 +286,7 @@ int demo(Runtime& rt, mayag::Vec2 size) {
         t.hold(0.4);
         t.key(Key::enter, {}, 0.5);
         t.key(Key::enter, {}, 0.7);
-        t.caption("913 colour schemes, previewed as you move", 4.5);
+        t.caption("1,298 colour schemes, previewed as you move", 4.5);
         for (int i = 0; i < 8; ++i) t.key(Key::down, {}, 0.5);
         t.key(Key::escape, {}, 0.6);   // back to the one we had
         t.key(Key::escape, {}, 0.3);

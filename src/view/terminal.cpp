@@ -22,6 +22,17 @@ using namespace mayag;
 using namespace mayag::dsl;
 using namespace hand::detail;
 
+TermTheme term_theme_of(const Palette& p, const Config& cfg) {
+    // bold is bright is settled per cell (Term: the 8 ANSI colours take their
+    // bright twins), so the view lightens nothing itself
+    TermTheme th{.fg = p.fg, .bg = p.bg, .cursor = p.cursor, .cursor_text = p.cursor_text_or_bg(), .selection_bg = p.selection,
+                 .selection_fg = p.selection_fg == kNoColor ? 0u : p.selection_fg | 0x01000000u,
+                 .bold_brighten = 0.0f, .min_contrast = cfg.min_contrast};
+    th.mark_prompt = p.ansi[8]; th.mark_ok = p.ansi[2]; th.mark_error = p.ansi[1]; th.mark_running = p.ansi[4];
+    th.match_bg = p.selection; th.hint_bg = p.ansi[3]; th.hint_fg = p.bg; th.link = p.ansi[6];
+    return th;
+}
+
 namespace {
 
 /// The grid to draw, cached until the screen (or what decorates it) changes.
@@ -60,14 +71,27 @@ const TermGrid& snapshot(const Model& m, const Session& se, bool above) {
     return *se.grid;
 }
 
-TermTheme term_theme(const Model& m) {
-    const Palette& p = m.palette;
-    TermTheme th{.fg = p.fg, .bg = p.bg, .cursor = p.cursor, .cursor_text = p.bg, .selection_bg = p.selection,
-                 .bold_brighten = m.cfg.bold_is_bright ? 0.22f : 0.0f, .min_contrast = m.cfg.min_contrast};
-    th.mark_prompt = p.ansi[8]; th.mark_ok = p.ansi[2]; th.mark_error = p.ansi[1]; th.mark_running = p.ansi[4];
-    th.match_bg = p.selection; th.hint_bg = p.ansi[3]; th.hint_fg = p.bg; th.link = p.ansi[6];
+/// A session's theme: the scheme, under what its program set over it (OSC
+/// 10/11/12/17/19), the screen reversed if it asked (DECSCNM).
+TermTheme term_theme(const Model& m, const Session& se) {
+    TermTheme th = term_theme_of(m.palette, m.cfg);
+    if (!se.term) return th;
+    const Term::Overrides o = se.term->overrides();
+    if (!o.any()) return th;
+    if (o.fg) th.fg = *o.fg;
+    if (o.bg) { th.bg = *o.bg; if (m.palette.cursor_text == kNoColor) th.cursor_text = *o.bg; }
+    if (o.cursor) th.cursor = *o.cursor;
+    if (o.selection) th.selection_bg = th.match_bg = *o.selection;
+    if (o.selection_fg) th.selection_fg = *o.selection_fg | 0x01000000u;
+    if (o.reverse) {   // xterm: the default colours trade places, and the cursor's text with them
+        std::swap(th.fg, th.bg);
+        if (m.palette.cursor_text == kNoColor) th.cursor_text = th.bg;
+    }
     return th;
 }
+/// The paper the window clear shows isn't this session's: the view paints its own.
+bool own_paper(const Model& m, const Session& se, const TermTheme& th) { return se.term && th.bg != m.palette.bg; }
+
 
 /// The cursor's blink as an opacity: hard (on/off), fade, or a slow breath.
 float cursor_alpha(const Model& m) {
@@ -180,7 +204,7 @@ float history(std::vector<Node>& layers, const Ctx& c, const Model& m, const Ter
             se.tail_key = key;
         }
         const TermGrid& tg = *se.tail_grid;
-        auto tail = live_tail(c, "tail", b, {.grid = &tg, .theme = term_theme(m), .view = o, .rows = n, .ease = se.tail_t,
+        auto tail = live_tail(c, "tail", b, {.grid = &tg, .theme = term_theme(m, se), .view = o, .rows = n, .ease = se.tail_t,
                                             .fresh = se.new_below}, &tail_h);
         if (!tail.empty())
             tail.front() = (node(std::move(tail.front())) | on_click([] { return App::Msg{App::ScrollLive{}}; })).build();
@@ -273,7 +297,7 @@ void minimap(std::vector<Node>& layers, const Ctx& c, const Model& m, const Term
     constexpr int kRows = 7;
     const std::int64_t first = std::clamp<std::int64_t>(line - kRows / 2, 0, std::max<std::int64_t>(info.total - kRows, 0));
     const int pcols = std::min(se.term->cols(), 72);
-    PeekProps pp{.grid = se.term->grid_at(first, kRows, pcols), .theme = term_theme(m), .view = o, .rows = kRows, .cols = pcols,
+    PeekProps pp{.grid = se.term->grid_at(first, kRows, pcols), .theme = term_theme(m, se), .view = o, .rows = kRows, .cols = pcols,
                  .line = line, .total = info.total, .hover_y = m.minimap.hover_y, .ease = m.minimap.peek_t};
     pp.grid.selection.push_back({static_cast<int>(line - first), 0, pcols});   // the hovered line, highlighted
     if (at && at->ran) {
@@ -339,15 +363,19 @@ Node terminal(const Ctx& c, const Model& m) {
     };
     pictures(std::move(pics[0]));
     const bool split = !pics[1].empty();
+    const TermTheme th = term_theme(m, se);
+    const float paper = own_paper(m, se, th) ? 1.0f : o.opacity;   // a program's own paper (OSC 11, ?5): drawn, solid
     if (split) {   // the grid in two: its backgrounds, those pictures, then its text
         TermViewOptions ob = o;
         ob.layer = TermViewOptions::Layer::backgrounds;
-        layers.push_back(shake((node(terminal_view(c, "term-bg", grid, term_theme(m), ob)) | size(m.size.x, m.size.y)).build()));
+        ob.opacity = paper;
+        layers.push_back(shake((node(terminal_view(c, "term-bg", grid, th, ob)) | size(m.size.x, m.size.y)).build()));
         pictures(std::move(pics[1]));
     }
     TermViewOptions ot = o;
     if (split) ot.layer = TermViewOptions::Layer::text;
-    layers.push_back(shake((node(terminal_view(c, "term", grid, term_theme(m), ot)) | size(m.size.x, m.size.y) | cursor(shape)).build()));
+    else ot.opacity = paper;
+    layers.push_back(shake((node(terminal_view(c, "term", grid, th, ot)) | size(m.size.x, m.size.y) | cursor(shape)).build()));
     pictures(std::move(pics[2]));
     cursor_motion(layers, m);
     std::vector<Node> history_layers;
@@ -376,7 +404,9 @@ static Node other_pane(const Ctx& c, const Model& m, const Session& se, Vec2 roo
     o.ligatures = cfg.font_ligatures;
     o.text_blink_on = m.text_blink_on;
     if (m.fonts) o.font_key = m.fonts->generation();
-    return (node(terminal_view(c, "pane." + std::to_string(se.sid.get()), grid, term_theme(m), o)) | size(room.x, room.y)).build();
+    const TermTheme th = term_theme(m, se);
+    if (own_paper(m, se, th)) o.opacity = 1.0f;
+    return (node(terminal_view(c, "pane." + std::to_string(se.sid.get()), grid, th, o)) | size(room.x, room.y)).build();
 }
 
 Node panes(const Ctx& c, const Model& m) {

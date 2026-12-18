@@ -202,6 +202,14 @@ mayag::dsl::TermCellMetrics cell_metrics(const Model& m, float size) {
     return mayag::dsl::term_cell_metrics(measurer, size, m.cfg.line_height, family_of(m.cfg), m.dpi, m.cfg.cell_width);
 }
 
+bool theme_page(const Model& m) {
+    const auto& ui = m.settings.ui;
+    if (!m.settings.open || !ui.query.empty() || ui.filtering || ui.selected < 0) return false;
+    const auto specs = setting_specs(m.cfg, m.env.keymap);
+    return static_cast<std::size_t>(ui.selected) < specs.size() &&
+           specs[static_cast<std::size_t>(ui.selected)].kind == mayag::dsl::SettingSpec::Kind::page;
+}
+
 float cell_width(const Model& m, float size) { return cell_metrics(m, size).cell_w; }
 
 

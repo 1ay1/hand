@@ -13,7 +13,7 @@
 //        ├─ KeyboardMsg  Typed Swallow ModifierDown FontZoom Compose ComposeEnd Focused Resized
 //        ├─ ModeMsg      ToggleCopyMode OpenHints CloseHints HintBackspace HintTyped
 //        ├─ DialogMsg    Answer RememberToggle DialogFocus      the question
-//        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings
+//        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
 // Each leaf names an intent and carries typed data -- ids are SessionId /
@@ -207,7 +207,34 @@ struct ToggleSettings {};                                          ///< ctrl+,
 /// A face is in the font stack (LoadFont answered): `role` now shows
 /// `family` ("" = not installed). The terminal's role re-measures the cell.
 struct FontIn { mayag::FontFamily role = mayag::FontFamily::ui; std::string family; };
-using WindowMsg = std::variant<RequestQuit, WindowAct, Panel, ToggleSettings, FontIn>;
+/// The settings' Theme page: one thing it was asked to do.
+struct ThemeAct {
+    enum class Do : std::uint8_t {
+        pick,         ///< edit `slot`
+        lch,          ///< the picker moved: the slot becomes oklch(l, c, h) (`held`: a drag goes on)
+        release,      ///< the drag let go
+        set,          ///< the slot becomes `rgb`
+        follow,       ///< cursor text / selection text: back to following (the paper; the text's own)
+        type,         ///< `text` typed into the open field
+        erase,        ///< backspace in it
+        field,        ///< open field `slot` (1 hex, 2 name); 0 closes it
+        commit,       ///< enter: the field's value applied
+        revert_slot,  ///< the slot back to the base scheme's
+        revert_all,   ///< every colour back to the base scheme's
+        fix_contrast, ///< lift text and ANSI colours to a readable contrast, hues kept
+        brights,      ///< bright 9..14 from normal 1..6
+        duplicate,    ///< a copy of the theme in use, picked
+        remove,       ///< delete the theme in use; its base scheme is picked
+        undo, redo,
+    };
+    Do            what = Do::pick;
+    int           slot = -1;
+    std::uint32_t rgb = 0;
+    float         l = 0.0f, c = 0.0f, h = 0.0f;
+    bool          held = false;
+    std::string   text;
+};
+using WindowMsg = std::variant<RequestQuit, WindowAct, Panel, ToggleSettings, FontIn, ThemeAct>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

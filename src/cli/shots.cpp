@@ -1478,7 +1478,8 @@ if (shot == "select" || shot == "copymode" || shot == "paste" || shot == "quit")
 }
 if (shot == "resize")
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.hud_up = true; }}});
-if (shot == "settings" || shot == "settings-panel" || shot == "settings-ui-font" || shot == "settings-menu" || shot == "font-menu") {   // the settings are a tab
+if (shot == "settings" || shot == "settings-panel" || shot == "settings-ui-font" || shot == "settings-menu" || shot == "font-menu" ||
+    shot == "theme") {   // the settings are a tab
     rt.send(hand::App::Msg{hand::App::ToggleSettings{}});
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.strip.switch_t = 1.0f; hand::App::fit(m); }}});   // the switch, landed
     rt.tick();
@@ -1493,6 +1494,19 @@ if (shot == "settings") {
             m.cfg.font_size = 14.0f; m.font_size = 14.0f; m.cfg.cursor = hand::CursorShape::beam;   // two changed values
         }
     }}});
+}
+if (shot == "theme") {   // the Theme page, a colour picked (HAND_THEME_SLOT, default red) and edited by a few named acts
+    const auto specs = hand::setting_specs(rt.model().cfg);
+    std::size_t at = 0;
+    while (at < specs.size() && specs[at].kind != mayag::dsl::SettingSpec::Kind::page) ++at;
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[at](hand::App::Model& m) { m.settings.ui.selected = static_cast<int>(at); }}});
+    rt.tick();
+    using D = hand::App::ThemeAct::Do;
+    const int slot = std::getenv("HAND_THEME_SLOT") ? std::atoi(std::getenv("HAND_THEME_SLOT")) : 1;
+    rt.send(hand::App::Msg{hand::App::ThemeAct{.what = D::pick, .slot = slot}});
+    if (std::getenv("HAND_THEME_EDIT"))   // a drag on the plane: a deeper, more saturated colour
+        rt.send(hand::App::Msg{hand::App::ThemeAct{.what = D::lch, .l = 0.62f, .c = 0.2f, .h = rt.model().settings.theme.h}});
+    for (int i = 0; i < 4; ++i) rt.tick();
 }
 if (shot == "settings-panel")
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.settings.ui.selected = 1; }}});

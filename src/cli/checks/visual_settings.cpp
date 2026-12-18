@@ -135,9 +135,10 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
         ok(rt.model().cfg.bold_is_bright, "bold_is_bright is on by default");
         const int plain_true = brightest("\x1b[38;2;90;110;140m"), bold_true = brightest("\x1b[1;38;2;90;110;140m");
         const int plain_red = brightest("\x1b[31m"), bold_red = brightest("\x1b[1;31m");
-        std::printf("    bold: true colour plain=%d bold=%d; ANSI red plain=%d bold=%d (of 765)\n", plain_true, bold_true, plain_red, bold_red);
+        std::printf("    bold: true colour plain=%d bold=%d; ANSI red plain=%d bold=%d (of 765)\n", plain_true, bold_true, plain_red, bold_red);   // the scheme's 9 may equal its 1
         ok(bold_true == plain_true, "bold leaves a true colour exactly as the program chose it");
-        ok(bold_red > plain_red + 20, "...and still brightens the 8 ANSI colours");
+        const int bright_red = brightest("\x1b[91m");
+        ok(bold_red == bright_red && plain_red > 0, "...and draws bold in the 8 ANSI colours as their bright twins (31 as 91)");
         rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[?25h"}}});
     }
 }

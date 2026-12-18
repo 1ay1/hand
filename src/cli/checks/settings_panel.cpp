@@ -99,7 +99,7 @@ void settings_panel([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
     rt.press_key(K::enter);
     rt.type("dracula");
     rt.press_key(K::enter);
-    ok(rt.model().palette.bg == 0x282A36, "typing filters 913 schemes, enter keeps one");
+    ok(rt.model().palette.bg == 0x282A36, "typing filters every scheme, enter keeps one");
     rt.press_key(K::right);
     ok(rt.model().palette.bg != 0x282A36, "→ steps to the next scheme without the menu");
     rt.press_key(K::escape);   // clears the filter

@@ -125,7 +125,12 @@ void App::apply(Model& m, const Config& before) {
     const Config& c = m.cfg;
     if (c.font_size != before.font_size) m.font_size = c.font_size;
     if (c.ui_font_size != before.ui_font_size) m.ui_font_size = c.ui_font_size;
-    if (c.scheme != before.scheme) { m.palette = palette_of(c); m.each_session([&](Session& s) { if (s.term) { s.term->set_palette(m.palette); s.grid_key = 0; } }); }
+    if (const Palette p = palette_of(c); !(p == m.palette)) {   // another scheme, or a colour of this one edited
+        m.palette = p;
+        m.each_session([&](Session& s) { if (s.term) { s.term->set_palette(m.palette); s.grid_key = 0; } });
+    }
+    if (c.bold_is_bright != before.bold_is_bright)
+        m.each_session([&](Session& s) { if (s.term) { s.term->set_bold_is_bright(c.bold_is_bright); s.grid_key = 0; } });
     if (c.scrollback != before.scrollback) m.each_session([&](Session& s) { if (s.term) s.term->set_scrollback(static_cast<int>(c.scrollback)); });
     if (!c.cursor_blink) m.cursor_on = true;
     fit(m);   // font family / size / line height / padding
@@ -171,6 +176,7 @@ App::Session App::spawn_session(Model& m, const std::string& cwd) {
     se.opened_at = m.time;
     se.term = std::make_shared<Term>(std::max(m.metrics.fit_cols, 2), std::max(m.metrics.fit_rows, 1), m.palette,
                                      static_cast<int>(m.cfg.scrollback), m.env.entropy ^ se.sid.get());
+    se.term->set_bold_is_bright(m.cfg.bold_is_bright);
     se.term->set_cell_pixels(static_cast<int>(std::lround(m.metrics.cell_w * m.dpi)), static_cast<int>(std::lround(m.metrics.cell_h * m.dpi)));
     if (m.cfg.demo) return se;
     // `-e CMD`: a bare program runs as is; a command line (arguments, pipes)

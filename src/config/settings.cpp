@@ -1,5 +1,5 @@
 // hand settings — the table, hand.vibe, the scheme catalogue.
-// The only TU that compiles the 913-scheme catalogue.
+// The only TU that compiles the scheme catalogue (tools/gen_schemes.py).
 
 #include <hand/config/config.hpp>
 #include <hand/config/schemes_gen.hpp>
@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <span>
 #include <sstream>
 
@@ -32,15 +33,23 @@ std::size_t default_scheme() {
     return i;
 }
 std::size_t scheme_index(const Config& c) {
-    return c.scheme < 0 || static_cast<std::size_t>(c.scheme) >= presets::all.size() ? default_scheme()
-                                                                                       : static_cast<std::size_t>(c.scheme);
+    const std::size_t n = presets::all.size() + c.themes.size();
+    return c.scheme < 0 || static_cast<std::size_t>(c.scheme) >= n ? default_scheme() : static_cast<std::size_t>(c.scheme);
 }
 
-std::vector<std::string> scheme_names(const Config& = {}) {
+/// Every scheme the menu offers: the catalogue, then the user's own themes.
+std::vector<std::string> scheme_names(const Config& c = {}) {
     std::vector<std::string> v;
-    v.reserve(presets::all.size());
+    v.reserve(presets::all.size() + c.themes.size());
     for (const auto& p : presets::all) v.emplace_back(p.name);
+    for (const auto& t : c.themes) v.push_back(t.name);
     return v;
+}
+
+std::string scheme_hint(const Config& c) {
+    std::string h = std::to_string(presets::all.size()) + " schemes from iTerm2-Color-Schemes";
+    if (!c.themes.empty()) h += ", " + std::to_string(c.themes.size()) + " of your own";
+    return h + "; make your own on the Theme page";
 }
 
 struct Row {
@@ -89,9 +98,9 @@ const std::vector<Row>& rows() {
          [](const Config&) { return std::vector<std::string>{"greyscale", "lcd-rgb", "lcd-bgr"}; },
          GET(c.font_antialias), SET(c.font_antialias = std::clamp(static_cast<int>(v), 0, 2))},
 
-        {"colors", "scheme", "913 schemes from iTerm2-Color-Schemes", Kind::cycle, 0, 0, 0, 0, "", 1, scheme_names,
+        {"colors", "scheme", "", Kind::cycle, 0, 0, 0, 0, "", 1, scheme_names,
          GET(scheme_index(c)), SET(c.scheme = static_cast<std::size_t>(v) == default_scheme() ? -1 : static_cast<int>(v))},
-        {"colors", "bold_is_bright", "bold text in brighter colours", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+        {"colors", "bold_is_bright", "bold text in the bright ANSI colours (red as bright red), as xterm does; colours a program names exactly stay as named", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.bold_is_bright), SET(c.bold_is_bright = v > 0.5f)},
         {"colors", "min_contrast", "lift text to at least this contrast on its background, keeping its hue (1 = off, 4.5 = WCAG body text)",
          Kind::number, 1, 7, 0.1f, 1, ":1", 1, none,
@@ -282,14 +291,17 @@ const char* icon_of(std::string_view section, const Config& c) {
 }
 
 /// Every scheme as 8 preview chips: paper, ink, red, green, yellow, blue, magenta, cyan.
-const std::vector<std::array<std::uint32_t, 8>>& scheme_swatches() {
-    static const auto v = [] {
+std::vector<std::array<std::uint32_t, 8>> scheme_swatches(const Config& c) {
+    static const auto cat = [] {
         std::vector<std::array<std::uint32_t, 8>> out;
         out.reserve(presets::all.size());
         for (const auto& p : presets::all)
             out.push_back({p.paper, p.ink, p.ansi[1], p.ansi[2], p.ansi[3], p.ansi[4], p.ansi[5], p.ansi[6]});
         return out;
     }();
+    auto v = cat;
+    for (const auto& t : c.themes)
+        v.push_back({t.pal.bg, t.pal.fg, t.pal.ansi[1], t.pal.ansi[2], t.pal.ansi[3], t.pal.ansi[4], t.pal.ansi[5], t.pal.ansi[6]});
     return v;
 }
 
@@ -342,7 +354,7 @@ dsl::SettingSpec spec_of(const Row& r, const Config& c, const Config& d, mayag::
     s.scale = r.scale;
     if (r.options) s.options = r.options(c);
     const std::string_view key = r.key;
-    if (key == "scheme") s.option_swatches = scheme_swatches();
+    if (key == "scheme") { s.option_swatches = scheme_swatches(c); s.hint = scheme_hint(c); }
     // a typeface menu previews its options in their own faces: the rows on
     // screen borrow preview roles (App::sync_font_previews loads them); the
     // rest set their name in the menu's face until they come into view
@@ -373,6 +385,11 @@ std::uint64_t settings_key(const Config& c) {
     for (const auto& f : c.fonts) for (char ch : f) mix(static_cast<unsigned char>(ch));
     for (const auto& f : c.ui_fonts) for (char ch : f) mix(static_cast<unsigned char>(ch));
     for (const auto& p : c.previews) mix(static_cast<std::uint64_t>(p.index) << 1 | (p.mono ? 1u : 0u));
+    for (const auto& t : c.themes) {   // the user's themes: the scheme menu lists them, the Theme page edits them
+        for (char ch : t.name) mix(static_cast<unsigned char>(ch));
+        mix(t.pal.fg); mix(t.pal.bg); mix(t.pal.cursor); mix(t.pal.cursor_text); mix(t.pal.selection); mix(t.pal.selection_fg);
+        for (const auto a : t.pal.ansi) mix(a);
+    }
     return h;
 }
 
@@ -381,6 +398,14 @@ std::vector<dsl::SettingSpec> setting_specs(const Config& c, mayag::Keymap keyma
     std::vector<dsl::SettingSpec> v;
     v.reserve(rows().size());
     for (const auto& r : rows()) v.push_back(spec_of(r, c, d, keymap));
+    // the Theme page: drawn by the app (view/theme_editor.cpp), one row stands for it
+    dsl::SettingSpec t;
+    t.section = "theme"; t.page = "Theme"; t.page_after = "Appearance"; t.page_icon = dsl::Icon::palette;
+    t.key = "editor"; t.label = "Theme";
+    t.hint = "every colour of the scheme in use, live; a catalogue scheme becomes a theme of your own as you change it";
+    t.kind = Kind::page;
+    t.modified = theme_in_use(c) != nullptr;
+    v.push_back(std::move(t));
     return v;
 }
 
@@ -393,6 +418,7 @@ bool setting_apply(Config& c, const dsl::SettingEdit& e) {
         d.font_features = c.font_features;   // only hand.vibe sets it, as it does main.shell
         d.font_fallback = c.font_fallback;
         d.fonts = c.fonts; d.ui_fonts = c.ui_fonts;   // what this machine has: not a setting
+        d.themes = c.themes;   // the user's themes are their work, not settings: kept (the scheme goes back to the default)
         c = d;
         return true;
     }
@@ -455,11 +481,81 @@ Config reference_config(Config c) {
 }
 
 Palette palette_of(const Config& c) {
-    const auto& p = presets::all[scheme_index(c)];
+    const std::size_t i = scheme_index(c);
+    return i < presets::all.size() ? preset_palette(i) : c.themes[i - presets::all.size()].pal;
+}
+
+/// A light scheme: its paper brighter than its text (a scheme's own say, not
+/// a fixed cut: a mid-grey paper under dark text is a light scheme).
+bool light_paper(std::uint32_t bg, std::uint32_t fg) {
+    const auto lum = [](std::uint32_t v) {
+        const auto lin = [](std::uint32_t c) {
+            const double x = static_cast<double>(c & 255) / 255.0;
+            return x <= 0.04045 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * lin(v >> 16) + 0.7152 * lin(v >> 8) + 0.0722 * lin(v);
+    };
+    return lum(bg) > lum(fg);
+}
+
+// ── the user's themes ───────────────────────────────────────────────────────
+std::size_t preset_count() { return presets::all.size(); }
+std::string_view preset_name(std::size_t i) { return i < presets::all.size() ? presets::all[i].name : std::string_view{}; }
+
+Palette preset_palette(std::size_t i) {
+    const auto& p = presets::all[std::min(i, presets::all.size() - 1)];
     Palette out;
-    out.fg = p.ink; out.bg = p.paper; out.cursor = p.cursor; out.selection = p.selection; out.light = p.light;
-    for (int i = 0; i < 16; ++i) out.ansi[i] = p.ansi[static_cast<std::size_t>(i)];
+    out.fg = p.ink; out.bg = p.paper; out.cursor = p.cursor; out.selection = p.selection;
+    out.cursor_text = p.cursor_text == presets::kUnset ? kNoColor : p.cursor_text;
+    out.selection_fg = p.selection_fg == presets::kUnset ? kNoColor : p.selection_fg;
+    out.light = light_paper(p.paper, p.ink);
+    for (int k = 0; k < 16; ++k) out.ansi[k] = p.ansi[static_cast<std::size_t>(k)];
     return out;
+}
+
+int preset_find(std::string_view name) {
+    const auto low = [](std::string_view v) {
+        std::string o;
+        for (char ch : v) o.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+        return o;
+    };
+    for (std::size_t k = 0; k < presets::all.size(); ++k)
+        if (presets::all[k].name == name) return static_cast<int>(k);
+    const std::string want = low(name);
+    for (std::size_t k = 0; k < presets::all.size(); ++k)
+        if (low(presets::all[k].name) == want) return static_cast<int>(k);
+    return -1;
+}
+
+std::size_t scheme_in_use(const Config& c) { return scheme_index(c); }
+
+const UserTheme* theme_in_use(const Config& c) {
+    const std::size_t i = scheme_index(c);
+    return i < presets::all.size() ? nullptr : &c.themes[i - presets::all.size()];
+}
+UserTheme* theme_in_use(Config& c) {
+    const std::size_t i = scheme_index(c);
+    return i < presets::all.size() ? nullptr : &c.themes[i - presets::all.size()];
+}
+
+std::string theme_name_free(const Config& c, std::string want) {
+    const auto taken = [&](const std::string& n) {
+        if (preset_find(n) >= 0) return true;
+        return std::ranges::any_of(c.themes, [&](const UserTheme& t) { return t.name == n; });
+    };
+    if (!taken(want)) return want;
+    for (int k = 2;; ++k)
+        if (const std::string n = want + " " + std::to_string(k); !taken(n)) return n;
+}
+
+UserTheme& theme_to_edit(Config& c) {
+    if (UserTheme* t = theme_in_use(c)) return *t;
+    const std::size_t i = scheme_index(c);
+    UserTheme t{.name = theme_name_free(c, std::string{presets::all[i].name} + " (edited)"), .base = std::string{presets::all[i].name},
+            .pal = preset_palette(i)};
+    c.themes.push_back(std::move(t));
+    c.scheme = static_cast<int>(presets::all.size() + c.themes.size() - 1);
+    return c.themes.back();
 }
 
 
@@ -560,6 +656,91 @@ struct Doc {
 /// Integral numbers (whole-step rows) are VIBE integers; the rest floats.
 bool integral(const Row& r) { return r.decimals == 0 && r.scale == 1.0f && std::fmod(r.step, 1.0f) == 0.0f && r.step >= 1.0f; }
 
+VibeObject* section_of(VibeObject* root, const char* name);
+
+/// "#rrggbb" (or "rrggbb", "#rgb") as 0xRRGGBB; nullopt when it isn't one.
+std::optional<std::uint32_t> parse_hex(std::string_view v) {
+    if (!v.empty() && v[0] == '#') v.remove_prefix(1);
+    if (v.size() != 6 && v.size() != 3) return std::nullopt;
+    std::uint32_t x = 0;
+    for (char ch : v) {
+        const int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+        if (d < 0) return std::nullopt;
+        x = x << 4 | static_cast<std::uint32_t>(d);
+    }
+    if (v.size() == 3) x = (x >> 8 & 0xF) * 0x110000 | (x >> 4 & 0xF) * 0x1100 | (x & 0xF) * 0x11;
+    return x;
+}
+std::string hex_of(std::uint32_t v) {
+    char b[8];
+    std::snprintf(b, sizeof b, "#%06x", v & 0xFFFFFFu);
+    return b;
+}
+
+/// themes { "Name" { base "Dracula"  foreground "#f8f8f2"  background ... palette ["#..." x16] } }:
+/// each key over the base scheme's colours (or hand's default palette).
+void load_themes(Config& c, VibeObject* root, std::string& problems) {
+    VibeValue* tv = vibe_object_get(root, "themes");
+    if (!tv) return;
+    if (!vibe_is_object(tv)) { problems += "themes: expected an object { \"Name\" { ... } }\n"; return; }
+    VibeObject* to = vibe_value_object(tv);
+    for (std::size_t i = 0; i < vibe_object_size(to); ++i) {
+        const std::string name = vibe_object_key_at(to, i);
+        VibeValue* v = vibe_object_value_at(to, i);
+        if (!vibe_is_object(v)) { problems += "themes." + name + ": expected an object { ... }\n"; continue; }
+        if (name.empty() || std::ranges::any_of(c.themes, [&](const UserTheme& t) { return t.name == name; })) continue;
+        VibeObject* o = vibe_value_object(v);
+        UserTheme t{.name = name};
+        if (VibeValue* b = vibe_object_get(o, "base"); b && vibe_is_string(b)) t.base = vibe_value_string(b);
+        const int bi = t.base.empty() ? -1 : preset_find(t.base);
+        t.pal = bi >= 0 ? preset_palette(static_cast<std::size_t>(bi)) : Palette{};
+        const auto colour = [&](const char* key, std::uint32_t& into) {
+            VibeValue* x = vibe_object_get(o, key);
+            if (!x) return;
+            if (vibe_is_string(x) && std::string_view{vibe_value_string(x)} == "auto" && &into != &t.pal.fg && &into != &t.pal.bg) {
+                into = kNoColor;   // cursor text: the paper; selection text: its own colour
+                return;
+            }
+            const auto h = vibe_is_string(x) ? parse_hex(vibe_value_string(x)) : std::nullopt;
+            if (!h) { problems += "themes." + name + "." + key + ": expected a colour like \"#1e1e2e\"\n"; return; }
+            into = *h;
+        };
+        colour("foreground", t.pal.fg); colour("background", t.pal.bg); colour("cursor", t.pal.cursor);
+        colour("cursor_text", t.pal.cursor_text); colour("selection", t.pal.selection); colour("selection_text", t.pal.selection_fg);
+        if (VibeValue* a = vibe_object_get(o, "palette")) {
+            VibeArray* arr = vibe_is_array(a) ? vibe_value_array(a) : nullptr;
+            if (!arr || vibe_array_size(arr) > 16) problems += "themes." + name + ".palette: expected up to 16 colours [\"#...\" ...]\n";
+            else
+                for (std::size_t k = 0; k < vibe_array_size(arr); ++k) {
+                    VibeValue* x = vibe_array_get(arr, k);
+                    if (const auto h = x && vibe_is_string(x) ? parse_hex(vibe_value_string(x)) : std::nullopt) t.pal.ansi[k] = *h;
+                    else problems += "themes." + name + ".palette[" + std::to_string(k) + "]: not a colour\n";
+                }
+        }
+        t.pal.light = light_paper(t.pal.bg, t.pal.fg);
+        c.themes.push_back(std::move(t));
+    }
+}
+
+void save_themes(const Config& c, VibeObject* root) {
+    if (c.themes.empty()) return;
+    VibeObject* to = section_of(root, "themes");
+    for (const UserTheme& t : c.themes) {
+        VibeValue* ov = vibe_value_new_object();
+        VibeObject* o = vibe_value_object(ov);
+        if (!t.base.empty()) vibe_object_set_string(o, "base", t.base.c_str());
+        const auto put = [&](const char* key, std::uint32_t v) {   // unset: "auto" (else the base scheme's would come back)
+            vibe_object_set_string(o, key, v == kNoColor ? "auto" : hex_of(v).c_str());
+        };
+        put("foreground", t.pal.fg); put("background", t.pal.bg); put("cursor", t.pal.cursor);
+        put("cursor_text", t.pal.cursor_text); put("selection", t.pal.selection); put("selection_text", t.pal.selection_fg);
+        VibeValue* av = vibe_value_new_array();
+        for (const auto a : t.pal.ansi) vibe_array_push_string(vibe_value_array(av), hex_of(a).c_str());
+        vibe_object_set(o, "palette", av);
+        vibe_object_set(to, t.name.c_str(), ov);
+    }
+}
+
 VibeObject* section_of(VibeObject* root, const char* name) {
     if (VibeValue* x = vibe_object_get(root, name); x && vibe_is_object(x)) return vibe_value_object(x);
     VibeValue* o = vibe_value_new_object();
@@ -594,12 +775,15 @@ std::string config_load(Config& c, const std::string& path) {
         if (VibeValue* x = vibe_object_get(mo, "url_launcher"); x && vibe_is_string(x)) c.url_launcher = vibe_value_string(x);
     }
 
+    // the user's themes first: colors.scheme may name one
+    load_themes(c, root, problems);
+
     // every table row, by section.key
     const auto& rs = rows();
     for (std::size_t si = 0; si < vibe_object_size(root); ++si) {
         const std::string sec = vibe_object_key_at(root, si);
         VibeValue* sv = vibe_object_value_at(root, si);
-        if (sec == "main") continue;
+        if (sec == "main" || sec == "themes") continue;
         if (!vibe_is_object(sv)) { problems += sec + ": expected an object { ... }\n"; continue; }
         VibeObject* so = vibe_value_object(sv);
         for (std::size_t ki = 0; ki < vibe_object_size(so); ++ki) {
@@ -688,6 +872,7 @@ bool config_save(const Config& c, const std::string& path) {
     }
     if (!c.font_features.empty()) vibe_object_set_string(section_of(root, "font"), "features", c.font_features.c_str());
     if (!c.font_fallback.empty()) vibe_object_set_string(section_of(root, "font"), "fallback", c.font_fallback.c_str());
+    save_themes(c, root);
     char* body = vibe_emit(doc.v);
     if (!body) return false;
     const std::string text = std::string{"# hand.vibe -- every key is a setting; ctrl+, edits them live.\n"

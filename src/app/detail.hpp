@@ -103,6 +103,9 @@ int view_row(const Model& m, float y);
 float edge_speed(const Model& m, float y);
 int cell_of(float v, float origin, float size, int max);
 FontFamily family_of(const Config& c);
+/// The settings tab is on its Theme page (not searching): the page's keys
+/// and text go to the theme editor.
+bool theme_page(const Model& m);
 /// Advance of one terminal cell at `size` px, in the configured family.
 float cell_width(const Model& m, float size);
 /// The terminal's cell at `size` px: what terminal_view measures and draws

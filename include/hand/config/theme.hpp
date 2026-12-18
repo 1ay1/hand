@@ -1,0 +1,59 @@
+#pragma once
+// hand::theme — the colour maths behind the Theme page: a palette's slots,
+// Oklch picking with gamut mapping, contrast (WCAG 2 and APCA), and the
+// page's tools (fix contrast, brights from normals). Pure functions over
+// Palette: the page draws them, the self-test checks them.
+
+#include <hand/core/palette.hpp>
+
+#include <cstdint>
+#include <string_view>
+
+namespace hand::theme {
+
+/// A palette's editable colours: the 16 ANSI, then the scheme's own.
+enum Slot : int {
+    kFg = 16, kBg, kCursor, kCursorText, kSelection, kSelectionText,
+    kSlots
+};
+
+[[nodiscard]] std::string_view slot_name(int slot);    ///< "Background", "Red", "Bright red", ...
+[[nodiscard]] std::string_view slot_key(int slot);     ///< short: "bg", "1", "9" ...
+/// The colour a slot shows: an unset cursor text / selection text resolved
+/// to what is drawn instead (the paper; the text's own colour = fg).
+[[nodiscard]] std::uint32_t slot_get(const Palette& p, int slot);
+/// Whether the slot holds a colour of its own (cursor text and selection
+/// text may follow others).
+[[nodiscard]] bool slot_set(const Palette& p, int slot);
+void slot_put(Palette& p, int slot, std::uint32_t rgb);
+/// Back to following (cursor text, selection text); others keep `rgb`.
+void slot_unset(Palette& p, int slot);
+/// The colour a slot is read against, for its contrast: text on the paper,
+/// the paper under the text, cursor text on the cursor, selection text on
+/// the selection.
+[[nodiscard]] std::uint32_t slot_ground(const Palette& p, int slot);
+
+/// Oklch: L 0..1, C 0..~0.37, h degrees.
+struct Lch { float l = 0.0f, c = 0.0f, h = 0.0f; };
+[[nodiscard]] Lch lch_of(std::uint32_t rgb);
+/// Whether an Oklch colour is inside sRGB.
+[[nodiscard]] bool in_gamut(Lch v);
+/// An Oklch colour as 0xRRGGBB, its chroma reduced until it fits sRGB
+/// (lightness and hue kept: the CSS Color 4 way, by bisection).
+[[nodiscard]] std::uint32_t rgb_of(Lch v);
+/// The most chroma sRGB has at this lightness and hue.
+[[nodiscard]] float max_chroma(float l, float h);
+
+[[nodiscard]] float wcag(std::uint32_t a, std::uint32_t b);       ///< WCAG 2 contrast ratio, 1..21
+[[nodiscard]] float apca(std::uint32_t text, std::uint32_t bg);   ///< APCA-W3 0.0.98G Lc, about -108..106
+
+/// Every ANSI colour (but the blacks and whites, 0 7 8 15, which a scheme
+/// may set near its paper on purpose) lifted to at least `ansi` on the
+/// paper, and the text to `text`, hue kept (Oklch lightness only).
+[[nodiscard]] Palette fix_contrast(Palette p, float text = 4.5f, float ansi = 3.0f);
+/// Bright 9..14 from normal 1..6: the same hue a step further from the paper.
+[[nodiscard]] Palette brights_from_normals(Palette p);
+/// `light` from the paper.
+void settle(Palette& p);
+
+}  // namespace hand::theme

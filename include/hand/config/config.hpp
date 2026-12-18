@@ -49,6 +49,14 @@ enum class PasteConfirm : std::uint8_t { never, risky, multiline, unbracketed };
 /// When closing a tab / the window asks first.
 enum class CloseConfirm : std::uint8_t { never, running, always };
 
+/// A theme of the user's own: every colour, and the scheme it began from.
+struct UserTheme {
+    std::string name;
+    std::string base;   ///< the catalogue scheme it was made from ("" = none)
+    Palette     pal;
+    friend bool operator==(const UserTheme&, const UserTheme&) = default;
+};
+
 struct Config {
     // font
     int   font_family = 0;          ///< index into `fonts`
@@ -101,7 +109,10 @@ struct Config {
     /// Sans CJK JP"). Only in hand.vibe.
     std::string font_fallback;
     // colors
-    int   scheme = -1;              ///< index into the catalogue; -1 = default (Aztec Sunset)
+    int   scheme = -1;              ///< index into the catalogue, then the user's themes; -1 = default (Aztec Sunset)
+    /// The user's own themes (hand.vibe: themes { "Name" { ... } }), made
+    /// in the settings' Theme page. scheme >= the catalogue's size picks one.
+    std::vector<UserTheme> themes;
     bool  bold_is_bright = true;
     float min_contrast = 1.0f;      ///< every glyph at least this contrast on its background (1 = the scheme as is)
     float dim_unfocused = 0.0f;
@@ -213,6 +224,25 @@ bool setting_apply(Config& c, const mayag::dsl::SettingEdit& e);
 
 // ── derived values ─────────────────────────────────────────────────────────
 [[nodiscard]] Palette palette_of(const Config& c);
+
+// ── colour schemes: the catalogue, then the user's themes ──────────────────
+[[nodiscard]] std::size_t preset_count();
+[[nodiscard]] std::string_view preset_name(std::size_t i);
+[[nodiscard]] Palette preset_palette(std::size_t i);
+/// The index of a catalogue scheme by name (exact, then case-insensitive), or -1.
+[[nodiscard]] int preset_find(std::string_view name);
+/// The scheme in use: its index in catalogue-then-themes order.
+[[nodiscard]] std::size_t scheme_in_use(const Config& c);
+/// The user's theme in use, or nullptr when it is a catalogue scheme.
+[[nodiscard]] const UserTheme* theme_in_use(const Config& c);
+[[nodiscard]] UserTheme* theme_in_use(Config& c);
+/// The scheme in use as a theme of the user's own: a catalogue scheme is
+/// copied first ("Dracula (edited)") and the copy picked. For editing.
+UserTheme& theme_to_edit(Config& c);
+/// A light scheme: its paper brighter than its text.
+[[nodiscard]] bool light_paper(std::uint32_t bg, std::uint32_t fg);
+/// A name no theme or catalogue scheme has yet: `want`, else "want 2", ...
+[[nodiscard]] std::string theme_name_free(const Config& c, std::string want);
 /// Monospace faces found at startup (main sets them; family index → name).
 
 /// Match font_family_wanted (from hand.vibe) against `fonts` (found on this

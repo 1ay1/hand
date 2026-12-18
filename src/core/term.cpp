@@ -148,7 +148,7 @@ bool toe_key(mayag::Key key, mayag::KeyLocation loc, char32_t typed, char32_t un
 }
 
 /// One toe cell as a mayag cell: text (with combining marks), colours, attributes.
-void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::term::Cell& cell, dsl::TermCell& d) {
+void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::term::Cell& cell, dsl::TermCell& d, bool bold_bright) {
     using toe::term::Attr;
     using toe::term::has;
     if (cell.spacer()) {
@@ -166,8 +166,14 @@ void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::ter
         d.width = cell.width;
     }
     const auto& pen = cell.pen;
+    const bool bold = has(pen.attr, Attr::Bold);
     if (!pen.fg.is<toe::term::DefaultColor>()) {
-        d.fg = u32(pal.resolve(pen.fg, true));
+        // bold is bright (xterm's boldColors): the 8 ANSI colours take their
+        // bright twins; the default and every colour named exactly stay put
+        auto fg = pen.fg;
+        if (bold && bold_bright && fg.is<toe::term::IndexedColor>())
+            if (const auto i = fg.as<toe::term::IndexedColor>()->index; i < 8) fg = toe::term::IndexedColor{static_cast<std::uint8_t>(i + 8)};
+        d.fg = u32(pal.resolve(fg, true));
         d.default_fg = false;
     }
     if (!pen.bg.is<toe::term::DefaultColor>()) {
@@ -175,15 +181,8 @@ void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::ter
         d.default_bg = false;
     }
     std::uint16_t f = 0;
-    if (has(pen.attr, Attr::Bold)) {
-        f |= dsl::term_attr::bold;
-        // "bold is bright" is for the 8 ANSI colours (and the default): a program that
-        // names a true colour or a cube colour chose that exact shade -- bold must not
-        // wash it toward white (agentty's thinking row, reveal and shimmer toggle bold
-        // between neighbouring cells of one gradient)
-        if (pen.fg.is<toe::term::TrueColor>() || (pen.fg.is<toe::term::IndexedColor>() && pen.fg.as<toe::term::IndexedColor>()->index >= 8))
-            f |= dsl::term_attr::exact;
-    }
+    // bold's colour is settled above: the view never lightens it (exact)
+    if (bold) f |= dsl::term_attr::bold | dsl::term_attr::exact;
     if (has(pen.attr, Attr::Faint)) f |= dsl::term_attr::dim;
     if (has(pen.attr, Attr::Italic)) f |= dsl::term_attr::italic;
     if (has(pen.attr, Attr::Reverse)) f |= dsl::term_attr::inverse;
@@ -199,7 +198,7 @@ void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::ter
     if (has(pen.attr, Attr::Underline)) {
         d.ul_style = static_cast<dsl::TermUnderline>(std::clamp(static_cast<int>(pen.underline), 1, 5));
         if (!pen.underline_color.is<toe::term::DefaultColor>())
-            d.ul_color = u32(pal.resolve(pen.underline_color, true));
+            d.ul_color = u32(pal.resolve(pen.underline_color, true)) | 0x01000000u;   // set, even when black
     }
 }
 
@@ -234,9 +233,15 @@ struct Term::Impl {
         s.set_passive_mouse_capable(true);
         // OSC 22: the shapes the window can show (CSS names, xterm's aliases)
         m.cfg.pointer_known = [](std::string_view n) { return mayag::cursor_named(n).has_value(); };
-        for (std::uint8_t i = 0; i < 16; ++i)
-            s.edit_color({Screen::ColorEdit::Target::index, i, false, rgb_of(pal.ansi[i])});
-        s.set_default_palette_colors(rgb_of(pal.fg), rgb_of(pal.bg));
+        set_base(s, pal);
+    }
+    /// The scheme as toe's configured palette: what OSC 104 / 110-119 and a
+    /// reset (RIS) go back to, and what an unset OSC 12 / 17 / 19 query answers.
+    static void set_base(Screen& s, const Palette& pal) {
+        std::array<toe::Rgb, 16> ansi{};
+        for (std::size_t i = 0; i < 16; ++i) ansi[i] = rgb_of(pal.ansi[i]);
+        const auto opt = [](std::uint32_t v) { return v == kNoColor ? std::nullopt : std::optional{rgb_of(v)}; };
+        s.set_base_palette(ansi, rgb_of(pal.fg), rgb_of(pal.bg), rgb_of(pal.cursor), rgb_of(pal.selection), opt(pal.selection_fg));
     }
     [[nodiscard]] std::int64_t abs_row(int vrow) const {
         // viewport row -> absolute row (history row 0 = oldest)
@@ -349,11 +354,30 @@ void Term::resize(int cols, int rows) {
 
 void Term::set_palette(const Palette& pal) {
     auto& s = p_->m.screen;
-    for (std::uint8_t i = 0; i < 16; ++i) s.edit_color({Screen::ColorEdit::Target::index, i, false, rgb_of(pal.ansi[i])});
-    s.set_default_palette_colors(rgb_of(pal.fg), rgb_of(pal.bg));
+    Impl::set_base(s, pal);   // a new scheme: the app's own colours (OSC 4/10/11...) give way to it
     p_->m.cfg.default_fg = rgb_of(pal.fg);
     p_->m.cfg.default_bg = rgb_of(pal.bg);
     ++epoch_; ++content_epoch_; ++palette_epoch_;
+}
+
+Term::Overrides Term::overrides() const {
+    const auto& s = p_->m.screen;
+    const auto& pal = s.palette();
+    Overrides o;
+    const auto u = [](toe::Rgb c) { return u32(c); };
+    if (pal.overridden(10)) o.fg = u(pal.default_fg());
+    if (pal.overridden(11)) o.bg = u(pal.default_bg());
+    if (pal.overridden(12)) o.cursor = u(pal.cursor_color());
+    if (pal.overridden(17) && pal.selection_bg()) o.selection = u(*pal.selection_bg());
+    if (pal.overridden(19) && pal.selection_fg()) o.selection_fg = u(*pal.selection_fg());
+    o.reverse = s.reverse_video();
+    return o;
+}
+
+void Term::set_bold_is_bright(bool on) {
+    if (bold_bright_ == on) return;
+    bold_bright_ = on;
+    ++epoch_; ++content_epoch_; ++palette_epoch_;   // every row's colours: drawn again
 }
 
 void Term::set_prompt_protect(bool on) { p_->m.cfg.protect_prompt_on_resize = on; }
@@ -924,7 +948,7 @@ dsl::TermGrid Term::grid_at(std::int64_t first_abs, int rows, int max_cols) cons
         out.resize(static_cast<std::size_t>(g.cols));
         const auto cells = s.abs_row_cells(first_abs + r);
         for (int c = 0; c < g.cols && c < static_cast<int>(cells.size()); ++c)
-            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], out[static_cast<std::size_t>(c)]);
+            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], out[static_cast<std::size_t>(c)], bold_bright_);
     }
     // prompt marks in the peek too -- their rows are the NORMAL screen's; the
     // alternate screen (vim, htop, cmatrix) has its own rows and no prompts
@@ -995,7 +1019,7 @@ dsl::TermGrid Term::snapshot(bool above) const {
                 hit_start = -1;
             }
             if (c >= static_cast<int>(cells.size())) continue;
-            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], d);
+            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], d, bold_bright_);
             if ((d.flags & dsl::term_attr::blink) != 0 && !d.text.empty() && d.text != " ") g.lines[static_cast<std::size_t>(r)].blinks = true;
         }
         if (sel_start >= 0) g.selection.push_back({r, sel_start, g.cols - sel_start});

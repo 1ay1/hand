@@ -84,6 +84,18 @@ class Term {
     [[nodiscard]] std::uint64_t reflowed_cells() const noexcept { return reflowed_cells_; }
     /// Swap the colour scheme live (keeps colours the app set via OSC 4).
     void set_palette(const Palette& p);
+    /// What the program running here set over the scheme: OSC 10 / 11 / 12 /
+    /// 17 / 19 (text, paper, cursor, selection), and DECSCNM (?5, the screen
+    /// in reverse). The view draws them; a scheme change clears them.
+    struct Overrides {
+        std::optional<std::uint32_t> fg, bg, cursor, selection, selection_fg;
+        bool reverse = false;
+        [[nodiscard]] bool any() const noexcept { return fg || bg || cursor || selection || selection_fg || reverse; }
+    };
+    [[nodiscard]] Overrides overrides() const;
+        /// Bold text in the 8 ANSI colours takes their bright twins (xterm's
+    /// boldColors); off: bold changes only the weight.
+    void set_bold_is_bright(bool on);
     /// Change scrollback capacity (drops history beyond it).
     void set_scrollback(int lines);
     /// Crop (don't rewrap) the prompt on resize -- for shells that repaint by counting rows.
@@ -302,6 +314,7 @@ class Term {
     std::uint64_t         content_epoch_ = 1;   ///< output / resize / palette only (not scrolling)
     std::uint64_t         reflowed_cells_ = 0;  ///< see reflowed_cells()
     std::uint64_t         palette_epoch_ = 1;   ///< set_palette()s
+    bool                  bold_bright_ = true;  ///< set_bold_is_bright
     std::uint64_t         id_ = 0;              ///< tells this Term's row versions from another's
     // DEC 2026: the cursor as the last whole frame left it (cursor() while a
     // frame is held), whether the open frame overstayed, and a count of opens

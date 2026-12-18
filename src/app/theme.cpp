@@ -1,0 +1,180 @@
+// hand::App — the settings' Theme page (view/theme_editor.cpp): picking a
+// colour, the Oklch picker, the hex and name fields, the tools, undo.
+// Editing a catalogue scheme first makes a theme of your own from it
+// (theme_to_edit); every change goes out through apply(), so the terminals,
+// the chrome and the page itself recolour live.
+
+#include "detail.hpp"
+
+#include <hand/config/theme.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <optional>
+
+namespace hand {
+
+using namespace detail;
+namespace th = hand::theme;
+
+namespace {
+
+/// The picker's place from the slot's colour: a grey keeps the hue the
+/// picker had, so dragging chroma back up returns to it.
+void sync_picker(ThemeEditor& ed, const Palette& p) {
+    const th::Lch v = th::lch_of(th::slot_get(p, ed.slot));
+    ed.l = v.l;
+    ed.c = v.c;
+    if (v.c > 0.002f) ed.h = v.h;
+}
+
+constexpr std::size_t kUndoDepth = 200;
+
+}  // namespace
+
+App::Cmd App::update(Model& m, ThemeAct a) {
+    using D = ThemeAct::Do;
+    auto& ed = m.settings.theme;
+    const Config before = m.cfg;
+    ed.slot = std::clamp(ed.slot, 0, static_cast<int>(th::kSlots) - 1);
+    // the theme in use, made editable; its palette before the edit kept for undo
+    const auto edit = [&](auto&& change, bool snapshot = true) {
+        UserTheme& t = theme_to_edit(m.cfg);
+        if (const std::size_t now = scheme_in_use(m.cfg); ed.undo_of != now) {   // another theme: its own history
+            ed.undo.clear(); ed.redo.clear(); ed.undo_of = now;
+        }
+        if (snapshot) {
+            ed.undo.push_back(t.pal);
+            if (ed.undo.size() > kUndoDepth) ed.undo.erase(ed.undo.begin());
+            ed.redo.clear();
+        }
+        change(t.pal);
+        th::settle(t.pal);
+    };
+    const auto base_palette = [&]() -> std::optional<Palette> {
+        const UserTheme* t = theme_in_use(m.cfg);
+        const int b = t ? preset_find(t->base) : -1;
+        if (b < 0) return std::nullopt;
+        return preset_palette(static_cast<std::size_t>(b));
+    };
+    switch (a.what) {
+        case D::pick:
+            ed.slot = std::clamp(a.slot, 0, static_cast<int>(th::kSlots) - 1);
+            ed.field = ThemeEditor::Field::none;
+            sync_picker(ed, m.palette);
+            return {};
+        case D::lch: {
+            // a drag is one undo step: the palette before it, kept at its first move
+            const bool first = !ed.dragging;
+            ed.dragging = a.held;
+            ed.l = std::clamp(a.l, 0.0f, 1.0f);
+            ed.c = std::max(a.c, 0.0f);
+            ed.h = std::fmod(a.h + 360.0f, 360.0f);
+            const std::uint32_t rgb = th::rgb_of({ed.l, ed.c, ed.h});
+            ed.c = std::min(ed.c, th::max_chroma(ed.l, ed.h));   // the knob sits where the colour is
+            edit([&](Palette& p) { th::slot_put(p, ed.slot, rgb); }, first);
+            break;
+        }
+        case D::release: ed.dragging = false; return {};
+        case D::set:
+            edit([&](Palette& p) { th::slot_put(p, a.slot >= 0 ? a.slot : ed.slot, a.rgb); });
+            break;
+        case D::follow:
+            edit([&](Palette& p) { th::slot_unset(p, a.slot >= 0 ? a.slot : ed.slot); });
+            break;
+        case D::field:
+            ed.field = a.slot == 1 ? ThemeEditor::Field::hex : a.slot == 2 ? ThemeEditor::Field::name : ThemeEditor::Field::none;
+            if (ed.field == ThemeEditor::Field::hex) ed.draft.clear();
+            if (ed.field == ThemeEditor::Field::name) {
+                const UserTheme* t = theme_in_use(m.cfg);
+                ed.draft = t ? t->name : std::string{preset_name(scheme_in_use(m.cfg))};
+            }
+            return {};
+        case D::type: {
+            if (ed.field == ThemeEditor::Field::hex) {
+                for (const char ch : a.text)
+                    if (std::isxdigit(static_cast<unsigned char>(ch)) && ed.draft.size() < 6)
+                        ed.draft.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+                if (ed.draft.size() < 6) return {};
+                // six digits: the colour, live; the field stays open
+                edit([&](Palette& p) { th::slot_put(p, ed.slot, static_cast<std::uint32_t>(std::stoul(ed.draft, nullptr, 16))); });
+                break;
+            }
+            if (ed.field == ThemeEditor::Field::name)
+                for (const char ch : a.text)
+                    if (static_cast<unsigned char>(ch) >= 0x20 && ed.draft.size() < 48) ed.draft.push_back(ch);
+            return {};
+        }
+        case D::erase:
+            while (!ed.draft.empty() && (static_cast<unsigned char>(ed.draft.back()) & 0xC0) == 0x80) ed.draft.pop_back();
+            if (!ed.draft.empty()) ed.draft.pop_back();
+            return {};
+        case D::commit:
+            if (ed.field == ThemeEditor::Field::hex) {
+                std::string d = ed.draft;
+                if (d.size() == 3) d = {d[0], d[0], d[1], d[1], d[2], d[2]};
+                if (d.size() == 6) edit([&](Palette& p) { th::slot_put(p, ed.slot, static_cast<std::uint32_t>(std::stoul(d, nullptr, 16))); });
+            } else if (ed.field == ThemeEditor::Field::name) {
+                std::string want = ed.draft;
+                while (!want.empty() && want.back() == ' ') want.pop_back();
+                while (!want.empty() && want.front() == ' ') want.erase(want.begin());
+                const UserTheme* now = theme_in_use(m.cfg);
+                if (!want.empty() && (!now || now->name != want)) {
+                    UserTheme& t = theme_to_edit(m.cfg);
+                    t.name = {};   // its own name never counts as taken
+                    t.name = theme_name_free(m.cfg, want);
+                }
+            }
+            ed.field = ThemeEditor::Field::none;
+            ed.draft.clear();
+            break;
+        case D::revert_slot:
+            if (const auto b = base_palette()) {
+                const int s = a.slot >= 0 ? a.slot : ed.slot;
+                edit([&](Palette& p) {
+                    if (th::slot_set(*b, s)) th::slot_put(p, s, th::slot_get(*b, s));
+                    else th::slot_unset(p, s);
+                });
+            }
+            break;
+        case D::revert_all:
+            if (const auto b = base_palette()) edit([&](Palette& p) { p = *b; });
+            break;
+        case D::fix_contrast: edit([&](Palette& p) { p = th::fix_contrast(p); }); break;
+        case D::brights: edit([&](Palette& p) { p = th::brights_from_normals(p); }); break;
+        case D::duplicate: {
+            const UserTheme* now = theme_in_use(m.cfg);
+            const std::string name = now ? now->name : std::string{preset_name(scheme_in_use(m.cfg))};
+            UserTheme t{.name = theme_name_free(m.cfg, name + " copy"), .base = now ? now->base : name, .pal = palette_of(m.cfg)};
+            m.cfg.themes.push_back(std::move(t));
+            m.cfg.scheme = static_cast<int>(preset_count() + m.cfg.themes.size() - 1);
+            ed.undo.clear(); ed.redo.clear();
+            break;
+        }
+        case D::remove: {
+            const std::size_t i = scheme_in_use(m.cfg);
+            if (i < preset_count()) return {};
+            const int base = preset_find(m.cfg.themes[i - preset_count()].base);
+            m.cfg.themes.erase(m.cfg.themes.begin() + static_cast<std::ptrdiff_t>(i - preset_count()));
+            m.cfg.scheme = base;   // -1 (none): the default scheme
+            ed.undo.clear(); ed.redo.clear();
+            break;
+        }
+        case D::undo: case D::redo: {
+            auto& from = a.what == D::undo ? ed.undo : ed.redo;
+            auto& to = a.what == D::undo ? ed.redo : ed.undo;
+            UserTheme* t = theme_in_use(m.cfg);
+            if (!t || from.empty() || ed.undo_of != scheme_in_use(m.cfg)) return {};
+            to.push_back(t->pal);
+            t->pal = from.back();
+            from.pop_back();
+            break;
+        }
+    }
+    apply(m, before);
+    if (a.what != D::lch) sync_picker(ed, m.palette);
+    return {};
+}
+
+}  // namespace hand

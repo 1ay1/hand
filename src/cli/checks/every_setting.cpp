@@ -31,6 +31,7 @@ void every_setting([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Che
     for (std::size_t i = 0; i < specs.size(); ++i) {
         const auto& s = specs[i];
         if (s.kind == dsl::SettingSpec::Kind::cycle && s.options.size() < 2) continue;   // one font
+        if (s.kind == dsl::SettingSpec::Kind::page) continue;   // the Theme page: no value of its own (checks::theme_editor)
         ++total;
         const hand::Config before = rt.model().cfg;
         const bool at_top = s.kind == dsl::SettingSpec::Kind::number && s.value >= s.hi;
