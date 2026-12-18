@@ -1142,19 +1142,27 @@ if (shot == "drag") {   // the scrollback through a window drag, the whole app: 
     const int lost = before - after, doubled = dups - dups0;
     std::printf("drag: %s, %d lines; after the drag %d (lost %d), doubled %d; history %d rows, %dx%d\n", sh.c_str(), before, after, lost,
                 doubled, term().history(), term().cols(), term().rows());
+    const auto dump_rows = [&](FILE* f) {
+        for (std::int64_t a = 0; a < term().total_rows(); ++a) {
+            std::string row;
+            for (char32_t c : term().line(a)) row += (c >= 0x20 && c < 0x7f) ? static_cast<char>(c) : ' ';
+            while (!row.empty() && row.back() == ' ') row.pop_back();
+            std::fprintf(f, "%5lld%c%s\n", static_cast<long long>(a), term().wrapped(a) ? '+' : '|', row.c_str());
+        }
+    };
     if (const char* dump = std::getenv("HAND_DRAG_DUMP"); dump && *dump) {
         if (FILE* f = std::fopen(dump, "wb")) {
-            for (std::int64_t a = 0; a < term().total_rows(); ++a) {
-                std::string row;
-                for (char32_t c : term().line(a)) row += (c >= 0x20 && c < 0x7f) ? static_cast<char>(c) : ' ';
-                while (!row.empty() && row.back() == ' ') row.pop_back();
-                std::fprintf(f, "%5lld%c%s\n", static_cast<long long>(a), term().wrapped(a) ? '+' : '|', row.c_str());
-            }
+            dump_rows(f);
             std::fclose(f);
         }
     }
     if (before != N && skips) std::printf("drag: the system conhost skipped %d lines that scrolled past between its frames\n", N - before);
-    return ((before == N || (skips && done && before > 0)) && lost == 0 && doubled == 0 && worst_cells <= hand::App::kFrameReflowCells) ? 0 : 1;
+    const bool pass = (before == N || (skips && done && before > 0)) && lost == 0 && doubled == 0 && worst_cells <= hand::App::kFrameReflowCells;
+    if (!pass && before < N) {   // what the shell got to: CI only shows stdout
+        std::printf("drag: the terminal holds (last line seen: %s)\n", done ? "yes" : "no");
+        dump_rows(stdout);
+    }
+    return pass ? 0 : 1;
 }
 if (shot == "pictures") {   // inline pictures: kitty graphics (native size, a span, under the text, cropped) and sixel
     const auto b64 = [](const std::vector<std::uint8_t>& in) {
