@@ -13,7 +13,8 @@
 #include <string_view>
 
 #if MAYAG_OS_WINDOWS
-// <windows.h> comes through platform.hpp (its quarantine)
+// <windows.h> comes through platform.hpp (its quarantine); WIN32_LEAN_AND_MEAN leaves the registry out
+#include <winreg.h>
 #elif MAYAG_OS_APPLE
 #include <CoreFoundation/CoreFoundation.h>
 #include <poll.h>
