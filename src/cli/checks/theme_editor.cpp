@@ -185,34 +185,79 @@ void theme_editor([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
         ok(t.set_palette(light) == "\x1b[?997;2n", "2031: going light is announced");
     }
     // ── a theme written by hand (the README's example) loads ──
+    const auto load_text = [](const std::string& text, hand::Config& c) {
+        const std::string path = (std::filesystem::temp_directory_path() / ("hand-themes-" + std::to_string(hand::self_pid()) + ".vibe")).string();
+        { std::FILE* f = std::fopen(path.c_str(), "wb"); if (f) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); } }
+        const std::string problems = hand::config_load(c, path);
+        std::filesystem::remove(path);
+        return problems;
+    };
     {
-        const std::string text = R"(colors {
+        hand::Config c;
+        const std::string problems = load_text(R"(colors {
   scheme "Night Owl Mine"
 }
 themes {
   "Night Owl Mine" {
     base "Night Owl"
-    foreground "#d6deeb"
     background "#011627"
-    cursor "#80a4c2"
-    cursor_text auto
     selection "#1d3b53"
-    selection_text auto
-    palette ["#011627" "#ef5350" "#22da6e" "#c5e478" "#82aaff" "#c792ea" "#21c7a8" "#ffffff"
-             "#575656" "#ef5350" "#22da6e" "#ffeb95" "#82aaff" "#c792ea" "#7fdbca" "#ffffff"]
+    bright_cyan "#7fdbca"
   }
 }
-)";
-        const std::string path = (std::filesystem::temp_directory_path() / ("hand-readme-" + std::to_string(hand::self_pid()) + ".vibe")).string();
-        { std::FILE* f = std::fopen(path.c_str(), "wb"); if (f) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); } }
-        hand::Config c;
-        const std::string problems = hand::config_load(c, path);
-        std::filesystem::remove(path);
+)", c);
         const hand::Palette p = hand::palette_of(c);
+        const hand::Palette owl = hand::preset_palette(static_cast<std::size_t>(hand::preset_find("Night Owl")));
         if (!problems.empty()) std::printf("    load problems: %s", problems.c_str());
-        ok(problems.empty() && hand::theme_in_use(c) && p.bg == 0x011627 && p.ansi[14] == 0x7FDBCA && p.cursor_text == hand::kNoColor &&
-               p.selection_fg == hand::kNoColor && !p.light,
-           "the README's hand-written theme loads, and is the scheme in use");
+        ok(problems.empty() && hand::theme_in_use(c) && p.bg == 0x011627 && p.ansi[14] == 0x7FDBCA && p.selection == 0x1D3B53 &&
+               p.ansi[1] == owl.ansi[1] && p.fg == owl.fg && !p.light,
+           "the README's theme loads: its own colours over Night Owl's, by name");
+    }
+    // ── the grey background, at its root: a theme is its base plus what you changed ──
+    {
+        // a copy an older hand saved whole: Aztec Sunset with upstream's grey black (#a9a19f) and one red of its own
+        hand::Config c;
+        const std::string problems = load_text(R"(themes {
+  "Old copy" {
+    base "Aztec Sunset"
+    foreground "#ffe6c7"
+    background "#1b0c18"
+    palette ["#a9a19f" "#ff0000" "#67c894" "#e9bd59" "#72c6c2" "#e778a8" "#65d5d0" "#ffe6c7"
+             "#c0b4b0" "#ff986d" "#86d7a8" "#ffd071" "#8bd8d2" "#f194bd" "#89e2dc" "#fff4df"]
+  }
+}
+)", c);
+        const hand::Palette aztec = hand::preset_palette(static_cast<std::size_t>(hand::preset_find("Aztec Sunset")));
+        const hand::UserTheme* t = c.themes.empty() ? nullptr : &c.themes[0];
+        ok(problems.empty() && t && t->pal.ansi[0] == aztec.ansi[0] && aztec.ansi[0] != 0xA9A19F && t->pal.ansi[1] == 0xFF0000 &&
+               t->pal.ansi[8] == aztec.ansi[8] && aztec.ansi[8] != 0xC0B4B0,
+           "an old full copy: the shipped grey black and light bright black move to the catalogue's, your red stays");
+        ok(th::wcag(aztec.ansi[0], aztec.bg) < 1.6f && th::wcag(aztec.ansi[0], aztec.bg) > 1.2f &&
+               th::wcag(aztec.ansi[8], aztec.bg) <= th::kBrightBlackMax && th::wcag(aztec.ansi[8], aztec.bg) >= 2.0f,
+           "Aztec Sunset (the default): black just off the paper, bright black a quiet surface still readable as dim text");
+        int slabs = 0, dark = 0;
+        for (std::size_t i = 0; i < hand::preset_count(); ++i) {
+            const hand::Palette pp = hand::preset_palette(i);
+            if (pp.light) continue;
+            ++dark;
+            const th::Surfaces sf = th::surfaces(pp);
+            if (sf.black || sf.bright_black) { if (slabs < 3) std::printf("    slab: %s\n", std::string{hand::preset_name(i)}.c_str()); ++slabs; }
+        }
+        ok(slabs == 0 && dark > 900, "no dark catalogue scheme paints TUI surfaces (black, bright black) as light slabs");
+        // saved again: only what differs from the base
+        const std::string path = (std::filesystem::temp_directory_path() / ("hand-diff-" + std::to_string(hand::self_pid()) + ".vibe")).string();
+        const bool saved = hand::config_save(c, path);
+        std::string text;
+        { std::FILE* f = std::fopen(path.c_str(), "rb"); if (f) { char b[4096]; std::size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) text.append(b, n); std::fclose(f); } }
+        hand::Config back;
+        (void)hand::config_load(back, path);
+        std::filesystem::remove(path);
+        const auto at = text.find("\"Old copy\"");
+        const std::string block = at == std::string::npos ? std::string{} : text.substr(at, text.find('}', at) - at);
+        ok(saved && block.find("red \"#ff0000\"") != std::string::npos && block.find("palette") == std::string::npos &&
+               block.find("black") == std::string::npos && block.find("background") == std::string::npos,
+           "saved: the base and your red, nothing else (the rest follows the catalogue)");
+        ok(!back.themes.empty() && back.themes[0].pal == c.themes[0].pal, "and it loads back the same");
     }
     // ── the Theme page ──
     {
@@ -328,7 +373,7 @@ themes {
             rt.send(hand::App::Msg{A{.what = D::remove}});
             {   // a new scheme in a click: readable, on the side asked, a theme of its own, named, undoable
                 const auto readable = [](const hand::Palette& g) {
-                    bool ok_ = th::wcag(g.fg, g.bg) >= 4.5f && th::wcag(g.ansi[8], g.bg) >= 2.4f && th::wcag(g.ansi[0], g.bg) >= 1.12f;
+                    bool ok_ = th::wcag(g.fg, g.bg) >= 4.5f && th::wcag(g.ansi[8], g.bg) >= 1.7f && th::wcag(g.ansi[0], g.bg) >= 1.12f;
                     for (int i : {1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14}) ok_ = ok_ && th::wcag(g.ansi[i], g.bg) >= 2.99f;
                     return ok_;
                 };
@@ -357,9 +402,10 @@ themes {
                 for (std::uint64_t seed = 1; seed <= 300; ++seed)
                     for (const bool lit : {false, true}) {
                         const auto g = th::generate(seed * 0x9E3779B97F4A7C15ull, lit);
-                        if (!readable(g.pal) || g.pal.light != lit || g.name.empty()) ++bad;
+                        if (!readable(g.pal) || g.pal.light != lit || g.name.empty() || th::surfaces(g.pal).black || th::surfaces(g.pal).bright_black ||
+                            (!lit && th::wcag(g.pal.ansi[8], g.pal.bg) > 2.5f)) ++bad;
                     }
-                ok(bad == 0, "600 generated schemes, every one readable and on its side");
+                ok(bad == 0, "600 generated schemes, every one readable, on its side, its black and bright black quiet surfaces");
                 rt.send(hand::App::Msg{A{.what = D::remove}});
             }
             // (no base: the default scheme came back) the suite's scheme again, through apply

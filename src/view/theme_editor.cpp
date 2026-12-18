@@ -101,6 +101,18 @@ TermGrid sample(const Palette& p, bool bold_bright, int cols) {
         flush();
     }
     flush();
+    // a TUI as btop / rockbottom draws it: a header and a selected row in bright black, meters
+    // whose empty groove is bright black -- where a too-light bright black shows as a slab
+    {
+        const auto pad_to = [&](int w, int bg) { while (static_cast<int>(row.cells.size()) < w) put(" ", -1, 0, bg); };
+        put(" PID  NAME       CPU", 15, term_attr::bold, 8); pad_to(28, 8);
+        put("   cpu ", 8); put("\u2588\u2588\u2588\u2588\u2588\u2588", 2); put("        ", -1, 0, 8); flush();
+        put(" 412  nvim       3.1"); pad_to(28, -1);
+        put("   mem ", 8); put("\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588", 5); put("     ", -1, 0, 8); flush();
+        put(" 977  hand       1.4", -1, 0, 8); pad_to(28, 8);
+        put("   net ", 8); put("\u2588\u2588\u2588", 6); put("           ", -1, 0, 8); flush();
+    }
+    flush();
     put("bold", -1, term_attr::bold); put("  "); put("dim", -1, term_attr::dim); put("  "); put("italic", -1, term_attr::italic);
     put("  "); put("underline", -1, 0, -1, true); put("  "); put(" inverse ", -1, term_attr::inverse); put("  ");
     const int sel_at = static_cast<int>(row.cells.size());
@@ -250,19 +262,38 @@ Node theme_editor(const Ctx& c, const Model& m) {
                           | radius(t.rounded(11.0f)) | border(t.stroke(1), line)).build());
     }
 
+    // ── a scheme whose black / bright black are too light to be surfaces: said, and fixed in a click ──
+    if (const th::Surfaces sf = th::surfaces(p); sf.black || sf.bright_black) {
+        const std::string which = sf.black && sf.bright_black ? "Black and bright black are" : sf.black ? "Black is" : "Bright black is";
+        auto note = h(node(icon_node(Icon::triangle_alert, 15.0f, t.warning)),
+                      v(text_owned(which + " too light to be a background") | font(t.type(Tier::small)) | semibold | fg(t.text_primary),
+                        text_owned("programs paint surfaces with them -- cmatrix's screen, the meters, selected rows and headers of "
+                                   "btop or rockbottom -- so here they come out as light slabs")
+                            | font(t.type(Tier::fine)) | fg(muted) | width(pct(100)))
+                          | gap(2.0f) | grow() | min_size(0, 0),
+                      pill(c, "theme.fixsurf", Icon::check, "Fix", act(D::fix_contrast), true,
+                           "black to 1.3:1 and bright black to 2.2:1 on the paper, tints kept (and every colour readable)"))
+                  | gap(12.0f) | align(Align::center) | width(pct(100)) | pad(10.0f, 14.0f) | radius(t.rounded(10.0f))
+                  | bg(mix(t.background, t.warning, 0.08f)) | border(t.stroke(1), mix(t.background, t.warning, 0.35f));
+        blocks.push_back(std::move(note).build());
+    }
+
     // ── the palette: every slot a chip; the one being edited ringed ──
     {
         const auto chip = [&](int s, float w, bool label_inside) {
             const std::uint32_t col = th::slot_get(p, s);
             // text read on the paper and too faint there: marked (the blacks, whites and grounds are exempt)
             const bool coloured = (s >= 1 && s <= 6) || (s >= 9 && s <= 14);
-            const bool grey_black = s == 0 && !p.light && th::wcag(col, p.bg) > 3.0f;   // black backgrounds come out grey slabs
-            const bool weak = (s == th::kFg && th::wcag(col, p.bg) < 4.5f) || (coloured && th::wcag(col, p.bg) < 3.0f) || grey_black;
+            const th::Surfaces sf = th::surfaces(p);
+            const bool slab = (s == 0 && sf.black) || (s == 8 && sf.bright_black);   // programs' backgrounds come out light slabs
+            const bool weak = (s == th::kFg && th::wcag(col, p.bg) < 4.5f) || (coloured && th::wcag(col, p.bg) < 3.0f) || slab;
             return (color_chip(c, "theme.chip", static_cast<std::size_t>(s), rgb(col),
                                {.width = w, .height = 34.0f, .label = label_inside ? std::string{th::slot_key(s)} : std::string{},
                                 .selected = s == slot, .follows = !th::slot_set(p, s), .warn = weak})
                     | tooltip(std::string{th::slot_name(s)} + "  " + hex6(col) +
-                              (grey_black ? "  \u00B7  a light black: programs' black backgrounds come out grey (Fix contrast)"
+                              (slab ? (s == 0 ? "  \u00B7  too light for a surface: programs' black backgrounds (cmatrix) come out grey slabs (Fix contrast)"
+                                              : "  \u00B7  too light for a surface: meters, selected rows and headers in TUIs (btop, rockbottom) "
+                                                "come out light slabs (Fix contrast)")
                                : weak ? "  \u00B7  hard to read on the background" : ""))
                     | on_click([s] { return App::Msg{App::ThemeAct{.what = D::pick, .slot = s}}; })).build();
         };
@@ -367,7 +398,7 @@ Node theme_editor(const Ctx& c, const Model& m) {
         std::vector<Node> tools;
         tools.push_back(pill(c, "theme.revert", Icon::refresh, "Reset all", act(D::revert_all), based, "every colour back to the base scheme's"));
         tools.push_back(pill(c, "theme.fix", Icon::eye, "Fix contrast", act(D::fix_contrast), true,
-                             "text to 4.5:1 and colours to 3:1 on the paper, hues kept; a grey black back to dark"));
+                             "text to 4.5:1 and colours to 3:1 on the paper, hues kept; black and bright black quiet enough to be surfaces"));
         tools.push_back(pill(c, "theme.brights", Icon::sparkles, "Brights from normals", act(D::brights), true,
                              "bright red..cyan from red..cyan, a step further from the paper"));
         blocks.push_back((v(h(std::move(tools)) | gap(8.0f) | mayag::dsl::wrap,

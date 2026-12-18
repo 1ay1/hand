@@ -158,7 +158,9 @@ colour, shift+arrows turn its hue and value, alt+arrows its saturation. Paste
 a scheme copied from another terminal (kitty, Ghostty, Alacritty, Windows
 Terminal, an iTerm2 `.itermcolors` file, base16, Xresources) and it becomes a
 theme of your own; Copy puts yours on the clipboard. Changing a catalogue
-scheme makes a theme of your own from it, saved beside your settings:
+scheme makes a theme of your own from it, saved beside your settings as its
+base and the colours you changed (the rest follow the catalogue, fixes
+included); `palette [...]` sets all sixteen at once:
 
 ```
 colors {
@@ -167,17 +169,19 @@ colors {
 themes {
   "Night Owl Mine" {
     base "Night Owl"
-    foreground "#d6deeb"
     background "#011627"
-    cursor "#80a4c2"
-    cursor_text auto
     selection "#1d3b53"
-    selection_text auto
-    palette ["#011627" "#ef5350" "#22da6e" "#c5e478" "#82aaff" "#c792ea" "#21c7a8" "#ffffff"
-             "#575656" "#ef5350" "#22da6e" "#ffeb95" "#82aaff" "#c792ea" "#7fdbca" "#ffffff"]
+    bright_cyan "#7fdbca"
   }
 }
 ```
+
+hand's schemes keep black and bright black quiet on a dark background (about
+1.3:1 and under 3.2:1), as well-made schemes do. Programs paint surfaces with
+them: cmatrix's screen, and the meters, selected rows and headers of btop,
+fzf, lazygit or rockbottom. 529 upstream dark schemes set one of them to a
+light grey, which turns every such surface into a light slab. The Theme page
+flags a theme like that and fixes it in one click.
 
 **Light by day, dark by night.** Give a scheme a pair from the other side and
 hand follows the desktop as it turns, live, in every tab: the XDG portal's

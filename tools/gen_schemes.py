@@ -27,7 +27,10 @@ accent over the paper -- and then the theme's selection foreground, chosen
 for the other background, is dropped (kUnset). And on a dark scheme whose
 black is a light grey (a second text colour in some schemes), black is moved
 to just off the paper (dark_black): it is what full-screen programs paint
-backgrounds with, and a grey black made every one of them a grey slab.
+backgrounds with, and a grey black made every one of them a grey slab. Its
+twin, bright black, is the surface tone TUIs paint meters, selected rows and
+headers with: above 3.2:1 on a dark paper it is brought to 2.2:1
+(quiet_bright_black).
 
 Schemes whose ink/paper contrast is below MIN_INK_CONTRAST are unreadable and
 left out; the header lists them. A validation report (WCAG contrast, cursor
@@ -195,6 +198,45 @@ def validate(rows, excluded) -> list:
     return r
 
 
+def derive_selection(p, bg):
+    """30% of the accent over the paper."""
+    a = accent_of(p)
+    sel = 0
+    for sh in (16, 8, 0):
+        x = (bg >> sh) & 255
+        y = (a >> sh) & 255
+        sel |= int(x + (y - x) * 0.3) << sh
+    return sel
+
+
+def toward(c, bg, target, start=1):
+    """c moved toward the paper (its tint kept) until it is `target`:1 on it."""
+    for i in range(start, 100):
+        t = i / 100
+        out = 0
+        for sh in (16, 8, 0):
+            x = (bg >> sh) & 255
+            y = (c >> sh) & 255
+            out |= int(round(x + (y - x) * t)) << sh
+        if contrast(out, bg) >= target:
+            return out
+    return c
+
+
+def quiet_bright_black(pal, bg, fg):
+    """Bright black is the surface tone of a dark scheme as much as a text
+    colour: TUIs (btop, fzf, lazygit, rockbottom) paint meter grooves,
+    selected rows and headers with it. Well-made dark schemes keep it about
+    2-3:1 on the paper (Catppuccin 2.5, Dracula 3.0, Nord 2.1); some set it
+    to a second white (Aztec Sunset 9.4:1), and every one of those surfaces
+    came out a light grey slab (4.2:1 still reads as one). Above 3.2:1 (past
+    Dracula's 3.0) it is brought to 2.2:1, Nord's and GitHub Dark's --
+    readable as dim text, quiet as a surface -- its tint kept."""
+    if lum(bg) >= lum(fg) or contrast(pal[8], bg) <= 3.2:
+        return pal
+    return list(pal[:8]) + [toward(pal[8], bg, 2.2)] + list(pal[9:])
+
+
 def dark_black(pal, bg, fg):
     """Black is what full-screen programs paint behind things (cmatrix's rain,
     a meter's empty track, a selected row): on a dark scheme it is a step off
@@ -256,18 +298,24 @@ def main() -> int:
         # (a light selection under dark text on a dark scheme is a choice, not a bug)
         sel_text = fg if sel_fg == UNSET else sel_fg
         if sel is None or contrast(sel, bg) < 1.05 or contrast(sel, sel_text) < 2.5:
-            # derive: 30% of the accent over the paper
-            a = accent_of(p)
-            sel = 0
-            for sh in (16, 8, 0):
-                x = (bg >> sh) & 255
-                y = (a >> sh) & 255
-                sel |= int(x + (y - x) * 0.3) << sh
+            sel = derive_selection(p, bg)   # 30% of the accent over the paper
             sel_fg = UNSET       # chosen for a background we threw away
             derived = True
+        pal = quiet_bright_black(dark_black(p["palette"], bg, fg), bg, fg)
+        # what an older hand shipped for this scheme, where it differs: a theme
+        # copied from it then still holds that colour, and hand moves it on
+        # (config: migrate_theme) -- the slot numbers are hand::theme::Slot's
+        stale = []
+        if pal[0] != p["palette"][0]:
+            stale.append((0, p["palette"][0]))           # the upstream grey black
+        if pal[8] != p["palette"][8]:
+            stale.append((8, p["palette"][8]))           # the upstream light bright black
+        old_rule = p.get("selection-background", None)
+        if not derived and (old_rule is None or contrast(old_rule, bg) < 1.05 or contrast(old_rule, fg) < 2.5):
+            stale.append((20, derive_selection(p, bg)))  # the selection the old rule derived
         rows.append(dict(name=name, light=lum(bg) > LIGHT_LUM, bg=bg, fg=fg, cur=cursor, sel=sel,
-                         pal=dark_black(p["palette"], bg, fg), acc=accent_of(p), ct=cursor_text, sfg=sel_fg,
-                         derived_sel=derived))
+                         pal=pal, acc=accent_of(p), ct=cursor_text, sfg=sel_fg,
+                         derived_sel=derived, stale=stale))
 
     def col(c: int) -> str:
         return "kUnset" if c == UNSET else f"0x{c:06X}"
@@ -321,6 +369,16 @@ def main() -> int:
           f'0x{r["cur"]:06X}, 0x{r["sel"]:06X}, 0x{r["acc"]:06X},')
         w(f"     {{{ansi}}},")
         w(f"     {col(r['ct'])}, {col(r['sfg'])}}},")
+    w("}};")
+    w("")
+    stale = [(i, slot, v) for i, r in enumerate(rows) for slot, v in r["stale"]]
+    w("/// A colour an older hand shipped for a preset (hand::theme::Slot `slot`:")
+    w("/// 0 black, 8 bright black, 20 selection), now corrected: a theme copied from the preset")
+    w("/// then and still holding it takes the preset's colour now.")
+    w("struct Stale { std::uint16_t preset; std::uint8_t slot; std::uint32_t was; };")
+    w(f"inline constexpr std::array<Stale, {len(stale)}> stale{{{{")
+    for i, slot, v in stale:
+        w(f"    {{{i}, {slot}, 0x{v:06X}}},")
     w("}};")
     w("")
     w("}  // namespace hand::presets")

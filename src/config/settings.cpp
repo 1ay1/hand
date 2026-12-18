@@ -764,8 +764,33 @@ std::string hex_of(std::uint32_t v) {
     return b;
 }
 
-/// themes { "Name" { base "Dracula"  foreground "#f8f8f2"  background ... palette ["#..." x16] } }:
-/// each key over the base scheme's colours (or hand's default palette).
+/// The sixteen ANSI colours by name, as a theme writes the ones it changes.
+constexpr std::array<const char*, 16> kAnsiKeys{
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+    "bright_black", "bright_red", "bright_green", "bright_yellow", "bright_blue", "bright_magenta", "bright_cyan", "bright_white"};
+
+/// A theme copied from a preset by an older hand holds the colours that hand
+/// shipped; where the catalogue has since corrected one (presets::stale: an
+/// upstream grey black, a selection an older rule derived) and the theme
+/// still holds the old colour, it takes the preset's colour now. A colour
+/// the user chose is never one of these, so it is never touched.
+void migrate_theme(UserTheme& t, int base) {
+    if (base < 0) return;
+    const Palette now = preset_palette(static_cast<std::size_t>(base));
+    for (const auto& st : presets::stale) {
+        if (st.preset != base) continue;
+        if (st.slot < 16 && t.pal.ansi[st.slot] == st.was) t.pal.ansi[st.slot] = now.ansi[st.slot];
+        if (st.slot == 20 && t.pal.selection == st.was) {   // the pair: its text was dropped with it
+            t.pal.selection = now.selection;
+            if (t.pal.selection_fg == kNoColor) t.pal.selection_fg = now.selection_fg;
+        }
+    }
+}
+
+/// themes { "Name" { base "Dracula"  background "#..."  red "#..." ... } }: the
+/// base scheme's colours, then each key the theme sets over them -- so a
+/// catalogue fix to the base reaches every colour the theme left alone.
+/// `palette [16]` (a whole set, hand-written or from an older hand) still loads.
 void load_themes(Config& c, VibeObject* root, std::string& problems) {
     VibeValue* tv = vibe_object_get(root, "themes");
     if (!tv) return;
@@ -780,6 +805,7 @@ void load_themes(Config& c, VibeObject* root, std::string& problems) {
         UserTheme t{.name = name};
         if (VibeValue* b = vibe_object_get(o, "base"); b && vibe_is_string(b)) t.base = vibe_value_string(b);
         const int bi = t.base.empty() ? -1 : preset_find(t.base);
+        if (!t.base.empty() && bi < 0) problems += "themes." + name + ".base: no scheme \"" + t.base + "\" (hand's default colours under it)\n";
         t.pal = bi >= 0 ? preset_palette(static_cast<std::size_t>(bi)) : Palette{};
         const auto colour = [&](const char* key, std::uint32_t& into) {
             VibeValue* x = vibe_object_get(o, key);
@@ -794,36 +820,52 @@ void load_themes(Config& c, VibeObject* root, std::string& problems) {
         };
         colour("foreground", t.pal.fg); colour("background", t.pal.bg); colour("cursor", t.pal.cursor);
         colour("cursor_text", t.pal.cursor_text); colour("selection", t.pal.selection); colour("selection_text", t.pal.selection_fg);
+        bool whole = false;   // a palette [16] from an older hand: a copy of the base, to migrate
         if (VibeValue* a = vibe_object_get(o, "palette")) {
             VibeArray* arr = vibe_is_array(a) ? vibe_value_array(a) : nullptr;
             if (!arr || vibe_array_size(arr) > 16) problems += "themes." + name + ".palette: expected up to 16 colours [\"#...\" ...]\n";
-            else
+            else {
+                whole = vibe_array_size(arr) == 16;
                 for (std::size_t k = 0; k < vibe_array_size(arr); ++k) {
                     VibeValue* x = vibe_array_get(arr, k);
                     if (const auto h = x && vibe_is_string(x) ? parse_hex(vibe_value_string(x)) : std::nullopt) t.pal.ansi[k] = *h;
                     else problems += "themes." + name + ".palette[" + std::to_string(k) + "]: not a colour\n";
                 }
+            }
         }
+        for (std::size_t k = 0; k < kAnsiKeys.size(); ++k) colour(kAnsiKeys[k], t.pal.ansi[k]);
+        if (whole) migrate_theme(t, bi);
         t.pal.light = light_paper(t.pal.bg, t.pal.fg);
         c.themes.push_back(std::move(t));
     }
 }
 
+/// A theme with a base keeps only what differs from it (the base's own
+/// colours follow the catalogue); one without keeps every colour.
 void save_themes(const Config& c, VibeObject* root) {
     if (c.themes.empty()) return;
     VibeObject* to = section_of(root, "themes");
     for (const UserTheme& t : c.themes) {
         VibeValue* ov = vibe_value_new_object();
         VibeObject* o = vibe_value_object(ov);
+        const int bi = t.base.empty() ? -1 : preset_find(t.base);
+        const std::optional<Palette> base = bi >= 0 ? std::optional{preset_palette(static_cast<std::size_t>(bi))} : std::nullopt;
         if (!t.base.empty()) vibe_object_set_string(o, "base", t.base.c_str());
-        const auto put = [&](const char* key, std::uint32_t v) {   // unset: "auto" (else the base scheme's would come back)
+        const auto put = [&](const char* key, std::uint32_t v, std::optional<std::uint32_t> was) {   // unset: "auto"
+            if (was && *was == v) return;   // the base's: not written, so it follows the catalogue
             vibe_object_set_string(o, key, v == kNoColor ? "auto" : hex_of(v).c_str());
         };
-        put("foreground", t.pal.fg); put("background", t.pal.bg); put("cursor", t.pal.cursor);
-        put("cursor_text", t.pal.cursor_text); put("selection", t.pal.selection); put("selection_text", t.pal.selection_fg);
-        VibeValue* av = vibe_value_new_array();
-        for (const auto a : t.pal.ansi) vibe_array_push_string(vibe_value_array(av), hex_of(a).c_str());
-        vibe_object_set(o, "palette", av);
+        const auto of = [&](std::uint32_t Palette::* f) { return base ? std::optional{(*base).*f} : std::nullopt; };
+        put("foreground", t.pal.fg, of(&Palette::fg)); put("background", t.pal.bg, of(&Palette::bg));
+        put("cursor", t.pal.cursor, of(&Palette::cursor)); put("cursor_text", t.pal.cursor_text, of(&Palette::cursor_text));
+        put("selection", t.pal.selection, of(&Palette::selection)); put("selection_text", t.pal.selection_fg, of(&Palette::selection_fg));
+        if (base) {
+            for (std::size_t k = 0; k < 16; ++k) put(kAnsiKeys[k], t.pal.ansi[k], base->ansi[k]);
+        } else {
+            VibeValue* av = vibe_value_new_array();
+            for (const auto a : t.pal.ansi) vibe_array_push_string(vibe_value_array(av), hex_of(a).c_str());
+            vibe_object_set(o, "palette", av);
+        }
         vibe_object_set(to, t.name.c_str(), ov);
     }
 }

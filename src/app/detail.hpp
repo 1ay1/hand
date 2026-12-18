@@ -31,7 +31,9 @@ inline float mm_goal(const Model& m) {
 }
 inline float mm_reserve(const Config& c) { return !c.minimap ? 0.0f : c.minimap_open == 1 ? mm_open(c) : mm_rest(c); }
 /// The settings page's widest: past it, a centred column (sidebar + rows).
-inline constexpr float kSettingsColumn = 920.0f;
+/// Wide enough for the Theme page's picker beside its readouts and a
+/// 62-column sample terminal, without stretching a row's title from its control.
+inline constexpr float kSettingsColumn = 1180.0f;
 
 struct Risk { bool flag = false; std::string note; };
 
