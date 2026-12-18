@@ -157,10 +157,6 @@ const std::vector<Row>& rows() {
          GET(pair_row_get(c)), SET(pair_row_set(c, v))},
         {"colors", "bold_is_bright", "bold text in the bright ANSI colours (red as bright red), as xterm does; colours a program names exactly stay as named", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.bold_is_bright), SET(c.bold_is_bright = v > 0.5f)},
-        {"colors", "black_is_paper", "a program's black background (cmatrix, meters) is the window's own on a dark scheme: see-through when the window is, not a slab of the scheme's black", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.black_is_paper), SET(c.black_is_paper = v > 0.5f)},
-        {"colors", "quiet_panels", "a program's bright-black background (selected rows, panels, chips, meter grooves) is a quiet tint of the paper on a dark scheme, its text at full strength; bright black text keeps its colour", Kind::toggle, 0, 1, 1, 0, "", 1, none,
-         GET(c.quiet_panels), SET(c.quiet_panels = v > 0.5f)},
         {"colors", "min_contrast", "lift text to at least this contrast on its background, keeping its hue (1 = off, 4.5 = WCAG body text)",
          Kind::number, 1, 7, 0.1f, 1, ":1", 1, none,
          GET(c.min_contrast), SET(c.min_contrast = v)},
@@ -844,15 +840,10 @@ void load_themes(Config& c, VibeObject* root, std::string& problems) {
         }
         for (std::size_t k = 0; k < kAnsiKeys.size(); ++k) colour(kAnsiKeys[k], t.pal.ansi[k]);
         t.pal.light = light_paper(t.pal.bg, t.pal.fg);
-        if (whole) {
-            // a whole palette was written by an older hand (copied from a preset, or Randomize
-            // before it kept surfaces quiet), not picked colour by colour: bring it up to date,
-            // surfaces included -- a grey black / second-white bright black is what draws every
-            // TUI's panels and selected rows as light slabs. Saved back as base + changes, so
-            // this runs once; a bright_black the user sets by key is left as they set it.
-            migrate_theme(t, bi);
-            theme::settle_surfaces(t.pal);
-        }
+        // a whole palette was written by an older hand (copied from a preset), not picked colour
+        // by colour: the colours that hand shipped and the catalogue has since changed follow the
+        // catalogue. Saved back as base + changes, so this runs once.
+        if (whole) migrate_theme(t, bi);
         c.themes.push_back(std::move(t));
     }
 }
@@ -957,9 +948,11 @@ std::string config_load(Config& c, const std::string& path) {
             const auto it = std::find_if(rs.begin(), rs.end(), [&](const Row& r) { return sec == r.section && key == r.key; });
             // settings hand no longer has: a hand.vibe written by an older
             // hand still loads without complaint (the next save drops them) --
-            // whole sections (the file pane, the editor, ssh)
+            // whole sections (the file pane, the editor, ssh) and single keys
             static constexpr std::string_view kRetired[] = {"files", "editor", "ssh"};
+            static constexpr std::string_view kRetiredKeys[] = {"colors.black_is_paper", "colors.quiet_panels"};
             if (it == rs.end() && std::ranges::find(kRetired, sec) != std::end(kRetired)) continue;
+            if (it == rs.end() && std::ranges::find(kRetiredKeys, sec + "." + key) != std::end(kRetiredKeys)) continue;
             if (it == rs.end()) { problems += "unknown setting " + sec + "." + key + "\n"; continue; }
             const Row& r = *it;
             const std::string name = sec + "." + key;

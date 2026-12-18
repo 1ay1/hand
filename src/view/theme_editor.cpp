@@ -263,39 +263,18 @@ Node theme_editor(const Ctx& c, const Model& m) {
                           | radius(t.rounded(11.0f)) | border(t.stroke(1), line)).build());
     }
 
-    // ── a scheme whose black / bright black are too light to be surfaces: said, and fixed in a click ──
-    if (const th::Surfaces sf = th::surfaces(p); sf.black || sf.bright_black) {
-        const std::string which = sf.black && sf.bright_black ? "Black and bright black are" : sf.black ? "Black is" : "Bright black is";
-        auto note = h(node(icon_node(Icon::triangle_alert, 15.0f, t.warning)),
-                      v(text_owned(which + " too light to be a background") | font(t.type(Tier::small)) | semibold | fg(t.text_primary),
-                        text_owned("programs paint surfaces with them -- cmatrix's screen, the meters, selected rows and headers of "
-                                   "btop or rockbottom -- so here they come out as light slabs")
-                            | font(t.type(Tier::fine)) | fg(muted) | width(pct(100)))
-                          | gap(2.0f) | grow() | min_size(0, 0),
-                      pill(c, "theme.fixsurf", Icon::check, "Fix", act(D::fix_contrast), true,
-                           "black to 1.3:1 and bright black to 2.2:1 on the paper, tints kept (and every colour readable)"))
-                  | gap(12.0f) | align(Align::center) | width(pct(100)) | pad(10.0f, 14.0f) | radius(t.rounded(10.0f))
-                  | bg(mix(t.background, t.warning, 0.08f)) | border(t.stroke(1), mix(t.background, t.warning, 0.35f));
-        blocks.push_back(std::move(note).build());
-    }
-
     // ── the palette: every slot a chip; the one being edited ringed ──
     {
         const auto chip = [&](int s, float w, bool label_inside) {
             const std::uint32_t col = th::slot_get(p, s);
             // text read on the paper and too faint there: marked (the blacks, whites and grounds are exempt)
             const bool coloured = (s >= 1 && s <= 6) || (s >= 9 && s <= 14);
-            const th::Surfaces sf = th::surfaces(p);
-            const bool slab = (s == 0 && sf.black) || (s == 8 && sf.bright_black);   // programs' backgrounds come out light slabs
-            const bool weak = (s == th::kFg && th::wcag(col, p.bg) < 4.5f) || (coloured && th::wcag(col, p.bg) < 3.0f) || slab;
+            const bool weak = (s == th::kFg && th::wcag(col, p.bg) < 4.5f) || (coloured && th::wcag(col, p.bg) < 3.0f);
             return (color_chip(c, "theme.chip", static_cast<std::size_t>(s), rgb(col),
                                {.width = w, .height = 34.0f, .label = label_inside ? std::string{th::slot_key(s)} : std::string{},
                                 .selected = s == slot, .follows = !th::slot_set(p, s), .warn = weak})
                     | tooltip(std::string{th::slot_name(s)} + "  " + hex6(col) +
-                              (slab ? (s == 0 ? "  \u00B7  too light for a surface: programs' black backgrounds (cmatrix) come out grey slabs (Fix contrast)"
-                                              : "  \u00B7  too light for a surface: meters, selected rows and headers in TUIs (btop, rockbottom) "
-                                                "come out light slabs (Fix contrast)")
-                               : weak ? "  \u00B7  hard to read on the background" : ""))
+                              (weak ? "  \u00B7  hard to read on the background" : ""))
                     | on_click([s] { return App::Msg{App::ThemeAct{.what = D::pick, .slot = s}}; })).build();
         };
         const auto labelled = [&](int s, float w) {

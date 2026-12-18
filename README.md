@@ -176,12 +176,8 @@ themes {
 }
 ```
 
-hand's schemes keep black and bright black quiet on a dark background (about
-1.3:1 and under 3.2:1), as well-made schemes do. Programs paint surfaces with
-them: cmatrix's screen, and the meters, selected rows and headers of btop,
-fzf, lazygit or rockbottom. 529 upstream dark schemes set one of them to a
-light grey, which turns every such surface into a light slab. The Theme page
-flags a theme like that and fixes it in one click.
+hand's schemes are upstream's, colour for colour: a scheme looks the same in
+hand as in any other terminal.
 
 **Light by day, dark by night.** Give a scheme a pair from the other side and
 hand follows the desktop as it turns, live, in every tab: the XDG portal's
@@ -197,26 +193,14 @@ colors {
 }
 ```
 
-**Black is the paper.** Programs like cmatrix and many TUIs paint their
-background in ANSI black (`ESC[40m`), not the terminal's own background. On a
-dark scheme hand draws that black as the window's background, so it matches
-and stays see-through on a translucent window (kitty's
-`transparent_background_colors`, on by default). `colors.black_is_paper false`
-gives the scheme's black, opaque.
-
-**Panels are quiet, their text is not.** A TUI's native theme (rockbottom,
-btop, many others) paints its selected row, chips, headers and meter grooves
-in ANSI bright black (`ESC[100m`). Most schemes make bright black a readable
-grey for dim *text*, so as a *background* it turns into a grey slab. On a dark
-scheme hand draws a bright-black background as a quiet tint of the paper (at
-most 1.45:1, about what a hand-tuned kitty scheme gives) and leaves bright
-black text as the scheme has it, so both work. `colors.quiet_panels false`
-gives the scheme's bright black.
+**Colours are the program's.** A background a program names (ANSI black,
+bright black, any palette entry or an exact colour) is drawn as the scheme
+has it, the way xterm, kitty and Ghostty draw it: hand never repaints a
+program's panels. The settings below adjust only how text reads.
 
 **Text never vanishes into its ground.** When a program draws text in a
 palette colour on a palette background it disappears into (a grey label on a
-grey chip, which happens whenever a scheme's bright black doubles as a TUI's
-panel), hand lifts the text to readable and keeps its hue, as Windows
+grey chip, the same slot as both), hand lifts the text to readable and keeps its hue, as Windows
 Terminal's `adjustIndistinguishableColors` does. Colours a program names
 exactly (true colour) and drawn shapes (box drawing, blocks, braille) are left
 alone. `colors.distinguish false` turns it off.

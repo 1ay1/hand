@@ -24,13 +24,13 @@ Upstream colours are kept as they are, with one exception: a selection
 background that is invisible (on the paper, or under the text drawn on it:
 the theme's selection foreground, else the ink) is replaced by 30% of the
 accent over the paper -- and then the theme's selection foreground, chosen
-for the other background, is dropped (kUnset). And on a dark scheme whose
-black is a light grey (a second text colour in some schemes), black is moved
-to just off the paper (dark_black): it is what full-screen programs paint
-backgrounds with, and a grey black made every one of them a grey slab. Its
-twin, bright black, is the surface tone TUIs paint meters, selected rows and
-headers with: above 3.2:1 on a dark paper it is brought to 2.2:1
-(quiet_bright_black).
+for the other background, is dropped (kUnset). The sixteen ANSI colours are
+exactly upstream's: a scheme in hand is the scheme everywhere else.
+
+Older hands moved a dark scheme's grey black and light bright black toward
+the paper (dark_black, quiet_bright_black below); a theme saved as a whole
+palette then still holds those colours, so they are listed (`stale`) and
+such a theme follows the catalogue again when it loads.
 
 Schemes whose ink/paper contrast is below MIN_INK_CONTRAST are unreadable and
 left out; the header lists them. A validation report (WCAG contrast, cursor
@@ -224,25 +224,16 @@ def toward(c, bg, target, start=1):
 
 
 def quiet_bright_black(pal, bg, fg):
-    """Bright black is the surface tone of a dark scheme as much as a text
-    colour: TUIs (btop, fzf, lazygit, rockbottom) paint meter grooves,
-    selected rows and headers with it. Well-made dark schemes keep it about
-    2-3:1 on the paper (Catppuccin 2.5, Dracula 3.0, Nord 2.1); some set it
-    to a second white (Aztec Sunset 9.4:1), and every one of those surfaces
-    came out a light grey slab (4.2:1 still reads as one). Above 3.2:1 (past
-    Dracula's 3.0) it is brought to 2.2:1, Nord's and GitHub Dark's --
-    readable as dim text, quiet as a surface -- its tint kept."""
+    """What hand 0.3 shipped for a dark scheme's bright black above 3.2:1 on
+    the paper: brought to 2.2:1, its tint kept. No longer applied (stale)."""
     if lum(bg) >= lum(fg) or contrast(pal[8], bg) <= 3.2:
         return pal
     return list(pal[:8]) + [toward(pal[8], bg, 2.2)] + list(pal[9:])
 
 
 def dark_black(pal, bg, fg):
-    """Black is what full-screen programs paint behind things (cmatrix's rain,
-    a meter's empty track, a selected row): on a dark scheme it is a step off
-    the paper. Some schemes set it to a light grey (as a second text colour);
-    there every black background came out a grey slab. Such a black is moved
-    toward the paper, keeping its tint, until it sits just off it."""
+    """What older hands shipped for a dark scheme's black above 3:1 on the
+    paper: moved toward it to 1.3:1, its tint kept. No longer applied (stale)."""
     if lum(bg) >= lum(fg) or contrast(pal[0], bg) <= 3.0:
         return pal
     c0 = pal[0]
@@ -301,15 +292,16 @@ def main() -> int:
             sel = derive_selection(p, bg)   # 30% of the accent over the paper
             sel_fg = UNSET       # chosen for a background we threw away
             derived = True
-        pal = quiet_bright_black(dark_black(p["palette"], bg, fg), bg, fg)
+        pal = list(p["palette"])
         # what an older hand shipped for this scheme, where it differs: a theme
         # copied from it then still holds that colour, and hand moves it on
         # (config: migrate_theme) -- the slot numbers are hand::theme::Slot's
+        old = quiet_bright_black(dark_black(pal, bg, fg), bg, fg)
         stale = []
-        if pal[0] != p["palette"][0]:
-            stale.append((0, p["palette"][0]))           # the upstream grey black
-        if pal[8] != p["palette"][8]:
-            stale.append((8, p["palette"][8]))           # the upstream light bright black
+        if old[0] != pal[0]:
+            stale.append((0, old[0]))                    # the black older hands moved to the paper
+        if old[8] != pal[8]:
+            stale.append((8, old[8]))                    # the bright black hand 0.3 quieted
         old_rule = p.get("selection-background", None)
         if not derived and (old_rule is None or contrast(old_rule, bg) < 1.05 or contrast(old_rule, fg) < 2.5):
             stale.append((20, derive_selection(p, bg)))  # the selection the old rule derived

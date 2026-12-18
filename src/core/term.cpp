@@ -148,65 +148,11 @@ bool toe_key(mayag::Key key, mayag::KeyLocation loc, char32_t typed, char32_t un
     return true;
 }
 
-/// How cells are painted beyond the palette itself (the colour settings).
-struct Paint {
-    bool bold_bright = true;
-    /// A background in ANSI black (SGR 40, 48;5;0) is drawn as the paper
-    /// itself -- see-through on a translucent window -- not as a slab of the
-    /// scheme's black (colors.black_is_paper; dark schemes).
-    bool black_paper = false;
-    /// A background in ANSI bright black (SGR 100, 48;5;8) -- the selected
-    /// row, panel, chip and meter groove of a TUI's native theme -- drawn as
-    /// this quiet tint of the paper (colors.quiet_panels); as TEXT, bright
-    /// black stays the scheme's. 0 = the scheme's colour.
-    std::uint32_t panel = 0;
-};
-
-float lum_of(std::uint32_t c) {
-    const auto lin = [](std::uint32_t v) {
-        const float x = static_cast<float>(v & 255u) / 255.0f;
-        return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
-    };
-    return 0.2126f * lin(c >> 16) + 0.7152f * lin(c >> 8) + 0.0722f * lin(c);
-}
-
-/// `c` drawn as a tint over `paper`: as much of it as stays within `target`:1
-/// of the paper (`c` itself when already that quiet). Kitty users get this
-/// from a scheme whose bright black sits ~1.5:1; here any scheme does, while
-/// its bright black keeps reading as dim text.
-std::uint32_t panel_tint(std::uint32_t c, std::uint32_t paper, float target) {
-    const auto ratio = [](std::uint32_t a, std::uint32_t b) {
-        const float x = lum_of(a), y = lum_of(b);
-        return (std::max(x, y) + 0.05f) / (std::min(x, y) + 0.05f);
-    };
-    if (ratio(c, paper) <= target) return c;
-    std::uint32_t out = paper;
-    for (int i = 1; i <= 100; ++i) {
-        const float t = static_cast<float>(i) / 100.0f;
-        std::uint32_t o = 0;
-        for (int sh : {16, 8, 0}) {
-            const float p = static_cast<float>(paper >> sh & 255u), q = static_cast<float>(c >> sh & 255u);
-            o |= static_cast<std::uint32_t>(std::lround(p + (q - p) * t)) << sh;
-        }
-        if (ratio(o, paper) > target) break;
-        out = o;
-    }
-    return out;
-}
-
-Paint make_paint(const toe::term::Palette& pal, bool bold_bright, bool black_paper, float panel_target) {
-    Paint p{.bold_bright = bold_bright, .black_paper = black_paper};
-    if (panel_target > 1.0f) {
-        const std::uint32_t paper = u32(pal.resolve(toe::term::DefaultColor{}, false));
-        p.panel = std::max(panel_tint(u32(pal.resolve(toe::term::IndexedColor{8}, false)), paper, panel_target), 0x010101u);
-    }
-    return p;
-}
-
 /// One toe cell as a mayag cell: text (with combining marks), colours, attributes.
-void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::term::Cell& cell, dsl::TermCell& d, const Paint& paint) {
-    const bool bold_bright = paint.bold_bright;
-    const bool black_paper = paint.black_paper;
+/// Colours are the program's, resolved through the palette and nothing else:
+/// what a TUI paints is what it gets (only the view's faint, minimum-contrast
+/// and distinguish settings touch the ink, never a ground).
+void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::term::Cell& cell, dsl::TermCell& d, bool bold_bright) {
     using toe::term::Attr;
     using toe::term::has;
     if (cell.spacer()) {
@@ -234,9 +180,8 @@ void convert_cell(const Screen& s, const toe::term::Palette& pal, const toe::ter
         d.fg = u32(pal.resolve(fg, true));
         d.default_fg = false;
     }
-    const auto ix = pen.bg.as<toe::term::IndexedColor>();
-    if (!pen.bg.is<toe::term::DefaultColor>() && !(black_paper && ix && ix->index == 0)) {
-        d.bg = paint.panel != 0 && ix && ix->index == 8 && !has(pen.attr, Attr::Reverse) ? paint.panel : u32(pal.resolve(pen.bg, false));
+    if (!pen.bg.is<toe::term::DefaultColor>()) {
+        d.bg = u32(pal.resolve(pen.bg, false));
         d.default_bg = false;
     }
     std::uint16_t f = 0;
@@ -440,19 +385,6 @@ void Term::set_bold_is_bright(bool on) {
     if (bold_bright_ == on) return;
     bold_bright_ = on;
     ++epoch_; ++content_epoch_; ++palette_epoch_;   // every row's colours: drawn again
-}
-
-void Term::set_black_is_paper(bool on) {
-    if (black_paper_ == on) return;
-    black_paper_ = on;
-    ++epoch_; ++content_epoch_; ++palette_epoch_;
-}
-
-bool Term::set_quiet_panels(float target) {
-    if (panel_target_ == target) return false;
-    panel_target_ = target;
-    ++epoch_; ++content_epoch_; ++palette_epoch_;
-    return true;
 }
 
 void Term::set_prompt_protect(bool on) { p_->m.cfg.protect_prompt_on_resize = on; }
@@ -1013,7 +945,6 @@ std::int64_t Term::live_bottom_abs() const {
 dsl::TermGrid Term::grid_at(std::int64_t first_abs, int rows, int max_cols) const {
     const auto& s = p_->m.screen;
     const auto& pal = s.palette();
-    const Paint paint = make_paint(pal, bold_bright_, black_paper_, panel_target_);
     dsl::TermGrid g;
     g.cols = max_cols > 0 ? std::min(max_cols, s.size().cols) : s.size().cols;
     g.rows = std::max(rows, 0);
@@ -1024,7 +955,7 @@ dsl::TermGrid Term::grid_at(std::int64_t first_abs, int rows, int max_cols) cons
         out.resize(static_cast<std::size_t>(g.cols));
         const auto cells = s.abs_row_cells(first_abs + r);
         for (int c = 0; c < g.cols && c < static_cast<int>(cells.size()); ++c)
-            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], out[static_cast<std::size_t>(c)], paint);
+            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], out[static_cast<std::size_t>(c)], bold_bright_);
     }
     // prompt marks in the peek too -- their rows are the NORMAL screen's; the
     // alternate screen (vim, htop, cmatrix) has its own rows and no prompts
@@ -1065,7 +996,6 @@ dsl::TermGrid Term::snapshot(bool above) const {
     using toe::term::has;
     auto& s = p_->m.screen;   // `above` peeks one row up by scrolling and back: state is restored
     const auto& pal = s.palette();
-    const Paint paint = make_paint(pal, bold_bright_, black_paper_, panel_target_);
     above = above && s.scroll_offset() < s.history_rows();
     const int shift = above ? 1 : 0;
     dsl::TermGrid g;
@@ -1096,7 +1026,7 @@ dsl::TermGrid Term::snapshot(bool above) const {
                 hit_start = -1;
             }
             if (c >= static_cast<int>(cells.size())) continue;
-            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], d, paint);
+            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], d, bold_bright_);
             if ((d.flags & dsl::term_attr::blink) != 0 && !d.text.empty() && d.text != " ") g.lines[static_cast<std::size_t>(r)].blinks = true;
         }
         if (sel_start >= 0) g.selection.push_back({r, sel_start, g.cols - sel_start});

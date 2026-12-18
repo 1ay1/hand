@@ -45,39 +45,7 @@ std::uint32_t lift(std::uint32_t c, std::uint32_t ground, float target) {
     return rgb_of(v);
 }
 
-/// `c` moved toward `ground` in sRGB (its tint kept) until it is `target`:1 on it.
-std::uint32_t toward(std::uint32_t c, std::uint32_t ground, float target) {
-    for (int i = 1; i <= 100; ++i) {
-        const float t = static_cast<float>(i) / 100.0f;
-        std::uint32_t o = 0;
-        for (int sh : {16, 8, 0}) {
-            const float x = static_cast<float>(ground >> sh & 255), y = static_cast<float>(c >> sh & 255);
-            o |= static_cast<std::uint32_t>(std::lround(x + (y - x) * t)) << sh;
-        }
-        if (wcag(o, ground) >= target) return o;
-    }
-    return c;
-}
-
 }  // namespace
-
-Surfaces surfaces(const Palette& p) {
-    Surfaces s;
-    if (p.light) return s;
-    s.black = wcag(p.ansi[0], p.bg) > kBlackMax;
-    s.bright_black = wcag(p.ansi[8], p.bg) > kBrightBlackMax;
-    return s;
-}
-
-void settle_surfaces(Palette& p) {
-    // black and bright black are what programs paint SURFACES with on a dark scheme (cmatrix's
-    // screen, btop's and rockbottom's meter grooves, selected rows, headers): a grey black or a
-    // second-white bright black turns each into a light slab, which is why it looked wrong in
-    // hand and right in a terminal on a scheme that keeps them quiet
-    const Surfaces s = surfaces(p);
-    if (s.black) p.ansi[0] = toward(p.ansi[0], p.bg, 1.3f);
-    if (s.bright_black) p.ansi[8] = toward(p.ansi[8], p.bg, 2.2f);
-}
 
 std::string_view slot_name(int slot) { return slot >= 0 && slot < kSlots ? kNames[static_cast<std::size_t>(slot)] : ""; }
 std::string_view slot_key(int slot) { return slot >= 0 && slot < kSlots ? kKeys[static_cast<std::size_t>(slot)] : ""; }
@@ -144,7 +112,6 @@ float apca(std::uint32_t text, std::uint32_t bg) { return mayag::apca_contrast(c
 Palette fix_contrast(Palette p, float text, float ansi) {
     p.fg = lift(p.fg, p.bg, text);
     for (int i : {1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14}) p.ansi[i] = lift(p.ansi[i], p.bg, ansi);
-    settle_surfaces(p);
     if (p.selection_fg != kNoColor) p.selection_fg = lift(p.selection_fg, p.selection, text);
     if (p.cursor_text != kNoColor) p.cursor_text = lift(p.cursor_text, p.cursor, text);
     return p;
@@ -200,7 +167,7 @@ Generated generate(std::uint64_t seed, bool light, std::optional<float> hue) {
     const auto lch = [](float l, float c, float h) { return rgb_of(Lch{std::clamp(l, 0.0f, 1.0f), std::max(c, 0.0f), std::fmod(h + 720.0f, 360.0f)}); };
     Palette p;
     float body = 0.0f, lift_to = 0.0f;   // the six's lightness, and the brights' step
-    // a tone of the paper's tint at `target`:1 on it: the surfaces are measured, not guessed
+    // a tone of the paper's tint at `target`:1 on it: measured, not guessed
     const auto at = [&](float from, float chroma, float target, bool up) {
         for (float l = from; l >= 0.0f && l <= 1.0f; l += up ? 0.004f : -0.004f)
             if (const std::uint32_t c = lch(l, chroma, tint); wcag(c, p.bg) >= target) return c;
@@ -210,8 +177,8 @@ Generated generate(std::uint64_t seed, bool light, std::optional<float> hue) {
         const float paper = r.uniform(0.15f, 0.23f);
         p.bg = lch(paper, wash, tint);
         p.fg = lch(r.uniform(0.89f, 0.94f), wash * 0.7f, tint);
-        p.ansi[0] = at(paper, wash * 1.3f, r.uniform(1.25f, 1.4f), true);   // black: a surface just off the paper
-        p.ansi[8] = at(paper, wash * 1.3f, r.uniform(1.8f, 2.3f), true);    // bright black: grooves, selected rows; dim text
+        p.ansi[0] = at(paper, wash * 1.3f, r.uniform(1.25f, 1.4f), true);   // black: a step off the paper (programs' dark surfaces)
+        p.ansi[8] = at(paper, wash * 1.3f, r.uniform(2.5f, 3.1f), true);    // bright black: comments, suggestions, dim text
         p.ansi[7] = lch(0.80f, wash, tint);
         p.ansi[15] = lch(0.96f, wash * 0.5f, tint);
         body = r.uniform(0.70f, 0.78f);

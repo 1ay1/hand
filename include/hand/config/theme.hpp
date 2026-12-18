@@ -58,19 +58,6 @@ struct Lch { float l = 0.0f, c = 0.0f, h = 0.0f; };
 /// `light` from the paper.
 void settle(Palette& p);
 
-/// On a dark scheme black and bright black are SURFACES as much as colours:
-/// programs paint backgrounds with them (cmatrix: black; btop, fzf, lazygit,
-/// rockbottom: meter grooves, selected rows, headers in bright black). Well-
-/// made dark schemes keep black about 1.3:1 on the paper and bright black
-/// 2-3:1 (Catppuccin 2.5, Dracula 3.0, Nord 2.1); past these each of those
-/// surfaces is a light slab.
-inline constexpr float kBlackMax = 3.0f, kBrightBlackMax = 3.2f;   // past Dracula's 3.0; 4.2:1 reads as a slab
-struct Surfaces { bool black = false, bright_black = false; };   ///< which is too light to be one
-[[nodiscard]] Surfaces surfaces(const Palette& p);
-/// Each one that is too light brought toward the paper (its tint kept):
-/// black to 1.3:1, bright black to 2.2:1, Nord's (still readable as dim text).
-void settle_surfaces(Palette& p);
-
 /// Okhsv (Ottosson): the picker's square -- hue degrees, saturation and
 /// value 0..1, every one of them a colour sRGB has.
 struct Hsv { float h = 0.0f, s = 0.0f, v = 0.0f; };

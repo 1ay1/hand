@@ -4,6 +4,7 @@
 #include "suites.hpp"
 #include "../../app/detail.hpp"
 
+#include <hand/config/schemes_gen.hpp>
 #include <hand/config/theme.hpp>
 #include <hand/core/platform.hpp>
 
@@ -60,35 +61,17 @@ void theme_editor([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
         g = t.snapshot();
         ok(g.lines[0].cells[0].fg == pal.ansi[1], "bold is bright off: bold red stays red");
     }
-    // ── black is the paper: cmatrix paints SGR 40 everywhere; on a dark scheme that is the window's own ──
+    // ── a program's grounds are what it named: black and bright black are the scheme's, never rewritten ──
     {
         hand::Palette pal = hand::palette_of(hand::reference_config());
-        pal.bg = 0x101418; pal.fg = 0xE0E0E0; pal.ansi[0] = 0xA9A19F;   // a grey black, as some schemes have
+        pal.bg = 0x21252B; pal.fg = 0xABB2BF; pal.ansi[0] = 0xA9A19F; pal.ansi[8] = 0x7F848E;
         hand::Term t{20, 3, pal};
-        t.set_black_is_paper(true);
-        (void)t.feed("\x1b[32;40mX\x1b[48;5;0mY\x1b[41mZ\x1b[48;2;0;0;0mW");
-        auto g = t.snapshot();
+        (void)t.feed("\x1b[40mA\x1b[48;5;0mB\x1b[100mC\x1b[48;5;8mD\x1b[0;90mE\x1b[0;48;2;0;0;0mF\x1b[0m");
+        const auto g = t.snapshot();
         const auto& r = g.lines[0].cells;
-        ok(r[0].default_bg && r[1].default_bg && !r[2].default_bg && r[2].bg == pal.ansi[1] && !r[3].default_bg && r[3].bg == 0,
-           "black is the paper: SGR 40 and 48;5;0 draw as the window's own (see-through), red and an exact #000 as named");
-        t.set_black_is_paper(false);
-        g = t.snapshot();
-        ok(!g.lines[0].cells[0].default_bg && g.lines[0].cells[0].bg == pal.ansi[0], "off: the scheme's black, opaque");
-    }
-    // ── quiet panels: a TUI's bright-black ground (selected row, chip, groove) is a tint of the paper ──
-    {
-        hand::Palette pal = hand::palette_of(hand::reference_config());
-        pal.bg = 0x21252B; pal.fg = 0xABB2BF; pal.ansi[8] = 0x7F848E;   // a scheme whose bright black reads as text (4:1)
-        hand::Term t{20, 3, pal};
-        (void)t.set_quiet_panels(1.45f);
-        (void)t.feed("\x1b[100mA\x1b[48;5;8mB\x1b[0;90mC\x1b[0;7;100mD\x1b[0;48;2;127;132;142mE\x1b[0m");
-        auto g = t.snapshot();
-        const auto& r = g.lines[0].cells;
-        const float q = th::wcag(r[0].bg, pal.bg);
-        ok(r[0].bg == r[1].bg && q > 1.2f && q <= 1.46f && r[2].fg == pal.ansi[8] && r[3].bg == pal.ansi[8] && r[4].bg == 0x7F848E,
-           "quiet panels: SGR 100 and 48;5;8 grounds are a quiet tint (~1.45:1); bright-black text, inverse and a true colour as named");
-        std::printf("    quiet panel: #%06x on #%06x, %.2f:1 (the scheme's bright black %.2f:1)\n", r[0].bg, pal.bg, q, th::wcag(pal.ansi[8], pal.bg));
-        ok(t.set_quiet_panels(0.0f) && t.snapshot().lines[0].cells[0].bg == pal.ansi[8], "off: the scheme's bright black");
+        ok(!r[0].default_bg && r[0].bg == pal.ansi[0] && r[1].bg == pal.ansi[0] && r[2].bg == pal.ansi[8] && r[3].bg == pal.ansi[8] &&
+               r[4].fg == pal.ansi[8] && r[5].bg == 0,
+           "SGR 40 / 48;5;0 draw the scheme's black, SGR 100 / 48;5;8 its bright black, an exact #000 as named");
     }
     // ── a program's own colours over the scheme, and the way back to it ──
     {
@@ -228,37 +211,32 @@ themes {
                p.ansi[1] == owl.ansi[1] && p.fg == owl.fg && !p.light,
            "the README's theme loads: its own colours over Night Owl's, by name");
     }
-    // ── the grey background, at its root: a theme is its base plus what you changed ──
+    // ── a theme is its base plus what you changed ──
     {
-        // a copy an older hand saved whole: Aztec Sunset with upstream's grey black (#a9a19f) and one red of its own
-        hand::Config c;
-        const std::string problems = load_text(R"(themes {
-  "Old copy" {
-    base "Aztec Sunset"
-    foreground "#ffe6c7"
-    background "#1b0c18"
-    palette ["#a9a19f" "#ff0000" "#67c894" "#e9bd59" "#72c6c2" "#e778a8" "#65d5d0" "#ffe6c7"
-             "#c0b4b0" "#ff986d" "#86d7a8" "#ffd071" "#8bd8d2" "#f194bd" "#89e2dc" "#fff4df"]
-  }
-}
-)", c);
-        const hand::Palette aztec = hand::preset_palette(static_cast<std::size_t>(hand::preset_find("Aztec Sunset")));
-        const hand::UserTheme* t = c.themes.empty() ? nullptr : &c.themes[0];
-        ok(problems.empty() && t && t->pal.ansi[0] == aztec.ansi[0] && aztec.ansi[0] != 0xA9A19F && t->pal.ansi[1] == 0xFF0000 &&
-               t->pal.ansi[8] == aztec.ansi[8] && aztec.ansi[8] != 0xC0B4B0,
-           "an old full copy: the shipped grey black and light bright black move to the catalogue's, your red stays");
-        ok(th::wcag(aztec.ansi[0], aztec.bg) < 1.6f && th::wcag(aztec.ansi[0], aztec.bg) > 1.2f &&
-               th::wcag(aztec.ansi[8], aztec.bg) <= th::kBrightBlackMax && th::wcag(aztec.ansi[8], aztec.bg) >= 2.0f,
-           "Aztec Sunset (the default): black just off the paper, bright black a quiet surface still readable as dim text");
-        int slabs = 0, dark = 0;
-        for (std::size_t i = 0; i < hand::preset_count(); ++i) {
-            const hand::Palette pp = hand::preset_palette(i);
-            if (pp.light) continue;
-            ++dark;
-            const th::Surfaces sf = th::surfaces(pp);
-            if (sf.black || sf.bright_black) { if (slabs < 3) std::printf("    slab: %s\n", std::string{hand::preset_name(i)}.c_str()); ++slabs; }
+        // a copy an older hand saved whole: Aztec Sunset with the black and bright black that hand moved toward
+        // the paper (presets::stale), and one red of its own
+        const int az = hand::preset_find("Aztec Sunset");
+        std::uint32_t was0 = 0, was8 = 0;
+        for (const auto& st : hand::presets::stale) {
+            if (st.preset != az) continue;
+            if (st.slot == 0) was0 = st.was;
+            if (st.slot == 8) was8 = st.was;
         }
-        ok(slabs == 0 && dark > 900, "no dark catalogue scheme paints TUI surfaces (black, bright black) as light slabs");
+        char pal_line[320];
+        std::snprintf(pal_line, sizeof pal_line,
+                      "    palette [\"#%06x\" \"#ff0000\" \"#67c894\" \"#e9bd59\" \"#72c6c2\" \"#e778a8\" \"#65d5d0\" \"#ffe6c7\"\n"
+                      "             \"#%06x\" \"#ff986d\" \"#86d7a8\" \"#ffd071\" \"#8bd8d2\" \"#f194bd\" \"#89e2dc\" \"#fff4df\"]\n",
+                      static_cast<unsigned>(was0), static_cast<unsigned>(was8));
+        hand::Config c;
+        const std::string problems = load_text(std::string{"themes {\n  \"Old copy\" {\n    base \"Aztec Sunset\"\n    foreground \"#ffe6c7\"\n"
+                                                           "    background \"#1b0c18\"\n"} + pal_line + "  }\n}\n", c);
+        const hand::Palette aztec = hand::preset_palette(static_cast<std::size_t>(az));
+        const hand::UserTheme* t = c.themes.empty() ? nullptr : &c.themes[0];
+        ok(was0 != 0 && was8 != 0 && problems.empty() && t && t->pal.ansi[0] == aztec.ansi[0] && t->pal.ansi[8] == aztec.ansi[8] &&
+               t->pal.ansi[1] == 0xFF0000,
+           "an old full copy: the black and bright black an older hand shipped follow the catalogue again, your red stays");
+        ok(aztec.ansi[0] == 0xA9A19F && aztec.ansi[8] == 0xC0B4B0,
+           "the catalogue is upstream's: Aztec Sunset's black and bright black exactly as its author set them");
         // saved again: only what differs from the base
         const std::string path = (std::filesystem::temp_directory_path() / ("hand-diff-" + std::to_string(hand::self_pid()) + ".vibe")).string();
         const bool saved = hand::config_save(c, path);
@@ -275,7 +253,7 @@ themes {
         ok(!back.themes.empty() && back.themes[0].pal == c.themes[0].pal, "and it loads back the same");
     }
     {
-        // a whole copy Randomize made before it kept surfaces quiet (bright black 4.2:1, no catalogue colour to match)
+        // a whole copy Randomize made (no catalogue colour to match): every colour as saved
         hand::Config c;
         const std::string problems = load_text(R"(themes {
   "Rolled" {
@@ -292,9 +270,8 @@ themes {
 }
 )", c);
         const bool two = problems.empty() && c.themes.size() == 2;
-        const th::Surfaces rolled = two ? th::surfaces(c.themes[0].pal) : th::Surfaces{true, true};
-        ok(two && !rolled.black && !rolled.bright_black && c.themes[0].pal.ansi[1] == 0xFF7F7A,
-           "an old whole copy with a light bright black loads with quiet surfaces (rockbottom's native rows), its hues kept");
+        ok(two && c.themes[0].pal.ansi[8] == 0x707D7E && c.themes[0].pal.ansi[0] == 0x212C2D && c.themes[0].pal.ansi[1] == 0xFF7F7A,
+           "a whole copy of colours of its own loads as saved");
         ok(two && c.themes[1].pal.ansi[8] == 0x707D7E, "a bright_black set by key is the user's: left as set");
     }
     // ── the Theme page ──
@@ -440,10 +417,10 @@ themes {
                 for (std::uint64_t seed = 1; seed <= 300; ++seed)
                     for (const bool lit : {false, true}) {
                         const auto g = th::generate(seed * 0x9E3779B97F4A7C15ull, lit);
-                        if (!readable(g.pal) || g.pal.light != lit || g.name.empty() || th::surfaces(g.pal).black || th::surfaces(g.pal).bright_black ||
-                            (!lit && th::wcag(g.pal.ansi[8], g.pal.bg) > 2.5f)) ++bad;
+                        const float k0 = th::wcag(g.pal.ansi[0], g.pal.bg), k8 = th::wcag(g.pal.ansi[8], g.pal.bg);
+                        if (!readable(g.pal) || g.pal.light != lit || g.name.empty() || (!lit && (k0 > 1.5f || k8 < 2.4f || k8 > 3.3f))) ++bad;
                     }
-                ok(bad == 0, "600 generated schemes, every one readable, on its side, its black and bright black quiet surfaces");
+                ok(bad == 0, "600 generated schemes, every one readable, on its side; dark: black a step off the paper, bright black dim text");
                 rt.send(hand::App::Msg{A{.what = D::remove}});
             }
             // (no base: the default scheme came back) the suite's scheme again, through apply

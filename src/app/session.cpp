@@ -22,11 +22,6 @@ using namespace mayag::dsl;
 using namespace hand::detail;
 
 namespace {
-/// How quiet a bright-black ground is drawn (colors.quiet_panels): at most
-/// 1.45:1 on the paper, the quiet a kitty user's hand-tuned scheme gives
-/// (#383150 on #141221 is 1.5:1). Dark schemes only; 0 = the scheme's colour.
-float quiet_panels_of(const Config& c, const Palette& p) { return c.quiet_panels && !p.light ? 1.45f : 0.0f; }
-
 /// One frame of an exponential ease of `v` toward `goal` (k: this frame's
 /// share of what is left) on a grid of `px`, the size of one device pixel
 /// in v's units. The grid draws whole device pixels, so a frame that moves
@@ -130,18 +125,12 @@ void App::apply(Model& m, const Config& before) {
     const Config& c = m.cfg;
     if (c.font_size != before.font_size) m.font_size = c.font_size;
     if (c.ui_font_size != before.ui_font_size) m.ui_font_size = c.ui_font_size;
-    const bool black_was = before.black_is_paper && !m.palette.light;
     if (const Palette p = palette_of(c); !(p == m.palette)) {   // another scheme, or a colour of this one edited
         m.palette = p;
         m.each_session([&](Session& s) { if (s.term) { s.input += s.term->set_palette(m.palette); s.grid_key = 0; } });
     }
     if (c.bold_is_bright != before.bold_is_bright)
         m.each_session([&](Session& s) { if (s.term) { s.term->set_bold_is_bright(c.bold_is_bright); s.grid_key = 0; } });
-    // black is the paper on a dark scheme (it follows the scheme's side as well as the setting)
-    if (const bool black = c.black_is_paper && !m.palette.light; black != black_was)
-        m.each_session([&](Session& s) { if (s.term) { s.term->set_black_is_paper(black); s.grid_key = 0; } });
-    // bright black grounds are quiet tints on a dark scheme (the setting and the scheme's side)
-    m.each_session([q = quiet_panels_of(c, m.palette)](Session& s) { if (s.term && s.term->set_quiet_panels(q)) s.grid_key = 0; });
     if (c.scrollback != before.scrollback) m.each_session([&](Session& s) { if (s.term) s.term->set_scrollback(static_cast<int>(c.scrollback)); });
     if (!c.cursor_blink) m.cursor_on = true;
     fit(m);   // font family / size / line height / padding
@@ -188,8 +177,6 @@ App::Session App::spawn_session(Model& m, const std::string& cwd) {
     se.term = std::make_shared<Term>(std::max(m.metrics.fit_cols, 2), std::max(m.metrics.fit_rows, 1), m.palette,
                                      static_cast<int>(m.cfg.scrollback), m.env.entropy ^ se.sid.get());
     se.term->set_bold_is_bright(m.cfg.bold_is_bright);
-    se.term->set_black_is_paper(m.cfg.black_is_paper && !m.palette.light);
-    se.term->set_quiet_panels(quiet_panels_of(m.cfg, m.palette));
     se.term->set_cell_pixels(static_cast<int>(std::lround(m.metrics.cell_w * m.dpi)), static_cast<int>(std::lround(m.metrics.cell_h * m.dpi)));
     if (m.cfg.demo) return se;
     // `-e CMD`: a bare program runs as is; a command line (arguments, pipes)
