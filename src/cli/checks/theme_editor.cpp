@@ -179,7 +179,10 @@ void theme_editor([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
         ok(t.feed("\x1b[?996n").reply == "\x1b[?997;2n", "996 on a light scheme: light");
         (void)t.feed("\x1b[?2031h");
         ok(t.set_palette(dark) == "\x1b[?997;1n", "2031: going dark is announced");
-        ok(t.set_palette(dark).empty(), "2031: dark again is no news");
+        ok(t.set_palette(dark).empty(), "2031: the same scheme again is no news");
+        hand::Palette dusk = dark;
+        dusk.bg = 0x1A1B26;
+        ok(t.set_palette(dusk) == "\x1b[?997;1n", "2031: another dark scheme is announced (programs re-read the colours)");
         ok(t.set_palette(light) == "\x1b[?997;2n", "2031: going light is announced");
     }
     // ── a theme written by hand (the README's example) loads ──
