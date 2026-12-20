@@ -54,6 +54,21 @@ struct Env {
     /// The desktop's light / dark is watched (colors.pair). Off in scripted
     /// runs: they are told it (HAND_APPEARANCE, Desktop messages).
     bool          watch_desktop = true;
+    /// Keep one shell started and waiting for the next tab or pane (where a
+    /// shell is slow to come up: PowerShell, ~600 ms). See Model::spare.
+    bool          spare_shell = false;
+};
+
+/// One shell kept started and waiting (Env::spare_shell), so a new tab or
+/// pane shows a prompt at once. The drain hands it to the next plain launch
+/// of the same program and warms a replacement (fx::warm, a jaal task: it
+/// answers SpareReady). A launch of another program starts cold and re-aims
+/// the spare at it. Plain model state: no lock, no thread of hand's own.
+struct SpareShell {
+    std::optional<Launch> launch;   ///< what the spare runs (or is being started as)
+    PtyRef                pty;      ///< the waiting shell, once it is up
+    bool                  reflow_aware = false;
+    bool                  warming = false;   ///< a warm effect is in flight
 };
 
 /// The window: config, its tabs, and what sits over and beside them.
@@ -71,6 +86,7 @@ struct Model {
     std::int64_t            wall_ms = 0;          ///< this step on the wall clock (unix ms): command timings, "3h ago"
     bool                    probe_due = false;    ///< a Probe is scheduled (output came: what runs may have changed)
     bool                    resize_due = false;   ///< a ResizeSettle is scheduled (a grid size waits to reach its pty)
+    SpareShell              spare;                ///< a shell started ahead (Env::spare_shell)
     Palette                 palette;
     mayag::Vec2             win{800, 540};        ///< the window
     float                   dpi = 1.0f;           ///< the window's device px per logical px: cells are whole device px

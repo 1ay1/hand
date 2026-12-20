@@ -122,6 +122,15 @@ add_executable(hand src/main.cpp ${HAND_CLI})   # main + its run modes (src/cli)
 target_link_libraries(hand PRIVATE hand_app)
 target_compile_options(hand PRIVATE ${HAND_WARNINGS})
 set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAND_VERSION="${PROJECT_VERSION}")   # hand --version
+# build speed (MSVC): the checks reach the headless app through Runtime
+# (cli.hpp), compiled once in runtime.cpp; what is left per file is small
+# enough that batching saves the repeated front-end work too.
+option(HAND_UNITY_CLI "Compile src/cli in batches (MSVC)" ON)
+if(MSVC AND HAND_UNITY_CLI)
+    set_target_properties(hand PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 8)
+    set_property(SOURCE src/main.cpp PROPERTY SKIP_UNITY_BUILD_INCLUSION ON)   # its own define
+    set_property(SOURCE src/cli/runtime.cpp PROPERTY SKIP_UNITY_BUILD_INCLUSION ON)   # the one heavy file: alone, in parallel
+endif()
 
 # ── build speed: one precompiled header ──────────────────────────────────────────────────────────
 # mayag is header-only and big: without this, every app/view/cli file parses
@@ -224,6 +233,11 @@ if(MAYAG_SYSTEM STREQUAL "windows")
     # NOGDI is deliberately NOT set: mayag's Win32 backend blits through GDI.
     target_compile_definitions(hand_core PUBLIC _WIN32_WINNT=0x0A00 WINVER=0x0A00
                                                 WIN32_LEAN_AND_MEAN NOMINMAX)
+    # getenv / fopen / strerror are standard C++; MSVC's C4996 "unsafe"
+    # deprecation of them asks for non-portable _s variants. Off.
+    if(MSVC)
+        target_compile_definitions(hand_core PUBLIC _CRT_SECURE_NO_WARNINGS)
+    endif()
     # Microsoft's current pseudoconsole host, embedded: OpenConsole.exe from the
     # Microsoft.Windows.Console.ConPTY package (MIT; what Windows Terminal and
     # WezTerm ship). The inbox conhost repaints the whole viewport on every

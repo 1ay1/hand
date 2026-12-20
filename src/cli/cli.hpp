@@ -13,8 +13,12 @@
 
 #include <mayag/mayag.hpp>
 
+#include <chrono>
+#include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace hand::cli {
 
@@ -22,8 +26,45 @@ namespace hand::cli {
 /// path, the wall clock and a seed. `scripted`: a fixed seed (shots repeat).
 [[nodiscard]] Env read_env(bool scripted);
 
-/// The headless runtime every scripted mode drives.
-using Runtime = mayag::headless_app<App>;
+/// The headless runtime every scripted mode drives: mayag's headless_app,
+/// behind calls compiled ONCE in runtime.cpp. MSVC instantiates an extern
+/// template's inline members anyway, to inline them: every check that called
+/// rt.tick() re-optimised the whole host (draw, fonts, layout, the software
+/// renderer) -- ~13 s of codegen per file, 670 of the 876 CPU-seconds a mayag
+/// header edit cost. Through this class a check compiles a call, not a copy.
+class Runtime {
+  public:
+    using Impl = mayag::headless_app<App>;
+    using Host = mayag::window_host<App, mayag::platform::Headless>;
+    explicit Runtime(Impl& rt) noexcept : rt_(&rt) {}
+
+    void tick();
+    void send(App::Msg m);
+    void post(App::Msg m);
+    void type(std::string_view s);
+    void press_key(mayag::Key k, mayag::Mods m = {});
+    void click(std::string_view name);
+    void click(std::uint64_t id);
+    /// Fold until `done` holds or `budget` runs out (headless_app::settle).
+    bool settle(const std::function<bool(const App::Model&)>& done,
+                std::chrono::milliseconds budget = std::chrono::milliseconds(2000));
+
+    [[nodiscard]] const App::Model& model() const noexcept;
+    [[nodiscard]] mayag::platform::Headless& window() noexcept;
+    [[nodiscard]] Host& host() noexcept;
+    [[nodiscard]] const mayag::Node& tree() const noexcept;
+    [[nodiscard]] std::uint64_t slow_folds() const noexcept;
+    [[nodiscard]] std::optional<mayag::Rect> node_rect(std::uint64_t id) const;
+    [[nodiscard]] std::optional<mayag::Rect> node_rect(std::string_view name) const;
+
+  private:
+    Impl* rt_;
+};
+
+/// Open the headless app (flags -> init), hand it to `drive` as a Runtime,
+/// close it; drive's result is the exit code. In runtime.cpp: constructing
+/// the app instantiates all of it.
+[[nodiscard]] int with_runtime(mayag::AppConfig ac, App::Flags flags, const std::function<int(Runtime&)>& drive);
 
 /// A fixture program, when argv asks for one: its exit code.
 [[nodiscard]] std::optional<int> fixture(int argc, char** argv);

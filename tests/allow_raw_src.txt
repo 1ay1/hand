@@ -9,17 +9,11 @@
 # back), shared state is a mayag CoOwned<T> of a Sync T. Each grant below is a
 # claim a human checked, with the reason beside it.
 
-# Windows ConPTY: CreateProcess for a pseudoconsole runs off the UI thread
-# (it can block on the console host), one spawner per session slot, joined
-# before its slot is reused; g_mu guards the slot table those threads write.
-core/pty_win.cpp: thread mutex
-
-# The spare shell (plat::shell_start_is_slow, i.e. Windows): one idle shell is
-# started on a worker so the next tab does not wait ~600 ms for PowerShell. The
-# mutex guards the one spare slot (taken by the spawn effect, refilled by the
-# worker); the previous worker is joined before the next starts, and the state
-# is leaked on purpose so no static teardown races the pty table.
-app/fx/pty.cpp: thread mutex
+# Windows ConPTY: g_mu guards the process-wide session table. Sessions are
+# started by spawn tasks (mayag Cmd::task) and closed on the world lane while
+# the UI thread asks after them (pty_reap, the foreground probe). No thread of
+# hand's own: the lanes are jaal's.
+core/pty_win.cpp: mutex
 
 # POSIX exec* takes char* const argv[]; the strings outlive the call and exec
 # never writes them. The C API's signature, not a mutation.

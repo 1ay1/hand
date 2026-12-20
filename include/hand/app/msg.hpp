@@ -1,7 +1,7 @@
 #pragma once
 // hand::msg — everything that can happen, as a closed tree of sums.
 //
-//   Msg ─┬─ ShellMsg     Output Exited Spawned Probe Probed    a pty spoke
+//   Msg ─┬─ ShellMsg     Output Exited Spawned SpareReady Probe Probed    a pty spoke
 //        ├─ TabMsg       NewTab CloseTab SelectTab StepTab MoveTab
 //        ├─ PaneMsg      SplitPane ClosePane FocusPane FocusDir ResizePane ZoomPane Divider*
 //        ├─ ClockMsg     Blink TextBlink PictureFrame Tick Clock ToastExpired HudExpired
@@ -49,6 +49,9 @@ struct Exited { int code = 0; SessionId sid = kNoSession; };        ///< a pty's
 /// A spawn effect finished: the session's pty (empty: it did not start), and
 /// whether its shell rewraps its own prompt (fish with hand's integration).
 struct Spawned { SessionId sid = kNoSession; std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; };
+/// The spare shell the warm effect started (Model::spare): for the next
+/// launch of the same program (empty pty: it did not start).
+struct SpareReady { std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; };
 /// What runs in each tab now (the probe effect read it off the ptys).
 struct TabProc { SessionId sid = kNoSession; std::string proc; };
 struct Probe {};                                                   ///< ask the ptys what runs in them
@@ -57,7 +60,7 @@ struct ResizeSettle {};                                            ///< a grid s
 /// A tab's program opened a synchronized frame (DEC 2026) a while ago and has
 /// not closed it: stop holding the last whole frame, draw what is there.
 struct FrameDue { SessionId sid = kNoSession; std::uint64_t serial = 0; };
-using ShellMsg = std::variant<Output, Exited, Spawned, Probe, Probed, ResizeSettle, FrameDue>;
+using ShellMsg = std::variant<Output, Exited, Spawned, SpareReady, Probe, Probed, ResizeSettle, FrameDue>;
 
 // ── tabs ───────────────────────────────────────────────────────────────────
 struct NewTab {};

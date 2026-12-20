@@ -70,6 +70,20 @@ void settings_panel([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Ch
         rt.window().resize(size);
         rt.tick(); rt.tick();
     }
+    {   // the wheel over the rows scrolls them (a notch glides there)
+        const auto rows = rt.node_rect(dsl::node_id("settings.rows"));
+        const Vec2 at = rows ? Vec2{rows->left() + rows->width() * 0.5f, rows->top() + rows->height() * 0.5f} : size * 0.5f;
+        const float y0 = rt.model().settings.ui.scroll.offset.y;
+        rt.window().move_to(at);
+        rt.tick();
+        for (int i = 0; i < 4; ++i) { rt.window().scroll(at, Vec2{0.0f, -48.0f}); rt.tick(); }
+        for (int i = 0; i < 60; ++i) rt.tick();
+        const float y1 = rt.model().settings.ui.scroll.offset.y;
+        std::fprintf(stderr, "settings wheel: offset %.1f -> %.1f\n", static_cast<double>(y0), static_cast<double>(y1));
+        ok(std::fabs(y1 - y0) > 40.0f, "the wheel over the settings rows scrolls them");
+        for (int i = 0; i < 4; ++i) { rt.window().scroll(at, Vec2{0.0f, 48.0f}); rt.tick(); }
+        for (int i = 0; i < 60; ++i) rt.tick();
+    }
     rt.type("j");   // vi keys: font.family -> font.size
     ok(rt.model().settings.ui.selected == 1, "j selects the next setting");
     const float before = rt.model().font_size;

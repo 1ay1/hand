@@ -70,6 +70,7 @@ struct App {
     using ThemeAct = msg::ThemeAct;     using Desktop = msg::Desktop;
     using Dropped = msg::Dropped;
     using Spawned = msg::Spawned;       using Probe = msg::Probe;           using Probed = msg::Probed;
+    using SpareReady = msg::SpareReady;
     using ResizeSettle = msg::ResizeSettle;
     using FrameDue = msg::FrameDue;
     using SplitPane = msg::SplitPane;   using ClosePane = msg::ClosePane;   using FocusPane = msg::FocusPane;
@@ -101,6 +102,7 @@ struct App {
     static Cmd update(Model& m, Output o);
     static Cmd update(Model& m, Exited e);
     static Cmd update(Model& m, Spawned s);
+    static Cmd update(Model& m, SpareReady s);
     static Cmd update(Model& m, Probe);
     static Cmd update(Model& m, Probed p);
     static Cmd update(Model& m, ResizeSettle);

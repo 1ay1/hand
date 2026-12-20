@@ -561,6 +561,11 @@ App::Cmd App::step(Model& m, Msg msg) {
 
 App::Cmd App::drain(Model& m) {
     std::vector<Cmd> cmds;
+    // The same program, from the same place: a spare started for one serves the other.
+    const auto same_program = [](const Launch& a, const Launch& b) {
+        return a.spec.shell == b.spec.shell && a.spec.args == b.spec.args && a.spec.env == b.spec.env &&
+               a.spec.cwd == b.spec.cwd && a.integrate == b.integrate && a.command_line == b.command_line;
+    };
     m.each_session([&](Session& se) {
         if (auto l = std::exchange(se.launch, std::nullopt)) {
             // a new program for this session: whatever it had is gone with its sid
@@ -569,7 +574,31 @@ App::Cmd App::drain(Model& m) {
             if (se.term) { l->spec.cols = se.term->cols(); l->spec.rows = se.term->rows(); }   // the size fit() gave its pane
             se.pty_cols = l->spec.cols;
             se.pty_rows = l->spec.rows;
-            cmds.push_back(Cmd::run(fx::spawn, se.sid, std::move(*l)));
+            // the plain interactive shell (no -e command) takes the spare when one waits
+            SpareShell& sp = m.spare;
+            const bool plain = m.env.spare_shell && l->command_line.empty() && l->integrate;
+            const bool matches = sp.launch && same_program(*sp.launch, *l);
+            if (plain && matches && sp.pty) {
+                se.pty = std::exchange(sp.pty, PtyRef{});
+                se.starting = false;
+                if (se.term) se.term->set_prompt_protect(!sp.reflow_aware);
+                sp.launch.reset();
+                // it started at the size of the pane before
+                cmds.push_back(Cmd::run(fx::pty_resize, se.pty.share(), se.pty_cols, se.pty_rows,
+                                        static_cast<int>(static_cast<float>(se.pty_cols) * m.metrics.cell_w),
+                                        static_cast<int>(static_cast<float>(se.pty_rows) * m.metrics.cell_h)));
+                cmds.push_back(probe_soon(m));
+            } else {
+                cmds.push_back(Cmd::task(fx::spawn, se.sid, *l));
+            }
+            // ...and a replacement starts at once, aimed at this launch (a
+            // spare aimed elsewhere is stale: the next one from here is instant)
+            if (plain && !sp.warming && !(sp.pty && matches)) {
+                if (sp.pty) cmds.push_back(Cmd::run(fx::pty_release, std::exchange(sp.pty, PtyRef{}).share()));
+                sp.launch = *l;
+                sp.warming = true;
+                cmds.push_back(Cmd::task(fx::warm, std::move(*l)));
+            }
         }
         if (!se.pty) {   // nobody to tell yet: keys typed while it starts wait for it; with no program, they go nowhere
             if (!se.starting) se.input.clear();
@@ -623,6 +652,14 @@ App::Cmd App::update(Model& m, Spawned s) {
     se.pty = PtyRef{std::move(*s.pty)};
     se.term->set_prompt_protect(!s.reflow_aware);
     return probe_soon(m);   // the drain after this step sends what was typed meanwhile, and any new size
+}
+
+App::Cmd App::update(Model& m, SpareReady s) {
+    m.spare.warming = false;
+    if (!s.pty) { m.spare.launch.reset(); return {}; }
+    m.spare.pty = PtyRef{std::move(*s.pty)};
+    m.spare.reflow_aware = s.reflow_aware;
+    return {};
 }
 
 App::Cmd App::probe_soon(Model& m) {
@@ -777,7 +814,7 @@ App::Cmd App::update(Model& m, Tick t) {
             if (std::fabs(goal - m.strip.t) < 0.01f) m.strip.t = goal;
             fit(m);
         }
-        if (m.strip.switch_t < 1.0f) m.strip.switch_t = std::min(1.0f, m.strip.switch_t + mdt * 6.0f);
+        if (m.strip.switch_t < 1.0f) m.strip.switch_t = std::min(1.0f, m.strip.switch_t + mdt * 9.0f);   // ~110 ms
         if (m.strip.show_numbers && m.time - m.strip.numbers_at > 1.2) m.strip.show_numbers = false;   // no key-up events: a timed hint
     }
     {   // the grid eases back to centre after an edge moved (see fit)

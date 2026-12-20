@@ -36,7 +36,6 @@
 #include <filesystem>
 #include <string_view>
 #include <mutex>
-#include <thread>
 #include <string>
 #include <vector>
 
@@ -50,7 +49,7 @@ struct Session {
     HANDLE proc = INVALID_HANDLE_VALUE;
     DWORD pid = 0;
     bool used = false;
-    /// Held only while the spawn worker runs, or for good if the spawn
+    /// Held only while start() runs, or for good if the spawn
     /// failed: then the error text sits in the pipe and the reader never
     /// sees EOF, so the tab stays open showing it (as a sync failure did).
     HANDLE out_w = INVALID_HANDLE_VALUE;
@@ -69,11 +68,6 @@ struct Session {
 constexpr int kMaxSessions = 64;
 std::array<Session, kMaxSessions> g_sessions{};
 std::mutex g_mu;
-/// The spawn worker per slot (conhost + CreateProcessW, ~50 ms): joined
-/// before the slot is torn down. Leaked: a pty that is never destroyed (the
-/// spare shell, fx/pty.cpp) still has a joinable worker at exit, and a static
-/// array of those would std::terminate in its destructor.
-std::array<std::thread, kMaxSessions>& g_spawners = *new std::array<std::thread, kMaxSessions>{};
 
 /// A pid stand-in while the shell is still being started: negative, so it
 /// is never a real pid, and it names the slot so pty_reap can find it.
@@ -268,7 +262,7 @@ HRESULT own_create(COORD size, HANDLE in, HANDLE out, HPCON* pc) {
         si.StartupInfo.hStdOutput = hout;
         si.StartupInfo.hStdError = hout;
         // Only these four reach the host -- not whatever another tab's
-        // spawn worker has made inheritable at this very moment.
+        // tab's start (a jaal task) has made inheritable at this very moment.
         HANDLE inherit[4] = {server, hin, hout, sig_host};
         SIZE_T attr_size = 0;
         ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
@@ -422,9 +416,6 @@ std::string narrow(const std::wstring& w) {
 
 Pty::~Pty() {
     if (master < 0 || master >= kMaxSessions) return;
-    // The spawn worker writes the slot; let it finish first (outside g_mu,
-    // which it takes).
-    if (auto& t = g_spawners[static_cast<std::size_t>(master)]; t.joinable()) t.join();
     std::lock_guard lk{g_mu};
     Session* s = session_of(master);
     if (s == nullptr) return;
@@ -545,49 +536,40 @@ Pty::Started Pty::start(const PtySpec& spec) {
     s.size = COORD{static_cast<SHORT>(cols > 0 ? cols : 80), static_cast<SHORT>(rows > 0 ? rows : 24)};
     const Started started{slot, static_cast<pid_t>(pending_pid(slot))};
 
-    // conhost (~20 ms) and the shell's process (~30 ms) start on a worker:
-    // the window draws its first frame meanwhile instead of after them.
-    g_spawners[static_cast<std::size_t>(slot)] =
-        std::thread{[slot, in_read, shell = std::move(shell), env = env, args = args, cwd = cwd]() mutable {
-            Session& ss = g_sessions[static_cast<std::size_t>(slot)];
-            const auto fail = [&](const char* what) {
-                // The message goes down the output pipe, so it shows in the
-                // tab exactly where the shell's first prompt would have.
-                const std::string msg = std::string{"\x1b[31mhand: could not start a shell ("} + what + ")\x1b[0m\r\n";
-                DWORD w = 0;
-                (void)::WriteFile(ss.out_w, msg.data(), static_cast<DWORD>(msg.size()), &w, nullptr);
-                ::CloseHandle(in_read);
-            };
-            shell = resolve_shell(std::move(shell));
-            HPCON pc = nullptr;
-            COORD size;
-            {
-                std::lock_guard lk{g_mu};
-                size = ss.size;
-            }
-            const HRESULT hr = pc_create(size, in_read, ss.out_w, &pc);
-            if (FAILED(hr) || pc == nullptr) return fail("CreatePseudoConsole");
-            // conhost dup'd both ends; ours are dead weight now and MUST be
-            // closed, or the child never sees EOF when the pty goes away.
-            ::CloseHandle(in_read);
-            HANDLE proc = INVALID_HANDLE_VALUE;
-            DWORD pid = 0;
-            const bool ok = start_child(pc, shell, env, args, cwd, proc, pid);
-            std::lock_guard lk{g_mu};
-            ss.pc = pc;
-            if (ss.size.X != size.X || ss.size.Y != size.Y) pc_resize(pc, ss.size);   // resized meanwhile
-            if (!ok) {
-                const std::string msg = "\x1b[31mhand: could not start a shell (" + shell + ")\x1b[0m\r\n";
-                DWORD w = 0;
-                (void)::WriteFile(ss.out_w, msg.data(), static_cast<DWORD>(msg.size()), &w, nullptr);
-                return;   // out_w stays open: the message stays on screen
-            }
-            ss.proc = proc;
-            ss.pid = pid;
-            ::CloseHandle(ss.out_w);   // conhost holds its own copy; EOF now follows the shell
-            ss.out_w = INVALID_HANDLE_VALUE;
-        }};
-    return started;
+    // conhost (~20 ms) and the shell's process (~30 ms), here and now. hand
+    // starts no thread of its own for it: the app calls this from a jaal task
+    // (fx::spawn is a Cmd::task), so the window draws meanwhile.
+    const auto fail = [&](const std::string& what) {
+        // The message goes down the output pipe, so it shows in the tab
+        // exactly where the shell's first prompt would have.
+        const std::string msg = "\x1b[31mhand: could not start a shell (" + what + ")\x1b[0m\r\n";
+        DWORD w = 0;
+        (void)::WriteFile(s.out_w, msg.data(), static_cast<DWORD>(msg.size()), &w, nullptr);
+    };
+    shell = resolve_shell(std::move(shell));
+    HPCON pc = nullptr;
+    const HRESULT hr = pc_create(s.size, in_read, s.out_w, &pc);
+    // conhost dup'd both ends; ours is dead weight now and MUST be closed,
+    // or the child never sees EOF when the pty goes away.
+    ::CloseHandle(in_read);
+    if (FAILED(hr) || pc == nullptr) {
+        fail("CreatePseudoConsole");
+        return started;   // out_w stays open: the message stays on screen
+    }
+    HANDLE proc = INVALID_HANDLE_VALUE;
+    DWORD pid = 0;
+    const bool ok = start_child(pc, shell, env, args, cwd, proc, pid);
+    std::lock_guard lk{g_mu};
+    s.pc = pc;
+    if (!ok) {
+        fail(shell);
+        return started;
+    }
+    s.proc = proc;
+    s.pid = pid;
+    ::CloseHandle(s.out_w);   // conhost holds its own copy; EOF now follows the shell
+    s.out_w = INVALID_HANDLE_VALUE;
+    return Started{slot, static_cast<pid_t>(pid)};
 }
 
 namespace {
@@ -676,7 +658,7 @@ void Pty::write(std::string_view bytes) const {
 }
 
 void Pty::resize(int cols, int rows, int /*px_w*/, int /*px_h*/) const {
-    std::lock_guard lk{g_mu};   // the spawn worker may be creating the HPCON
+    std::lock_guard lk{g_mu};   // the table is shared with tasks starting other tabs
     Session* s = session_of(master);
     if (s == nullptr) return;
     // ConPTY has no pixel geometry; cells are all it models.

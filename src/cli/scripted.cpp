@@ -23,7 +23,7 @@ constexpr std::string_view kDemo =
 }  // namespace
 
 int run_scripted(mayag::AppConfig ac, App::Flags flags, mayag::Vec2 size, std::optional<Shot> shot) {
-    return mayag::run_headless<App>(std::move(ac), std::move(flags), [&](auto& rt) {
+    return with_runtime(std::move(ac), std::move(flags), [&](Runtime& rt) {
         if (!shot || shot->name != "demo") rt.send(App::Msg{App::Output{std::string{kDemo}}});   // the tour films a real shell
         rt.tick();
         if (!shot) return selftest(rt, size);

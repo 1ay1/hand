@@ -671,7 +671,7 @@ if (shot == "snap") {   // a REAL program, driven and photographed as it runs: H
             if (!typed_ || rt.model().tab().term->frame_open()) continue;
             std::uint64_t h = 1469598103934665603ull;
             for (const auto& l : rt.model().tab().grid->lines)
-                for (const auto& c : l.cells) { for (unsigned char ch : c.text) h = (h ^ ch) * 1099511628211ull; h = (h ^ c.fg) * 1099511628211ull; h = (h ^ c.flags) * 1099511628211ull; }
+                for (const auto& c : l.cells) { for (unsigned char byte : c.text) h = (h ^ byte) * 1099511628211ull; h = (h ^ c.fg) * 1099511628211ull; h = (h ^ c.flags) * 1099511628211ull; }
             if (h != last_hash) {
                 last_hash = h; ++drawn_states;
                 const auto now = clk::now();

@@ -42,7 +42,7 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     const bool replaced = hand::config_save(b, path);
     hand::Config replaced_config;
     const std::string replace_problems = hand::config_load(replaced_config, path);
-    ::unlink(path.c_str());
+    std::remove(path.c_str());
     const auto sa = hand::setting_specs(a), sb = hand::setting_specs(b);
     std::string diff;
     for (std::size_t i = 0; i < n; ++i)
@@ -65,7 +65,7 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
         const bool s2 = hand::config_save(u, path);
         hand::Config v;
         (void)hand::config_load(v, path);
-        ::unlink(path.c_str());
+        std::remove(path.c_str());
         v.ui_fonts = {"Noto Sans", "Inter"};   // another machine, another order
         const std::string pr = hand::resolve_font_family(v);
         ok(s2 && pr.empty() && v.ui_font == 0 && hand::ui_family_of(v) == hand::kUiRole && hand::ui_font_name(v) == "Noto Sans",
@@ -125,14 +125,14 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     { std::FILE* f = std::fopen(bad.c_str(), "w"); std::fputs("font { size 15.5  nope 3 }\ncolors { scheme \"Nord\" bold_is_bright yes }\nwindow { x -10 y 5 width 80 height 700 }\n", f); std::fclose(f); }
     hand::Config c;
     const std::string p2 = hand::config_load(c, bad);
-    ::unlink(bad.c_str());
+    std::remove(bad.c_str());
     ok(c.font_size == 15.5f && hand::palette_of(c).bg == 0x2E3440 && p2.find("font.nope") != std::string::npos &&
        p2.find("bold_is_bright") != std::string::npos && p2.find("window.width") != std::string::npos && !c.window_geometry,
        "good config values apply; unknown, malformed, and unsafe geometry are reported");
     { std::FILE* f = std::fopen(bad.c_str(), "w"); std::fputs("font { size ", f); std::fclose(f); }
     hand::Config e;
     const std::string p3 = hand::config_load(e, bad);
-    ::unlink(bad.c_str());
+    std::remove(bad.c_str());
     ok(!p3.empty() && e.font_size == hand::Config{}.font_size, "a syntax error keeps the defaults");
     {   // a hand.vibe from when hand had a file pane, an editor and ssh: those sections are skipped, not reported
         std::FILE* f = std::fopen(bad.c_str(), "w");
@@ -141,7 +141,7 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     }
     hand::Config o;
     const std::string p4 = hand::config_load(o, bad);
-    ::unlink(bad.c_str());
+    std::remove(bad.c_str());
     if (!p4.empty()) std::printf("    load problems: %s", p4.c_str());
     ok(p4.empty() && o.font_size == 14.5f, "an older hand.vibe's files / editor / ssh sections load without complaint");
 }
