@@ -30,12 +30,18 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     a.url_launcher = "firefox";
     a.font_features = "ss01 cv05=2 -calt";
     a.font_fallback = "Symbols Nerd Font Mono, Noto Sans CJK JP";
+    a.window_geometry = hand::WindowGeometry{-1460, 72, 1280.5f, 740.25f};
     const auto n = hand::setting_specs(a).size();
     for (std::size_t i = 0; i < n; ++i) (void)hand::setting_apply(a, {SE::Op::step, i, 0.0f, 2});
     const std::string path = (std::filesystem::temp_directory_path() / ("hand-test-" + std::to_string(hand::self_pid()) + ".vibe")).string();
     const bool saved = hand::config_save(a, path);
     hand::Config b;
     const std::string problems = hand::config_load(b, path);
+    const bool geometry_roundtrip = b.window_geometry == a.window_geometry;
+    if (b.window_geometry) b.window_geometry->x = -1660;
+    const bool replaced = hand::config_save(b, path);
+    hand::Config replaced_config;
+    const std::string replace_problems = hand::config_load(replaced_config, path);
     ::unlink(path.c_str());
     const auto sa = hand::setting_specs(a), sb = hand::setting_specs(b);
     std::string diff;
@@ -44,8 +50,13 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     if (!problems.empty()) std::printf("    load problems: %s", problems.c_str());
     if (!diff.empty()) std::printf("    differs after reload:%s\n", diff.c_str());
     ok(saved && problems.empty() && diff.empty() && b.url_launcher == "firefox" && b.font_features == a.font_features &&
-           b.font_fallback == a.font_fallback,
-       "hand.vibe round-trips every setting (font.features and font.fallback too)");
+           b.font_fallback == a.font_fallback && geometry_roundtrip,
+       "hand.vibe round-trips every setting and the hidden window geometry");
+    ok(replaced && replace_problems.empty() && replaced_config.window_geometry == b.window_geometry,
+       "hand.vibe replaces an existing file and keeps the remembered window bounds");
+    hand::Config reset = b;
+    (void)hand::setting_apply(reset, {SE::Op::reset_all, 0, 0.0f, 0});
+    ok(reset.window_geometry == b.window_geometry, "resetting settings preserves the remembered window bounds");
     {   // font.ui: saved by NAME, matched to this machine's faces at start, and
         // the theme's face is that face's role (every label inherits it)
         hand::Config u;
@@ -111,13 +122,13 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     }
     // a broken or partial file is reported, never fatal
     const std::string bad = path + ".bad";
-    { std::FILE* f = std::fopen(bad.c_str(), "w"); std::fputs("font { size 15.5  nope 3 }\ncolors { scheme \"Nord\" bold_is_bright yes }\n", f); std::fclose(f); }
+    { std::FILE* f = std::fopen(bad.c_str(), "w"); std::fputs("font { size 15.5  nope 3 }\ncolors { scheme \"Nord\" bold_is_bright yes }\nwindow { x -10 y 5 width 80 height 700 }\n", f); std::fclose(f); }
     hand::Config c;
     const std::string p2 = hand::config_load(c, bad);
     ::unlink(bad.c_str());
     ok(c.font_size == 15.5f && hand::palette_of(c).bg == 0x2E3440 && p2.find("font.nope") != std::string::npos &&
-       p2.find("bold_is_bright") != std::string::npos,
-       "good keys apply; unknown keys and wrong types are reported");
+       p2.find("bold_is_bright") != std::string::npos && p2.find("window.width") != std::string::npos && !c.window_geometry,
+       "good config values apply; unknown, malformed, and unsafe geometry are reported");
     { std::FILE* f = std::fopen(bad.c_str(), "w"); std::fputs("font { size ", f); std::fclose(f); }
     hand::Config e;
     const std::string p3 = hand::config_load(e, bad);

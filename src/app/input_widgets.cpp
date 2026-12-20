@@ -23,7 +23,7 @@ using namespace mayag::dsl;
 using namespace hand::detail;
 
 std::optional<App::Msg> App::on(const Model&, const ResizeEvent& r) {
-    return Resized{r.size, r.dpi_scale};
+    return Resized{r.size, r.dpi_scale, r.screen_position};
 }
 
 std::optional<App::Msg> App::on(const Model& m, const FocusEvent& f) {

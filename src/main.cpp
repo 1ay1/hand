@@ -166,6 +166,7 @@ int main(int argc, char** argv) {
     enum class Mode { window, png, headless } mode = Mode::window;
     std::string out = "hand.png";
     Vec2 size{960, 600};
+    bool size_explicit = false;
     bool system_fonts = true;
     hand::Config cfg;
     std::string shot;
@@ -177,7 +178,7 @@ int main(int argc, char** argv) {
         if (a == "--png") { mode = Mode::png; if (i + 1 < argc && argv[i + 1][0] != '-') out = argv[++i]; }
         else if (a == "--headless") mode = Mode::headless;
         else if (a == "--last-resort") system_fonts = false;
-        else if (a == "--size" && i + 1 < argc) std::sscanf(argv[++i], "%fx%f", &size.x, &size.y);
+        else if (a == "--size" && i + 1 < argc) { std::sscanf(argv[++i], "%fx%f", &size.x, &size.y); size_explicit = true; }
         else if (a == "--font-size" && i + 1 < argc) cfg.font_size = std::strtof(argv[++i], nullptr);
         else if (a == "-e" && i + 1 < argc) cfg.shell_cli = argv[++i];
         else if (a == "--shot" && i + 1 < argc) shot = argv[++i];
@@ -216,6 +217,7 @@ int main(int argc, char** argv) {
         // the user's hand.vibe; scripted runs use a fixed reference look so they are reproducible
         const std::string problems = hand::config_load(cfg, hand::config_path());
         if (!problems.empty()) std::fprintf(stderr, "hand: %s:\n%s", hand::config_path().c_str(), problems.c_str());
+        if (!size_explicit && cfg.window_geometry) size = Vec2{cfg.window_geometry->width, cfg.window_geometry->height};
     } else if (shot != "demo") {   // the demo tour is filmed in hand's own defaults
         cfg = hand::reference_config(std::move(cfg));
     }
@@ -257,7 +259,10 @@ int main(int argc, char** argv) {
     // costs a copy of it before EVERY message -- with a 100k-line file or a
     // 50k-file index open, 1-2 ms a key. A throw is still caught and shown;
     // the model stays as update left it.
-    AppConfig ac{.title = "hand", .size = size, .decorated = cfg.decorations, .transparent = true, .option_as_alt = cfg.option_as_alt, .theme_morph = false, .fonts = scripted_fonts, .log_renderer = false, .rollback_on_fault = false};
+    AppConfig ac{.title = "hand", .size = size,
+                 .screen_position = cfg.window_geometry ? std::optional<Vec2>{Vec2{static_cast<float>(cfg.window_geometry->x), static_cast<float>(cfg.window_geometry->y)}} : std::nullopt,
+                 .decorated = cfg.decorations, .transparent = true, .option_as_alt = cfg.option_as_alt,
+                 .theme_morph = false, .fonts = scripted_fonts, .log_renderer = false, .rollback_on_fault = false};
     switch (mode) {
         case Mode::window:
             // the fonts load on mayag's worker while the window opens; the

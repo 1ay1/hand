@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -56,6 +57,17 @@ struct UserTheme {
     std::string base;   ///< the catalogue scheme it was made from ("" = none)
     Palette     pal;
     friend bool operator==(const UserTheme&, const UserTheme&) = default;
+};
+
+/// The last normal Windows window bounds. Position is the outer frame's
+/// virtual-screen origin in physical pixels; size is the client area in
+/// logical pixels. This is persisted, but deliberately not a settings row.
+struct WindowGeometry {
+    int   x = 0;
+    int   y = 0;
+    float width = 960.0f;
+    float height = 600.0f;
+    friend bool operator==(const WindowGeometry&, const WindowGeometry&) = default;
 };
 
 struct Config {
@@ -149,6 +161,7 @@ struct Config {
     float blur = 28.0f;             ///< what shows through a translucent window, blurred, px (the compositor's)
     float sheen = 0.7f;             ///< glossy light: a soft glow from the top of the window, and a bright rim
     float roundness = 0.0f;         ///< every corner radius (panels, menus, tabs, controls, the window's own); 0 = square
+    std::optional<WindowGeometry> window_geometry; ///< last normal Windows window bounds; not a setting
     /// window.look: the presets over opacity, blur and sheen (solid, glass,
     /// frosted, clear); which one the three match now, else `custom` (the
     /// last). Derived, never stored on its own.

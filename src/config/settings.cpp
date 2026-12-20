@@ -485,6 +485,7 @@ bool setting_apply(Config& c, const dsl::SettingEdit& e) {
         d.shell = c.shell; d.shell_cli = c.shell_cli; d.demo = c.demo; d.url_launcher = c.url_launcher;
         d.font_features = c.font_features;   // only hand.vibe sets it, as it does main.shell
         d.font_fallback = c.font_fallback;
+        d.window_geometry = c.window_geometry;
         d.fonts = c.fonts; d.ui_fonts = c.ui_fonts;   // what this machine has: not a setting
         d.themes = c.themes;   // the user's themes are their work, not settings: kept (the scheme goes back to the default)
         d.desktop = c.desktop;   // the desktop's say, not a setting
@@ -730,6 +731,7 @@ void fill_font_lists(Config& c, const std::vector<InstalledFamily>& installed, s
 std::string config_path() {
     if (const char* x = std::getenv("HAND_CONFIG"); x && *x) return x;
     if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && *x) return std::string{x} + "/hand/hand.vibe";
+    if (const char* x = std::getenv("APPDATA"); x && *x) return std::string{x} + "/hand/hand.vibe";
     if (const char* h = std::getenv("HOME"); h && *h) return std::string{h} + "/.config/hand/hand.vibe";
     return "hand.vibe";
 }
@@ -923,6 +925,9 @@ std::string config_load(Config& c, const std::string& path) {
 
     // every table row, by section.key
     const auto& rs = rows();
+    WindowGeometry geometry{};
+    std::array<bool, 4> geometry_seen{};
+    bool geometry_invalid = false;
     for (std::size_t si = 0; si < vibe_object_size(root); ++si) {
         const std::string sec = vibe_object_key_at(root, si);
         VibeValue* sv = vibe_object_value_at(root, si);
@@ -932,6 +937,30 @@ std::string config_load(Config& c, const std::string& path) {
         for (std::size_t ki = 0; ki < vibe_object_size(so); ++ki) {
             const std::string key = vibe_object_key_at(so, ki);
             VibeValue* x = vibe_object_value_at(so, ki);
+            if (sec == "window" && (key == "x" || key == "y" || key == "width" || key == "height")) {
+                const std::size_t gi = key == "x" ? 0u : key == "y" ? 1u : key == "width" ? 2u : 3u;
+                double d = 0.0;
+                if (vibe_is_integer(x)) d = static_cast<double>(vibe_value_int(x));
+                else if (gi >= 2 && vibe_is_float(x)) d = vibe_value_float(x);
+                else {
+                    problems += "window." + key + ": expected a " + (gi < 2 ? std::string{"whole number"} : std::string{"size"}) + "\n";
+                    geometry_invalid = true;
+                    continue;
+                }
+                const double lo = gi == 0 || gi == 1 ? -100000.0 : gi == 2 ? 200.0 : 120.0;
+                const double hi = gi < 2 ? 100000.0 : 10000.0;
+                if (!std::isfinite(d) || d < lo || d > hi) {
+                    problems += "window." + key + ": outside the allowed range\n";
+                    geometry_invalid = true;
+                    continue;
+                }
+                if (gi == 0) geometry.x = static_cast<int>(d);
+                else if (gi == 1) geometry.y = static_cast<int>(d);
+                else if (gi == 2) geometry.width = static_cast<float>(d);
+                else geometry.height = static_cast<float>(d);
+                geometry_seen[gi] = true;
+                continue;
+            }
             if (sec == "font" && key == "features") {   // a string, not a table row
                 if (!vibe_is_string(x)) { problems += "font.features: expected a string like \"ss01 cv05=2 -calt\"\n"; continue; }
                 c.font_features = vibe_value_string(x);
@@ -987,6 +1016,10 @@ std::string config_load(Config& c, const std::string& path) {
             }
         }
     }
+    if (std::ranges::any_of(geometry_seen, [](bool seen) { return seen; }) && !geometry_invalid) {
+        if (std::ranges::all_of(geometry_seen, [](bool seen) { return seen; })) c.window_geometry = geometry;
+        else problems += "window.geometry: expected x, y, width, and height together\n";
+    }
     return problems;
 }
 
@@ -1019,6 +1052,13 @@ bool config_save(const Config& given, const std::string& path) {
     }
     if (!c.font_features.empty()) vibe_object_set_string(section_of(root, "font"), "features", c.font_features.c_str());
     if (!c.font_fallback.empty()) vibe_object_set_string(section_of(root, "font"), "fallback", c.font_fallback.c_str());
+    if (c.window_geometry) {
+        VibeObject* window = section_of(root, "window");
+        vibe_object_set_int(window, "x", c.window_geometry->x);
+        vibe_object_set_int(window, "y", c.window_geometry->y);
+        vibe_object_set_float(window, "width", std::round(static_cast<double>(c.window_geometry->width) * 1000.0) / 1000.0);
+        vibe_object_set_float(window, "height", std::round(static_cast<double>(c.window_geometry->height) * 1000.0) / 1000.0);
+    }
     save_themes(c, root);
     char* body = vibe_emit(doc.v);
     if (!body) return false;
@@ -1031,8 +1071,24 @@ bool config_save(const Config& given, const std::string& path) {
         out << text;
         if (!out) return false;
     }
-    fs::rename(tmp, path, ec);   // atomic
-    return !ec;
+    fs::rename(tmp, path, ec);   // atomic replacement on POSIX
+    if (!ec) return true;
+    // Windows does not replace an existing destination with rename(). Keep
+    // the old config recoverable while installing the new one there.
+    ec.clear();
+    const std::string backup = path + ".bak";
+    fs::remove(backup, ec);
+    ec.clear();
+    fs::rename(path, backup, ec);
+    if (ec) return false;
+    fs::rename(tmp, path, ec);
+    if (ec) {
+        std::error_code restore;
+        fs::rename(backup, path, restore);
+        return false;
+    }
+    fs::remove(backup, ec);
+    return true;
 }
 
 }  // namespace hand

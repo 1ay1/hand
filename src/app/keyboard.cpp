@@ -4,6 +4,7 @@
 #include "detail.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace hand {
 
@@ -83,6 +84,10 @@ App::Cmd App::update(Model& m, Resized r) {
     const int c0 = se.term ? se.term->cols() : 0, r0 = se.term ? se.term->rows() : 0;
     m.win = r.size;
     if (r.dpi > 0.0f) m.dpi = r.dpi;
+    if (r.screen_position) {
+        m.cfg.window_geometry = WindowGeometry{static_cast<int>(std::lround(r.screen_position->x)),
+                                               static_cast<int>(std::lround(r.screen_position->y)), r.size.x, r.size.y};
+    }
     fit(m);
     if (m.sized_once && se.term && (se.term->cols() != c0 || se.term->rows() != r0)) {
         m.sized_once = true;
