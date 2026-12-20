@@ -41,6 +41,9 @@ Env read_env(bool scripted) {
     if (scripted) {
         e.entropy = 0x68616E64;   // "hand"
         e.watch_desktop = false;  // told, not asked
+        // never the user's hand.vibe: a check that closes a tab or the settings
+        // saves, and a scripted run (--headless, --png) would overwrite their file
+        e.config_path.clear();
     } else {
         std::random_device rd;
         e.entropy = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();

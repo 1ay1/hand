@@ -220,6 +220,17 @@ int main(int argc, char** argv) {
         if (!size_explicit && cfg.window_geometry) size = Vec2{cfg.window_geometry->width, cfg.window_geometry->height};
     } else if (shot != "demo") {   // the demo tour is filmed in hand's own defaults
         cfg = hand::reference_config(std::move(cfg));
+        // --png / --snap / --flood...: drawn in the user's own hand.vibe, over the reference look (a key
+        // the file lacks keeps the reference). Read only: a scripted run's Env has no config path, so
+        // nothing it does can save (cli/env.cpp, fx::save_config). --headless stays the fixed reference,
+        // and so does --last-resort (the test suite: a result must not depend on one person's file).
+        if (mode == Mode::png && system_fonts) {
+            auto cli = cfg.shell_cli;
+            auto args = cfg.shell_args;   // --snap CMD / --echo / --flood: the program is the command line's
+            const std::string problems = hand::config_load(cfg, hand::config_path());
+            if (!problems.empty()) std::fprintf(stderr, "hand: %s:\n%s", hand::config_path().c_str(), problems.c_str());
+            if (!cli.empty()) { cfg.shell_cli = std::move(cli); cfg.shell_args = std::move(args); }
+        }
     }
     // HAND_PREVIEW_CONFIG=file: a scripted run (--snap, a shot, the demo) drawn in that hand.vibe's look
     if (const char* pv = std::getenv("HAND_PREVIEW_CONFIG"); pv && *pv && mode != Mode::window) {
