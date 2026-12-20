@@ -59,6 +59,11 @@ std::string user_token() {
 
 int self_pid() { return static_cast<int>(::GetCurrentProcessId()); }
 
+bool shell_start_is_slow() {
+    const char* e = std::getenv("HAND_PREWARM");   // HAND_PREWARM=0: no spare shell (measuring)
+    return !(e && e[0] == '0');
+}
+
 std::vector<std::string> command_runner() {
     // %ComSpec% is cmd.exe's own answer for where it lives. /d: no AutoRun
     // (a user's cmd macros must not run first), /s /c: run the rest as typed.

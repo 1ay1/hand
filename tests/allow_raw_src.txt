@@ -14,6 +14,13 @@
 # before its slot is reused; g_mu guards the slot table those threads write.
 core/pty_win.cpp: thread mutex
 
+# The spare shell (plat::shell_start_is_slow, i.e. Windows): one idle shell is
+# started on a worker so the next tab does not wait ~600 ms for PowerShell. The
+# mutex guards the one spare slot (taken by the spawn effect, refilled by the
+# worker); the previous worker is joined before the next starts, and the state
+# is leaked on purpose so no static teardown races the pty table.
+app/fx/pty.cpp: thread mutex
+
 # POSIX exec* takes char* const argv[]; the strings outlive the call and exec
 # never writes them. The C API's signature, not a mutation.
 core/pty.cpp: const_cast

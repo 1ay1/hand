@@ -121,7 +121,7 @@ ShellLaunch shell_integration(const std::string& shell) {
         // user's own, profile and all, still runs) to print OSC 7 first.
         // Inline, not a script file: a command line is not subject to the
         // execution policy, which blocks scripts on a default Windows.
-        out.args = {"-NoExit", "-Command",
+        out.args = {"-NoLogo", "-NoExit", "-Command",
                     "$global:__hand_p=$function:prompt; function global:prompt { "
                     "$l=$executionContext.SessionState.Path.CurrentLocation; "
                     "if($l.Provider.Name -eq 'FileSystem'){ $q=$l.ProviderPath.Replace([string][char]92,'/').Replace('%','%25'); "

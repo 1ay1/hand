@@ -70,8 +70,10 @@ constexpr int kMaxSessions = 64;
 std::array<Session, kMaxSessions> g_sessions{};
 std::mutex g_mu;
 /// The spawn worker per slot (conhost + CreateProcessW, ~50 ms): joined
-/// before the slot is torn down.
-std::array<std::thread, kMaxSessions> g_spawners{};
+/// before the slot is torn down. Leaked: a pty that is never destroyed (the
+/// spare shell, fx/pty.cpp) still has a joinable worker at exit, and a static
+/// array of those would std::terminate in its destructor.
+std::array<std::thread, kMaxSessions>& g_spawners = *new std::array<std::thread, kMaxSessions>{};
 
 /// A pid stand-in while the shell is still being started: negative, so it
 /// is never a real pid, and it names the slot so pty_reap can find it.
@@ -475,6 +477,12 @@ bool start_child(HPCON pc, const std::string& shell, const std::vector<std::pair
 }  // namespace
 
 Pty::Started Pty::start(const PtySpec& spec) {
+    // "Ignore Ctrl-C" is inherited through CreateProcess. A launcher that set it
+    // (a script host, CI, some shells) would hand it down to every shell hand
+    // starts, and ctrl-C typed into a tab would then do nothing to a running
+    // program. Clear it for hand, so its children start with the default.
+    static const bool ctrl_c_default = (::SetConsoleCtrlHandler(nullptr, FALSE), true);
+    (void)ctrl_c_default;
     const int cols = spec.cols, rows = spec.rows;
     std::string shell = spec.shell;
     const auto& env = spec.env;

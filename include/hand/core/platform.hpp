@@ -90,6 +90,11 @@ bool write_stdout(const char* buf, std::size_t n);
 /// owns. Asked at run time: it depends on which host could start.
 [[nodiscard]] bool pty_repaints_on_resize();
 
+/// Does starting a shell cost so long that keeping one spare ready pays?
+/// True on Windows (PowerShell takes ~600 ms), false on POSIX (a shell is
+/// up in a few ms, and a spare would only be one more idle process).
+[[nodiscard]] bool shell_start_is_slow();
+
 // ── 3/4. readiness ──────────────────────────────────────────────────────
 //
 // A Waker is a self-pipe: one end you signal, one end a waiter watches. The
