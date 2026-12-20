@@ -818,6 +818,24 @@ App::Cmd App::update(Model& m, Tick t) {
         if (m.strip.switch_t < 1.0f) m.strip.switch_t = std::min(1.0f, m.strip.switch_t + mdt * 9.0f);   // ~110 ms
         if (m.strip.show_numbers && m.time - m.strip.numbers_at > 1.2) m.strip.show_numbers = false;   // no key-up events: a timed hint
     }
+    {   // a torn tab's drop preview folds to the half it would take; arrange mode's overlay fades
+        const float k = 1.0f - std::exp(-mdt * 22.0f);
+        const auto toward = [&](float& v, float goal) {
+            v += (goal - v) * k;
+            if (std::fabs(goal - v) < 0.004f) v = goal;
+        };
+        const auto goal = dock_goal(m);
+        toward(m.strip.dock_t, goal ? 1.0f : 0.0f);
+        if (goal) {
+            Rect& r = m.strip.dock_shown;
+            toward(r.origin.x, goal->origin.x);
+            toward(r.origin.y, goal->origin.y);
+            toward(r.size.x, goal->size.x);
+            toward(r.size.y, goal->size.y);
+        }
+        if (!m.arrange.open || m.tab().page()) toward(m.arrange.t, 0.0f);
+        else toward(m.arrange.t, 1.0f);
+    }
     {   // the grid eases back to centre after an edge moved (see fit)
         const float k = 1.0f - std::exp(-mdt * 14.0f), px = 1.0f / std::max(m.dpi, 0.5f);
         float& ox = m.metrics.origin_x;

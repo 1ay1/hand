@@ -65,7 +65,36 @@ std::optional<App::Msg> App::on(const Model& m, const ScrollEvent& s_win) {
 
 std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
     const Session& se = m.tab();
+    if (m.menu.open) return std::nullopt;   // a press in the menu: its item's (Clicked); outside it: Left closes it
+    // a right-click on a tab: what it can do
+    if (e_win.button == MouseButton::right && e_win.control != 0)
+        for (std::size_t i = 0; i < m.tab_count(); ++i)
+            if (e_win.control == part_id("tabs", i)) return MenuOpen{MenuModel::Kind::tab, m.at(i).sid, e_win.position};
     if (in_strip(m, e_win.position) || in_corner(m, e_win.position)) return std::nullopt;   // the tab strip's / the buttons'
+    if (se.page() || m.settings.open) return std::nullopt;
+    // arrange mode's toolbar is buttons (Clicked), not the terminal under it
+    if (m.arrange.open && e_win.control != 0) {
+        if (e_win.control == node_id("arrange.bar")) return std::nullopt;
+        for (std::size_t k = 0, n = arrange_actions(m).size(); k < n; ++k)
+            if (e_win.control == part_id("arrange", k)) return std::nullopt;
+    }
+    // a pane's grip: pick the pane up
+    if (e_win.button == MouseButton::left && e_win.control != 0 && m.split())
+        for (const auto& b : window_panes(m).panes)
+            if (e_win.control == grip_id(b.sid)) return PaneGrab{b.sid, e_win.position};
+    const auto under = [&]() -> SessionId {
+        if (const auto p = m.split() ? pane_at(m, e_win.position) : std::nullopt) return *p;
+        return se.sid;
+    };
+    // a right-click (shift+right-click when the program takes the mouse): the pane's menu
+    if (e_win.button == MouseButton::right && (m.arrange.open || !se.term->mouse_reporting() || e_win.mods.shift)
+        && !(m.split() && divider_at(m, e_win.position)))
+        return MenuOpen{MenuModel::Kind::pane, under(), e_win.position};
+    // arrange mode: a press anywhere in a pane picks it up (a click just focuses it)
+    if (m.arrange.open) {
+        if (e_win.button == MouseButton::left && !(m.split() && divider_at(m, e_win.position))) return PaneGrab{under(), e_win.position};
+        if (!(m.split() && divider_at(m, e_win.position))) return std::nullopt;
+    }
     if (m.split()) {
         if (divider_at(m, e_win.position)) return std::nullopt;   // the divider's own (a drag: Pressed / Dragged)
         // a press in another pane focuses it -- and is not a click into it
@@ -146,6 +175,8 @@ std::optional<App::Msg> App::on(const Model& m, const MouseDown& e_win) {
 
 std::optional<App::Msg> App::on(const Model& m, const MouseMove& e_win) {
     const Session& se = m.tab();
+    if (m.arrange.hold) return PaneGrabAt{e_win.position};   // a pane in hand: over a pane it docks, over the strip it is a tab
+    if (m.strip.drag_tab >= 0) return TabDragAt{e_win.position};   // a tab in hand: off the strip it tears, over a pane it docks
     if (in_strip(m, e_win.position) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's
     if (m.pane_drag) return std::nullopt;   // a divider being dragged: its gesture's
     MouseMove e = e_win;
@@ -234,6 +265,7 @@ std::optional<App::Msg> App::on(const Model&, const DropEvent& d) {
 
 std::optional<App::Msg> App::on(const Model& m, const MouseUp& e_win) {
     const Session& se = m.tab();
+    if (m.arrange.hold) return PaneDrop{};
     if (in_strip(m, e_win.position) && se.mouse_button < 0 && !se.selecting) return std::nullopt;   // the tab strip's
     MouseUp e = e_win;
     e.position.y -= term_top(m);   // terminal coordinates from here on

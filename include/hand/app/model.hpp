@@ -142,6 +142,9 @@ struct Model {
     Tabs                    tabs;                 ///< every tab, in strip order; never empty
     SessionIds              session_ids;          ///< hands out each new session's id
     StripModel              strip;                ///< the tab strip
+    ArrangeModel            arrange;              ///< ctrl+shift+a: panes and tabs move, by mouse or keys
+    MenuModel               menu;                 ///< right-click: what a pane or tab can do
+    std::uint32_t           taught = 0;           ///< the tips shown this run (bits of detail::Tip): each once
     bool                    ctrl_held = false;    ///< ctrl is down: links are armed
     MinimapModel            minimap;
     std::uint64_t           clock = 0;            ///< 1 Hz: live timers, activity samples

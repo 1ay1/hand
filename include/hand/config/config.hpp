@@ -218,6 +218,8 @@ struct Config {
     /// you are selecting from a running build does not scroll out from under you)
     bool  sel_follow = false;
     float pane_dim = 0.3f;          ///< panes.dim: how far an inactive pane fades back (0 = not at all)
+    bool  pane_grips = true;        ///< panes.grips: a handle atop each pane of a split, to drag it elsewhere
+    bool  tips = true;              ///< panes.tips: a tip, once a run, the first time you split or open a second tab
     bool  sel_toolbar = true;       ///< a chip by the selection: size, copy, find, open
     bool  sel_flash = true;         ///< the selection flashes when it is copied
     PasteConfirm paste_confirm = PasteConfirm::multiline;

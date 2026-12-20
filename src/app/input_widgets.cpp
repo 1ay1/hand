@@ -31,6 +31,7 @@ std::optional<App::Msg> App::on(const Model& m, const FocusEvent& f) {
 }
 
 std::optional<App::Msg> App::on(const Model& m, const Left& l) {
+    if (m.menu.open && l.node == part_id("menu", part_menu)) return MenuClose{};
     if (m.settings.open)
         if (auto op = settings_panel_left(m.settings.ui, "settings", l.node)) return Panel{std::move(*op)};
     return std::nullopt;
@@ -73,6 +74,12 @@ std::optional<App::Msg> App::on(const Model& m, const Released&) {
 /// The tab strip's buttons, and the search bar's (mayag term_search parts).
 std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
     if (c.node == part_id("toasts", 0) && m.toast.card) return ToastExpired{m.toast.serial};
+    if (m.menu.open)   // the right-click menu: its entries (a rule or a tip is no entry)
+        for (std::size_t i = 0, n = menu_actions(m).size(); i < n; ++i)
+            if (c.node == part_id("menu", i)) return MenuPick{i};
+    if (m.arrange.open)   // arrange mode's toolbar
+        for (std::size_t i = 0, n = arrange_actions(m).size(); i < n; ++i)
+            if (c.node == part_id("arrange", i)) return ArrangePick{i};
     for (std::size_t i = 0; i < m.tab_count(); ++i) {
         if (c.node == part_id("tabs", tab_part_close + i)) return CloseTab{TabIndex{i}};
         if (c.node == part_id("tabs", i) && c.button == MouseButton::middle) return CloseTab{TabIndex{i}};

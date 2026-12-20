@@ -18,6 +18,26 @@
 
 namespace hand {
 
+/// Where a torn-off tab would land: beside pane `into`, on its `side`.
+/// `room`: that pane is big enough to give half away (else the drop is refused).
+struct Dock {
+    SessionId into = kNoSession;
+    Dir       side = Dir::right;
+    bool      room = true;
+    bool      swap = false;   ///< a pane in hand over the middle of another: they trade places
+};
+
+/// A tab dragged off the strip. While torn the window shows the tab it would
+/// join (`into_tab`, any pane of it); dropped on one of its panes it docks
+/// there as a split, every pane it had coming along. Back on the strip it is
+/// put back where it was.
+struct TabTear {
+    SessionId           sid = kNoSession;        ///< the dragged tab (any pane of it)
+    SessionId           into_tab = kNoSession;   ///< the tab shown under the drag
+    SessionId           prev = kNoSession;       ///< StripModel::prev before the tear (put back on a cancel)
+    std::optional<Dock> dock;                    ///< engaged: over a pane, this is where it would go
+};
+
 /// The tab strip: shown from the second tab on, easing in.
 struct StripModel {
     mayag::dsl::TabStripMotion motion;     ///< the sliding pill
@@ -27,8 +47,48 @@ struct StripModel {
     int    drag_tab = -1;                  ///< a tab being dragged to reorder (-1: none)
     float  drag_dx = 0.0f;                 ///< the pointer's offset from the dragged tab's slot
     float  drag_shift = 0.0f;              ///< slots the tab moved this drag, in px (travel - shift = drag_dx)
+    mayag::Vec2 drag_at{-1.0f, -1.0f};     ///< the pointer during a tab drag (window coordinates)
+    SessionId press_from = kNoSession;     ///< the tab in front when the drag's press came
+    /// The tab in front before this one (most recently used): what
+    /// ctrl+shift+j brings in beside you, and where a torn tab goes by default.
+    SessionId prev = kNoSession;
+    std::optional<TabTear> tear;           ///< engaged: the dragged tab has left the strip
+    mayag::Rect dock_shown{};              ///< the drop preview as drawn (area coordinates): eases to the dock's half
+    float  dock_t = 0.0f;                  ///< the preview's presence, 0..1
     bool   show_numbers = false;           ///< alt held: alt+N hints on the tabs
     double numbers_at = -10.0;
+};
+
+/// A pane picked up by the mouse -- by its grip, or anywhere in arrange mode.
+/// It follows the pointer; dropped on another pane it docks beside it, on the
+/// tab strip it becomes a tab of its own, anywhere else nothing happens.
+struct PaneHold {
+    SessionId           sid = kNoSession;   ///< the pane in hand
+    mayag::Vec2         from{};             ///< the press (window coordinates)
+    mayag::Vec2         at{};               ///< the pointer now
+    bool                moving = false;     ///< past the click slop: a drag, not a click
+    bool                to_strip = false;   ///< over the tab strip: let go, a new tab
+    std::optional<Dock> dock;               ///< over another pane: where it would go
+};
+
+/// Arrange mode (ctrl+shift+a, ⌘⇧A, or "Arrange panes" in the right-click
+/// menu): panes are moved by dragging them or by keys -- focus, swap, resize,
+/// send to a tab, bring a tab in -- and a toolbar names every action, until
+/// esc. Nothing reaches a shell while it is on.
+struct ArrangeModel {
+    bool  open = false;
+    float t = 0.0f;                        ///< its overlay, 0..1 (eased toward open)
+    std::optional<PaneHold> hold;          ///< a pane being dragged (in arrange mode or not)
+};
+
+/// The right-click menu: a pane's or a tab's, at the pointer. Every entry
+/// names its shortcut, so the menu teaches the keys.
+struct MenuModel {
+    enum class Kind : std::uint8_t { pane, tab };
+    bool        open = false;
+    Kind        kind = Kind::pane;
+    SessionId   sid = kNoSession;          ///< the pane, or any pane of the tab
+    mayag::Vec2 at{};                      ///< where it opened (window coordinates)
 };
 
 /// The scrollback minimap: open while the pointer is near the right edge.

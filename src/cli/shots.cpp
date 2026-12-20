@@ -1370,8 +1370,9 @@ if (shot == "find") {
                                     .kind = mayag::dsl::Toast::Kind::success};
         ++m.toast.serial; }}});
 }
-if (shot == "panes") {   // a tab in three panes: a shell, a build log, a listing; the right column's divider hovered
+if (shot == "panes" || shot == "panes-arrange" || shot == "panes-menu" || shot == "panes-drag") {   // a tab in three panes: a shell, a build log, a listing; the right column's divider hovered
     rt.window().drive_frames(true);
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.tips = false; }}});   // the picture, not the first-run tip
     const auto feed = [&](const char* s) { rt.send(hand::App::Msg{hand::App::Output{std::string{s}}}); };
     feed("\x1b[2J\x1b[H\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m git status\r\nOn branch main\r\n\x1b[32m  modified:   src/app/panes.cpp\x1b[0m\r\n\x1b[32m  new file:   src/cli/checks/panes.cpp\x1b[0m\r\n\r\n\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m ");
     rt.press_key(mayag::Key::e, mayag::Mods{.shift = true, .ctrl = true});
@@ -1382,7 +1383,31 @@ if (shot == "panes") {   // a tab in three panes: a shell, a build log, a listin
     rt.press_key(mayag::Key::o, mayag::Mods{.shift = true, .ctrl = true});
     for (int i = 0; i < 40; ++i) rt.tick();
     feed("\x1b[2J\x1b[H\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m ls\r\n\x1b[1;34minclude\x1b[0m  \x1b[1;34msrc\x1b[0m  \x1b[1;34mtests\x1b[0m  CMakeLists.txt  README.md\r\n\x1b[1;34m~/src/hand\x1b[0m \x1b[35m\u276F\x1b[0m ");
-    if (const auto d = rt.node_rect(dsl::part_id("panes", 1))) rt.window().move_to(Vec2{d->left() + d->size.x * 0.3f, d->center().y});
+    if (const auto d = rt.node_rect(dsl::part_id("panes", 1)); d && shot == "panes") rt.window().move_to(Vec2{d->left() + d->size.x * 0.3f, d->center().y});
+    if (shot == "panes-arrange") rt.press_key(mayag::Key::a, mayag::Mods{.shift = true, .ctrl = true});
+    const auto first = hand::detail::window_panes(rt.model()).panes;
+    if (shot == "panes-menu" && !first.empty()) {
+        const Vec2 p = first.front().r.center();
+        rt.window().push(mayag::MouseMove{p, {}, {}});
+        rt.tick();
+        rt.window().push(mayag::MouseDown{p, mayag::MouseButton::right, {}, 1});
+        rt.tick();
+        rt.window().push(mayag::MouseUp{p, mayag::MouseButton::right, {}});
+    }
+    if (shot == "panes-drag" && first.size() > 1) {   // the listing, by its grip, over the left half of the shell
+        const auto g = rt.node_rect(hand::detail::grip_id(first.back().sid));
+        const mayag::Rect to = first.front().r;
+        if (g) {
+            const Vec2 p0 = g->center(), p1{to.left() + to.size.x * 0.12f, to.center().y};
+            rt.window().push(mayag::MouseMove{p0, {}, {}});
+            rt.tick();
+            rt.window().push(mayag::MouseDown{p0, mayag::MouseButton::left, {}, 1});
+            for (int i = 1; i <= 10; ++i) {
+                rt.tick();
+                rt.window().push(mayag::MouseMove{p0 + (p1 - p0) * (static_cast<float>(i) / 10.0f), {}, {}});
+            }
+        }
+    }
     for (int i = 0; i < 40; ++i) rt.tick();
     rt.window().drive_frames(false);
 }

@@ -166,14 +166,19 @@ Model                               the window
 ├── tabs       Tabs                 every Session, in strip order    model/tabs.hpp
 ├── session_ids SessionIds          hands out each new tab's id
 ├── strip      StripModel           ┐
+│   ├── prev   SessionId            │ the tab in front before this one (join, tear-off)
+│   └── tear   optional<TabTear>    │ a tab dragged off the strip, and its Dock
+├── arrange    ArrangeModel         │ arrange mode: on, and its overlay's eased t
 ├── minimap    MinimapModel         │ model/chrome.hpp
 ├── settings   SettingsModel        │
 ├── dialog     DialogModel          │
 └── toast      ToastModel           ┘
 
-Session                             one tab: pty, term, scroll, selection, motion   model/session.hpp
+Session                             one shell: pty, term, scroll, selection, motion   model/session.hpp
 ├── copy       optional<CopyMode>   ┐ model/modes.hpp: engaged exactly
-└── hint       optional<HintMode>   ┘ while the mode is on
+├── hint       optional<HintMode>   ┘ while the mode is on
+├── panes      vector<Session>      ┐ the tab's other panes, and the tree that
+└── layout     PaneTree             ┘ lays them out (only on the tab's slot)
 ```
 
 The window is not a tab. `m.tab()` is the one in front; `m.at(i)` is any.
@@ -194,6 +199,60 @@ App::Cmd App::update(Model& m, ScrollToLine s) {
 A handler that may switch, open or close tabs keeps saying `m.tab()`, because
 a reference taken before that would point at the wrong tab or at freed memory.
 
+### Panes, and shells that move
+
+A tab's slot holds its **focused** pane's Session. That Session also carries
+the tab's other panes (`panes`) and the `PaneTree` that lays them out. So
+`m.tab()` is always the pane the keys reach, and focusing another pane swaps
+the two Sessions in the slot (`detail::focus_in_tab`). `m.session(sid)` and
+`m.tab_of(sid)` find a shell wherever it is.
+
+Moving shells around (`src/app/panes.cpp`) is built from two moves:
+
+- **lift** takes shells out of where they are: a whole tab (`lift_tab`, which
+  keeps its tree) or one pane of a split (`lift_pane`, where its neighbour
+  takes over its room and, if needed, the focus).
+- **graft** puts lifted shells in beside a pane, on a `Dir` side. That pane's
+  leaf becomes a split, and the new room slides open from that side.
+
+| message | is |
+|---|---|
+| `JoinTab{tab, into, side}` | lift a tab whole, graft it beside `into` |
+| `MovePane{sid, into, side}` | lift one pane, graft it (a tab with one pane is a JoinTab) |
+| `SendPane{sid, to}` | MovePane beside tab `to`'s focused pane, on its longer side (`auto_side`) |
+| `BringTab{from}` | JoinTab of tab `from` into the front tab |
+| `BreakPane{sid}` | lift one pane, into a new tab right after its own |
+| `SwapPane` `RotatePanes` `EqualizePanes` `FlipSplit` | the front tab's tree rearranged in place |
+
+Sessions move whole: pty, `Term`, scrollback, and the reader stream, which is
+keyed by sid and so is never restarted. `fit()` resizes every grid, and the
+drain tells each pty its new size. Nothing ever makes a pane smaller than
+`kMinPaneW × kMinPaneH`: `fits_split` refuses the move and a toast says why.
+
+**Tear-off** (`src/app/tabs.cpp`):
+
+1. While a tab is held (`strip.drag_tab`), `on(MouseMove)` sends `TabDragAt`
+   with the window position.
+2. More than `kTearPx` past the strip, the tab tears (`strip.tear`). The
+   window shows the tab it would join: the one in front at the press, else
+   `strip.prev`.
+3. `detail::dock_at` picks the pane under the pointer, and the side whose
+   edge is nearest (the pane split along its diagonals).
+4. `TabRelease` docks it with a `JoinTab`. A drop back on the strip, or off
+   the panes, puts everything back.
+
+The preview (`strip.dock_shown`, `dock_t`) eases in `Tick`.
+
+**Arrange mode** (`m.arrange`) is a keyboard mode like copy mode.
+`arrange_key` in `input_keys.cpp` turns bare keys into the messages above,
+and `TextEvent`s are swallowed. The view draws its parts:
+
+- `pane_marks` in `view/terminal.cpp`: the focus ring, a badge on each
+  neighbour with the arrow key that reaches it (`detail::neighbour`, the
+  same rule `FocusDir` uses), and the tear-off drop preview.
+- `arrange_legend` and `torn_tab` in `view/overlays.cpp`.
+- the tab strip shows its tab numbers.
+
 A feature's state lives in its own struct, in its own header. A mode that may
 be absent is an `optional`, never a `bool` next to its data.
 
@@ -201,7 +260,10 @@ be absent is an `optional`, never a `bool` next to its data.
 
 ```
 Msg ─┬─ ShellMsg    Output Exited Spawned Probe Probed
-     ├─ TabMsg      NewTab CloseTab SelectTab StepTab MoveTab TabPress TabDrag TabRelease
+     ├─ TabMsg      NewTab CloseTab SelectTab StepTab MoveTab TabPress TabDrag TabDragAt TabRelease
+     ├─ PaneMsg     SplitPane ClosePane FocusPane FocusDir ResizePane ZoomPane Divider*
+     │              JoinTab MovePane SendPane BringTab BreakPane SwapPane RotatePanes EqualizePanes FlipSplit
+     │              PaneGrab PaneGrabAt PaneDrop
      ├─ ClockMsg    Blink Tick Clock (App::Second)
      ├─ TextMsg     Copy PasteReq Pasted CopyOutput CopyKey OpenUrl HintPick Dropped
      ├─ SearchMsg   SearchToggle SearchStep SearchKey SearchText
@@ -209,7 +271,8 @@ Msg ─┬─ ShellMsg    Output Exited Spawned Probe Probed
      ├─ SelectMsg   SelectBegin SelectExtend SelectOutput SelectEnd SelectClear
      ├─ PointerMsg  ReportPress ReportMotion ReportRelease HoverLink MinimapHover PointerLeft
      ├─ KeyboardMsg Typed Swallow ModifierDown FontZoom Compose ComposeEnd Focused Resized
-     ├─ ModeMsg     ToggleCopyMode OpenHints CloseHints HintBackspace HintTyped
+     ├─ ModeMsg     ToggleCopyMode OpenHints CloseHints HintBackspace HintTyped ToggleArrange
+     │              MenuOpen MenuPick MenuClose ArrangePick
      ├─ DialogMsg   Answer RememberToggle DialogFocus
      ├─ WindowMsg   RequestQuit WindowAct Panel ToggleSettings
      └─ Edit        a direct model edit -- the self-test and shots only
@@ -262,11 +325,12 @@ domain's file.
 |------------|-------------------------|
 | ShellMsg, ClockMsg, the seam | `src/app/session.cpp` |
 | TabMsg     | `src/app/tabs.cpp`      |
+| PaneMsg    | `src/app/panes.cpp`     |
 | TextMsg, SearchMsg | `src/app/clipboard.cpp` |
 | ScrollMsg  | `src/app/scroll.cpp`    |
 | SelectMsg, PointerMsg | `src/app/pointer.cpp` |
 | KeyboardMsg | `src/app/keyboard.cpp` |
-| ModeMsg    | `src/app/modes.cpp`     |
+| ModeMsg    | `src/app/modes.cpp`; the menus and arrange mode's toolbar in `src/app/menus.cpp` |
 | DialogMsg, RequestQuit | `src/app/dialog.cpp` |
 | Panel, ToggleSettings | `src/app/settings.cpp` |
 | (input: keys) | `src/app/input_keys.cpp` — chords, text, the input method → Msg |

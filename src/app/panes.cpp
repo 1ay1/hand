@@ -13,6 +13,14 @@
 //   resize     drag a divider, or ⌘⌃ arrows / ctrl+alt+shift+arrows
 //   zoom       ⌘⇧↩ / ctrl+shift+enter: the focused pane fills the tab, and back
 //   close      ⌘W / ctrl+shift+w, or its shell exits: the neighbour takes the room
+//
+// And shells move between tabs and places, alive (pty, screen, scrollback):
+//   tear-off   drag a tab off the strip onto a pane: it docks on the edge nearest the pointer
+//   join       ⌘⇧J / ctrl+shift+j: the last tab you used comes in beside this pane
+//   send       ⌘⇧N / alt+shift+N: this pane goes to tab N
+//   break      ⌘⇧B / ctrl+shift+b: this pane out to a tab of its own
+//   arrange    ⌘⇧A / ctrl+shift+a: a mode where bare keys move, swap, send, bring,
+//              rotate, even out, turn and zoom panes (see arrange_key, input_keys.cpp)
 
 #include "detail.hpp"
 
@@ -261,6 +269,7 @@ App::Cmd App::update(Model& m, SplitPane s) {
     tab.panes.push_back(std::move(ns));
     focus_in_tab(m, m.active(), fresh);
     fit(m);   // every pane at its final size: the new shell starts there
+    if (!m.arrange.open) teach(m, Tip::split);
     return SetTitle{m.tab().title};
 }
 
@@ -295,11 +304,11 @@ App::Cmd App::update(Model& m, FocusPane f) {
     return SetTitle{m.tab().title};
 }
 
-App::Cmd App::update(Model& m, FocusDir f) {
-    if (!m.split() || m.tab().zoomed) return {};
+std::optional<SessionId> detail::neighbour(const Model& m, Dir dir) {
+    if (!m.split() || m.tab().zoomed) return std::nullopt;
     const PaneLayout l = pane_layout(m.tab(), Rect{0.0f, 0.0f, m.area.x, m.area.y}, m.dpi, false);
     const auto me = std::ranges::find(l.panes, m.tab().sid, &PaneBox::sid);
-    if (me == l.panes.end()) return {};
+    if (me == l.panes.end()) return std::nullopt;
     const Rect a = me->r;
     // the panes past this one's edge that way, the one sharing the most of
     // that edge (ties: the nearest to the cursor's row / column)
@@ -313,25 +322,31 @@ App::Cmd App::update(Model& m, FocusDir f) {
         const Rect r = b.r;
         bool beyond = false;
         float overlap = 0.0f, dist = 0.0f;
-        switch (f.dir) {
+        switch (dir) {
             case Dir::left:  beyond = r.right() <= a.left() + 0.5f;  overlap = std::min(r.bottom(), a.bottom()) - std::max(r.top(), a.top()); dist = std::fabs(r.center().y - cy); break;
             case Dir::right: beyond = r.left() >= a.right() - 0.5f;  overlap = std::min(r.bottom(), a.bottom()) - std::max(r.top(), a.top()); dist = std::fabs(r.center().y - cy); break;
             case Dir::up:    beyond = r.bottom() <= a.top() + 0.5f;  overlap = std::min(r.right(), a.right()) - std::max(r.left(), a.left()); dist = std::fabs(r.center().x - cx); break;
             case Dir::down:  beyond = r.top() >= a.bottom() - 0.5f;  overlap = std::min(r.right(), a.right()) - std::max(r.left(), a.left()); dist = std::fabs(r.center().x - cx); break;
         }
         // only the panes that touch this one's edge
-        const bool touching = f.dir == Dir::left ? std::fabs(r.right() - a.left()) < 1.0f
-                            : f.dir == Dir::right ? std::fabs(r.left() - a.right()) < 1.0f
-                            : f.dir == Dir::up ? std::fabs(r.bottom() - a.top()) < 1.0f
-                                               : std::fabs(r.top() - a.bottom()) < 1.0f;
+        const bool touching = dir == Dir::left ? std::fabs(r.right() - a.left()) < 1.0f
+                            : dir == Dir::right ? std::fabs(r.left() - a.right()) < 1.0f
+                            : dir == Dir::up ? std::fabs(r.bottom() - a.top()) < 1.0f
+                                             : std::fabs(r.top() - a.bottom()) < 1.0f;
         if (!beyond || !touching || overlap <= 0.0f) continue;
         // the pane under the cursor's row (column) wins; else the one sharing the most
-        const bool under = f.dir == Dir::left || f.dir == Dir::right ? (cy >= r.top() && cy < r.bottom()) : (cx >= r.left() && cx < r.right());
+        const bool under = dir == Dir::left || dir == Dir::right ? (cy >= r.top() && cy < r.bottom()) : (cx >= r.left() && cx < r.right());
         const float score = under ? 1e6f : overlap;
         if (!best || score > best_overlap || (score == best_overlap && dist < best_dist)) { best = &b; best_overlap = score; best_dist = dist; }
     }
-    if (!best) return {};
-    return update(m, FocusPane{best->sid});
+    if (!best) return std::nullopt;
+    return best->sid;
+}
+
+App::Cmd App::update(Model& m, FocusDir f) {
+    const auto to = neighbour(m, f.dir);
+    if (!to) return {};
+    return update(m, FocusPane{*to});
 }
 
 App::Cmd App::update(Model& m, ResizePane r) {
@@ -392,4 +407,362 @@ App::Cmd App::update(Model& m, DividerRelease) {
     return {};
 }
 
+// ── moving shells between tabs and places ───────────────────────────────────────
+//
+// Two moves do everything: LIFT shells out of where they are (a whole tab,
+// or one pane of a split), and GRAFT them beside a pane, on one of its sides.
+// Join, move, send, bring and break are each a lift and a graft (or a new
+// tab). The sessions travel whole -- pty, screen, scrollback, reader stream
+// (keyed by sid) -- so the shells never notice, beyond a SIGWINCH.
+
+namespace {
+
+/// Shells on their way elsewhere in the window: the sessions, the tree that
+/// lays them out, and which of them had the focus.
+struct Lifted {
+    std::vector<Session> sessions;
+    PaneTree             tree;
+    SessionId            focus = kNoSession;
+};
+
+/// Tab t, whole, out of the strip (never the last tab).
+Lifted lift_tab(Model& m, std::size_t t) {
+    Session& slot = m.at(t);
+    Lifted l;
+    l.focus = slot.sid;
+    l.tree = slot.layout.empty() ? PaneTree{.sid = slot.sid} : std::move(slot.layout);
+    for (Session& p : slot.panes) l.sessions.push_back(std::move(p));
+    slot.panes.clear();
+    slot.layout = {};
+    slot.zoomed = false;
+    slot.name.clear();
+    l.sessions.push_back(std::move(slot));
+    m.tabs.erase(t);
+    return l;
+}
+
+/// Pane `sid` out of tab t, a split one (the tab keeps its other panes).
+Lifted lift_pane(Model& m, std::size_t t, SessionId sid) {
+    if (m.at(t).sid == sid) focus_in_tab(m, t, heir_of(m.at(t).layout, sid));   // its neighbour takes the focus first
+    Session& slot = m.at(t);
+    (void)remove_leaf(slot.layout, sid);
+    Lifted l{.tree = PaneTree{.sid = sid}, .focus = sid};
+    const auto it = std::ranges::find(slot.panes, sid, &Session::sid);
+    l.sessions.push_back(std::move(*it));
+    slot.panes.erase(it);
+    if (slot.panes.empty()) { slot.layout = {}; slot.zoomed = false; }
+    return l;
+}
+
+/// Lifted shells in beside pane `into`, on its `side`; that tab comes to the
+/// front with the focus where it was among them. The new room slides open
+/// from that side.
+void graft(Model& m, SessionId into, Dir side, Lifted l) {
+    const auto t = m.tab_of(into);
+    if (!t) return;
+    Session& slot = m.at(*t);
+    if (slot.layout.empty()) slot.layout = PaneTree{.sid = slot.sid};
+    std::vector<int> path;
+    if (!path_to(slot.layout, into, path)) return;
+    PaneTree* n = node_at(slot.layout, path);
+    const bool first = dir_first(side);
+    PaneTree split{.across = dir_across(side), .ratio = 0.5f, .shown = m.cfg.motion ? (first ? 0.0f : 1.0f) : 0.5f};
+    PaneTree here = std::move(*n);
+    if (first) { split.kids.push_back(std::move(l.tree)); split.kids.push_back(std::move(here)); }
+    else { split.kids.push_back(std::move(here)); split.kids.push_back(std::move(l.tree)); }
+    *n = std::move(split);
+    slot.zoomed = false;
+    for (Session& s : l.sessions) {
+        s.panes.clear();
+        s.layout = {};
+        s.zoomed = false;
+        s.name.clear();
+        s.focus_t = 0.0f;   // it fades up as it takes the focus
+        s.grid_key = 0;
+        slot.panes.push_back(std::move(s));
+    }
+    activate(m, *t);
+    focus_in_tab(m, *t, l.focus);
+    freshen(m, m.tab());
+    wake_blink(m);
+    App::fit(m);
+}
+
+/// A close question about a shell that is moving names a tab that may be
+/// gone or another one now: it is dropped (asking again costs a key).
+void forget_close_question(Model& m) {
+    if (m.dialog.ask && m.dialog.ask->kind == Ask::Kind::close_tab) m.dialog.ask.reset();
+}
+
+App::Cmd no_room(Model& m) {
+    m.toast.card = Toast{.title = "no room there", .body = "that pane is too small to share", .kind = Toast::Kind::info};
+    ++m.toast.serial;
+    return {};
+}
+
+/// Panes along `across` under n (a split the other way counts as one).
+float weight(const PaneTree& n, bool across) {
+    if (n.leaf() || n.across != across) return 1.0f;
+    return weight(n.kids[0], across) + weight(n.kids[1], across);
+}
+void equalize(PaneTree& n) {
+    if (n.leaf()) return;
+    const float a = weight(n.kids[0], n.across), b = weight(n.kids[1], n.across);
+    n.ratio = a / (a + b);   // `shown` eases after it: the panes glide to their shares
+    for (auto& k : n.kids) equalize(k);
+}
+
+void leaves(PaneTree& n, std::vector<PaneTree*>& out) {
+    if (n.leaf()) { out.push_back(&n); return; }
+    for (auto& k : n.kids) leaves(k, out);
+}
+
+/// Every pane of the front tab at least the smallest pane.
+bool roomy(const Model& m) {
+    const Session& tab = m.tab();
+    if (tab.layout.empty()) return true;
+    for (const auto& b : tree_layout(tab.layout, Rect{0.0f, 0.0f, m.area.x, m.area.y}, m.dpi, false).panes)
+        if (b.r.size.x < kMinPaneW - 1.0f || b.r.size.y < kMinPaneH - 1.0f) return false;
+    return true;
+}
+
+}  // namespace
+
+Rect detail::room_of(const Model& m, SessionId sid) {
+    const Rect whole{0.0f, 0.0f, m.area.x, m.area.y};
+    const auto t = m.tab_of(sid);
+    if (!t || m.at(*t).layout.empty()) return whole;
+    for (const auto& b : tree_layout(m.at(*t).layout, whole, m.dpi, false).panes)
+        if (b.sid == sid) return b.r;
+    return whole;
+}
+
+bool detail::fits_split(const Model& m, SessionId sid, bool across) {
+    const Rect r = room_of(m, sid);
+    return across ? r.size.x >= 2.0f * kMinPaneW : r.size.y >= 2.0f * kMinPaneH;
+}
+
+Dir detail::auto_side(const Model& m, SessionId into) {
+    // the longer side, by eye: a cell is about twice as tall as wide, so a
+    // pane reads "wide" well before its pixels are square
+    const Rect r = room_of(m, into);
+    if (r.size.x >= r.size.y * 1.4f) return fits_split(m, into, true) || !fits_split(m, into, false) ? Dir::right : Dir::down;
+    return fits_split(m, into, false) || !fits_split(m, into, true) ? Dir::down : Dir::right;
+}
+
+Rect detail::half_of(Rect r, Dir side) {
+    if (dir_across(side)) {
+        r.size.x *= 0.5f;
+        if (side == Dir::right) r.origin.x += r.size.x;
+    } else {
+        r.size.y *= 0.5f;
+        if (side == Dir::down) r.origin.y += r.size.y;
+    }
+    return r;
+}
+
+std::optional<Dock> detail::dock_at(const Model& m, Vec2 p) {
+    if (m.tab().page() || !m.tab().term) return std::nullopt;
+    for (const auto& b : window_panes(m).panes) {
+        if (!b.r.contains(p)) continue;
+        // the nearest edge, in the pane's own proportions: its diagonals
+        // cut it into four, so every point picks a side and none is dead
+        const float u = (p.x - b.r.left()) / std::max(b.r.size.x, 1.0f), v = (p.y - b.r.top()) / std::max(b.r.size.y, 1.0f);
+        Dir side = Dir::left;
+        float best = u;
+        if (1.0f - u < best) { best = 1.0f - u; side = Dir::right; }
+        if (v < best) { best = v; side = Dir::up; }
+        if (1.0f - v < best) side = Dir::down;
+        return Dock{.into = b.sid, .side = side, .room = fits_split(m, b.sid, dir_across(side))};
+    }
+    return std::nullopt;
+}
+
+std::optional<Rect> detail::dock_goal(const Model& m) {
+    const Dock* dp = m.strip.tear && m.strip.tear->dock               ? &*m.strip.tear->dock
+                   : m.arrange.hold && m.arrange.hold->dock ? &*m.arrange.hold->dock : nullptr;
+    if (!dp) return std::nullopt;
+    const Dock& d = *dp;
+    for (const auto& b : pane_layout(m.tab(), Rect{0.0f, 0.0f, m.area.x, m.area.y}, m.dpi, true).panes)
+        if (b.sid == d.into) return d.swap ? b.r : half_of(b.r, d.side);
+    return std::nullopt;
+}
+
+App::Cmd App::update(Model& m, JoinTab j) {
+    const auto from = m.tab_of(j.tab), to = m.tab_of(j.into);
+    if (!from || !to || *from == *to || m.at(*from).page() || m.at(*to).page()) return {};
+    if (!fits_split(m, j.into, dir_across(j.side))) return no_room(m);
+    forget_close_question(m);
+    Lifted l = lift_tab(m, *from);
+    m.strip.switch_t = 1.0f;   // the same window, rearranged: no tab slide over the pane's own
+    graft(m, j.into, j.side, std::move(l));
+    return SetTitle{m.tab().title};
+}
+
+App::Cmd App::update(Model& m, MovePane p) {
+    const auto from = m.tab_of(p.sid), to = m.tab_of(p.into);
+    if (!from || !to || p.sid == p.into || m.at(*from).page() || m.at(*to).page()) return {};
+    if (m.at(*from).panes.empty()) return update(m, JoinTab{p.sid, p.into, p.side});   // a tab of one pane: the tab goes
+    if (!fits_split(m, p.into, dir_across(p.side))) return no_room(m);
+    forget_close_question(m);
+    Lifted l = lift_pane(m, *from, p.sid);
+    if (*from != *to) m.strip.switch_t = 1.0f;
+    graft(m, p.into, p.side, std::move(l));
+    return SetTitle{m.tab().title};
+}
+
+App::Cmd App::update(Model& m, SendPane s) {
+    const auto from = m.tab_of(s.sid);
+    if (!from || m.at(*from).page()) return {};
+    const std::size_t to = s.to.get();
+    if (to >= m.tab_count()) return update(m, BreakPane{s.sid});   // past the last: a tab of its own
+    if (to == *from || m.at(to).page()) return {};
+    const SessionId into = m.at(to).sid;   // beside that tab's focused pane
+    return update(m, MovePane{s.sid, into, auto_side(m, into)});
+}
+
+App::Cmd App::update(Model& m, BringTab b) {
+    const std::size_t from = b.from.get();
+    if (from >= m.tab_count() || from == m.active() || m.tab().page()) return {};
+    const SessionId into = m.tab().sid;
+    return update(m, JoinTab{m.at(from).sid, into, auto_side(m, into)});
+}
+
+App::Cmd App::update(Model& m, BreakPane b) {
+    const auto t = m.tab_of(b.sid);
+    if (!t || m.at(*t).panes.empty()) return {};   // already a tab of its own
+    forget_close_question(m);
+    Lifted l = lift_pane(m, *t, b.sid);
+    Session se = std::move(l.sessions.front());
+    se.focus_t = 1.0f;
+    se.grid_key = 0;
+    const std::size_t at = m.tabs.insert(*t + 1, std::move(se));   // right beside the tab it left
+    m.strip.switch_dir = 1;
+    activate(m, at);
+    m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+    freshen(m, m.tab());
+    fit(m);
+    return SetTitle{m.tab().title};
+}
+
+App::Cmd App::update(Model& m, SwapPane s) {
+    const auto other = neighbour(m, s.dir);
+    if (!other) return {};
+    Session& tab = m.tab();
+    std::vector<int> a, b;
+    if (!path_to(tab.layout, tab.sid, a) || !path_to(tab.layout, *other, b)) return {};
+    node_at(tab.layout, a)->sid = *other;   // the focus goes with the shell: you carry it over
+    node_at(tab.layout, b)->sid = tab.sid;
+    m.origin_goal = -1.0f;
+    fit(m);
+    return {};
+}
+
+App::Cmd App::update(Model& m, RotatePanes r) {
+    if (!m.split() || m.tab().zoomed) return {};
+    std::vector<PaneTree*> ls;
+    leaves(m.tab().layout, ls);
+    std::vector<SessionId> ids;
+    for (const PaneTree* l : ls) ids.push_back(l->sid);
+    if (r.step == Step::forward) std::ranges::rotate(ids, ids.end() - 1);   // each to the next place
+    else std::ranges::rotate(ids, ids.begin() + 1);
+    for (std::size_t i = 0; i < ls.size(); ++i) ls[i]->sid = ids[i];
+    m.origin_goal = -1.0f;
+    fit(m);
+    return {};
+}
+
+App::Cmd App::update(Model& m, EqualizePanes) {
+    if (!m.split()) return {};
+    equalize(m.tab().layout);
+    if (!m.cfg.motion) ease_panes(m, 1.0);
+    fit(m);
+    return {};
+}
+
+App::Cmd App::update(Model& m, FlipSplit) {
+    if (!m.split() || m.tab().zoomed) return {};
+    Session& tab = m.tab();
+    std::vector<int> path;
+    if (!path_to(tab.layout, tab.sid, path) || path.empty()) return {};
+    path.pop_back();   // the split holding the focused pane
+    PaneTree* n = node_at(tab.layout, path);
+    if (!n || n->leaf()) return {};
+    n->across = !n->across;
+    n->shown = n->ratio;   // a turn has no slide that reads: it lands
+    if (!roomy(m)) {
+        n->across = !n->across;
+        return no_room(m);
+    }
+    m.origin_goal = -1.0f;
+    fit(m);
+    return {};
+}
+
+// ── a pane in the mouse's hand ──
+
+App::Cmd App::update(Model& m, PaneGrab g) {
+    const auto t = m.tab_of(g.sid);
+    if (!t || *t != m.active() || m.tab().page()) return {};
+    Cmd c;
+    if (g.sid != m.tab().sid) c = update(m, FocusPane{g.sid});   // pressed: it lights up at once
+    m.menu.open = false;
+    m.arrange.hold = PaneHold{.sid = g.sid, .from = g.at, .at = g.at};
+    return c;
+}
+
+App::Cmd App::update(Model& m, PaneGrabAt g) {
+    if (!m.arrange.hold) return {};
+    PaneHold& h = *m.arrange.hold;
+    h.at = g.at;
+    const Vec2 d = g.at - h.from;
+    if (!h.moving && d.x * d.x + d.y * d.y < 36.0f) return {};   // a click wobbles; a drag travels
+    h.moving = true;
+    const std::optional<Dock> was = h.dock;
+    h.to_strip = m.tab_count() > 1 && m.split() && in_strip(m, g.at);
+    h.dock = h.to_strip ? std::nullopt : dock_at(m, g.at);
+    if (h.dock && h.dock->into == h.sid) h.dock.reset();   // over itself: put back
+    if (h.dock) {
+        // the middle of a pane: trade places with it (the sides: beside it)
+        for (const auto& b : window_panes(m).panes) {
+            if (b.sid != h.dock->into) continue;
+            const float u = (g.at.x - b.r.left()) / std::max(b.r.size.x, 1.0f), v = (g.at.y - b.r.top()) / std::max(b.r.size.y, 1.0f);
+            if (std::fabs(u - 0.5f) < 0.2f && std::fabs(v - 0.5f) < 0.2f) {
+                h.dock->swap = true;
+                h.dock->room = true;
+            }
+        }
+    }
+    if (h.dock && (!was || was->into != h.dock->into)) {   // a new pane: the preview starts as all of it
+        for (const auto& b : pane_layout(m.tab(), Rect{0.0f, 0.0f, m.area.x, m.area.y}, m.dpi, true).panes)
+            if (b.sid == h.dock->into) m.strip.dock_shown = b.r;
+    }
+    if (!m.cfg.motion) {
+        if (const auto goal = dock_goal(m)) m.strip.dock_shown = *goal;
+        m.strip.dock_t = h.dock ? 1.0f : 0.0f;
+    }
+    return {};
+}
+
+App::Cmd App::update(Model& m, PaneDrop) {
+    const std::optional<PaneHold> h = std::exchange(m.arrange.hold, std::nullopt);
+    m.strip.dock_t = 0.0f;
+    if (!h || !h->moving || !m.tab_of(h->sid)) return {};   // a click: the press focused it
+    if (h->to_strip) return update(m, BreakPane{h->sid});
+    if (!h->dock) return {};
+    if (h->dock->swap) {
+        Session& tab = m.tab();
+        std::vector<int> a, b;
+        if (!path_to(tab.layout, h->sid, a) || !path_to(tab.layout, h->dock->into, b)) return {};
+        node_at(tab.layout, a)->sid = h->dock->into;
+        node_at(tab.layout, b)->sid = h->sid;
+        m.origin_goal = -1.0f;
+        fit(m);
+        return {};
+    }
+    if (!h->dock->room) return no_room(m);
+    return update(m, MovePane{h->sid, h->dock->into, h->dock->side});
+}
+
 }  // namespace hand
+

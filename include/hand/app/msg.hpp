@@ -2,8 +2,9 @@
 // hand::msg — everything that can happen, as a closed tree of sums.
 //
 //   Msg ─┬─ ShellMsg     Output Exited Spawned SpareReady Probe Probed    a pty spoke
-//        ├─ TabMsg       NewTab CloseTab SelectTab StepTab MoveTab
+//        ├─ TabMsg       NewTab CloseTab SelectTab StepTab MoveTab TabPress TabDrag TabDragAt TabRelease
 //        ├─ PaneMsg      SplitPane ClosePane FocusPane FocusDir ResizePane ZoomPane Divider*
+//        │               JoinTab MovePane SendPane BringTab BreakPane SwapPane RotatePanes EqualizePanes FlipSplit
 //        ├─ ClockMsg     Blink TextBlink PictureFrame Tick Clock ToastExpired HudExpired
 //        ├─ TextMsg      Copy PasteReq Pasted CopyOutput CopyKey OpenUrl HintPick Dropped
 //        ├─ SearchMsg    SearchToggle SearchStep SearchKey SearchText
@@ -11,7 +12,7 @@
 //        ├─ SelectMsg    SelectBegin SelectExtend SelectOutput SelectEnd SelectClear
 //        ├─ PointerMsg   ReportPress ReportMotion ReportRelease ReportWheel HoverLink MinimapHover PointerLeft
 //        ├─ KeyboardMsg  Typed Swallow ModifierDown FontZoom Compose ComposeEnd Focused Resized
-//        ├─ ModeMsg      ToggleCopyMode OpenHints CloseHints HintBackspace HintTyped
+//        ├─ ModeMsg      ToggleCopyMode OpenHints CloseHints HintBackspace HintTyped ToggleArrange
 //        ├─ DialogMsg    Answer RememberToggle DialogFocus      the question
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        └─ Edit         a direct model edit (self-test and shots only)
@@ -70,11 +71,12 @@ struct StepTab { Step step; };                                     ///< focus th
 struct MoveTab { Step step; };                                     ///< reorder the active tab
 struct TabPress { TabIndex tab; };                                 ///< pressed on the strip: select it, start a drag
 struct TabDrag { mayag::DragTravel travel; };                     ///< the pressed tab, dragged this far since the press
-struct TabRelease {};                                              ///< the drag ends
-using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, TabPress, TabDrag, TabRelease>;
+struct TabDragAt { mayag::Vec2 at; };                              ///< ...the pointer is here now (window): off the strip, it tears
+struct TabRelease {};                                              ///< the drag ends (a torn tab docks where it was dropped)
+using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, TabPress, TabDrag, TabDragAt, TabRelease>;
 
 // ── panes: a tab split into several shells ──────────────────────────────────────────────────────
-enum class Dir : std::uint8_t { left, right, up, down };
+using Dir = hand::Dir;
 struct SplitPane { bool across = true; };                          ///< a new shell beside the focused pane (across) or below it
 struct ClosePane { SessionId sid; Confirm confirm = Confirm::asking; };   ///< one pane (the last one: its tab)
 struct FocusPane { SessionId sid; };                               ///< a click in another pane
@@ -84,7 +86,32 @@ struct ZoomPane {};                                                ///< the focu
 struct DividerPress { std::size_t divider = 0; };                  ///< pressed on a divider (pane_layout order)
 struct DividerDrag { mayag::DragTravel travel; };                 ///< ...dragged this far since
 struct DividerRelease {};
-using PaneMsg = std::variant<SplitPane, ClosePane, FocusPane, FocusDir, ResizePane, ZoomPane, DividerPress, DividerDrag, DividerRelease>;
+// moving shells between tabs and places: every shell keeps running, its
+// screen and scrollback intact -- only where it is drawn changes
+/// Every pane of the tab holding `tab` moves into another tab, beside pane
+/// `into` on its `side` (the tab is gone after; its layout comes along whole).
+struct JoinTab { SessionId tab; SessionId into; Dir side = Dir::right; };
+/// One pane moves beside pane `into` (in its own tab or another), on its `side`.
+struct MovePane { SessionId sid; SessionId into; Dir side = Dir::right; };
+/// A pane to tab `to`, beside its focused pane on the longer side; `to` past
+/// the last tab: a tab of its own.
+struct SendPane { SessionId sid; TabIndex to; };
+/// Tab `from` joins the front tab, beside the focused pane (SendPane's inverse).
+struct BringTab { TabIndex from; };
+/// A pane out of its split, into a tab of its own beside it.
+struct BreakPane { SessionId sid; };
+struct SwapPane { Dir dir; };                                      ///< the focused pane trades places with the one that way
+struct RotatePanes { Step step; };                                 ///< every pane of the tab one place on, in reading order
+struct EqualizePanes {};                                           ///< every pane of the tab an equal share
+struct FlipSplit {};                                               ///< the focused pane's split turns: side by side <-> stacked
+// a pane in the mouse's hand: picked up by its grip (or anywhere in arrange
+// mode), dragged, and dropped beside another pane or on the tab strip
+struct PaneGrab { SessionId sid; mayag::Vec2 at; };                ///< pressed on pane `sid` (window coordinates)
+struct PaneGrabAt { mayag::Vec2 at; };                             ///< ...the pointer is here now
+struct PaneDrop {};                                                ///< ...let go: docks, becomes a tab, or (a click) focuses
+using PaneMsg = std::variant<SplitPane, ClosePane, FocusPane, FocusDir, ResizePane, ZoomPane, DividerPress, DividerDrag, DividerRelease,
+                             JoinTab, MovePane, SendPane, BringTab, BreakPane, SwapPane, RotatePanes, EqualizePanes, FlipSplit,
+                             PaneGrab, PaneGrabAt, PaneDrop>;
 
 // ── clocks ─────────────────────────────────────────────────────────────────
 struct Blink { std::uint64_t serial = 0; };                         ///< the blink timer armed as `serial` fired
@@ -186,7 +213,16 @@ struct OpenHints {};                                               ///< ctrl+shi
 struct CloseHints {};
 struct HintBackspace {};
 struct HintTyped { std::string typed; };                           ///< the label so far (no match yet)
-using ModeMsg = std::variant<ToggleCopyMode, OpenHints, CloseHints, HintBackspace, HintTyped>;
+struct ToggleArrange {};                                           ///< ctrl+shift+a: arrange mode on / off
+/// The right-click menu of pane `sid` (MenuModel::Kind::pane: it takes the
+/// focus) or of its tab, at window point `at`.
+struct MenuOpen { MenuModel::Kind kind = MenuModel::Kind::pane; SessionId sid; mayag::Vec2 at; };
+struct MenuPick { std::size_t item = 0; };                         ///< entry `item` of detail::menu_actions
+struct MenuClose {};
+/// Button `item` of arrange mode's toolbar (detail::arrange_actions).
+struct ArrangePick { std::size_t item = 0; };
+using ModeMsg = std::variant<ToggleCopyMode, OpenHints, CloseHints, HintBackspace, HintTyped, ToggleArrange, MenuOpen, MenuPick, MenuClose,
+                             ArrangePick>;
 
 // ── the dialog ─────────────────────────────────────────────────────────────
 /// An answer to the open question. A choice is an index into the dialog's

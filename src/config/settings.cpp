@@ -287,6 +287,10 @@ const std::vector<Row>& rows() {
          GET(c.tab_new_button), SET(c.tab_new_button = v > 0.5f)},
         {"panes", "dim", "how far an inactive pane fades back ({split} splits right, {splitdown} down, {panefocus} moves between them)", Kind::number, 0, 0.8f, 0.05f, 2, "", 1, none,
          GET(c.pane_dim), SET(c.pane_dim = v)},
+        {"panes", "grips", "a handle at the top of each pane of a split: drag it to move the pane beside another, or onto the tab strip", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.pane_grips), SET(c.pane_grips = v > 0.5f)},
+        {"panes", "tips", "a tip the first time you split or open a second tab ({arrange} or a right-click: everything panes can do)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.tips), SET(c.tips = v > 0.5f)},
 
         {"selection", "toolbar", "a chip by the selection: its size, and copy / find / open", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.sel_toolbar), SET(c.sel_toolbar = v > 0.5f)},
@@ -378,6 +382,7 @@ std::string key_words(std::string_view hint, mayag::Keymap k) {
     put("{newtab}", mac ? "\u2318T" : "ctrl+shift+t");
     put("{splitdown}", mac ? "\u2318\u21E7D" : "ctrl+shift+o");
     put("{split}", mac ? "\u2318D" : "ctrl+shift+e");
+    put("{arrange}", mac ? "\u2318\u21E7A" : "ctrl+shift+a");
     put("{panefocus}", mac ? "\u2318\u2325 arrows" : "ctrl+alt+arrows");
     put("{cmd}", mac ? "\u2318" : "ctrl");
     put("{alt}", mac ? "\u2325" : "alt+");

@@ -217,6 +217,7 @@ float cell_width(const Model& m, float size) { return cell_metrics(m, size).cell
 void activate(Model& m, std::size_t i) {
     if (i == m.active() || i >= m.tab_count()) return;
     const bool split_before = m.split();
+    m.strip.prev = m.tab().sid;   // the tab you came from: ctrl+shift+j brings it in beside you
     m.tabs.select(i);
     m.tab().unread = m.tab().bell = false;
     m.tab().grid_key = 0;

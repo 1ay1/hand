@@ -102,11 +102,70 @@ static std::optional<KeyEvent> mac_chord(const KeyEvent& k) {
         case Key::up: case Key::down: return as(k.key == Key::up ? Key::z : Key::x, cs);   // ⌘↑/↓: jump prompts (Terminal.app)
         case Key::home: case Key::end: return as(k.key, {.shift = true});            // top / bottom of history
         case Key::page_up: case Key::page_down: return as(k.key, {.shift = true});
+        // ⌘⇧A arrange, ⌘⇧J join the last tab in, ⌘⇧B break the pane out (as ctrl+shift+a / j / b)
+        case Key::a: case Key::j: case Key::b:
+            if (md.shift) return as(k.key, cs);
+            break;
         default: break;
     }
     const auto v = static_cast<int>(k.key);
-    if (v >= static_cast<int>(Key::n1) && v <= static_cast<int>(Key::n9)) return as(k.key, {.alt = true});   // ⌘1..9: tab n
+    if (v >= static_cast<int>(Key::n1) && v <= static_cast<int>(Key::n9))   // ⌘1..9: tab n; ⌘⇧1..9: the pane to tab n
+        return as(k.key, {.shift = md.shift, .alt = true});
     return KeyEvent{Key::unknown, md, k.repeat};   // consumed: ⌘ is never typed into the shell
+}
+
+/// Arrange mode's keys: the panes and tabs move, nothing reaches a shell.
+///
+///   ←↑↓→ / hjkl      the pane that way          ⇧: swap with it   ctrl/alt: resize
+///   1..9              the pane to tab n            ⇧: tab n in beside it
+///   0 / b             the pane out to a tab of its own
+///   m                 the last tab you used, in beside this pane
+///   v / s             a new pane beside / below   x: close the pane
+///   r / ⇧r            rotate the panes            = even   f: turn the split   z: zoom
+///   tab / ⇧tab       the next / previous tab
+///   esc / enter       done
+static std::optional<App::Msg> arrange_key(const Model& m, const KeyEvent& k) {
+    using M = App::Msg;
+    const Mods md = k.mods;
+    const Session& se = m.tab();
+    switch (k.key) {
+        case Key::ctrl: case Key::shift: case Key::alt: case Key::super: return std::nullopt;
+        case Key::escape: case Key::enter: return M{App::ToggleArrange{}};
+        case Key::tab: return M{App::StepTab{md.shift ? Step::backward : Step::forward}};
+        default: break;
+    }
+    const std::optional<Dir> dir = k.key == Key::left || k.key == Key::h ? std::optional{Dir::left}
+                                 : k.key == Key::right || k.key == Key::l ? std::optional{Dir::right}
+                                 : k.key == Key::up || k.key == Key::k ? std::optional{Dir::up}
+                                 : k.key == Key::down || k.key == Key::j ? std::optional{Dir::down} : std::nullopt;
+    if (dir) {
+        if (md.ctrl || md.alt) return M{App::ResizePane{*dir}};
+        if (md.shift) return M{App::SwapPane{*dir}};
+        return M{App::FocusDir{*dir}};
+    }
+    const auto v = static_cast<int>(k.key);
+    if (v >= static_cast<int>(Key::n1) && v <= static_cast<int>(Key::n9)) {
+        const auto i = static_cast<std::size_t>(v - static_cast<int>(Key::n1));
+        if (md.shift) return M{App::BringTab{TabIndex{i}}};
+        return M{App::SendPane{se.sid, TabIndex{i}}};
+    }
+    switch (k.key) {
+        case Key::n0: case Key::b: return M{App::BreakPane{se.sid}};
+        case Key::m: {
+            const auto t = m.tab_of(m.strip.prev);
+            if (t && *t != m.active()) return M{App::BringTab{TabIndex{*t}}};
+            if (m.tab_count() > 1) return M{App::BringTab{TabIndex{wrap(m.active(), Step::forward, m.tab_count())}}};
+            return M{App::Swallow{}};
+        }
+        case Key::v: return M{App::SplitPane{true}};
+        case Key::s: return M{App::SplitPane{false}};
+        case Key::x: return m.split() ? M{App::ClosePane{se.sid}} : M{App::CloseTab{TabIndex{m.active()}}};
+        case Key::r: return M{App::RotatePanes{md.shift ? Step::backward : Step::forward}};
+        case Key::equal: return M{App::EqualizePanes{}};
+        case Key::f: return M{App::FlipSplit{}};
+        case Key::z: return m.split() ? M{App::ZoomPane{}} : M{App::Swallow{}};
+        default: return M{App::Swallow{}};
+    }
 }
 
 std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
@@ -146,6 +205,21 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     }
     if (cs && k.key == Key::m)   // copy mode: vim keys through the scrollback
         return ToggleCopyMode{};
+    if (m.menu.open && k.key == Key::escape) return MenuClose{};
+    // ── arrange mode, and moving shells between tabs and places ────────────────
+    if (cs && k.key == Key::a && (m.arrange.open || !se.page())) return ToggleArrange{};
+    if (m.arrange.open && !se.page()) return arrange_key(m, k);
+    if (!se.page() && !se.copy) {
+        if (cs && k.key == Key::j) {   // join: the last tab you used comes in beside this pane
+            const auto t = m.tab_of(m.strip.prev);
+            if (t && *t != m.active()) return BringTab{TabIndex{*t}};
+            if (m.tab_count() > 1) return BringTab{TabIndex{wrap(m.active(), Step::forward, m.tab_count())}};
+        }
+        if (cs && k.key == Key::b && m.split()) return BreakPane{se.sid};   // break: the pane out to a tab of its own
+        // alt+shift+1..9: the pane to tab n (it joins beside that tab's focused pane)
+        if (md.alt && md.shift && !md.ctrl && k.key >= Key::n1 && k.key <= Key::n9 && m.tab_count() > 1)
+            return SendPane{se.sid, TabIndex{static_cast<std::size_t>(static_cast<int>(k.key) - static_cast<int>(Key::n1))}};
+    }
     if (se.copy) {
         if (k.key == Key::ctrl || k.key == Key::shift || k.key == Key::alt) return std::nullopt;
         if (md.ctrl && (k.key == Key::v || k.key == Key::u || k.key == Key::d)) return CopyKey{k.key, md, {}};
@@ -241,6 +315,7 @@ std::optional<App::Msg> App::on(const Model& m, const ComposeEndEvent&) {
 std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
     const Session& se = m.tab();
     if (m.dialog.ask.has_value()) return Swallow{};
+    if (m.arrange.open && !se.page()) return Swallow{};   // arrange mode: its keys came as KeyEvents
     if (se.copy && !m.settings.open) return CopyKey{Key::unknown, {}, t.text};
     if (se.hint) {
         std::string typed = se.hint->typed;
@@ -273,7 +348,7 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
 /// keyboard protocol), and only while the terminal has the keyboard.
 std::optional<App::Msg> App::on(const Model& m, const KeyUpEvent& k) {
     const Session& se = m.tab();
-    if (!se.term || se.page() || se.copy || se.hint || se.search_open || m.settings.open || m.dialog.ask.has_value())
+    if (!se.term || se.page() || se.copy || se.hint || se.search_open || m.settings.open || m.dialog.ask.has_value() || m.arrange.open)
         return std::nullopt;
     return send(se.term->encode_key_up(k));
 }

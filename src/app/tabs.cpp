@@ -30,6 +30,7 @@ App::Cmd App::update(Model& m, NewTab) {
     m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
     if (first_split && !m.cfg.motion) m.strip.t = 1.0f;
     fit(m);
+    if (m.tab_count() == 2) teach(m, Tip::tabs);
     return SetTitle{m.tab().title};
 }
 
@@ -97,17 +98,65 @@ App::Cmd App::update(Model& m, MoveTab mv) {
     return {};
 }
 
-// ── reordering by drag ─────────────────────────────────────────────────────
+// ── reordering by drag, and tearing a tab off to dock it as a split ───────────────
+//
+// Along the strip a dragged tab reorders. Pulled off it (down into the
+// window, or up from a strip at the bottom) it TEARS: the window shows the
+// tab you were on before (the one it would join), and wherever the pointer
+// is over one of its panes, a preview shows the half the dragged tab would
+// take -- the pane's edge nearest the pointer. Drop: every pane of the
+// dragged tab docks there (JoinTab). Back on the strip, or dropped on
+// nothing: it is put back, in front, as it was.
+
+namespace {
+
+/// How far past the strip's edge a drag must go to tear the tab off: a
+/// reorder that wanders a little stays a reorder.
+constexpr float kTearPx = 18.0f;
+
+bool off_strip(const Model& m, Vec2 p) {
+    const float h = m.strip_h();
+    return m.cfg.tab_bottom ? p.y < m.win.y - h - kTearPx : p.y > h + kTearPx;
+}
+
+/// The tab a torn tab is shown over: the one in front before the press, else
+/// the one used last, else the nearest neighbour -- never itself or a page.
+std::optional<std::size_t> tear_target(const Model& m, std::size_t dragged) {
+    const auto usable = [&](SessionId s) -> std::optional<std::size_t> {
+        const auto t = m.tab_of(s);
+        if (!t || *t == dragged || m.at(*t).page()) return std::nullopt;
+        return t;
+    };
+    if (const auto t = usable(m.strip.press_from)) return t;
+    if (const auto t = usable(m.strip.prev)) return t;
+    for (std::size_t d = 1; d < m.tab_count(); ++d) {
+        if (dragged >= d && !m.at(dragged - d).page()) return dragged - d;
+        if (dragged + d < m.tab_count() && !m.at(dragged + d).page()) return dragged + d;
+    }
+    return std::nullopt;
+}
+
+/// Tab i to the front, sliding in from its side.
+void slide_to(Model& m, std::size_t i) {
+    if (i == m.active()) return;
+    m.strip.switch_dir = i > m.active() ? 1 : -1;
+    activate(m, i);
+    m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+}
+
+}  // namespace
 
 App::Cmd App::update(Model& m, TabPress p) {
+    m.strip.press_from = m.tab().sid;   // what a tear shows: the tab you were on
     (void)update(m, SelectTab{p.tab});   // instantly, like a browser
     m.strip.drag_tab = static_cast<int>(m.active());
     m.strip.drag_dx = m.strip.drag_shift = 0.0f;
+    m.strip.tear.reset();
     return {};
 }
 
 App::Cmd App::update(Model& m, TabDrag d) {
-    if (m.strip.drag_tab < 0) return {};
+    if (m.strip.drag_tab < 0 || m.strip.tear) return {};   // torn: it docks, it does not reorder
     // by position: the pointer's travel since the press, less the slots the
     // tab has already moved (so the tab stays under the pointer)
     const float tab_w = std::clamp(m.area.x / static_cast<float>(m.tab_count()), 34.0f, std::max(34.0f, m.cfg.tab_width));
@@ -127,10 +176,59 @@ App::Cmd App::update(Model& m, TabDrag d) {
     return {};
 }
 
+App::Cmd App::update(Model& m, TabDragAt a) {
+    if (m.strip.drag_tab < 0) return {};
+    m.strip.drag_at = a.at;
+    const bool off = off_strip(m, a.at);
+    if (!m.strip.tear) {
+        if (!off || m.tab_count() < 2 || m.tab().page()) return {};
+        const auto into = tear_target(m, m.active());
+        if (!into) return {};
+        const TabTear tear{.sid = m.tab().sid, .into_tab = m.at(*into).sid, .prev = m.strip.prev};
+        slide_to(m, *into);
+        m.strip.tear = tear;
+        m.strip.dock_t = 0.0f;
+    } else if (!off) {   // back on the strip: put back, and the drag reorders again
+        const TabTear tear = *std::exchange(m.strip.tear, std::nullopt);
+        if (const auto i = m.tab_of(tear.sid)) {
+            slide_to(m, *i);
+            m.strip.drag_tab = static_cast<int>(*i);
+        }
+        m.strip.prev = tear.prev;
+        return {};
+    }
+    // torn: the pane under the pointer, and the side nearest it
+    const std::optional<Dock> was = m.strip.tear->dock;
+    m.strip.tear->dock = dock_at(m, a.at);
+    const auto& dock = m.strip.tear->dock;
+    if (dock && (!was || was->into != dock->into)) {
+        // over a new pane: the preview starts as that whole pane and folds to its half
+        for (const auto& b : pane_layout(m.tab(), Rect{0.0f, 0.0f, m.area.x, m.area.y}, m.dpi, true).panes)
+            if (b.sid == dock->into) m.strip.dock_shown = b.r;
+    }
+    if (!m.cfg.motion) {
+        if (const auto g = dock_goal(m)) m.strip.dock_shown = *g;
+        m.strip.dock_t = dock ? 1.0f : 0.0f;
+    }
+    return {};
+}
+
 App::Cmd App::update(Model& m, TabRelease) {
+    const std::optional<TabTear> tear = std::exchange(m.strip.tear, std::nullopt);
     m.strip.drag_tab = -1;
     m.strip.drag_dx = m.strip.drag_shift = 0.0f;
-    return {};
+    m.strip.drag_at = Vec2{-1.0f, -1.0f};
+    m.strip.dock_t = 0.0f;
+    if (!tear) return {};
+    if (tear->dock && tear->dock->room) return update(m, JoinTab{tear->sid, tear->dock->into, tear->dock->side});
+    // dropped on nothing (or on a pane with no room to share): back in front, as it was
+    if (const auto i = m.tab_of(tear->sid)) slide_to(m, *i);
+    m.strip.prev = tear->prev;
+    if (tear->dock) {
+        m.toast.card = Toast{.title = "no room there", .body = "that pane is too small to share", .kind = Toast::Kind::info};
+        ++m.toast.serial;
+    }
+    return SetTitle{m.tab().title};
 }
 
 }  // namespace hand

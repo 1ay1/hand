@@ -1,5 +1,5 @@
-// hand::App — the modes that take the keyboard from the shell: copy mode
-// and hints.
+// hand::App — the modes that take the keyboard from the shell: copy mode,
+// hints, and arrange mode.
 
 #include "detail.hpp"
 
@@ -59,6 +59,20 @@ App::Cmd App::update(Model& m, HintTyped h) {
     Session& se = m.tab();
     if (se.hint) se.hint->typed = std::move(h.typed);
     se.grid_key = 0;
+    return {};
+}
+
+/// Arrange mode: the keys move panes and tabs (src/app/input_keys.cpp) until
+/// esc. A page or a question has the keyboard: not then.
+App::Cmd App::update(Model& m, ToggleArrange) {
+    m.menu.open = false;
+    if (m.arrange.open) {
+        m.arrange.open = false;
+    } else if (!m.tab().page() && !detail::modal_open(m)) {
+        m.arrange.open = true;
+        if (m.tab().hint) { m.tab().hint.reset(); m.tab().grid_key = 0; }   // one mode over the terminal at a time
+    }
+    if (!m.cfg.motion) m.arrange.t = m.arrange.open ? 1.0f : 0.0f;
     return {};
 }
 

@@ -63,6 +63,7 @@ struct App {
     using ToggleCopyMode = msg::ToggleCopyMode; using OpenHints = msg::OpenHints; using CloseHints = msg::CloseHints;
     using HintBackspace = msg::HintBackspace; using HintTyped = msg::HintTyped;
     using TabPress = msg::TabPress;     using TabDrag = msg::TabDrag;       using TabRelease = msg::TabRelease;
+    using TabDragAt = msg::TabDragAt;
     using DialogFocus = msg::DialogFocus;
     using Answer = msg::Answer;         using RememberToggle = msg::RememberToggle;
     using RequestQuit = msg::RequestQuit; using WindowAct = msg::WindowAct;
@@ -77,6 +78,13 @@ struct App {
     using FocusDir = msg::FocusDir;     using ResizePane = msg::ResizePane; using ZoomPane = msg::ZoomPane;
     using DividerPress = msg::DividerPress; using DividerDrag = msg::DividerDrag; using DividerRelease = msg::DividerRelease;
     using Dir = msg::Dir;
+    using JoinTab = msg::JoinTab;       using MovePane = msg::MovePane;     using SendPane = msg::SendPane;
+    using BringTab = msg::BringTab;     using BreakPane = msg::BreakPane;   using SwapPane = msg::SwapPane;
+    using RotatePanes = msg::RotatePanes; using EqualizePanes = msg::EqualizePanes; using FlipSplit = msg::FlipSplit;
+    using ToggleArrange = msg::ToggleArrange;
+    using PaneGrab = msg::PaneGrab;     using PaneGrabAt = msg::PaneGrabAt; using PaneDrop = msg::PaneDrop;
+    using MenuOpen = msg::MenuOpen;     using MenuPick = msg::MenuPick;     using MenuClose = msg::MenuClose;
+    using ArrangePick = msg::ArrangePick;
 
     /// What a run starts with (Elm's flags): the configuration main loaded
     /// and the fonts mayag loaded, and the world it started in. Data in,
@@ -138,6 +146,7 @@ struct App {
     static Cmd update(Model& m, MoveTab s);
     static Cmd update(Model& m, TabPress p);
     static Cmd update(Model& m, TabDrag d);
+    static Cmd update(Model& m, TabDragAt d);
     static Cmd update(Model& m, TabRelease);
     // PaneMsg (src/app/panes.cpp)
     static Cmd update(Model& m, SplitPane s);
@@ -149,6 +158,18 @@ struct App {
     static Cmd update(Model& m, DividerPress p);
     static Cmd update(Model& m, DividerDrag d);
     static Cmd update(Model& m, DividerRelease);
+    static Cmd update(Model& m, JoinTab j);
+    static Cmd update(Model& m, MovePane p);
+    static Cmd update(Model& m, SendPane s);
+    static Cmd update(Model& m, BringTab b);
+    static Cmd update(Model& m, BreakPane b);
+    static Cmd update(Model& m, SwapPane s);
+    static Cmd update(Model& m, RotatePanes r);
+    static Cmd update(Model& m, EqualizePanes);
+    static Cmd update(Model& m, FlipSplit);
+    static Cmd update(Model& m, PaneGrab g);
+    static Cmd update(Model& m, PaneGrabAt g);
+    static Cmd update(Model& m, PaneDrop);
     // TextMsg, SearchMsg (src/app/clipboard.cpp)
     static Cmd update(Model& m, Copy);
     static Cmd update(Model& m, PasteReq);
@@ -192,12 +213,17 @@ struct App {
     static Cmd update(Model& m, ComposeEnd);
     static Cmd update(Model& m, Focused f);
     static Cmd update(Model& m, Resized r);
-    // ModeMsg (src/app/modes.cpp)
+    // ModeMsg (src/app/modes.cpp; MenuOpen/Pick/Close and ArrangePick: src/app/menus.cpp)
     static Cmd update(Model& m, ToggleCopyMode);
     static Cmd update(Model& m, OpenHints);
     static Cmd update(Model& m, CloseHints);
     static Cmd update(Model& m, HintBackspace);
     static Cmd update(Model& m, HintTyped h);
+    static Cmd update(Model& m, ToggleArrange);
+    static Cmd update(Model& m, MenuOpen o);
+    static Cmd update(Model& m, MenuPick p);
+    static Cmd update(Model& m, MenuClose);
+    static Cmd update(Model& m, ArrangePick p);
     // Edit: a direct model edit (the self-test and scripted shots only)
     static Cmd update(Model& m, msg::Edit e) { e(m); settle_scroll(m); return {}; }
 

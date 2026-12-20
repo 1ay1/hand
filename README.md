@@ -66,13 +66,48 @@ workspace manager. Open it and you get a shell, with nothing in the way.
 - **A live tail.** Scroll back while a build runs and its newest lines stay
   in view at the bottom.
 
+## Tabs and panes that move
+
+Every shell can go anywhere in the window and keeps running while it moves:
+the program, its screen and its scrollback come along. It only notices the
+new size. You don't need to learn anything first: the window shows you.
+
+- **Right-click anything.** A pane's menu splits it, zooms it, moves it to
+  a new tab or into any other tab, brings your last tab in beside it, and
+  opens arrange mode. A tab's menu puts it beside the tab in front, side by
+  side or stacked. Every entry shows its shortcut, so the menu teaches the
+  keys as you use it. (A program that takes the mouse, like vim, keeps
+  right-click; `shift`+right-click still opens the menu.)
+- **Drag a pane by its grip.** Each pane of a split has a small handle at
+  the top. Drag it onto another pane: the half it will take lights up, on
+  the side nearest the pointer. Drop it in the middle of a pane and the two
+  swap places. Drop it on the tab bar and it becomes a tab of its own.
+- **Drag a tab onto a pane.** Pull a tab down off the strip and the window
+  shows the tab you came from. Hover any pane and a preview shows the half
+  your tab will take. Let go and it docks there as a split, with any panes
+  it already had. Drag it back to the strip, or let go off the panes, and
+  nothing changes. A chip at the pointer always says what letting go will do.
+- **Arrange mode** (`⌘⇧A` / `ctrl+shift+a`, or *Arrange panes…* in the
+  menu). The shells step back and every pane becomes a card you can click to
+  select or drag to move. A toolbar along the bottom has a button for every
+  action (split, zoom, to a new tab, close, even sizes, rotate, flip, send
+  to tab N, bring a tab in), each with its one-key shortcut, so you can click
+  or type. Arrows (or `hjkl`) move the focus, `⇧`+arrows swap, `ctrl`+arrows
+  resize. `esc` when done; nothing reaches your shells in the meantime.
+- **Or skip the mouse.** `⌘⇧J` / `ctrl+shift+j` brings the last tab you
+  used in beside you. `⌘⇧3` / `alt+shift+3` sends the pane you're in to
+  tab 3. `⌘⇧B` / `ctrl+shift+b` breaks it back out into a tab of its own.
+- **Tips, once.** The first time you split or open a second tab, a short tip
+  says what you can do next. Turn tips or grips off in Settings → Tabs & panes
+  (`panes { tips grips }` in hand.vibe).
+
 <table>
   <tr>
     <td><img src="docs/img/panes.jpg" alt="tabs and splits: htop, vim and more side by side"></td>
     <td><img src="docs/img/minimap.jpg" alt="scrolled back through git history with the minimap"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Tabs and splits. The panes you're not in dim.</sub></td>
+    <td align="center"><sub>Tabs and splits. Drag a tab onto any pane to dock it there.</sub></td>
     <td align="center"><sub>Scrollback, the minimap and the live tail.</sub></td>
   </tr>
   <tr>
@@ -115,6 +150,10 @@ you're running.
 | split beside / below | `⌘D` / `⌘⇧D` | `ctrl+shift+e` / `o` |
 | pane that way | `⌘⌥←↑↓→` | `ctrl+alt+←↑↓→` |
 | zoom the pane | `⌘⇧↩` | `ctrl+shift+enter` |
+| join the last tab in as a split | `⌘⇧J` | `ctrl+shift+j` |
+| send the pane to tab N | `⌘⇧1` … `⌘⇧9` | `alt+shift+1` … `alt+shift+9` |
+| break the pane out to its own tab | `⌘⇧B` | `ctrl+shift+b` |
+| arrange mode | `⌘⇧A` | `ctrl+shift+a` |
 | find | `⌘F` | `ctrl+shift+f` |
 | hints | `⌃⇧Space` | `ctrl+shift+space` |
 | copy mode | `⌃⇧M` | `ctrl+shift+m` |

@@ -149,6 +149,183 @@ void panes([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) 
         settle();
     }
 
+    // ── shells move between tabs and places, alive ──
+    {
+        const std::size_t tabs0 = m().tab_count();
+        const hand::SessionId a = m().tab().sid;
+        rt.press_key(K::t, cs);
+        settle();
+        const hand::SessionId b = m().tab().sid;
+        rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[2J\x1b[HTAB-B"}}});
+        settle();
+        const bool b_pty = static_cast<bool>(m().session(b)->pty);
+        rt.press_key(K::j, cs);   // join: the tab used last comes in beside
+        settle();
+        ok(m().tab_count() == tabs0 && m().split() && m().tab().sid == a && m().session(b) && m().tab().panes.size() == 1,
+           "ctrl+shift+j joins the last tab in as a split, its shell focused");
+        ok(m().session(b) && static_cast<bool>(m().session(b)->pty) == b_pty, "...its shell travels with it (the same pty)");
+        ok(m().session(b) && text_of(*m().session(b)).find("TAB-B") != std::string::npos, "...their screens intact");
+        ok(m().tab().layout.shown == m().tab().layout.ratio, "...and the split settled");
+        rt.press_key(K::b, cs);   // break: the pane out to a tab of its own
+        settle();
+        ok(m().tab_count() == tabs0 + 1 && !m().split() && m().tab().sid == a && m().tab().term->cols() == cols0,
+           "ctrl+shift+b breaks the pane out into its own tab, at full width");
+        const auto bt = m().tab_of(b);
+        rt.press_key(static_cast<K>(static_cast<int>(K::n1) + static_cast<int>(bt.value_or(0))), Mods{.shift = true, .alt = true});
+        settle();
+        ok(m().tab_count() == tabs0 && m().split() && m().tab().sid == a && m().tab_of(b) == m().tab_of(a),
+           "alt+shift+n sends the pane into tab n, beside its focused pane");
+
+        // arrange mode: keys move panes, nothing reaches a shell
+        rt.press_key(K::a, cs);
+        settle();
+        ok(m().arrange.open && m().arrange.t == 1.0f, "ctrl+shift+a opens arrange mode");
+        const auto first_leaf = [&] { return m().tab().layout.kids.empty() ? hand::kNoSession : m().tab().layout.kids[0].sid; };
+        const hand::SessionId lead = first_leaf();
+        rt.press_key(K::r, {});
+        settle();
+        ok(first_leaf() != lead && m().tab().sid == a, "...r rotates the panes; the focus stays with its shell");
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) { mm.tab().layout.ratio = mm.tab().layout.shown = 0.3f; }}});
+        rt.press_key(K::equal, {});
+        settle();
+        ok(std::fabs(m().tab().layout.ratio - 0.5f) < 0.01f && m().tab().layout.shown == m().tab().layout.ratio, "...= evens the panes out");
+        const bool across = m().tab().layout.across;
+        rt.press_key(K::f, {});
+        settle();
+        ok(m().tab().layout.across != across, "...f turns the split");
+        rt.press_key(K::f, {});
+        settle();
+        const std::size_t tabs_now = m().tab_count();
+        rt.press_key(K::q, {});
+        settle();
+        ok(m().arrange.open && m().tab().input.empty() && m().tab_count() == tabs_now, "...and no key reaches the shell");
+        rt.press_key(K::escape, {});
+        settle();
+        ok(!m().arrange.open && m().arrange.t == 0.0f, "...esc leaves it");
+
+        // a tab torn off the strip and dropped on a pane's right edge docks there
+        rt.press_key(K::b, cs);
+        settle();
+        const auto torn = m().tab_of(a);
+        const auto chip = torn ? rt.node_rect(dsl::part_id("tabs", *torn)) : std::nullopt;
+        ok(m().tab_count() == tabs0 + 1 && chip.has_value(), "(broken out again: two tabs on the strip)");
+        if (chip) {
+            const Vec2 pc = chip->center();
+            rt.window().push(mayag::MouseMove{pc, {}, {}});
+            rt.tick();
+            rt.window().push(mayag::MouseDown{pc, mayag::MouseButton::right, {}, 1});
+            rt.tick();
+            rt.window().push(mayag::MouseUp{pc, mayag::MouseButton::right, {}});
+            settle();
+            const auto acts = hand::detail::menu_actions(m());
+            ok(m().menu.open && m().menu.kind == hand::MenuModel::Kind::tab && !acts.empty(), "right-click a tab: its menu");
+            rt.press_key(K::escape, {});
+            settle();
+            ok(!m().menu.open, "...esc closes it");
+        }
+        if (chip) {
+            const Vec2 p0 = chip->center();
+            const float top = hand::detail::area_top(m());
+            const Vec2 drop{m().area.x * 0.92f, top + m().area.y * 0.5f};
+            rt.window().push(mayag::MouseMove{p0, {}, {}});
+            rt.window().push(mayag::MouseDown{p0, mayag::MouseButton::left, {}, 1});
+            rt.tick();
+            for (int i = 1; i <= 8; ++i) {
+                const float k = static_cast<float>(i) / 8.0f;
+                rt.window().push(mayag::MouseMove{p0 + (drop - p0) * k, {}, {}});
+                rt.tick();
+            }
+            ok(m().strip.tear && m().tab().sid == b && m().strip.tear->dock && m().strip.tear->dock->side == hand::Dir::right,
+               "dragged off the strip, the tab tears: the window shows the tab it would join, the drop side under the pointer");
+            for (int i = 0; i < 20; ++i) rt.tick();
+            ok(m().strip.dock_t > 0.95f, "...and a preview of the half it would take");
+            rt.window().push(mayag::MouseUp{drop, mayag::MouseButton::left, {}});
+            settle();
+        }
+        ok(m().tab_count() == tabs0 && m().split() && m().tab().sid == a && m().tab().layout.across &&
+               m().tab().layout.kids.size() == 2 && m().tab().layout.kids[1].sid == a && !m().strip.tear,
+           "...dropped, it docks on the right as a split, focused");
+
+        // the mouse does the rest: a right-click menu, a pane's grip, arrange mode's buttons
+        const auto box_of = [&](hand::SessionId s) -> std::optional<mayag::Rect> {
+            for (const auto& pb : hand::detail::window_panes(m()).panes)
+                if (pb.sid == s) return pb.r;
+            return std::nullopt;
+        };
+        const auto click = [&](Vec2 p, mayag::MouseButton btn = mayag::MouseButton::left) {
+            rt.window().push(mayag::MouseMove{p, {}, {}});
+            rt.tick();
+            rt.window().push(mayag::MouseDown{p, btn, {}, 1});
+            rt.tick();
+            rt.window().push(mayag::MouseUp{p, btn, {}});
+            settle();
+        };
+        const auto index_of = [&](const std::vector<hand::detail::Action>& acts, std::string_view label) -> std::optional<std::size_t> {
+            for (std::size_t i = 0; i < acts.size(); ++i) if (acts[i].label == label) return i;
+            return std::nullopt;
+        };
+        if (const auto rb = box_of(b)) {
+            click(rb->center(), mayag::MouseButton::right);
+            ok(m().menu.open && m().menu.kind == hand::MenuModel::Kind::pane && m().tab().sid == b,
+               "right-click a pane: its menu, and the pane takes the focus");
+            const auto k = index_of(hand::detail::menu_actions(m()), "Split down");
+            const auto item = k ? rt.node_rect(dsl::part_id("menu", *k)) : std::nullopt;
+            ok(item.has_value() && !hand::detail::menu_actions(m())[*k].keys.empty(), "...every entry names its key (Split down: there)");
+            if (item) click(item->center());
+            ok(!m().menu.open && m().tab().panes.size() == 2, "...a click on an entry does it, and the menu closes");
+        }
+        {   // the new pane (below b), by its grip, onto the middle of a: they trade places
+            const hand::SessionId c3 = m().tab().sid;
+            const auto grip = rt.node_rect(hand::detail::grip_id(c3));
+            const auto ra = box_of(a);
+            ok(grip.has_value(), "a pane of a split has a grip at its top");
+            if (grip && ra) {
+                const Vec2 p0 = grip->center(), drop = ra->center();
+                rt.window().push(mayag::MouseMove{p0, {}, {}});
+                rt.tick();
+                rt.window().push(mayag::MouseDown{p0, mayag::MouseButton::left, {}, 1});
+                rt.tick();
+                for (int i = 1; i <= 8; ++i) {
+                    rt.window().push(mayag::MouseMove{p0 + (drop - p0) * (static_cast<float>(i) / 8.0f), {}, {}});
+                    rt.tick();
+                }
+                ok(m().arrange.hold && m().arrange.hold->moving && m().arrange.hold->dock && m().arrange.hold->dock->swap,
+                   "dragged by its grip, the pane follows the pointer; over another's middle: a swap");
+                rt.window().push(mayag::MouseUp{drop, mayag::MouseButton::left, {}});
+                settle();
+                const auto now_c = box_of(c3), now_a = box_of(a);
+                ok(!m().arrange.hold && now_c && now_a && std::fabs(now_c->center().x - ra->center().x) < 2.0f &&
+                       std::fabs(now_c->center().y - ra->center().y) < 2.0f,
+                   "...dropped: the two panes trade places");
+            }
+            rt.send(hand::App::Msg{hand::App::ClosePane{c3, hand::Confirm::given}});
+            settle();
+        }
+        rt.press_key(K::a, cs);
+        settle();
+        {
+            const std::size_t panes0 = m().tab().panes.size();
+            const auto k = index_of(hand::detail::arrange_actions(m()), "Split right");
+            const auto btn = k ? rt.node_rect(dsl::part_id("arrange", *k)) : std::nullopt;
+            ok(m().arrange.open && btn.has_value(), "arrange mode shows a button for each action");
+            if (btn) click(btn->center());
+            ok(m().tab().panes.size() == panes0 + 1 && m().arrange.open, "...a click on one does it, and arrange mode stays");
+            rt.press_key(K::x, {});
+            settle();
+            if (m().dialog.ask) rt.press_key(K::enter);
+            settle();
+        }
+        rt.press_key(K::escape, {});
+        settle();
+        rt.send(hand::App::Msg{hand::App::FocusPane{a}});
+        settle();
+        rt.press_key(K::w, cs);   // back to one pane for the suites after
+        settle();
+        ok(!m().split() && m().tab().sid == b && m().tab_count() == tabs0, "(closed: one pane again)");
+        rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[2J\x1b[H"}}});
+        settle();
+    }
+
     // ── selection.follow_output: off (the default), the view holds on a selection ──
     {
         std::string fill = "\x1b[2J\x1b[H";

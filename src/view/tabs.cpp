@@ -107,7 +107,7 @@ Node tabs(const Ctx& c, const Model& m, float height) {
     // (its paper lies over the window's: alpha 0.35 over 0.8 reads ~0.87)
     const float paper_alpha = std::clamp(1.0f - (1.0f - cfg.opacity) * 4.5f, 0.35f, 1.0f);
     return tab_strip(c, "tabs", infos, static_cast<int>(m.active()), &m.strip.motion,
-                     {.show_numbers = m.strip.show_numbers,
+                     {.show_numbers = m.strip.show_numbers || (m.arrange.open && !m.tab().page()),
                       .max_tab = cfg.tab_width, .min_tab = floor,
                       .height = height,
                       .style = cfg.tab_style,
@@ -115,7 +115,7 @@ Node tabs(const Ctx& c, const Model& m, float height) {
                       .icon = cfg.tab_icon, .subtitle = cfg.tab_subtitle && height >= 36.0f,
                       .activity = cfg.tab_activity, .hue = cfg.tab_colors, .new_button = cfg.tab_new_button, .new_menu = false,
                       .close = cfg.tab_close, .motion = cfg.tab_anim,
-                      .number_prefix = m.env.keymap == mayag::Keymap::mac ? "\u2318" : "alt+",   // ⌘1..9 / alt+1..9: the key that works
+                      .number_prefix = m.arrange.open ? "" : m.env.keymap == mayag::Keymap::mac ? "\u2318" : "alt+",   // ⌘1..9 / alt+1..9: the key that works (arrange: the digit alone)
                       .bottom = cfg.tab_bottom, .window_controls = !cfg.decorations, .paper_alpha = paper_alpha});
 }
 

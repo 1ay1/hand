@@ -407,8 +407,137 @@ static Node other_pane(const Ctx& c, const Model& m, const Session& se, Vec2 roo
     return (node(terminal_view(c, "pane." + std::to_string(se.sid.get()), grid, th, o)) | size(room.x, room.y)).build();
 }
 
-Node panes(const Ctx& c, const Model& m) {
-    if (!m.split()) return terminal(c, m);
+namespace {
+
+/// What a pane is called on a badge: your name for its tab, the program in
+/// it, its title, else "shell".
+std::string pane_label(const Session& se) {
+    if (!se.name.empty()) return se.name;
+    if (const std::string& p = fg_process(se); !p.empty()) return p;
+    if (!se.title.empty()) return se.title.size() > 28 ? se.title.substr(0, 27) + "\u2026" : se.title;
+    return "shell";
+}
+
+/// A small card over a pane: a key in the accent, then what it does.
+Node key_badge(const Ctx& c, const Model& m, std::string key, std::string what, float a, bool lead) {
+    const Theme& t = c.theme;
+    const auto accent = rgb(m.palette.ansi[4]), paper = rgb(m.palette.bg), ink = rgb(m.palette.fg);
+    const float fs = t.type_at(t.font_size, Tier::small);
+    auto k = (h(text_owned(std::move(key)) | font(fs * 1.15f) | semibold | fg(lead ? readable_on(accent).fade(a) : accent.fade(a)))
+              | height(fs * 2.0f) | min_size(fs * 2.0f, 0.0f) | pad(0, fs * 0.55f) | center | radius(t.rounded(6.0f))
+              | bg(lead ? accent.fade(a) : accent.fade(0.14f * a)));
+    auto w = text_owned(std::move(what)) | font(fs) | fg(ink.fade(0.85f * a)) | ellipsis;
+    return (h(std::move(k), std::move(w)) | gap(fs * 0.6f) | align(Align::center) | pad(fs * 0.35f, fs * 0.45f)
+            | radius(t.rounded(9.0f)) | bg(mix(paper, ink, 0.07f).fade(0.94f * a)) | border(1.0f, mix(paper, ink, 0.2f).fade(a))
+            | shadow(14.0f, colors::black.fade(0.28f * a), {0.0f, 4.0f})).build();
+}
+
+/// What sits over the panes while you move them: arrange mode's focus ring
+/// and a card naming each pane, the grips that pick a pane up, and the drop
+/// preview of a torn tab or a pane in hand.
+std::vector<Node> pane_marks(const Ctx& c, const Model& m) {
+    std::vector<Node> out;
+    const Session& tab = m.tab();
+    if (tab.page()) return out;
+    const Theme& t = c.theme;
+    const auto accent = rgb(m.palette.ansi[4]), danger = rgb(m.palette.ansi[1]);
+    const auto paper = rgb(m.palette.bg), ink = rgb(m.palette.fg);
+    const Rect whole{0.0f, 0.0f, m.area.x, m.area.y};
+    const float rad = t.rounded(8.0f);
+    const float fs = t.type_at(t.font_size, Tier::small);
+    const PaneLayout l = pane_layout(tab, whole, m.dpi, true);
+    const SessionId held = m.arrange.hold && m.arrange.hold->moving ? m.arrange.hold->sid : kNoSession;
+    // ── arrange mode: every pane a card you can pick up ──
+    if (const float a = m.arrange.t; a > 0.003f) {
+        constexpr std::pair<Dir, const char*> arrows[] = {
+            {Dir::left, "\u2190"}, {Dir::right, "\u2192"}, {Dir::up, "\u2191"}, {Dir::down, "\u2193"}};
+        for (const auto& pb : l.panes) {
+            const bool focused = pb.sid == tab.sid;
+            const Rect r{pb.r.origin.x + 4.0f, pb.r.origin.y + 4.0f, pb.r.size.x - 8.0f, pb.r.size.y - 8.0f};
+            if (r.size.x < 8.0f || r.size.y < 8.0f) continue;
+            // the pane itself: a veil (the shell rests), and the cursor says it can be taken
+            out.push_back((box() | size(r.size.x, r.size.y) | absolute(r.origin.x, r.origin.y) | radius(rad)
+                           | bg(paper.fade((pb.sid == held ? 0.75f : focused ? 0.35f : 0.55f) * a))
+                           | border(focused ? 2.0f : 1.0f, accent.fade((focused ? 0.95f : 0.35f) * a))
+                           | shadow(10.0f, colors::black.fade(0.15f * a), {0.0f, 0.0f})
+                           | cursor(m.arrange.hold ? mayag::CursorShape::grabbing : mayag::CursorShape::grab)).build());
+            if (focused)
+                out.push_back((box() | size(r.size.x + 6.0f, r.size.y + 6.0f) | absolute(r.origin.x - 3.0f, r.origin.y - 3.0f)
+                               | radius(rad + 3.0f) | border(3.0f, accent.fade(0.18f * a))).build());
+            const Session* se = m.session(pb.sid);
+            if (!se || r.size.x < 110.0f || r.size.y < 56.0f) continue;
+            // the card: its name, and what the mouse (or a key) does with it
+            std::string how;
+            if (pb.sid == held) how = "moving\u2026";
+            else if (focused) how = l.panes.size() > 1 ? "selected \u00b7 drag to move \u00b7 the buttons below act on it" : "the buttons below split it";
+            else {
+                std::string keys;
+                for (const auto& [d, glyph] : arrows)
+                    if (neighbour(m, d) == pb.sid) keys += glyph;
+                how = keys.empty() ? "click to select \u00b7 drag to move" : "click (or " + keys + ") to select \u00b7 drag to move";
+            }
+            const float cw = std::min(r.size.x - 24.0f, 360.0f);
+            Node card = (v(text_owned(pane_label(*se)) | font(fs * 1.35f) | semibold | fg((focused ? accent : ink).fade(a)) | ellipsis,
+                           text_owned(std::move(how)) | font(fs) | fg(ink.fade(0.6f * a)) | ellipsis)
+                         | gap(fs * 0.35f) | align(Align::center) | pad(fs * 0.7f, fs * 1.1f) | radius(t.rounded(10.0f))
+                         | bg(mix(paper, ink, 0.06f).fade(0.96f * a)) | border(1.0f, (focused ? accent : mix(paper, ink, 0.25f)).fade(0.8f * a))
+                         | shadow(18.0f, colors::black.fade(0.3f * a), {0.0f, 5.0f}) | max_size(cw, fs * 6.0f)).build();
+            const float ch = fs * 4.6f;
+            out.push_back((node(std::move(card)) | absolute(r.origin.x + (r.size.x - cw) * 0.5f, r.origin.y + (r.size.y - ch) * 0.5f)
+                           | width(cw) | align(Align::center)).build());
+        }
+    } else if (m.split() && m.cfg.pane_grips && !tab.zoomed) {
+        // ── the grips: a small handle at the top middle of each pane ──
+        for (const auto& pb : l.panes) {
+            if (pb.r.size.x < 120.0f || pb.r.size.y < 48.0f) continue;
+            const std::uint64_t id = grip_id(pb.sid);
+            const bool hot = c.hovered(id) || pb.sid == held;
+            const float w = hot ? 112.0f : 44.0f, gh = hot ? 14.0f : 8.0f;
+            const float x = pb.r.origin.x + (pb.r.size.x - w) * 0.5f, y = pb.r.origin.y;
+            Node inner = hot ? (h(text_owned("\u2807\u2807") | font(fs * 0.9f) | fg(readable_on(accent)),
+                                  text_owned("drag to move") | font(fs * 0.85f) | semibold | fg(readable_on(accent)))
+                                | gap(4.0f) | align(Align::center)).build()
+                             : (box() | size(32.0f, 4.0f) | radius(2.0f) | bg(ink.fade(m.palette.light ? 0.4f : 0.34f))
+                                | shadow(3.0f, colors::black.fade(0.25f), {0.0f, 1.0f})).build();
+            out.push_back((node(std::move(inner)) | size(w, gh) | center | absolute(x, y) | radius(gh * 0.5f)
+                           | bg(hot ? accent.fade(0.95f) : accent.fade(0.0f)) | cursor(mayag::CursorShape::grab)
+                           | label("move this pane") | id_of_raw(id)).build());
+        }
+    }
+    // ── the pane in hand, where it was: veiled, so the eye follows the drag ──
+    if (held != kNoSession && m.arrange.t <= 0.003f)
+        for (const auto& pb : l.panes)
+            if (pb.sid == held)
+                out.push_back((box() | size(pb.r.size.x, pb.r.size.y) | absolute(pb.r.origin.x, pb.r.origin.y)
+                               | border(1.0f, accent.fade(0.5f))).build());
+    // ── a torn tab or a pane in hand over a pane: the half it would take (all of it: a swap) ──
+    const std::optional<Dock>* dock = m.strip.tear ? &m.strip.tear->dock : m.arrange.hold ? &m.arrange.hold->dock : nullptr;
+    if (const float a = m.strip.dock_t; a > 0.003f && dock) {
+        const bool room = !*dock || (*dock)->room;
+        const bool swap = *dock && (*dock)->swap;
+        const auto tone = room ? accent : danger;
+        Rect r = m.strip.dock_shown;
+        r = Rect{r.origin.x + 6.0f, r.origin.y + 6.0f, std::max(r.size.x - 12.0f, 0.0f), std::max(r.size.y - 12.0f, 0.0f)};
+        out.push_back((box() | size(r.size.x, r.size.y) | absolute(r.origin.x, r.origin.y) | radius(rad + 2.0f)
+                       | bg(tone.fade(0.16f * a)) | border(2.0f, tone.fade(0.9f * a))
+                       | shadow(24.0f, tone.fade(0.25f * a), {0.0f, 0.0f})).build());
+        const SessionId what_sid = m.strip.tear ? m.strip.tear->sid : m.arrange.hold->sid;
+        if (const Session* se = m.session(what_sid); se && r.size.x > 120.0f && r.size.y > 50.0f) {
+            const std::size_t n = m.strip.tear ? 1 + se->panes.size() : 1;
+            std::string what = !room ? std::string{"no room here"} : swap ? "swap with this pane" : pane_label(*se);
+            if (room && !swap && n > 1) what += "  +" + std::to_string(n - 1);
+            Node b = key_badge(c, m, !room ? "\u2715" : swap ? "\u21c4" : "\u2913", std::move(what), a, true);
+            // centred in the half (a measured guess: the badge sizes to its text)
+            const float bw = std::min(r.size.x - 24.0f, 260.0f), bh = fs * 2.7f;
+            out.push_back((h(std::move(b)) | size(bw, bh) | center | absolute(r.origin.x + (r.size.x - bw) * 0.5f, r.origin.y + (r.size.y - bh) * 0.5f)).build());
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+static Node split_panes(const Ctx& c, const Model& m) {
     const Session& tab = m.tab();
     const Rect whole{0.0f, 0.0f, m.area.x, m.area.y};
     const PaneLayout shown = pane_layout(tab, whole, m.dpi, true);
@@ -427,7 +556,11 @@ Node panes(const Ctx& c, const Model& m) {
         // now: a new pane slides open over its final grid, never reflowing mid-slide
         Node inner = se == &tab ? terminal(c, m)
                                 : other_pane(c, m, *se, room_of(box.sid), box.r.origin.y < 0.5f ? corner_band(m) : 0.0f);
-        const float fade = 1.0f - dim * (1.0f - std::clamp(se->focus_t, 0.0f, 1.0f));
+        float fade = 1.0f - dim * (1.0f - std::clamp(se->focus_t, 0.0f, 1.0f));
+        // a pane in hand rests where it was, faded, so the eye follows the drag;
+        // arrange mode sets the shells back behind their cards
+        if (m.arrange.hold && m.arrange.hold->moving && m.arrange.hold->sid == box.sid) fade *= 0.35f;
+        else if (m.arrange.t > 0.0f) fade *= 1.0f - (se == &tab ? 0.2f : 0.5f) * m.arrange.t;
         Node pane = (z(std::move(inner)) | size(box.r.size.x, box.r.size.y) | clip | absolute(box.r.origin.x, box.r.origin.y)).build();
         if (fade < 0.999f) pane = (node(std::move(pane)) | opacity(fade)).build();
         layers.push_back(std::move(pane));
@@ -461,6 +594,14 @@ Node panes(const Ctx& c, const Model& m) {
                           | role(a11y::Role::separator) | label("resize panes") | id_of_raw(id)).build());
     }
     return (z(std::move(layers)) | size(m.area.x, m.area.y)).build();
+}
+
+Node panes(const Ctx& c, const Model& m) {
+    Node base = m.split() ? split_panes(c, m) : terminal(c, m);
+    std::vector<Node> marks = pane_marks(c, m);
+    if (marks.empty()) return base;   // the everyday tree, untouched
+    marks.insert(marks.begin(), std::move(base));
+    return (z(std::move(marks)) | size(m.area.x, m.area.y)).build();
 }
 
 }  // namespace hand::view

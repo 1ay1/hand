@@ -69,6 +69,13 @@ enum class Step : std::int8_t { backward = -1, forward = 1 };
     return static_cast<std::size_t>(((static_cast<long long>(i) + delta(s)) % k + k) % k);
 }
 
+/// A way across the screen: the pane that way, or the side a pane goes to.
+enum class Dir : std::uint8_t { left, right, up, down };
+/// Side by side (left / right), else stacked.
+[[nodiscard]] constexpr bool dir_across(Dir d) noexcept { return d == Dir::left || d == Dir::right; }
+/// Before the other (left / up): the first child of a split.
+[[nodiscard]] constexpr bool dir_first(Dir d) noexcept { return d == Dir::left || d == Dir::up; }
+
 /// Whether a request may still stop to ask the user, or the user already
 /// answered. Replaces `bool confirmed`: `CloseTab{i, Confirm::given}` reads.
 enum class Confirm : std::uint8_t { asking, given };

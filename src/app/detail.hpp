@@ -178,6 +178,51 @@ inline constexpr float kDividerGrab = 4.0f;
 /// The front tab's splits slide to their ratios, its panes fade to their focus.
 void ease_panes(Model& m, double dt);
 bool panes_settled(const Model& m);
+/// The pane of the front tab that way from the focused one (sharing the most
+/// of that edge; ties: the one level with the cursor).
+std::optional<SessionId> neighbour(const Model& m, Dir d);
+/// Pane `sid`'s room in its tab, as sized (area coordinates; zoom ignored).
+mayag::Rect room_of(const Model& m, SessionId sid);
+/// Can pane `sid` give half its room away that way (both halves at least the smallest pane)?
+bool fits_split(const Model& m, SessionId sid, bool across);
+/// The side a pane sent into `into` goes: its longer one, if it has room there.
+Dir auto_side(const Model& m, SessionId into);
+/// The `side` half of `r`.
+mayag::Rect half_of(mayag::Rect r, Dir side);
+/// Where a torn tab dropped at window point `p` would dock: the pane under it
+/// and the edge nearest the pointer (the pane cut along its diagonals, so
+/// every point picks a side). None off the panes or over a page.
+std::optional<Dock> dock_at(const Model& m, mayag::Vec2 p);
+/// The drop preview's goal (area coordinates, as drawn): the half the torn tab
+/// (or the pane in hand) would take.
+std::optional<mayag::Rect> dock_goal(const Model& m);
+
+// ── learning it in the window (src/app/menus.cpp) ──
+/// One thing a menu or a toolbar can do: what it is called, the key that does
+/// the same (so a click teaches the key), and the message it sends. No
+/// message: a rule between groups (`separator`) or a line that only tells.
+struct Action {
+    std::string label;
+    std::string keys;                 ///< the shortcut, in this keyboard's words ("" = none)
+    std::optional<msg::Any> act;
+    std::string section;              ///< a small header above it
+    bool separator = false;
+    bool danger = false;
+    bool enabled = true;
+};
+/// The open right-click menu's entries (m.menu): a pane's or a tab's.
+std::vector<Action> menu_actions(const Model& m);
+/// Arrange mode's toolbar, left to right (sections start groups).
+std::vector<Action> arrange_actions(const Model& m);
+/// A chord in this keyboard's words: "ctrl+shift+E" on the PC, "⌘⇧E" on the Mac.
+/// `pc` names the PC's chord ("ctrl+shift+e"), `mac` the Mac's ("⌘D").
+std::string chord(const Model& m, std::string_view pc, std::string_view mac);
+/// A tip shown once a run, the first time it applies.
+enum class Tip : std::uint32_t { split = 1, tabs = 2 };
+/// Show tip `t` as a toast unless it was shown already this run.
+void teach(Model& m, Tip t);
+/// The id of pane `sid`'s grip (the handle that picks it up).
+std::uint64_t grip_id(SessionId sid);
 /// A selection drag reached edge column `edge` (0..cols) of view row `row`:
 /// a plain drag selects between its anchor's edge and this one; a word/line
 /// or block drag extends by cells.
