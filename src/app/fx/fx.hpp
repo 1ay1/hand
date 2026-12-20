@@ -31,6 +31,9 @@ using Sink = mayag::Sink<App::Msg>;
 /// pty: it did not start).
 App::Msg spawn(SessionId sid, Launch l);
 void pty_write(mayag::CoOwned<Pty> pty, std::string bytes);
+/// Let go of a closing tab's pty here, on the world lane: its teardown (joining
+/// the spawn worker, closing the ConPTY, waiting on the shell) may take 250 ms.
+void pty_release(mayag::CoOwned<Pty> pty);
 void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h);
 /// What runs in each tab now: the foreground process. One Probed, only when
 /// something changed.

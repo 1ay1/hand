@@ -57,6 +57,13 @@ App::Cmd App::update(Model& m, CloseTab c) {
     // the closing session's pty dies with its Session (SIGHUP to the shell)
     const bool closing_settings = m.at(i).settings;
     const SessionId gone = m.at(i).sid;
+    // The pty's destructor joins its spawn worker, closes the ConPTY and waits on
+    // the shell (up to 250 ms): never on the UI thread. An extra owner goes to the
+    // world lane, so the drop below is not the last and the teardown happens there.
+    std::vector<Cmd> teardown;
+    if (m.at(i).pty) teardown.push_back(Cmd::run(fx::pty_release, m.at(i).pty.share()));
+    for (const Session& p : m.at(i).panes)
+        if (p.pty) teardown.push_back(Cmd::run(fx::pty_release, p.pty.share()));
     m.tabs.erase(i);   // the active tab stays in front
     // a question about that tab has nothing left to ask (closing a shown
     // "close tab 3?" by any other way: exit, a dropped link, the mouse)
@@ -65,9 +72,10 @@ App::Cmd App::update(Model& m, CloseTab c) {
     fit(m);
     if (closing_settings) {   // done with them: what was changed is kept
         m.settings.open = m.tab().settings;
-        if (!m.cfg.demo) return Cmd::batch(SetTitle{m.tab().title}, Cmd::run(fx::save_config, m.cfg, m.env.config_path));
+        if (!m.cfg.demo) teardown.push_back(Cmd::run(fx::save_config, m.cfg, m.env.config_path));
     }
-    return SetTitle{m.tab().title};
+    teardown.push_back(SetTitle{m.tab().title});
+    return Cmd::batch(std::move(teardown));
 }
 
 App::Cmd App::update(Model& m, SelectTab st) {

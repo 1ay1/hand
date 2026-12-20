@@ -96,6 +96,7 @@ App::Msg spawn(SessionId sid, Launch l) {
 }
 
 void pty_write(mayag::CoOwned<Pty> pty, std::string bytes) { pty->write(bytes); }
+void pty_release(mayag::CoOwned<Pty> pty) { (void)pty; }   // the parameter's destructor is the work
 
 void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h) {
     pty->resize(cols, rows, px_w, px_h);
