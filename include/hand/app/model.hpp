@@ -138,6 +138,7 @@ struct Model {
     /// eases toward it, so an edge being dragged moves the text smoothly
     /// instead of a half-pixel creep and a half-cell snap per column.
     float                   origin_goal = -1.0f;
+    float                   origin_goal_y = -1.0f;   ///< the same, down: rows fit whole, the rest split top and bottom
     Tabs                    tabs;                 ///< every tab, in strip order; never empty
     SessionIds              session_ids;          ///< hands out each new session's id
     StripModel              strip;                ///< the tab strip

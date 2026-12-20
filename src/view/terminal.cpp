@@ -110,7 +110,8 @@ TermViewOptions term_options(const Model& m, float frac, bool above) {
     const Config& cfg = m.cfg;
     const float bell = se.bell_at >= 0.0 && cfg.visual_bell ? static_cast<float>(std::max(0.0, 1.0 - (m.time - se.bell_at) / 0.2)) : 0.0f;
     TermViewOptions o{.font_size = m.font_size, .line_height = cfg.line_height, .cell_width = cfg.cell_width, .padding = cfg.padding,
-                      .origin_x = m.metrics.origin_x,   // centred by fit(): equal gaps both sides
+                      .origin_x = m.metrics.origin_x,   // placed by fit(): detail::grid_place
+                      .origin_y = m.metrics.origin_y,
                       .focused = m.focused,
                       .cursor_on = cfg.blink_style != BlinkStyle::hard ? true : cursor_lit(m),
                       .dim_unfocused = m.focused ? 0.0f : cfg.dim_unfocused, .bell = bell, .marks = cfg.shell_marks,
@@ -389,17 +390,14 @@ Node terminal(const Ctx& c, const Model& m) {
 /// Another pane of the tab: its screen as it is (no glide, no minimap, no
 /// overlays -- those are the focused pane's), a hollow cursor where it
 /// would type.
-static Node other_pane(const Ctx& c, const Model& m, const Session& se, Vec2 room) {
+static Node other_pane(const Ctx& c, const Model& m, const Session& se, Vec2 room, float above) {
     const Config& cfg = m.cfg;
     const TermGrid& grid = snapshot(m, se, false);
-    // centred in its room, as fit() centres the focused pane
-    const float strip = mm_reserve(cfg);
-    const float side_gap = cfg.padding + (cfg.shell_marks ? 10.0f : 0.0f);
-    const float avail = std::max(room.x - strip - 2.0f * side_gap, m.metrics.cell_w);
-    const int cols = se.term ? se.term->cols() : 2;
-    const float ox = side_gap + std::round((avail - static_cast<float>(cols) * m.metrics.cell_w) * 0.5f * m.dpi) / m.dpi;
+    // placed in its room by the same rule fit() places the focused pane by
+    const GridPlace gp = grid_place(cfg, room, m.metrics.cell_w, m.metrics.cell_h, m.dpi,
+                                    se.term ? se.term->cols() : 2, se.term ? se.term->rows() : 1, above);
     TermViewOptions o{.font_size = m.font_size, .line_height = cfg.line_height, .cell_width = cfg.cell_width, .padding = cfg.padding,
-                      .origin_x = ox, .focused = false, .cursor_on = true, .dim_unfocused = 0.0f,
+                      .origin_x = gp.x, .origin_y = gp.y, .focused = false, .cursor_on = true, .dim_unfocused = 0.0f,
                       .marks = cfg.shell_marks, .opacity = 0.0f, .family = family_of(cfg)};
     o.ligatures = cfg.font_ligatures;
     o.text_blink_on = m.text_blink_on;
@@ -427,7 +425,8 @@ Node panes(const Ctx& c, const Model& m) {
         if (!se || box.r.size.x < 1.0f || box.r.size.y < 1.0f) continue;
         // each pane drawn at its own size and shown through its room as it is
         // now: a new pane slides open over its final grid, never reflowing mid-slide
-        Node inner = se == &tab ? terminal(c, m) : other_pane(c, m, *se, room_of(box.sid));
+        Node inner = se == &tab ? terminal(c, m)
+                                : other_pane(c, m, *se, room_of(box.sid), box.r.origin.y < 0.5f ? corner_band(m) : 0.0f);
         const float fade = 1.0f - dim * (1.0f - std::clamp(se->focus_t, 0.0f, 1.0f));
         Node pane = (z(std::move(inner)) | size(box.r.size.x, box.r.size.y) | clip | absolute(box.r.origin.x, box.r.origin.y)).build();
         if (fade < 0.999f) pane = (node(std::move(pane)) | opacity(fade)).build();

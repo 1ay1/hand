@@ -56,24 +56,21 @@ void App::fit(Model& m) {
     // each a whole number of device pixels
     const mayag::dsl::TermCellMetrics cm = detail::cell_metrics(m, m.font_size);
     const float cw = cm.cell_w, ch = cm.cell_h;
-    const float pad = m.cfg.padding;
+    const float pad = std::max(m.cfg.padding, 0.0f);
     const float gutter = m.cfg.shell_marks ? 10.0f : 0.0f;   // terminal_view's mark margin
     m.metrics.cell_w = cw;
     m.metrics.cell_h = ch;
-    // The grid sits CENTRED in its space, the same gap on both sides. Left
-    // had padding + the mark gutter, right had padding alone, the minimap
-    // drawn over it, plus whatever part of a cell did not fit -- so a TUI's
-    // background ran almost into the right edge while the left kept ~18 px.
-    // Now both sides reserve padding + gutter, the minimap's resting strip is
-    // its own (the configured minimap, not whether it shows: entering a
-    // full-screen program must not resize it), and the leftover fraction of a
-    // cell is split evenly.
+    // Where the grid goes: detail::grid_place, the one rule every pane shares
+    // (whole cells to the grid, the remainder split evenly, nothing reserved
+    // twice). The minimap's resting strip is its own (the configured
+    // minimap, not whether it shows: entering a full-screen program must not
+    // resize it).
     const float strip = detail::mm_reserve(m.cfg);
-    const float side_gap = pad + gutter;
-    const float avail = std::max(m.size.x - strip - 2.0f * side_gap, cw);
-    const int cols = std::max(2, static_cast<int>(avail / cw));
+    const float band = m.pane.origin.y < 0.5f ? detail::corner_band(m) : 0.0f;   // a pane at the top: the buttons' band is margin too
+    const detail::GridPlace gp = detail::grid_place(m.cfg, m.size, cw, ch, m.dpi, 0, 0, band);
+    const int cols = gp.cols;
     const bool first = m.origin_goal < 0.0f;
-    m.origin_goal = side_gap + std::round((avail - static_cast<float>(cols) * cw) * 0.5f * m.dpi) / m.dpi;
+    m.origin_goal = gp.x;
     // The text must move RIGIDLY with an edge being dragged. Centring it
     // every step did not: it crept half a pixel per pixel of travel, then
     // snapped back half a cell each time a column fitted or dropped out --
@@ -81,18 +78,22 @@ void App::fit(Model& m) {
     // So the shown origin is kept, clamped into the space, while the size
     // moves, and eases to the centred goal in Tick (frames_wanted_by:
     // "recentre") -- smooth both while dragging and after.
-    if (first || !m.cfg.motion || !m.sized_once) m.metrics.origin_x = m.origin_goal;
-    else m.metrics.origin_x = std::clamp(m.metrics.origin_x, side_gap, std::max(side_gap, m.size.x - strip - side_gap - static_cast<float>(cols) * cw));
-    m.metrics.origin_y = pad;
-    const int rows = std::max(1, static_cast<int>((m.size.y - 2.0f * pad) / ch));
+    const float left = pad + gutter;
+    m.origin_goal_y = gp.y;
+    if (first || !m.cfg.motion || !m.sized_once) { m.metrics.origin_x = m.origin_goal; m.metrics.origin_y = gp.y; }
+    else {
+        m.metrics.origin_x = std::clamp(m.metrics.origin_x, left, std::max(left, m.size.x - strip - pad - static_cast<float>(cols) * cw));
+        m.metrics.origin_y = std::clamp(m.metrics.origin_y, pad, std::max(pad, m.size.y - pad - static_cast<float>(gp.rows) * ch));
+    }
+    const int rows = gp.rows;
     m.metrics.fit_cols = cols;
     m.metrics.fit_rows = rows;
     // every pane of every tab, not just the visible one: a background shell sees the real size
     const int cell_px_w = static_cast<int>(std::lround(cw * m.dpi)), cell_px_h = static_cast<int>(std::lround(ch * m.dpi));
     m.each_session([&](Session& s) { if (s.term) s.term->set_cell_pixels(cell_px_w, cell_px_h); });   // pictures size in these
     const auto grid_of = [&](Vec2 room) {
-        return std::pair{std::max(2, static_cast<int>(std::max(room.x - strip - 2.0f * side_gap, cw) / cw)),
-                         std::max(1, static_cast<int>((room.y - 2.0f * pad) / ch))};
+        const detail::GridPlace g = detail::grid_place(m.cfg, room, cw, ch, m.dpi);
+        return std::pair{g.cols, g.rows};
     };
     const auto size_to = [&](Session& se, int c, int r) {
         if (!se.term || (c == se.term->cols() && r == se.term->rows())) return;
@@ -818,9 +819,11 @@ App::Cmd App::update(Model& m, Tick t) {
         if (m.strip.show_numbers && m.time - m.strip.numbers_at > 1.2) m.strip.show_numbers = false;   // no key-up events: a timed hint
     }
     {   // the grid eases back to centre after an edge moved (see fit)
+        const float k = 1.0f - std::exp(-mdt * 14.0f), px = 1.0f / std::max(m.dpi, 0.5f);
         float& ox = m.metrics.origin_x;
-        if (ox != m.origin_goal && m.origin_goal >= 0.0f)
-            ease_on_grid(ox, m.origin_goal, 1.0f - std::exp(-mdt * 14.0f), 1.0f / std::max(m.dpi, 0.5f));
+        if (ox != m.origin_goal && m.origin_goal >= 0.0f) ease_on_grid(ox, m.origin_goal, k, px);
+        float& oy = m.metrics.origin_y;
+        if (oy != m.origin_goal_y && m.origin_goal_y >= 0.0f) ease_on_grid(oy, m.origin_goal_y, k, px);
     }
     {   // the blink fades; the settings panel and new lines glide
         const auto toward = [&](float& v, float goal, float rate) {

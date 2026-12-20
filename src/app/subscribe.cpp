@@ -72,7 +72,7 @@ std::string frames_wanted_by(const Model& m) {
         {"minimap", m.minimap.width != mm_goal(m)},
         {"peek", m.minimap.peek_t != ((m.cfg.peek && m.minimap.hover_y >= 0.0f) ? 1.0f : 0.0f)},
         {"live tail", m.tab().tail_t != (tail_wanted(m) ? 1.0f : 0.0f)},
-        {"recentre", m.origin_goal >= 0.0f && m.metrics.origin_x != m.origin_goal},
+        {"recentre", (m.origin_goal >= 0.0f && m.metrics.origin_x != m.origin_goal) || (m.origin_goal_y >= 0.0f && m.metrics.origin_y != m.origin_goal_y)},
         {"sticky header", m.tab().sticky_t != (sticky_of(m) ? 1.0f : 0.0f)},
     };
     std::string why;
