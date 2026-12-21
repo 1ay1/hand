@@ -43,6 +43,8 @@ namespace thp = toe::thp;
 
 /// A test keeper's lock and log stay beside the user's own keeper once it
 /// ends (its address is keep-test-NAME-PID): those of runs that are gone go.
+/// A keeper such a run left still listening (it died mid-test) has its tabs
+/// ended first, so it exits -- with its address gone nobody could reach it.
 void sweep_test_files() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::path{ipc::keep_address("x")}.parent_path();
@@ -54,7 +56,14 @@ void sweep_test_files() {
         const std::size_t sock = n.find(".sock"), dash = n.rfind('-', sock);
         if (sock == std::string::npos || dash == std::string::npos) continue;
         const long pid = std::strtol(n.c_str() + dash + 1, nullptr, 10);
-        if (pid > 0 && !plat::pid_alive(static_cast<int>(pid))) fs::remove(e.path(), ec);
+        if (pid <= 0 || plat::pid_alive(static_cast<int>(pid))) continue;
+        if (n.ends_with(".sock"))
+            if (const auto rows = kept::list(e.path().string()); !rows.empty()) {
+                ipc::Conn c = ipc::Conn::connect(e.path().string());
+                (void)c.send_all(thp::encode(thp::Hello{.who = "hand-test sweep"}));
+                for (const kept::Row& r : rows) (void)c.send_all(thp::encode(thp::End{.tab = thp::TabId{r.id}}));
+            }
+        fs::remove(e.path(), ec);
     }
 }
 

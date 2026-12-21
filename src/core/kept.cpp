@@ -247,7 +247,8 @@ bool reach(const std::string& place, const std::vector<std::string>& argv, const
             if (const auto* h = std::get_if<thp::Hello>(&*m)) {
                 records = ext::writes_records(*h);
                 places = h->cap(ext::kCap).has_value();
-                if (!places) return fail("the keeper predates places (it is replaced once its tabs are closed)");
+                if (!places)
+                    return fail("this machine's keeper is from an older hand; a new one takes over once its tabs are closed");
             } else if (const auto* e = std::get_if<thp::Error>(&*m); e && e->code == 4) {
                 err = e->text;
                 said = true;
