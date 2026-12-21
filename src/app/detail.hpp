@@ -298,6 +298,13 @@ inline void drag_selection(Session& se, int edge, int row) {
 /// Bytes to the active pty (snaps the view live, wakes the cursor).
 std::optional<App::Msg> send(std::string bytes);
 
+// ── the clipboard, as programs ask for it (src/app/clipboard_ask.cpp) ──
+/// A chunk of `se`'s output asked to read or write the clipboard (OSC 52 /
+/// 5522): granted, refused or asked about. `front`: its tab is in front.
+App::Cmd clipboard_effects(Model& m, Session& se, Effects& fx, bool front);
+/// The answer to the clipboard question (0 no, 1 once, 2 always for that tab).
+App::Cmd clipboard_answer(Model& m, const Ask& asked, std::size_t action);
+
 }  // namespace hand::detail
 
 namespace hand {

@@ -15,6 +15,7 @@ App::Cmd App::update(Model& m, Typed t) {
     detail::wake_blink(m);                    // ...and restarts its phase: lit a whole interval (kitty)
     se.cur_a = 1.0f;
     if (t.bytes.find('\r') != std::string::npos) se.fx.enter_at = m.time;
+    if (t.paste_key) se.paste_key_ms = m.wall_ms;   // a clipboard read soon after is this paste
     if (!se.pty && !se.starting) return {};
     se.term->select_clear();
     se.term->scroll_to_bottom();   // typing snaps back to the live screen

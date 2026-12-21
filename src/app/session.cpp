@@ -349,8 +349,9 @@ App::Cmd take_notes(Model& m, std::size_t i, Session& se, const Effects& fx) {
 /// `se` is in tab `i`: that tab's focused pane, or another of its panes
 /// (shown beside the focused one when `i` is in front: not unread).
 App::Cmd feed_background(Model& m, std::size_t i, Session& se, const std::string& bytes) {
-    const Effects fx = se.term->feed(bytes, m.wall_ms);
+    Effects fx = se.term->feed(bytes, m.wall_ms);
     se.input += fx.reply;   // query answers go back to the program
+    App::Cmd clip = fx.clip_asks.empty() && fx.clip_puts.empty() ? App::Cmd{} : clipboard_effects(m, se, fx, false);
     if (fx.title_set) se.title = fx.title.empty() ? "hand" : fx.title;
     if (fx.bell) se.bell = true;
     if (i != m.active()) se.unread = true;
@@ -368,7 +369,7 @@ App::Cmd feed_background(Model& m, std::size_t i, Session& se, const std::string
                         .kind = c.exit_code == 0 ? Toast::Kind::success : Toast::Kind::error};
         ++m.toast.serial;
     }
-    return notes;
+    return App::Cmd::batch(std::move(notes), std::move(clip));
 }
 }  // namespace
 
@@ -400,7 +401,7 @@ App::Cmd App::update(Model& m, Output o) {
     m.blinks_idle = 0;   // output wakes a resting cursor blink
     const int off0 = m.tab().term->scroll_offset(), hist0 = m.tab().term->history();
     const std::uint64_t opened0 = m.tab().term->frames_opened();
-    const Effects fx = m.tab().term->feed(o.bytes, m.wall_ms);
+    Effects fx = m.tab().term->feed(o.bytes, m.wall_ms);
     settle_typed_cursor(m, m.tab());
     {   // toe keeps a scrolled-back view still by bumping its offset: follow it
         const int off1 = m.tab().term->scroll_offset();
@@ -458,6 +459,7 @@ App::Cmd App::update(Model& m, Output o) {
     if (fx.title_set) { m.tab().title = fx.title.empty() ? "hand" : fx.title; cmds.push_back(SetTitle{m.tab().title}); }
     if (fx.bell) m.tab().bell = false;   // seen: it is the tab you are looking at
     if (fx.clipboard_set) cmds.push_back(WriteClipboard{fx.clipboard});
+    if (!fx.clip_asks.empty() || !fx.clip_puts.empty()) cmds.push_back(clipboard_effects(m, m.tab(), fx, true));
     cmds.push_back(take_notes(m, m.active(), m.tab(), fx));   // the program's own notifications and progress
     // shell integration: a long command finished while you were away -> tell you
     for (const auto& c : m.tab().term->finished_since(m.tab().notified)) {

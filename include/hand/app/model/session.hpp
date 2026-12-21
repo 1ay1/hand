@@ -159,6 +159,12 @@ struct Session {
     bool                    cur_known = false;
     std::uint64_t           sticky_id = 0;        ///< the command the sticky header shows
     std::uint64_t           notified = 0;         ///< the last command reported on
+    // The clipboard, as its program may read it (OSC 52 / 5522; app/clipboard_ask.cpp)
+    std::int64_t            paste_key_ms = -1;    ///< wall ms a paste key (ctrl+v, alt+v) last went to it: a read soon after is the user's
+    std::string             paste_pw;             ///< the one-time password its last paste event carried (mode 5522)
+    std::int64_t            paste_pw_ms = -1;     ///< ...and when
+    bool                    clip_trusted = false; ///< "always, for this tab": reads go through unasked
+    std::vector<std::string> clip_pws;            ///< passwords (an editor's, OSC 5522 pw=) allowed for good
     std::optional<CopyMode> copy;                 ///< engaged: copy mode is on
     double                  copy_flash_at = -10.0;
     std::optional<HintMode> hint;                 ///< engaged: hints are showing

@@ -164,6 +164,13 @@ enum class HintUse : std::uint8_t { act, insert };
 struct Copy {};
 struct PasteReq {};
 struct Pasted { std::string text; Confirm confirm = Confirm::asking; };
+/// The clipboard, by type, for a paste (PasteReq): its text, and what else
+/// it holds -- a program with paste events on (DECSET 5522) gets the types.
+struct PasteGot { mayag::ClipboardData data; };
+/// A program's clipboard read (OSC 52 / 5522, app/clipboard_ask.cpp):
+/// answered with `data` (granted), or asked about (`asking`: only the types
+/// were read, for the question).
+struct ClipboardGot { SessionId sid = kNoSession; ClipAsk ask; mayag::ClipboardData data; bool asking = false; };
 struct CopyOutput {};                                              ///< the last command's output to the clipboard
 struct CopyKey { mayag::Key key; mayag::Mods mods; std::string text; };   ///< a key in copy mode
 struct OpenUrl { std::string url; };
@@ -171,7 +178,7 @@ struct HintPick { std::size_t hint = 0; HintUse use = HintUse::act; };
 /// Files dragged in from the OS file manager and let go over the window:
 /// their paths are typed at the prompt.
 struct Dropped { std::vector<std::string> paths; };
-using TextMsg = std::variant<Copy, PasteReq, Pasted, CopyOutput, CopyKey, OpenUrl, HintPick, Dropped>;
+using TextMsg = std::variant<Copy, PasteReq, Pasted, PasteGot, ClipboardGot, CopyOutput, CopyKey, OpenUrl, HintPick, Dropped>;
 
 // ── search ─────────────────────────────────────────────────────────────────
 struct SearchToggle {};                                            ///< open (seeded with the selection) / close
@@ -230,7 +237,7 @@ using PointerMsg = std::variant<ReportPress, ReportMotion, ReportRelease, Report
 // ── the keyboard: bytes to the shell, held modifiers, composition, focus ───
 enum class Modifier : std::uint8_t { ctrl, alt };
 enum class Zoom : std::uint8_t { in, out, reset };
-struct Typed { std::string bytes; };                               ///< to the active pty (snaps the view live)
+struct Typed { std::string bytes; bool paste_key = false; };       ///< to the active pty (snaps the view live); paste_key: ctrl+v / alt+v, a clipboard read may follow
 struct Swallow {};                                                 ///< taken, nothing to do (never reaches the shell)
 struct ModifierDown { Modifier mod; };
 struct FontZoom { Zoom zoom; bool ui = false; };   ///< ctrl +/-/0: the terminal; with shift: the interface

@@ -3,6 +3,7 @@
 // panel, the dialog and the toast. Each owns its eased 0..1 `t` and whatever
 // it must remember between frames; the widgets themselves live in mayag.
 
+#include <hand/core/clip.hpp>
 #include <hand/core/palette.hpp>
 #include <hand/core/types.hpp>
 
@@ -130,7 +131,7 @@ struct FontPreview {
 
 /// The confirmation dialog: one question at a time.
 struct Ask {
-    enum class Kind : std::uint8_t { paste, close_tab, quit };
+    enum class Kind : std::uint8_t { paste, close_tab, quit, clipboard };
     Kind        kind = Kind::paste;
     /// close_tab: which tab, by identity -- while the question is
     /// up, tabs close (a shell exits, a link drops) and move, so a position
@@ -140,6 +141,8 @@ struct Ask {
     std::size_t focus = 0;          ///< the focused action (0 = cancel)
     bool        remember = false;   ///< "don't ask again" ticked
     std::string paste;              ///< paste: what is about to be pasted
+    ClipAsk     clip;               ///< clipboard: what the program (in tab `sid`) asked for
+    std::vector<std::string> clip_types;   ///< ...and what is on the clipboard now (types only)
 };
 
 struct DialogModel {

@@ -253,6 +253,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
             return DialogFocus{(k.key == Key::left || (k.key == Key::tab && md.shift)) ? Step::backward : Step::forward};
         }
         if (k.key == Key::space) return RememberToggle{};
+        if (m.dialog.ask->kind == Ask::Kind::clipboard && k.key == Key::a && !md.ctrl && !md.alt && !md.super) return Answer::choose(2);   // always, this tab
         return Swallow{};
     }
     if (cs && k.key == Key::m)   // copy mode: vim keys through the scrollback
@@ -366,6 +367,14 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     if (md.shift && !md.ctrl && (k.key == Key::home || k.key == Key::end) && !se.term->alt_screen()) {
         if (k.key == Key::home) return ScrollTop{};
         return ScrollLive{};
+    }
+    // ctrl+v / alt+v / super+v to the program: its own paste, which may read
+    // the clipboard (OSC 52 / 5522) a moment later -- the user's, so granted
+    const bool paste_key = k.key == Key::v && !md.shift && (md.ctrl || md.alt || md.super);
+    if (paste_key) {
+        std::string bytes = se.term->encode_key(k);
+        if (bytes.empty()) return std::nullopt;
+        return Typed{std::move(bytes), true};
     }
     return send(se.term->encode_key(k));
 }

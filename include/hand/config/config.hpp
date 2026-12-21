@@ -48,6 +48,8 @@ enum class BlinkStyle : std::uint8_t { hard, fade, breathe };
 enum class TabTitle : std::uint8_t { smart, folder, program, shell, folder_program };   ///< what a tab is named after
 /// When a paste asks first.
 enum class PasteConfirm : std::uint8_t { never, risky, multiline, unbracketed };
+/// A program reading the clipboard (OSC 52 / 5522).
+enum class ClipboardRead : std::uint8_t { ask, allow, never };
 /// When closing a tab / the window asks first.
 enum class CloseConfirm : std::uint8_t { never, running, always };
 
@@ -224,6 +226,11 @@ struct Config {
     bool  sel_toolbar = true;       ///< a chip by the selection: size, copy, find, open
     bool  sel_flash = true;         ///< the selection flashes when it is copied
     PasteConfirm paste_confirm = PasteConfirm::multiline;
+    /// A program reading the clipboard (OSC 52 / OSC 5522, local or over ssh):
+    /// ask: right after a paste key in its tab (ctrl+v, alt+v), with a paste
+    /// event's password, or when allowed for the tab, it reads at once;
+    /// otherwise the window asks. allow: always. never: refused.
+    ClipboardRead clipboard_read = ClipboardRead::ask;
     CloseConfirm close_confirm = CloseConfirm::running;
     bool  visual_bell = true;
     bool  bell_shake = true;        ///< the window shakes on BEL

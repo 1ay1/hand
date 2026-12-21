@@ -144,6 +144,7 @@ struct Model {
     /// The host was told a flood is ahead of the UI (mayag SetBacklog; session.cpp).
     bool                    backlog = false;
     std::uint64_t           keys_typed = 0;
+    std::uint64_t           clip_serial = 0;   ///< paste-event passwords made so far (each one's seed)
     double                  time = 0.0;
     mayag::dsl::TermMetrics metrics{};            ///< cell size, from the font (fit())
     /// Where centring puts the grid's first cell (fit()); metrics.origin_x

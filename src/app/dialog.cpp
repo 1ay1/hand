@@ -81,7 +81,7 @@ App::Cmd App::update(Model& m, RememberToggle) {
 App::Cmd App::update(Model& m, DialogFocus f) {
     if (!m.dialog.ask) return {};
     const auto kind = m.dialog.ask->kind;
-    const std::size_t n = kind == Ask::Kind::paste ? 3 : 2;   // the actions it offers
+    const std::size_t n = kind == Ask::Kind::paste || kind == Ask::Kind::clipboard ? 3 : 2;   // the actions it offers
     m.dialog.ask->focus = wrap(m.dialog.ask->focus, f.step, n);
     return {};
 }
@@ -96,7 +96,7 @@ App::Cmd App::update(Model& m, Answer a) {
     // the tab the question is about, wherever it is now (nullopt: it closed meanwhile)
     const std::optional<std::size_t> at = m.tab_of(asked.sid);
     // "don't ask again": saved before whatever the answer does (a quit saves anyway)
-    Cmd saved = yes && asked.remember && asked.kind != Ask::Kind::quit ? remember(m, asked.kind) : Cmd{};
+    Cmd saved = yes && asked.remember && asked.kind != Ask::Kind::quit && asked.kind != Ask::Kind::clipboard ? remember(m, asked.kind) : Cmd{};
     if (yes && asked.remember && asked.kind == Ask::Kind::quit) (void)remember(m, asked.kind);
     switch (asked.kind) {
         case Ask::Kind::paste: {
@@ -112,6 +112,8 @@ App::Cmd App::update(Model& m, Answer a) {
                                                            : update(m, CloseTab{TabIndex{*at}, Confirm::given}));
         case Ask::Kind::quit:
             return yes ? save_and_quit(m) : Cmd{};
+        case Ask::Kind::clipboard:
+            return clipboard_answer(m, asked, action);
     }
     return {};
 }

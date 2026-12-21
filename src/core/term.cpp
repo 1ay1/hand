@@ -238,6 +238,11 @@ struct Term::Impl {
         // stay ours. zero asks for it by DECRQM; without it zero has to
         // grab the whole mouse and lend it back on each scroll.
         s.set_passive_mouse_capable(true);
+        // The clipboard is hand's to give: a program's OSC 52 query and its
+        // OSC 5522 reads come to the app (granted on a paste key, a paste
+        // event's password, or by asking), never answered from toe's own copy.
+        m.cfg.clipboard_host = true;
+        s.set_clipboard_capable(true);
         // OSC 22: the shapes the window can show (CSS names, xterm's aliases)
         m.cfg.pointer_known = [](std::string_view n) { return mayag::cursor_named(n).has_value(); };
         set_base(s, pal);
@@ -329,6 +334,13 @@ Effects Term::feed(std::string_view bytes, std::int64_t now_ms) {
                                         .close = x.close, .expire_ms = x.expire_ms});
             else if constexpr (std::is_same_v<T, toe::Progress>)
                 fx.progress = Progress{.state = static_cast<Progress::State>(x.state), .percent = x.percent};
+            else if constexpr (std::is_same_v<T, toe::ClipboardRead>)
+                fx.clip_asks.push_back(ClipAsk{.kitty = x.kitty, .targets = std::move(x.targets), .mimes = std::move(x.mimes),
+                                               .primary = x.primary, .id = std::move(x.id), .pw = std::move(x.pw),
+                                               .name = std::move(x.name), .bel = x.bel});
+            else if constexpr (std::is_same_v<T, toe::ClipboardWrite>)
+                fx.clip_puts.push_back(ClipPut{.items = std::move(x.items), .aliases = std::move(x.aliases), .primary = x.primary,
+                                               .id = std::move(x.id)});
         }, c);
     }
     // DEC 2026: a frame left open by this chunk is held (frame_held) until it
@@ -604,6 +616,7 @@ std::u32string Term::line(std::int64_t abs) const {
 }
 
 bool Term::bracketed() const { return p_->m.screen.bracketed_paste(); }
+bool Term::paste_events() const { return p_->m.screen.paste_events(); }
 
 void Term::select_clear() { if (p_->m.screen.has_selection()) { p_->m.screen.selection_clear(); ++epoch_; } }
 bool Term::has_selection() const { return p_->m.screen.has_selection(); }

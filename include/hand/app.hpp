@@ -29,7 +29,8 @@ struct App {
     /// `run`: an effect after the step, in order, on mayag's world lane --
     /// never the UI thread (a pty write, a save); `task` (core): one that may
     /// block for long, on the pool.
-    using Cmd = mayag::Cmd<Msg, mayag::set_title, mayag::write_clipboard, mayag::read_clipboard, mayag::window_action,
+    using Cmd = mayag::Cmd<Msg, mayag::set_title, mayag::write_clipboard, mayag::read_clipboard, mayag::read_clipboard_data,
+                           mayag::write_clipboard_data, mayag::window_action,
                            mayag::load_font, mayag::font_features, mayag::text_look, mayag::text_lcd, mayag::backlog, mayag::upload_image, mayag::release_image, mayag::world>;
     using Sub = mayag::Sub<Msg>;
     /// update is handed the step's time (jaal reads the clock, never hand).
@@ -43,6 +44,7 @@ struct App {
     using TextBlink = msg::TextBlink;   using PictureFrame = msg::PictureFrame;
     using ToastExpired = msg::ToastExpired; using HudExpired = msg::HudExpired;
     using Copy = msg::Copy;             using PasteReq = msg::PasteReq;     using Pasted = msg::Pasted;
+    using PasteGot = msg::PasteGot;     using ClipboardGot = msg::ClipboardGot;
     using CopyOutput = msg::CopyOutput; using CopyKey = msg::CopyKey;       using OpenUrl = msg::OpenUrl;
     using HintPick = msg::HintPick;     using HintUse = msg::HintUse;
     using SearchToggle = msg::SearchToggle; using SearchStep = msg::SearchStep;
@@ -189,6 +191,8 @@ struct App {
     static Cmd update(Model& m, Copy);
     static Cmd update(Model& m, PasteReq);
     static Cmd update(Model& m, Pasted p);
+    static Cmd update(Model& m, PasteGot g);
+    static Cmd update(Model& m, ClipboardGot g);
     static Cmd update(Model& m, CopyOutput);
     static Cmd update(Model& m, CopyKey k);
     static Cmd update(Model& m, OpenUrl u);

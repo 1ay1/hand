@@ -45,6 +45,43 @@ TermDialogSpec paste_dialog(const Ctx& c, const Model& m, const Ask& a) {
     return d;
 }
 
+/// A program asks to read the clipboard: which program, in which tab (and
+/// on which machine), and what kind of thing is on the clipboard -- never
+/// the thing itself.
+TermDialogSpec clipboard_dialog(const Ctx& c, const Model& m, const Ask& a) {
+    using T = DialogAction::Tone;
+    TermDialogSpec d;
+    const Session* s = m.session(a.sid);
+    const std::optional<std::size_t> at = m.tab_of(a.sid);
+    std::string who = s ? fg_process(*s) : std::string{};
+    const bool known = !(who.empty() || is_shell(who) || who == "ssh" || who == "mosh" || who == "et");
+    if (!known) who = "A program";   // over ssh: one there, unnamed
+    std::string where;
+    if (s != nullptr && s->remote) where = s->remote->alias;
+    else if (s != nullptr && !s->place.empty()) where = s->place;
+    d.icon = Icon::copy;
+    d.tag = where.empty() ? "CLIPBOARD" : "CLIPBOARD \u00B7 " + where;
+    d.tone = c.theme.warning;
+    d.title = who + (where.empty() ? "" : " on " + where) + " wants to read your clipboard";
+    // what it would get, by kind
+    std::vector<std::string> kinds;
+    const auto add = [&](std::string k) { if (std::ranges::find(kinds, k) == kinds.end()) kinds.push_back(std::move(k)); };
+    for (const auto& t : a.clip_types) {
+        if (t.starts_with("image/")) add("an image (" + t.substr(6) + ")");
+        else if (t == "text/uri-list") add("copied files");
+        else if (t == "text/html") add("formatted text");
+        else if (t.starts_with("text/")) add("text");
+    }
+    std::string what;
+    for (std::size_t i = 0; i < kinds.size(); ++i) what += (i == 0 ? "" : i + 1 == kinds.size() ? " and " : ", ") + kinds[i];
+    d.body = (what.empty() ? std::string{"What you copied"} : "The clipboard holds " + what + ".") +
+             " It asked by itself, not after a paste key in its tab.";
+    if (at) d.preview.push_back({"tab " + std::to_string(*at + 1) + (known ? "  \u276F " + who : s != nullptr && !s->title.empty() && s->title != "hand" ? "  " + s->title : std::string{}), false, {}});
+    if (!a.clip.name.empty()) d.preview.push_back({"it says it is \u201C" + a.clip.name + "\u201D", false, {}});
+    d.actions = {{"deny", "esc", T::normal}, {"allow once", "\u23CE", T::primary}, {"always, this tab", "a", T::normal}};
+    return d;
+}
+
 /// Close a tab / quit: what is still running in it.
 TermDialogSpec close_dialog(const Ctx& c, const Model& m, const Ask& a) {
     using T = DialogAction::Tone;
@@ -171,7 +208,7 @@ void dialog(const Ctx& c, const Model& m) {
     if (const kept::Question* q = asking(m); q != nullptr && !m.dialog.ask) question(c, m, *q);
     if (m.dialog.t <= 0.0f) return;
     const Ask& a = m.dialog.ask ? *m.dialog.ask : m.dialog.was;   // closing: the last question fades out
-    TermDialogSpec d = a.kind == Ask::Kind::paste ? paste_dialog(c, m, a) : close_dialog(c, m, a);
+    TermDialogSpec d = a.kind == Ask::Kind::paste ? paste_dialog(c, m, a) : a.kind == Ask::Kind::clipboard ? clipboard_dialog(c, m, a) : close_dialog(c, m, a);
     d.focused = static_cast<int>(a.focus);
     d.remember_on = a.remember;
     d.width = std::min(600.0f, m.area.x - 40.0f);

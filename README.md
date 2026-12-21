@@ -143,7 +143,7 @@ new size. You don't need to learn anything first: the window shows you.
 - **Guards your paste.** A multi-line or risky paste (`sudo`, `rm -rf`,
   `curl | sh`, control characters) shows you every line first, flagged.
 - **Speaks modern terminal.** Kitty graphics and keyboard protocols, sixel,
-  OSC 8 hyperlinks, OSC 52 clipboard, OSC 133 prompts, synchronized output,
+  OSC 8 hyperlinks, OSC 52 and OSC 5522 clipboard (images too), OSC 133 prompts, synchronized output,
   undercurl and coloured underlines.
 
 ## SSH
@@ -176,6 +176,13 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
   host again brings its tabs back, screens and all. A host without hand, or
   with its own command or tunnels, is a plain ssh tab. Key login only for
   now; reach a password host once with `hand keep --reach <host>`.
+- **Your clipboard, over ssh.** A program on the far side reads what you
+  copied here, images included: xibe's `ctrl+v` pastes your screenshot,
+  vim's `"+p` your text. hand answers OSC 52 and kitty's OSC 5522 (every
+  MIME type, writes too, and paste events with a one-time password). A read
+  right after you press a paste key in that tab goes through at once;
+  anything else asks you first, saying what is on the clipboard but never
+  what it says (`confirm.clipboard_read`: ask, allow, never).
 
 ## Keys
 

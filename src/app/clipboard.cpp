@@ -230,8 +230,5 @@ App::Cmd App::update(Model& m, Dropped d) {
     return {};
 }
 
-App::Cmd App::update(Model&, PasteReq) {
-    return ReadClipboard<Msg>{[](std::string s) -> Msg { return Pasted{std::move(s)}; }};
-}
 
 }  // namespace hand

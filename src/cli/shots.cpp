@@ -1274,6 +1274,12 @@ if (shot == "tofu") {   // characters no installed font draws: each is a labelle
     const auto& mt = rt.model().metrics;
     std::printf("tofu: cell %.3f x %.3f  font %.2f\n", mt.cell_w, mt.cell_h, rt.model().font_size);
 }
+if (shot == "clipask") {   // a program reads the clipboard unasked: the question
+    rt.window().set_clipboard_data({{"image/png", std::string("\x89PNG", 4)}, {"text/plain", "hello"}});
+    rt.send(hand::App::Msg{hand::App::Output{"\x1b[2J\x1b[H$ ls\r\nbuild  docs  src  tests\r\n$ \x1b]52;c;?\a"}});
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.dialog.t = 1.0f; }}});
+    for (int i = 0; i < 30; ++i) rt.tick();
+}
 if (shot == "question" || shot == "hostkey") {   // ssh asking on a place's behalf: the sign-in sheet, or a new host key's
     rt.send(hand::App::Msg{hand::App::Output{"\x1b[2J\x1b[H$ ls\r\nbuild  docs  src  tests\r\n$ "}});
     using Q = hand::kept::Question;

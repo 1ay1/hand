@@ -216,6 +216,24 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             const std::string sz = "SZ=" + std::to_string(r) + " " + std::to_string(c) + "=";
             ok(pump_until(5000, [&] { return shows(sz); }), "live: the far pty is the tab's size (" + std::to_string(c) + "x" + std::to_string(r) + ")");
         }
+        {   // a program there reads the clipboard (xibe's ctrl+v over ssh): OSC 52 and OSC 5522, after a paste key
+            rt.window().set_clipboard_data({{"image/png", std::string("\x89PNG", 4) + std::string(9000, 'q')}, {"text/plain", "hand-live-clip"}});
+            const auto ask_far = [&](const std::string& osc, const std::string& mark) {
+                // raw and silent while it waits (a second of quiet ends it), then the reply one field a line, ESC/BEL out
+                rt.send(A::Msg{E{[](A::Model& mm) { mm.tab().paste_key_ms = mm.wall_ms; }}});
+                type("r=$(stty raw -echo min 0 time 10; printf '" + osc + "' >/dev/tty; cat); stty sane; printf '%s' \"$r\" | tr -d '\\033\\007' | head -c 400 | tr '\\\\;' '\\n\\n'; echo; echo " + mark + "$((1+1))\r");
+                return pump_until(8000, [&] { return shows(mark + "2"); });   // the output's, not the typed line's
+            };
+            const bool r52 = ask_far("\\033]52;c;?\\007", "CLIP52") && shows("aGFuZC1saXZlLWNsaXA=");
+            ok(r52 && !rt.model().dialog.ask, "live: OSC 52 from the far side, right after a paste key: it gets the clipboard's text");
+            if (!r52) dump();
+            const bool r5522 = ask_far("\\033]5522;type=read;aW1hZ2UvcG5nIHRleHQvcGxhaW4=\\033\\\\", "CLIP5522") &&
+                               shows("type=read:status=OK") && shows("status=DATA:mime=aW1hZ2UvcG5n") && shows("iVBOR");
+            ok(r5522, "live: OSC 5522 from the far side: the image (and the text), as xibe asks for them");
+            if (!r5522) dump();
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.tab().paste_key_ms = -1; }}});
+            type("clear\r");
+        }
 
         // ctrl+shift+t: another shell there, in that folder; exit closes it
         rt.press_key(K::t, cs);

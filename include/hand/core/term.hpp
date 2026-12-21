@@ -8,6 +8,7 @@
 // This file only translates between toe's types and mayag's widget types.
 // Kept out of the app header so editing the view never recompiles toe glue.
 
+#include <hand/core/clip.hpp>
 #include <hand/core/palette.hpp>
 
 #include <mayag/core/event.hpp>
@@ -51,6 +52,8 @@ struct Effects {
     bool        bell = false;
     std::vector<Note> notes;    ///< notifications to show
     std::optional<Progress> progress;   ///< set: the program's progress changed
+    std::vector<ClipAsk> clip_asks;     ///< the program asks for the clipboard (OSC 52 ?, OSC 5522 read)
+    std::vector<ClipPut> clip_puts;     ///< ...or puts several types on it (OSC 5522 write)
 };
 
 class Term {
@@ -183,6 +186,7 @@ class Term {
     /// Does absolute row `abs` soft-wrap into the next (one logical line continues)?
     [[nodiscard]] bool wrapped(std::int64_t abs) const;
     [[nodiscard]] bool bracketed() const;   ///< the app asked for bracketed paste
+    [[nodiscard]] bool paste_events() const;   ///< ...or paste events (DECSET 5522): the clipboard's types, not its text
     void select_extend(int col, int row);
     /// A character selection between two cell EDGES (0..cols), as kitty and
     /// every text field select: a press that hasn't crossed an edge selects

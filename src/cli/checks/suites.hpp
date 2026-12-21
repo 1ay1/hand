@@ -53,5 +53,6 @@ void keep_robust(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ...and nothin
 void keep_places(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ...and relays other computers' tabs as its own (THP §11)
 void ssh(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ssh: the book, the hosts page, ssh tabs, reconnecting, following a host
 void ssh_live(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ...against a real machine (HAND_LIVE_SSH=host; skipped when unset)
+void clipboard(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< programs and the clipboard: OSC 52 / 5522 reads, writes, paste events
 
 }  // namespace hand::cli::checks
