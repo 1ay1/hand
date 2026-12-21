@@ -367,6 +367,30 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         ok(rt.model().toast.card && rt.model().toast.card->title.find("lost dev") != std::string::npos &&
                hand::view::tab_info(rt.model(), *rt.model().tab_of(kt)).host_danger,
            "...a drop while another tab is in front: the corner says so, and the tab's own line turns");
+        // a window on another computer takes the tab kept on dev: this one says so and offers it back
+        const SessionId other = rt.model().tab().sid;
+        rt.send(A::Msg{E{[kt](A::Model& mm) {
+            mm.each_session([&](hand::Session& se) {
+                if (se.sid == kt) { se.kept_tab = 77; se.kept_address.clear(); }
+            });
+        }}});
+        rt.send(A::Msg{A::PlaceNews{{kept::PlaceNow{.name = "dev", .state = S::up, .tabs = 1, .elsewhere = {77}}}}});
+        rt.tick();
+        ok(rt.model().toast.card && rt.model().toast.card->title.find("open on another computer") != std::string::npos &&
+               hand::view::tab_info(rt.model(), *rt.model().tab_of(kt)).host == "open on another computer",
+           "another computer's window takes a tab kept on dev: the corner says so, and the tab's line");
+        if (const auto i = rt.model().tab_of(kt)) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*i}}});
+        rt.tick();
+        ok(rt.node_rect(dsl::node_id("place.take")).has_value() && has_text(rt, "open on another computer") && has_text(rt, "nothing is lost"),
+           "...in front: a card says a window there follows it now, and offers it back");
+        const std::string in1 = rt.model().tab().input;
+        rt.type("ls");
+        ok(rt.model().tab().input == in1, "...nothing typed goes to a tab someone else is looking at");
+        rt.press_key(K::enter);
+        rt.tick();
+        ok(!hand::detail::taken_elsewhere(rt.model(), rt.model().tab()) && !rt.node_rect(dsl::node_id("place.take")).has_value(),
+           "...enter takes it back: the card goes");
+        if (const auto i = rt.model().tab_of(other)) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*i}}});
         rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
         if (const auto i = rt.model().tab_of(kt)) rt.send(A::Msg{A::CloseTab{hand::TabIndex{*i}, hand::Confirm::given}});
         rt.send(A::Msg{A::ClosedDue{0}});

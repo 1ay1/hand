@@ -427,6 +427,37 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 const bool again = free && pump_until(15000, [&] { return at_place().size() == 1 && rt.model().tab().place == dest && shows("P=/tmp="); });
                 type("echo AWAY_$((6*7))\r");
                 ok(again && pump_until(8000, [&] { return shows("AWAY_42"); }), "keep there: ...ctrl+shift+r brings it back, screen and shell as they were");
+                // another computer (a second keeper here, reaching the same host) takes the tab
+                const std::string oaddr = ipc::keep_address("keep-test-live-other-" + std::to_string(self_pid()));
+                const auto rr = proc::run({self_exe(), "keep", "--address", oaddr, "--reach", dest}, {}, 60000);
+                if (rr.code == 0) {
+                    Win o = hello(oaddr);
+                    const Step owait = [&] { o.take_wait(5); };
+                    (void)until(owait, {}, [&] { return !o.tabs_at(dest).empty(); }, 10000);
+                    const thp::TabId ot = o.tabs_at(dest).empty() ? thp::TabId::none : thp::TabId{o.tabs_at(dest).front().id};
+                    o.send(thp::Attach{.tab = ot, .cols = 100, .rows = 30, .formats = {"vt"}});
+                    o.send(thp::In{.tab = ot, .data = {"echo OTHER_$((7*6))\r"}});
+                    (void)until(owait, {}, [&] { return o.seen(ot).find("OTHER_42") != std::string::npos; }, 8000);
+                    const bool card = pump_until(8000, [&] {
+                        return hand::detail::taken_elsewhere(rt.model(), rt.model().tab()) && rt.node_rect(dsl::node_id("place.take")).has_value();
+                    });
+                    ok(ot != thp::TabId::none && card, "keep there: another computer's window takes the tab: this one shows a card, take back");
+                    rt.press_key(K::enter, {});
+                    const bool mine = card && pump_until(8000, [&] { return !hand::detail::taken_elsewhere(rt.model(), rt.model().tab()); });
+                    type("echo MINE_$((7*6))\r");
+                    ok(mine && pump_until(8000, [&] { return shows("MINE_42"); }) && shows("OTHER_42"),
+                       "keep there: ...enter takes it back: typing works again, and what the other typed is on screen");
+                    const auto gone_there = [&] {
+                        const auto p = o.place(dest);
+                        return p && std::ranges::find(p->elsewhere, static_cast<std::uint64_t>(ot)) != p->elsewhere.end();
+                    };
+                    ok(until(owait, {}, gone_there, 8000), "keep there: ...and the other computer's keeper says it went (its window shows the same card)");
+                    o.send(thp::Bye{});
+                    (void)o.conn.flush();
+                } else {
+                    ok(false, "keep there: a second keeper reaches " + dest + " (" + rr.err + ")");
+                }
+                if (const auto os = keep::status(oaddr); os && os->pid > 0) (void)::kill(static_cast<pid_t>(os->pid), SIGTERM);
             }
             // done: end them there, and this machine's keeper
             for (int guard = 0; guard < 6 && !at_place().empty(); ++guard) {

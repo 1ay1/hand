@@ -475,6 +475,17 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const bool there = until(step, {&a, &b}, [&] { return text_of(b.seen(tb)).find("from-desk") != std::string::npos; }, 5000);
         ok(there && text_of(b.seen(tb)).find("key-5") != std::string::npos,
            "keep/places: a window on the other machine attaching takes it there, screen and all, and its keys go");
+        const auto has = [](const std::optional<ext::PlaceInfo>& p, thp::TabId t) {
+            return p && std::ranges::find(p->elsewhere, static_cast<std::uint64_t>(t)) != p->elsewhere.end();
+        };
+        ok(there && until(step, {&a, &b}, [&] { return has(a.place("dev5"), ta); }, 3000),
+           "keep/places: ...the first machine's keeper says so (places: elsewhere), so its window can");
+        // the first window takes it back by asking (its card's take back)
+        a.send(ext::Take{.tab = static_cast<std::uint64_t>(ta)});
+        ok(until(step, {&a, &b}, [&] { return !has(a.place("dev5"), ta) && has(b.place("dev5"), tb); }, 5000),
+           "keep/places: ...take: the first follows it again, and now the other's keeper says it went elsewhere");
+        b.send(ext::Take{.tab = static_cast<std::uint64_t>(tb)});   // and back to the other, then typing on the first (below)
+        (void)until(step, {&a, &b}, [&] { return has(a.place("dev5"), ta); }, 5000);
         // typing on the first takes it back (the window you last typed in)
         a.send(thp::In{.tab = ta, .data = {"back-on-laptop\r"}});
         ok(until(step, {&a, &b}, [&] { return a.seen(ta).find("back-on-laptop") != std::string::npos; }, 5000),

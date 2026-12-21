@@ -15,6 +15,8 @@
 //                 the user about place `place`
 //   prompt  H->T  ...passed to every window that lists x-hand-place
 //   answer  <->   a window's answer (T->H); the keeper's to askpass (H->T)
+//   take    T->H  show relayed tab `tab` here again: a window on another
+//                 machine took it (places lists it in `elsewhere`)
 //
 // Kept in hand, not toe: a THP host that is not hand never sees them.
 
@@ -32,7 +34,7 @@ namespace thp = toe::thp;
 
 inline constexpr std::string_view kCap = "x-hand-place";
 
-enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85 };
+enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86 };
 constexpr thp::Type type_of(Ext e) { return static_cast<thp::Type>(e); }
 
 struct Reach {
@@ -60,7 +62,10 @@ struct PlaceInfo {
     std::string detail;
     std::uint32_t tabs = 0;     ///< its tabs this keeper relays
     std::string who;            ///< the far host's software ("hand 0.5.0"), once up
-    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who); }
+    /// This keeper's tabs there that a window on another machine shows now
+    /// (THP Error 5 came, "taken by another window"): no longer followed here.
+    std::vector<std::uint64_t> elsewhere;
+    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who, s.elsewhere); }
     friend bool operator==(const PlaceInfo&, const PlaceInfo&) = default;
 };
 struct Places {
@@ -101,6 +106,12 @@ struct Answer {
     auto fields(this auto& s) { return std::tie(s.id, s.cancel, s.text); }
     friend bool operator==(const Answer&, const Answer&) = default;
 };
+struct Take {
+    static constexpr thp::Type type = type_of(Ext::take);
+    std::uint64_t tab = 0;           ///< this keeper's id of the relayed tab
+    auto fields(this auto& s) { return std::tie(s.tab); }
+    friend bool operator==(const Take&, const Take&) = default;
+};
 
 // ── the keeper's message sets: THP's own, then the extension ───────────────
 
@@ -111,7 +122,7 @@ struct cat<std::variant<A...>, B...> {
 };
 
 /// Terminal -> keeper.
-using Up = cat<thp::Up, Reach, Leave, Ask, Answer>::type;
+using Up = cat<thp::Up, Reach, Leave, Ask, Answer, Take>::type;
 /// Keeper -> terminal.
 using Down = cat<thp::Down, Places, Prompt, Answer>::type;
 

@@ -182,6 +182,10 @@ void remote(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermB
                                                          .why = pl->now.detail, .trying = pl->now.state == S::connecting}));
         return;
     }
+    if (detail::taken_elsewhere(m, se)) {   // a window on another computer follows it now
+        layers.push_back(mayag::dsl::taken_elsewhere(c, "place", b, {.alias = se.place, .since = 1.0, .motion = m.cfg.motion}));
+        return;
+    }
     if (!se.remote) return;
     const Host& r = *se.remote;
     if (se.link.dropped) {

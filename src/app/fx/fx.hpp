@@ -101,6 +101,8 @@ void tunnel_scan(Sink out);
 void watch_places(Sink out, std::stop_token st, std::string address);
 /// A place's link is down: its keeper tries again now. A Cmd::task.
 void retry_place(Sink out, std::string address, std::string place);
+/// A relayed tab another machine's window took: shown here again. A Cmd::task.
+void take_back(Sink out, std::string address, std::uint64_t tab);
 
 // ── the desktop (src/app/fx/os.cpp) ────────────────────────────────────────
 /// A desktop notification (proc::notify), off the UI thread.

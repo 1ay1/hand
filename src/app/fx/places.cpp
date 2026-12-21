@@ -13,5 +13,6 @@ void watch_places(Sink out, std::stop_token st, std::string address) {
 }
 
 void retry_place(Sink /*out*/, std::string address, std::string place) { (void)kept::retry_place(address, place); }
+void take_back(Sink /*out*/, std::string address, std::uint64_t tab) { (void)kept::take_back(address, tab); }
 
 }  // namespace hand::fx

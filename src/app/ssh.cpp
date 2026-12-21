@@ -76,6 +76,7 @@ std::string link_line(const Model& m, const Session& se) {
     const Host& r = *se.remote;
     if (const auto* pl = place_down(m, se))   // kept there: the work goes on, whatever the link
         return pl->now.state == kept::PlaceNow::State::failed ? "unreachable \u00B7 still running there" : "reconnecting\u2026 \u00B7 still running there";
+    if (taken_elsewhere(m, se)) return "open on another computer";
     if (se.link.dropped) return se.link.retry_at >= 0.0 ? "reconnecting\u2026" : "disconnected";
     if (se.link.launched && !se.link.answered) return "connecting\u2026";
     std::string s = (r.user.empty() ? "" : r.user + "@") + (r.hostname.empty() ? r.alias : r.hostname);
@@ -91,6 +92,13 @@ const SshModel::PlaceLink* place_down(const Model& m, const Session& se) {
     // not heard of yet (the watch is starting): as it was when the tab opened, up
     if (it == m.ssh.places.end() || it->second.now.state == kept::PlaceNow::State::up) return nullptr;
     return &it->second;
+}
+
+bool taken_elsewhere(const Model& m, const Session& se) {
+    if (se.place.empty() || se.kept_tab == 0) return false;
+    const auto it = m.ssh.places.find(se.place);
+    return it != m.ssh.places.end() && it->second.now.address == se.kept_address &&
+           std::ranges::find(it->second.now.elsewhere, se.kept_tab) != it->second.now.elsewhere.end();
 }
 
 std::vector<SshHost> host_rows(const Model& m) {
@@ -540,6 +548,11 @@ App::Cmd App::update(Model& m, PlaceNews n) {
     const double now = link_clock(m);
     std::map<std::string, SshModel::PlaceLink> next;
     std::vector<std::string> dropped, back;
+    // tabs of this window that a window on another machine takes now
+    std::vector<SessionId> was_taken;
+    m.each_session([&](const Session& se) {
+        if (taken_elsewhere(m, se)) was_taken.push_back(se.sid);
+    });
     for (kept::PlaceNow& p : n.list) {
         const auto was = m.ssh.places.find(p.name);
         const bool had = was != m.ssh.places.end();
@@ -569,6 +582,19 @@ App::Cmd App::update(Model& m, PlaceNews n) {
         if (const int k = tabs_at(p); k > 0)
             say(m, "\u21C4 " + p + " is back", k == 1 ? "its tab carried on where it was" : std::to_string(k) + " tabs carried on where they were",
                 Toast::Kind::success);
+    // ...and one a window on another computer took (the latest word: said last)
+    int taken = 0;
+    std::string taken_place;
+    m.each_session([&](const Session& se) {
+        if (taken_elsewhere(m, se) && se.sid != m.tab().sid && std::ranges::find(was_taken, se.sid) == was_taken.end()) {
+            ++taken;
+            taken_place = se.place;
+        }
+    });
+    if (taken > 0)
+        say(m, (taken == 1 ? "a tab on " + taken_place + " is" : std::to_string(taken) + " tabs on " + taken_place + " are") +
+                   std::string{" open on another computer"},
+            "this window stopped following it \u00B7 enter in it takes it back", Toast::Kind::info);
     return {};
 }
 
@@ -581,6 +607,15 @@ App::Cmd App::update(Model& m, RetryPlace r) {
     it->second.retry_at = -1.0;
     if (m.cfg.demo) return {};
     return Cmd::task(TaskKey{"place.retry"}, fx::retry_place, m.env.keep_address, place);
+}
+
+App::Cmd App::update(Model& m, TakeBack t) {
+    Session* se = m.session(t.sid);
+    if (se == nullptr || !taken_elsewhere(m, *se)) return {};
+    // what the keeper will say next anyway: it follows the tab here again
+    std::erase(m.ssh.places[se->place].now.elsewhere, se->kept_tab);
+    if (m.cfg.demo) return {};
+    return Cmd::task(fx::take_back, se->kept_address, se->kept_tab);
 }
 
 }  // namespace hand

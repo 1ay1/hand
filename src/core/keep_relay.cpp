@@ -737,7 +737,9 @@ void Relay::want(TabId tab) {
     auto [p, t] = p_->find(tab);
     if (t != nullptr && !t->attached && !t->ended && p->up()) {
         p_->attach(*p, *t);
-        t->far_shown = false;
+        const bool was = std::exchange(t->far_shown, false);
+        t->mine = true;   // asked for here: shown again here after a drop too
+        if (was) p_->host.relay_changed();
     }
 }
 
@@ -773,10 +775,14 @@ void Relay::forget(TabId tab) {
 
 std::vector<ext::PlaceInfo> Relay::places() const {
     std::vector<ext::PlaceInfo> out;
-    for (const Place& p : p_->places)
-        out.push_back(ext::PlaceInfo{.name = p.name, .state = p.state, .detail = p.detail,
-                                     .tabs = static_cast<std::uint32_t>(std::ranges::count_if(p.tabs, [](const RTab& t) { return !t.ended; })),
-                                     .who = p.who});
+    for (const Place& p : p_->places) {
+        ext::PlaceInfo i{.name = p.name, .state = p.state, .detail = p.detail,
+                         .tabs = static_cast<std::uint32_t>(std::ranges::count_if(p.tabs, [](const RTab& t) { return !t.ended; })),
+                         .who = p.who};
+        for (const RTab& t : p.tabs)
+            if (t.far_shown && !t.attached && !t.ended) i.elsewhere.push_back(static_cast<std::uint64_t>(t.local));
+        out.push_back(std::move(i));
+    }
     return out;
 }
 

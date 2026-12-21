@@ -99,6 +99,7 @@ std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
     // a dropped ssh tab's card
     if (c.node == node_id("ssh.reconnect")) return Reconnect{};
     if (c.node == node_id("place.reconnect")) return RetryPlace{};
+    if (c.node == node_id("place.take")) return TakeBack{m.tab().sid};
     if (c.node == node_id("ssh.close")) {
         if (m.split()) return ClosePane{m.tab().sid, Confirm::given};
         return CloseTab{TabIndex{m.active()}, Confirm::given};

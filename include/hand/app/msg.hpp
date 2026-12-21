@@ -17,7 +17,7 @@
 //        ├─ DialogMsg    Answer RememberToggle DialogFocus      the question
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
-//        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace   the hosts page, ssh tabs
+//        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
 // Each leaf names an intent and carries typed data -- ids are SessionId /
@@ -337,8 +337,11 @@ struct TabLinkProbe {};                                            ///< the ssh 
 struct PlaceNews { std::vector<kept::PlaceNow> list; };
 /// A place's link is down: try it again now ("": the front tab's place).
 struct RetryPlace { std::string place; };
+/// A window on another machine took this pane's tab (PlaceNow::elsewhere):
+/// follow it here again, and that window is told.
+struct TakeBack { SessionId sid = kNoSession; };
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
-                            TabLinkProbe, PlaceNews, RetryPlace>;
+                            TabLinkProbe, PlaceNews, RetryPlace, TakeBack>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

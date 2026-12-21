@@ -1539,11 +1539,18 @@ if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept") {   // the h
                                 "root@gpu-box:~/train$ python train.py --epochs 40\r\nepoch 17/40  loss 0.4183  acc 0.861\r\nepoch 18/40  loss 0.4011  acc 0.868\r\n");
         }}});
         using S = hand::kept::PlaceNow::State;
-        rt.send(hand::App::Msg{hand::App::PlaceNews{{hand::kept::PlaceNow{.name = "gpu-box", .state = S::retrying,
-                                                                          .detail = "Connection timed out during banner exchange",
-                                                                          .retry_in_ms = 8000, .tabs = 3},
+        const bool taken = std::getenv("HAND_SHOT_TAKEN") != nullptr;   // instead: another computer's window has it
+        if (taken)
+            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.at(0).kept_tab = 7; m.at(0).kept_address.clear(); }}});
+        rt.send(hand::App::Msg{hand::App::PlaceNews{{hand::kept::PlaceNow{.name = "gpu-box", .state = taken ? S::up : S::retrying,
+                                                                          .detail = taken ? "" : "Connection timed out during banner exchange",
+                                                                          .retry_in_ms = taken ? -1 : 8000, .tabs = 3,
+                                                                          .elsewhere = taken ? std::vector<std::uint64_t>{7} : std::vector<std::uint64_t>{}},
                                                     hand::kept::PlaceNow{.name = "prod-db", .state = S::up, .tabs = 2}}}});
-        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.motion = false; }}});   // the card, landed
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[taken](hand::App::Model& m) {
+            m.cfg.motion = false;   // the card, landed
+            if (taken) m.toast.card.reset();   // (the corner's word was for the hosts page in front)
+        }}});
         if (!std::getenv("HAND_SHOT_PAGE")) rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{0}}});
     } else {
         rt.send(hand::App::Msg{hand::App::ToggleHosts{}});

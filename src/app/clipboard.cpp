@@ -135,6 +135,11 @@ App::Cmd App::update(Model& m, Pasted p) {
         ++m.toast.serial;
         return {};
     }
+    if (taken_elsewhere(m, se)) {   // another computer follows it now: it goes to whoever looks there, so not from here
+        m.toast.card = Toast{.title = "not pasted", .body = "a window on another computer has this tab \u00B7 enter takes it back", .kind = Toast::Kind::info};
+        ++m.toast.serial;
+        return {};
+    }
     // Ask first (paste.confirm): risky lines, multi-line, or only into programs
     // that would run each line as it lands.
     if (m.dialog.ask.has_value()) return {};   // one question at a time

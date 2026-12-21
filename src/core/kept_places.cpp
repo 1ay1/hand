@@ -31,8 +31,9 @@ using namespace std::chrono_literals;
 
 /// The keeper's word for a place, with its schedule ("... · again in 4 s")
 /// taken out of the words.
-PlaceNow now_of(const ext::PlaceInfo& i) {
-    PlaceNow p{.name = i.name, .state = static_cast<PlaceNow::State>(i.state), .detail = i.detail, .tabs = i.tabs, .who = i.who};
+PlaceNow now_of(const ext::PlaceInfo& i, const std::string& address) {
+    PlaceNow p{.name = i.name, .state = static_cast<PlaceNow::State>(i.state), .detail = i.detail, .tabs = i.tabs, .who = i.who,
+               .address = address, .elsewhere = i.elsewhere};
     constexpr std::string_view kAgain = " \u00B7 again in ";
     if (const auto at = p.detail.rfind(kAgain); at != std::string::npos) {
         p.retry_in_ms = std::atoi(p.detail.c_str() + at + kAgain.size()) * 1000;
@@ -43,7 +44,8 @@ PlaceNow now_of(const ext::PlaceInfo& i) {
 
 /// One keeper's link, as the watch keeps it.
 struct Watch {
-    std::string address;
+    std::string address;   ///< where it is
+    std::string as;        ///< ...as a tab says it (kept_address: "" for this user's)
     ipc::Conn conn;
     thp::Decoder<ext::Down> in;
     bool records = true;
@@ -64,7 +66,9 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
                   const std::function<void(std::vector<PlaceNow>)>& on) {
     std::array<Watch, 2> ws{};
     ws[0].address = address.empty() ? ipc::keep_address() : address;
+    ws[0].as = address;
     ws[1].address = beside(address);
+    ws[1].as = ws[1].address;
     std::vector<PlaceNow> last;
     bool said = false;
     std::string buf;
@@ -99,7 +103,7 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
                     }
                 } else if (const auto* p = std::get_if<ext::Places>(&*m)) {
                     std::vector<PlaceNow> l;
-                    for (const ext::PlaceInfo& i : p->list) l.push_back(now_of(i));
+                    for (const ext::PlaceInfo& i : p->list) l.push_back(now_of(i, w.as));
                     if (l != w.list) {
                         w.list = std::move(l);
                         changed = true;
@@ -153,6 +157,15 @@ bool retry_place(const std::string& address, const std::string& place) {
         return sent;
     }
     return false;
+}
+
+bool take_back(const std::string& address, std::uint64_t tab) {
+    ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
+    if (!c.ok()) return false;
+    std::string out = thp::encode(thp::Hello{.who = "hand take", .caps = {std::string{ext::kCap}}});
+    out += thp::encode(ext::Take{.tab = tab});
+    out += thp::encode(thp::Bye{});
+    return c.send_all(out, 1000);
 }
 
 }  // namespace hand::kept

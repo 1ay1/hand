@@ -295,6 +295,15 @@ last typed in), key included. Before this, two machines' keepers on one
 host took each other's tabs on sight: output went to whichever attached
 last, and the other's keys were dropped.
 
+The window that lost a tab says so: its keeper lists the tab in `places`
+(`PlaceInfo::elsewhere`), and the tab shows a calm card, **dev · open on
+another computer · still running on dev · nothing is lost · take back ⏎**,
+its second line says *open on another computer*, and a tab not in front
+gets a word in the corner. Keys and pastes are held back meanwhile (nothing
+typed lands in a shell someone else is looking at); enter, the card or the
+menu sends `take` (x-hand-place 0x86), the keeper asks for the tab again
+(`Relay::want`), and the other machine's window gets the same card.
+
 ### 7.6 Ending things
 
 - Closing a remote tab ends the program on dev -- after a moment: a closed

@@ -304,6 +304,10 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         if (k.key == Key::enter || k.key == Key::r) return RetryPlace{};
         if (!md.ctrl && !md.super && !md.alt) return Swallow{};
     }
+    if (taken_elsewhere(m, se)) {   // another computer's window has it: enter takes it back, nothing typed goes astray
+        if (k.key == Key::enter) return TakeBack{se.sid};
+        if (!md.ctrl && !md.super && !md.alt) return Swallow{};
+    }
     if (se.link.dropped) {   // a dropped ssh tab: enter reconnects, esc / q closes, nothing reaches a pty
         if (k.key == Key::enter || k.key == Key::r) return Reconnect{};
         if (k.key == Key::escape || k.key == Key::q) {
@@ -388,7 +392,7 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
         if (auto op = ssh_manager_text(m.ssh.manager.ui, host_rows(m), unix_now(m), t.text)) return Manager{std::move(*op)};
         return Swallow{};
     }
-    if (se.link.dropped || place_down(m, se) != nullptr) return Swallow{};
+    if (se.link.dropped || place_down(m, se) != nullptr || taken_elsewhere(m, se)) return Swallow{};
     if (se.search_open)
         return SearchText{t.text};
     // a key's own text: its KeyEvent already sent it (alt+b as ESC b, or
@@ -401,7 +405,8 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
 /// keyboard protocol), and only while the terminal has the keyboard.
 std::optional<App::Msg> App::on(const Model& m, const KeyUpEvent& k) {
     const Session& se = m.tab();
-    if (!se.term || se.page() || se.copy || se.hint || se.search_open || se.link.dropped || place_down(m, se) != nullptr || m.settings.open ||
+    if (!se.term || se.page() || se.copy || se.hint || se.search_open || se.link.dropped || place_down(m, se) != nullptr || taken_elsewhere(m, se) ||
+        m.settings.open ||
         m.dialog.ask.has_value() || m.arrange.open)
         return std::nullopt;
     return send(se.term->encode_key_up(k));

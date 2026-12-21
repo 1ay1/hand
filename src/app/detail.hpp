@@ -200,6 +200,9 @@ std::string link_line(const Model& m, const Session& se);
 /// A tab kept on another machine whose link is down (its keeper says so):
 /// that place's link; nullptr when up, unknown, or the tab runs here.
 const SshModel::PlaceLink* place_down(const Model& m, const Session& se);
+/// A tab kept on another machine that a window on a third one took (its
+/// keeper says so): this pane no longer follows it until taken back.
+bool taken_elsewhere(const Model& m, const Session& se);
 
 // ── panes (src/app/panes.cpp) ──
 /// One pane's place, and a divider: the split it belongs to (child indices

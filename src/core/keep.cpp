@@ -995,6 +995,11 @@ struct Keeper::Impl final : Relay::Host {
         }
     }
     void on(Link&, const ext::Leave& v) { relay->leave(v.name); }
+    /// A window shows a relayed tab another machine took: it follows here again
+    /// (and that machine's window is told, Error 5, as this one was).
+    void on(Link&, const ext::Take& k) {
+        if (const Tab* t = tab(TabId{k.tab}); t != nullptr && !t->place.empty()) relay->want(t->id);
+    }
     void on(Link& l, const ext::Ask& a) {
         if (questions.size() >= kMaxQuestions) {
             l.send(ext::Answer{.id = a.id, .cancel = 1});

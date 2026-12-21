@@ -88,6 +88,8 @@ struct PlaceNow {
     int retry_in_ms = -1;     ///< retrying: when the keeper tries next, as it said (-1: not said)
     std::uint32_t tabs = 0;   ///< its tabs kept there, relayed here
     std::string who;          ///< the far keeper's software, once up
+    std::string address;      ///< the keeper that said so (as a tab's Session::kept_address has it)
+    std::vector<std::uint64_t> elsewhere;   ///< its tabs there a window on another machine took (not followed here)
     friend bool operator==(const PlaceNow&, const PlaceNow&) = default;
 };
 /// Follow the places of the keeper at `address` and the one beside it: `on`
@@ -100,6 +102,9 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
 /// Ask the keeper that reaches `place` (of `address` and the one beside it)
 /// to try it again now. False: no keeper knows it.
 bool retry_place(const std::string& address, const std::string& place);
+/// Follow relayed tab `tab` of the keeper at `address` here again: a window
+/// on another machine took it (PlaceNow::elsewhere). False: not sent.
+bool take_back(const std::string& address, std::uint64_t tab);
 
 // ── for Pty (by slot) ───────────────────────────────────────────────────────
 [[nodiscard]] std::string prelude(int slot);

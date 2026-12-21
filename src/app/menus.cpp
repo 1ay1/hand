@@ -152,6 +152,11 @@ std::vector<Action> detail::menu_actions(const Model& m) {
         r.section = "KEPT ON " + se.place;
         out.push_back(std::move(r));
         out.push_back(rule());
+    } else if (taken_elsewhere(m, se)) {   // another computer's window has it: have it back
+        Action r = item("Take it back from the other computer", "\u23CE", App::TakeBack{se.sid});
+        r.section = "KEPT ON " + se.place;
+        out.push_back(std::move(r));
+        out.push_back(rule());
     }
     Action a = item("Split right" + on, chord(m, "ctrl+shift+E", "\u2318D"), App::SplitPane{true});
     a.section = "PANE";
