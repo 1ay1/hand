@@ -221,6 +221,23 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         settle();
         if (rt.model().tab_count() != had) std::printf("    tabs left: %zu (had %zu)\n", rt.model().tab_count(), had);
     }
+    {   // ctrl+tab is the window's even on the settings tab (its panel took it as "next section")
+        using A = hand::App;
+        const hand::SessionId back = rt.model().tab().sid;
+        rt.press_key(K::comma, Mods{.ctrl = true});
+        settle();
+        const bool on_settings = rt.model().tab().settings;
+        const std::size_t at = rt.model().active();
+        rt.press_key(K::tab, Mods{.ctrl = true});
+        settle();
+        ok(on_settings && rt.model().active() != at && !rt.model().tab().settings,
+           "ctrl+tab on the settings tab steps to the next tab, not the settings' next section");
+        for (std::size_t i = rt.model().tab_count(); i-- > 0;)
+            if (rt.model().at(i).settings) rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});
+        settle();
+        if (const auto k = rt.model().tab_of(back)) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*k}}});
+        settle();
+    }
     rt.press_key(K::w, Mods{.shift = true, .ctrl = true});
     settle();
     ok(rt.model().tab_count() == 2, "ctrl+shift+w closes the tab");

@@ -232,9 +232,12 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     const KeyEvent k = mac.value_or(k_in);
     const Mods md = k.mods;
     if (md.ctrl && !md.shift && !md.alt && k.key == Key::comma) return ToggleSettings{};
-    if (m.settings.open && !m.dialog.ask && theme_page(m))
+    // the settings, like the hosts: the window's own chords pass first, so
+    // ctrl+tab always steps hand's tabs (the panel read it as its next section)
+    const bool chord = window_chord(m, k_in);
+    if (m.settings.open && !m.dialog.ask && !chord && theme_page(m))
         if (auto a = theme_key(m, k.key, md)) return std::move(*a);
-    if (m.settings.open && !m.dialog.ask) {
+    if (m.settings.open && !m.dialog.ask && !chord) {
         if (auto op = settings_panel_key(m.settings.ui, setting_specs(m.cfg), k.key, md)) return Panel{std::move(*op)};
         // a tab like any other: the window's chords (tabs, zoom) still work; nothing reaches a shell
         if (!md.ctrl && !md.super && !md.alt) return Swallow{};
