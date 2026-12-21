@@ -21,7 +21,6 @@
 #include "thp_win.hpp"
 
 #include "../../app/detail.hpp"
-#include "../../core/keep_relay.hpp"
 #include "../../view/view.hpp"
 #include <hand/core/keep.hpp>
 #include <hand/core/kept.hpp>
@@ -323,6 +322,85 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         rt.send(A::Msg{E{[cfg0, env0](A::Model& mm) { mm.cfg = cfg0; mm.env = env0; }}});
         rt.tick();
         ok(rt.model().tab_count() == tabs0, "live: every tab it opened is closed again");
+
+        // ── ssh.keep_there: the tab runs in the host's keeper, and outlives ours ──
+        {
+            const std::string kaddr = ipc::keep_address("keep-test-live-app-" + std::to_string(self_pid()));
+            rt.send(A::Msg{E{[&](A::Model& mm) {
+                mm.cfg.demo = false;
+                mm.cfg.tabs_keep = true;
+                mm.cfg.ssh_keep_there = true;
+                mm.cfg.ssh_follow = true;
+                mm.cfg.shell_cli.clear();
+                mm.cfg.shell_args.clear();
+                mm.env.keeper = true;
+                mm.env.keep_address = kaddr;
+                mm.env.config_path = scratch + "/conf/hand.vibe";
+                mm.env.home = home0;
+                mm.ssh.not_there.clear();
+            }}});
+            const auto at_place = [&] {
+                std::vector<SessionId> r;
+                for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                    if (rt.model().at(i).place == dest && rt.model().at(i).pty) r.push_back(rt.model().at(i).sid);
+                return r;
+            };
+            const auto t_k = Clock::now();
+            rt.send(A::Msg{A::ConnectHost{h0}});
+            const bool kept_there = pump_until(25000, [&] { return rt.model().tab().place == dest && rt.model().tab().pty; });
+            ok(kept_there && rt.model().tab().kept && rt.model().tab().remote, "keep there: connecting opens the tab in " + dest + "'s own keeper");
+            if (kept_there) std::printf("    (open there in %lld ms, the keeper reaching it first)\n", ms_since(t_k));
+            else dump();
+            type("cd /tmp; echo KEPT_$((3*4)) R=$(uname -n)=\r");
+            ok(kept_there && pump_until(8000, [&] { return shows("KEPT_12") && shows("R=" + far + "="); }),
+               "keep there: ...typing runs there (" + far + ")");
+            const auto rows = kept::list(kaddr);
+            ok(std::ranges::any_of(rows, [&](const kept::Row& r) { return r.place == dest && r.shown; }), "keep there: ...this machine's keeper relays it, marked " + dest);
+            // a new tab from it: there too
+            rt.press_key(K::t, cs);
+            const bool t2 = pump_until(20000, [&] { return at_place().size() == 2 && rt.model().tab().place == dest; });
+            ok(t2, "keep there: ctrl+shift+t on it: another tab kept there");
+            if (t2) {
+                type("exit\r");
+                (void)pump_until(8000, [&] { return at_place().size() == 1; });
+            }
+            // this machine restarts (its keeper and every window gone): the tab lives on there
+            const auto st = keep::status(kaddr);
+            if (st && st->pid > 0) (void)::kill(static_cast<pid_t>(st->pid), SIGKILL);
+            (void)pump_until(8000, [&] { return at_place().empty(); });
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)   // what is left of it here: closed, as a dead window's would be
+                if (rt.model().at(i).place == dest) rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});
+            rt.tick();
+            const std::size_t before = rt.model().tab_count();
+            // ...and connecting again brings it back, its screen as it was
+            rt.send(A::Msg{A::ConnectHost{h0}});
+            const bool back = pump_until(30000, [&] {
+                if (at_place().size() < 2) return false;
+                for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                    if (rt.model().at(i).place == dest && screen_of(rt.model().at(i)).find("KEPT_12") != std::string::npos) return true;
+                return false;
+            });
+            ok(back && rt.model().tab_count() == before + 2, "keep there: this machine's keeper killed; connecting again brings the tab back from " + dest + ", screen and all");
+            if (!back) std::printf("    (tabs at %s here: %zu; tabs %zu, before %zu)\n", dest.c_str(), at_place().size(), rt.model().tab_count(), before);
+            // ...and it is still that shell: in /tmp, where it was left
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                if (rt.model().at(i).place == dest && screen_of(rt.model().at(i)).find("KEPT_12") != std::string::npos)
+                    rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
+            type("echo P=$(pwd)=\r");
+            ok(back && pump_until(8000, [&] { return shows("P=/tmp="); }), "keep there: ...the same shell, still in /tmp");
+            // done: end them there, and this machine's keeper
+            for (int guard = 0; guard < 6 && !at_place().empty(); ++guard) {
+                const SessionId s0 = at_place().front();
+                for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                    if (rt.model().at(i).sid == s0) rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
+                type("exit\r");
+                (void)pump_until(8000, [&] { return !rt.model().session(s0); });
+            }
+            if (const auto s2 = keep::status(kaddr); s2 && s2->pid > 0) (void)::kill(static_cast<pid_t>(s2->pid), SIGTERM);
+            rt.send(A::Msg{E{[cfg0, env0](A::Model& mm) { mm.cfg = cfg0; mm.env = env0; }}});
+            rt.tick();
+            ok(at_place().empty() && rt.model().tab_count() == tabs0, "keep there: its tabs ended there, every tab closed here");
+        }
     }
 
     // ═══ places: THP over the real ssh ═══════════════════════════════════════

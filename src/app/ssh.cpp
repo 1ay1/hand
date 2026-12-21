@@ -145,15 +145,23 @@ void start_ssh(Model& m, Session& se, const Host& h0, const std::string& cwd) {
     se.link.answered = false;
     if (m.cfg.demo) return;
     Host h = h0;
+    const bool keep = m.cfg.tabs_keep && m.env.keeper;
+    // ssh.keep_there: the shell runs in that machine's keeper -- reached by
+    // this one's, over ssh -- so closing hand, a reboot here or a dead
+    // network costs nothing there. A host with its own command or tunnels is
+    // plain ssh (they are this machine's to run); one without hand, too.
+    std::string place;
+    if (keep && m.cfg.ssh_keep_there && h.command.empty() && h.forwards.empty() && !m.ssh.not_there.contains(h.alias))
+        place = h.alias;
     // a folder there: cd into it, then the login shell (any login shell reads
     // this: sh's own words, the folder one quoted word)
     if (!cwd.empty() && h.command.empty())
         h.command = "exec sh -c 'cd \"$1\" 2>/dev/null; exec \"${SHELL:-sh}\" -l' sh " + remote::sh_quote(cwd);
     // the drain after this step runs it (fx::spawn builds ssh's argv); in the
     // keeper like any tab (tabs.keep): the connection outlives the window
-    se.launch = Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows},
+    se.launch = Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows, .cwd = place.empty() ? std::string{} : cwd},
                        .ssh = SshTarget{h, m.ssh.book, {.multiplex = m.cfg.ssh_multiplex, .keepalive = m.cfg.ssh_keepalive}},
-                       .keep = m.cfg.tabs_keep && m.env.keeper, .keep_address = m.env.keep_address};
+                       .keep = keep, .keep_address = m.env.keep_address, .place = place};
 }
 
 }  // namespace detail
@@ -471,8 +479,11 @@ App::Cmd App::update(Model& m, HostsLoaded h) {
     m.ssh.manager.ui.sel = std::clamp(m.ssh.manager.ui.sel, 0, std::max(n - 1, 0));
     // tabs already on a host the book knows take its notes (a prod mark)
     m.each_session([&](Session& se) {
-        if (se.remote)
+        if (se.remote) {
             if (const Host* b = m.ssh.book.find(se.remote->alias)) se.remote = *b;
+        } else if (!se.place.empty()) {   // a tab kept on a host, back from before the book was read
+            if (const Host* b = m.ssh.book.find(se.place)) se.remote = *b;
+        }
     });
     return probe_selected(m);
 }

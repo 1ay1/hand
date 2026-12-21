@@ -223,7 +223,7 @@ App::Cmd App::init(Model& m, const Flags& f) {
     if (m.tab().launch && m.tab().launch->keep && m.cfg.shell_cli.empty()) {
         m.first_launch = std::exchange(m.tab().launch, std::nullopt);
         m.tab().starting = true;   // keys typed meanwhile wait for whichever shell comes
-        cmds.push_back(Cmd::task(fx::kept_tabs, m.env.keep_address));
+        cmds.push_back(Cmd::task(fx::kept_tabs, m.env.keep_address, std::string{}));
     }
     cmds.push_back(SetTitle{"hand"});
     // the host book: prod marks and typed `ssh` on tabs need it before the hosts page ever opens
@@ -704,7 +704,25 @@ App::Cmd App::update(Model& m, Spawned s) {
         (void)se.term->unpack(s.pack);
         se.grid_key = 0;
     }
-    return probe_soon(m);   // the drain after this step sends what was typed meanwhile, and any new size
+    Cmd more;
+    if (!s.place.empty()) {
+        // its shell runs on the host, in the keeper there: no ssh of ours to
+        // drop or reconnect -- the keepers do that, and the tab just waits
+        se.place = s.place;
+        se.link.launched = false;
+        se.link.answered = true;
+        (void)se.term->feed("\x1b[2m\u21C4 kept on " + s.place + ": it lives on if hand closes, this machine restarts or the network drops\x1b[0m\r\n");
+        se.grid_key = 0;
+        // the host kept tabs of yours that no window shows (hand closed, a
+        // reboot here): they come back beside this one
+        more = Cmd::task(fx::kept_tabs, m.env.keep_address, s.place);
+    } else if (!s.note.empty() && se.remote) {
+        // not kept there: plain ssh, and the next tab to it goes straight there too
+        m.ssh.not_there[se.remote->alias] = s.note;
+        (void)se.term->feed("\x1b[2m\u21C4 not kept on " + se.remote->alias + " (" + s.note + "): an ssh tab instead\x1b[0m\r\n");
+        se.grid_key = 0;
+    }
+    return Cmd::batch(probe_soon(m), std::move(more));   // the drain after this step sends what was typed meanwhile, and any new size
 }
 
 App::Cmd App::update(Model& m, SpareReady s) {
@@ -720,6 +738,37 @@ App::Cmd App::update(Model& m, SpareReady s) {
 /// the last window's, still running -- come back, the first in the tab the
 /// window opened with; none: that tab starts its fresh shell now.
 App::Cmd App::update(Model& m, KeptTabs k) {
+    const auto adopt = [&](Session& se, const msg::KeptTab& t, Launch l) {
+        l.adopt = t.id;
+        l.place.clear();
+        l.ssh.reset();
+        se.launch = std::move(l);
+        se.place = t.place;
+        if (!t.title.empty()) se.title = t.title;
+        // a host's tab: the book's entry, so it is named for it and a new tab
+        // from it goes there too (ssh.follow)
+        if (!t.place.empty())
+            if (const Host* h = m.ssh.book.find(t.place)) se.remote = *h;
+    };
+    if (!k.place.empty()) {   // a tab at that host opened: the rest of its tabs come back beside it
+        std::size_t n = 0;
+        for (const msg::KeptTab& t : k.tabs) {
+            bool mine = false;   // taken by this window already (or on its way)
+            m.each_session([&](const Session& se) { mine = mine || (se.launch && se.launch->adopt == t.id); });
+            if (mine) continue;
+            Session se = spawn_session(m, "");
+            Launch l{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true, .keep_address = m.env.keep_address};
+            adopt(se, t, std::move(l));
+            (void)m.tabs.insert(m.active() + 1 + n, std::move(se));
+            ++n;
+        }
+        if (n == 0) return {};
+        fit(m);
+        m.toast.card = Toast{.title = n == 1 ? "a tab on " + k.place + " is back" : std::to_string(n) + " tabs on " + k.place + " are back",
+                             .body = "they kept running there", .kind = Toast::Kind::info};
+        ++m.toast.serial;
+        return {};
+    }
     std::optional<Launch> first = std::exchange(m.first_launch, std::nullopt);
     if (!first || m.tab_count() == 0) return {};
     Session& home = m.at(0);
@@ -728,12 +777,6 @@ App::Cmd App::update(Model& m, KeptTabs k) {
         if (home_free) home.launch = std::move(first);
         return {};
     }
-    const auto adopt = [&](Session& se, const msg::KeptTab& t, Launch l) {
-        l.adopt = t.id;
-        se.launch = std::move(l);
-        se.place = t.place;
-        if (!t.title.empty()) se.title = t.title;
-    };
     std::size_t i = 0;
     if (home_free) adopt(home, k.tabs[i++], *first);
     for (; i < k.tabs.size(); ++i) {
@@ -785,7 +828,7 @@ App::Cmd App::update(Model& m, Probed p) {
         if (Session* s = m.session(t.sid)) {
             s->proc = std::move(t.proc);
             s->proc_cwd = std::move(t.cwd);
-            if (s->link.launched) continue;   // a tab hand connected knows its host
+            if (s->link.launched || !s->place.empty()) continue;   // a tab hand connected (or kept on a host) knows its host
             if (t.launched && t.remote) {     // ssh is its program: a kept ssh tab this window adopted -- it can reconnect
                 s->link.launched = s->link.answered = true;
                 s->link.connected_at = link_clock(m);

@@ -4,6 +4,7 @@
 #include "fx.hpp"
 
 #include <hand/core/platform.hpp>
+#include <hand/core/keep.hpp>
 #include <hand/core/kept.hpp>
 #include <hand/core/shell.hpp>
 
@@ -13,7 +14,7 @@ namespace hand::fx {
 
 namespace {
 
-struct Started { PtyRef pty; bool reflow_aware = false; std::string pack; };
+struct Started { PtyRef pty; bool reflow_aware = false; std::string pack; std::string place, note; };
 
 /// A keeper tab, taken over: empty when it could not be had (the caller
 /// then starts its own -- a tab that does not outlive the window beats none).
@@ -35,6 +36,31 @@ Started start(Launch l, bool spare = false) {
     }
     PtySpec spec = std::move(l.spec);
     bool reflow_aware = false;
+    std::string note;
+    if (!l.place.empty() && l.ssh && l.keep) {
+        // the host's keeper: this one reaches it by ssh to the same
+        // destination (BatchMode: nobody here answers a password -- such a
+        // host is reached once with `hand keep --reach`), then opens the tab
+        // there: its login shell, in `spec.cwd` there
+        std::vector<std::string> dest;
+        ssh_destination(l.ssh->host, l.ssh->book, dest);
+        std::string why;
+        if (!dest.empty()) {
+            const std::string to = dest.back();
+            dest.pop_back();
+            dest.insert(dest.end(), {"-o", "BatchMode=yes"});
+            if (kept::reach(l.place, keep::ssh_recipe(to, dest), kept::Want{.address = l.keep_address}, &why)) {
+                Started st = take(kept::open(PtySpec{.cols = spec.cols, .rows = spec.rows, .cwd = spec.cwd},
+                                             kept::Want{.address = l.keep_address, .place = l.place}, &why), false);
+                if (st.pty) {
+                    st.place = l.place;
+                    return st;
+                }
+            }
+        }
+        note = why.empty() ? "it could not be reached" : why;
+        spec.cwd.clear();   // a folder there, not here: ssh's command carries it
+    }
     if (l.ssh) {
         // ssh_argv may create ssh's control-socket directory: built here, not in update
         const auto argv = ssh_argv(l.ssh->host, l.ssh->book, l.ssh->flags);
@@ -53,16 +79,18 @@ Started start(Launch l, bool spare = false) {
         reflow_aware = si.reflow_aware;
     }
     if (l.keep)
-        if (Started st = take(kept::open(spec, kept::Want{.address = l.keep_address, .ephemeral = spare}), reflow_aware); st.pty)
+        if (Started st = take(kept::open(spec, kept::Want{.address = l.keep_address, .ephemeral = spare}), reflow_aware); st.pty) {
+            st.note = std::move(note);
             return st;
-    return {PtyRef::make(spec), reflow_aware};
+        }
+    return {PtyRef::make(spec), reflow_aware, {}, {}, std::move(note)};
 }
 
 }  // namespace
 
 void spawn(Sink out, SessionId sid, Launch l) {
     Started st = start(std::move(l));
-    App::Spawned s{.sid = sid, .reflow_aware = st.reflow_aware, .pack = std::move(st.pack)};
+    App::Spawned s{.sid = sid, .reflow_aware = st.reflow_aware, .pack = std::move(st.pack), .place = std::move(st.place), .note = std::move(st.note)};
     if (st.pty) {
         s.kept = st.pty->is_kept();
         s.origin = st.pty->origin();
@@ -86,10 +114,11 @@ void pty_release(mayag::CoOwned<Pty> pty) { pty->end(); }   // closed, not detac
 void pty_claim(mayag::CoOwned<Pty> pty) { pty->claim(); }
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) { pty->checkpoint(at, std::move(pack)); }
 
-void kept_tabs(Sink out, std::string address) {
-    App::KeptTabs k;
+void kept_tabs(Sink out, std::string address, std::string place) {
+    App::KeptTabs k{.place = place};
     for (const kept::Row& r : kept::list(address))
-        if (!r.shown) k.tabs.push_back({.id = r.id, .title = r.title, .cwd = r.cwd, .program = r.program, .place = r.place});
+        if (!r.shown && (place.empty() || r.place == place))
+            k.tabs.push_back({.id = r.id, .title = r.title, .cwd = r.cwd, .program = r.program, .place = r.place});
     out.send(std::move(k));
 }
 

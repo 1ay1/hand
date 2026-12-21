@@ -159,6 +159,13 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
 - **Drops don't lose your place.** When a link dies the tab stays with its
   scrollback and reconnects by itself (1, 2, 4 … 30 s apart); `⏎` tries now.
   Like every tab, an ssh tab lives on in hand's keeper when the window closes.
+- **Tabs that live on the host.** When hand is installed there too (on its
+  PATH or in `~/.local/bin`), an ssh tab's shell runs in *that* machine's
+  keeper instead (`ssh.keep_there`, on with `tabs.keep`): closing hand, a
+  reboot here or a dead network cost nothing there, and connecting to the
+  host again brings its tabs back, screens and all. A host without hand, or
+  with its own command or tunnels, is a plain ssh tab. Key login only for
+  now; reach a password host once with `hand keep --reach <host>`.
 
 ## Keys
 

@@ -45,7 +45,7 @@ void pty_claim(mayag::CoOwned<Pty> pty);
 /// window starts from it (tabs.keep). No-op for a pty of this window's own.
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack);
 /// The keeper's tabs no window shows, as KeptTabs (none running: empty). A Cmd::task.
-void kept_tabs(Sink out, std::string address);
+void kept_tabs(Sink out, std::string address, std::string place);
 void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h);
 /// What runs in each tab now: the foreground process, (want_cwd: the shell
 /// never sent OSC 7) the shell's folder, and (watch_ssh) the destination of

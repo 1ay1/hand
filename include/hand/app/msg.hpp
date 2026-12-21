@@ -53,14 +53,18 @@ struct Exited { int code = 0; SessionId sid = kNoSession; };        ///< a pty's
 /// whether its shell rewraps its own prompt (fish with hand's integration).
 struct Spawned { SessionId sid = kNoSession; std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false;
                  bool kept = false; std::uint64_t origin = 0;   ///< a keeper tab, and the tab offset its first byte here has
-                 std::string pack; };   ///< a kept tab taken over: the screen it starts from (a toe pack; "": the prelude has it all)
+                 std::string pack;   ///< a kept tab taken over: the screen it starts from (a toe pack; "": the prelude has it all)
+                 std::string place;  ///< it runs at this place (Launch::place had)
+                 std::string note; };   ///< Launch::place not had: why (ssh runs here instead)
 /// The spare shell the warm effect started (Model::spare): for the next
 /// launch of the same program (empty pty: it did not start).
 struct SpareReady { std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; bool kept = false; };
 /// A tab the keeper holds that no window shows (tabs.keep): this window opens it.
 struct KeptTab { std::uint64_t id = 0; std::string title, cwd, program, place; };
-/// The keeper's free tabs, asked for at start: the last window's tabs, still running.
-struct KeptTabs { std::vector<KeptTab> tabs; };
+/// The keeper's free tabs, asked for at start: the last window's, still
+/// running. `place`: the free tabs at that place, asked for when a tab there
+/// opened (they come back with it: the far machine kept them).
+struct KeptTabs { std::vector<KeptTab> tabs; std::string place; };
 /// What runs in each tab now (the probe effect read it off the ptys).
 /// `remote`: the destination of an `ssh ...` in the foreground; `launched`:
 /// ssh is the tab's own program (no shell around it).

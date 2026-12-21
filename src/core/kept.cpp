@@ -72,8 +72,8 @@ constexpr std::size_t kCheckpointBacklog = 1u << 20;
 /// whether the keeper writes TabInfo with its length (an older one does
 /// not: keep_wire.hpp) -- read as each message arrives, so a hello can set it.
 template <class Done>
-bool until(ipc::Conn& c, thp::Decoder<thp::Down>& in, Done&& done, const bool* records = nullptr) {
-    const auto by = Clock::now() + std::chrono::milliseconds(kPatience);
+bool until(ipc::Conn& c, thp::Decoder<thp::Down>& in, Done&& done, const bool* records = nullptr, int patience = kPatience) {
+    const auto by = Clock::now() + std::chrono::milliseconds(patience);
     std::string buf;
     for (;;) {
         while (auto m = keep::ext::next(in, records == nullptr || *records))
@@ -184,10 +184,12 @@ std::optional<Taken> open(const PtySpec& spec, const Want& w, std::string* why) 
     }
     if (!send(l->conn, o)) return std::nullopt;
     std::optional<thp::Opened> opened;
+    // at a place, the far keeper starts it: a round trip over ssh, and maybe
+    // the far keeper itself first
     if (!until(l->conn, l->in, [&](const thp::Down& m) {
             if (const auto* x = std::get_if<thp::Opened>(&m); x && x->req == o.req) opened = *x;
             return opened.has_value();
-        }) || !opened) {
+        }, nullptr, w.place.empty() ? kPatience : 20000) || !opened) {
         if (why != nullptr) *why = "the keeper did not open the tab";
         return std::nullopt;
     }
@@ -222,6 +224,61 @@ std::vector<Row> list(const std::string& address) {
     }, &records);
     (void)send(c, thp::Bye{});
     return out;
+}
+
+bool reach(const std::string& place, const std::vector<std::string>& argv, const Want& w, std::string* why, int timeout_ms) {
+    namespace ext = keep::ext;
+    const auto fail = [&](std::string what) {
+        if (why != nullptr) *why = std::move(what);
+        return false;
+    };
+    if (!keep::ensure(w.address)) return fail("the keeper did not start");
+    ipc::Conn c = ipc::Conn::connect(w.address.empty() ? ipc::keep_address() : w.address);
+    // the places' news (x-hand-place), and no prompts: nobody here answers them
+    if (!c.ok() || !send(c, thp::Hello{.who = "hand reach", .caps = {std::string{ext::kCap}}}) || !send(c, ext::Reach{.name = place, .argv = argv}))
+        return fail("the keeper is not answering");
+    thp::Decoder<ext::Down> in;
+    bool records = true, up = false, said = false, places = false, trying = false;
+    std::string err;
+    const auto by = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    std::string buf;
+    while (!said) {
+        while (auto m = ext::next(in, records)) {
+            if (const auto* h = std::get_if<thp::Hello>(&*m)) {
+                records = ext::writes_records(*h);
+                places = h->cap(ext::kCap).has_value();
+                if (!places) return fail("the keeper predates places (it is replaced once its tabs are closed)");
+            } else if (const auto* e = std::get_if<thp::Error>(&*m); e && e->code == 4) {
+                err = e->text;
+                said = true;
+            } else if (const auto* p = std::get_if<ext::Places>(&*m)) {
+                for (const ext::PlaceInfo& i : p->list) {
+                    if (i.name != place) continue;
+                    using S = ext::PlaceInfo::State;
+                    // the news from before our reach may be an old drop: only
+                    // once it is trying again does "retrying" mean this try failed
+                    if (i.state == S::connecting) trying = true;
+                    if (i.state == S::up) up = said = true;
+                    else if (i.state == S::failed || (i.state == S::retrying && trying)) { err = i.detail; said = true; }
+                }
+            }
+            if (said) break;
+        }
+        if (said || in.bad()) break;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(by - Clock::now()).count();
+        if (left <= 0) {
+            err = "no answer from " + place + " in time";
+            break;
+        }
+        buf.clear();
+        if (c.read_wait(buf, static_cast<int>(left)) < 0) {
+            err = "the keeper went away";
+            break;
+        }
+        in.feed(buf);
+    }
+    (void)send(c, thp::Bye{});
+    return up || fail(err.empty() ? place + " could not be reached" : err);
 }
 
 std::string prelude(int slot) {

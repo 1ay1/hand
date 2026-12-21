@@ -34,6 +34,9 @@ struct SshModel {
     HostSources  sources;
     HostBook     book;      ///< loaded at start and whenever the page opens (the files can change)
     ManagerModel manager;
+    /// Hosts a tab could not be kept on (ssh.keep_there) this run, and why:
+    /// their tabs are plain ssh, without trying again each time.
+    std::map<std::string, std::string> not_there;
 };
 
 }  // namespace hand

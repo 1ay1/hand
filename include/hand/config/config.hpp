@@ -235,6 +235,7 @@ struct Config {
     bool  ssh_prod_guard = true;    ///< a prod host (by name or hosts.vibe) is marked in red on its tab and frame
     bool  ssh_reconnect = true;     ///< a dropped ssh tab reconnects by itself instead of closing
     bool  ssh_follow = true;        ///< a new tab / pane from an ssh tab is another shell on that host, in its folder
+    bool  ssh_keep_there = true;    ///< with tabs.keep: an ssh tab runs in the host's own keeper (hand there) and outlives everything here
 
     // not settings: launch options
     std::string shell;          ///< [main] shell (from the file)

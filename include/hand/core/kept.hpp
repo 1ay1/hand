@@ -62,6 +62,13 @@ struct Row {
 /// The keeper's tabs, without starting one (none running: empty).
 [[nodiscard]] std::vector<Row> list(const std::string& address = {});
 
+/// Have the keeper reach place `place` by `argv` (keep::ssh_recipe) and wait
+/// until it is up (true) or has failed (`why`: ssh's last words). Asks no
+/// questions: give ssh BatchMode, a password host is reached with
+/// `hand keep --reach` on a terminal. Up already: true at once.
+[[nodiscard]] bool reach(const std::string& place, const std::vector<std::string>& argv, const Want& w = {},
+                         std::string* why = nullptr, int timeout_ms = 25000);
+
 // ── for Pty (by slot) ───────────────────────────────────────────────────────
 [[nodiscard]] std::string prelude(int slot);
 void tee(int slot, std::string_view bytes);

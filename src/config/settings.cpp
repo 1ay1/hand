@@ -330,6 +330,8 @@ const std::vector<Row>& rows() {
          GET(c.ssh_reconnect), SET(c.ssh_reconnect = v > 0.5f)},
         {"ssh", "follow", "a new tab or pane from an ssh tab opens on the same host, in its folder", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.ssh_follow), SET(c.ssh_follow = v > 0.5f)},
+        {"ssh", "keep_there", "with tabs.keep, an ssh tab runs on the host itself (when hand is there): it survives closing hand, a reboot here and a dropped network",
+         Kind::toggle, 0, 1, 1, 0, "", 1, none, GET(c.ssh_keep_there), SET(c.ssh_keep_there = v > 0.5f)},
     };
     return r;
 }

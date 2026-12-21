@@ -83,6 +83,10 @@ struct Launch {
     /// ...an existing keeper tab to take over instead of starting `spec`
     /// (0: none) -- the last window's, still running.
     std::uint64_t            adopt = 0;
+    /// ...at this place (the keeper reaches it by `ssh`'s host; ssh.keep_there):
+    /// the program runs there, in that machine's keeper, and outlives this
+    /// window, this keeper and the network. Not had: `ssh` runs here instead.
+    std::string              place;
 };
 
 /// One tab: a shell on a pty, the screen toe keeps for it, and everything

@@ -149,4 +149,8 @@ int main(int argc, char** argv, std::string_view version = {});
 /// code ssh reads (0: answered).
 int askpass(int argc, char** argv);
 
+/// The command that reaches `dest` over ssh: `ssh <opts> -T <dest> -- hand keep --stdio`,
+/// with what keeps a link honest (keepalives) and nothing that forwards.
+[[nodiscard]] std::vector<std::string> ssh_recipe(const std::string& dest, const std::vector<std::string>& ssh_opts = {});
+
 }  // namespace hand::keep
