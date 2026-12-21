@@ -6,6 +6,7 @@
 #include "../cli.hpp"
 
 #include <cstdio>
+#include <string>
 
 namespace hand::cli::checks {
 
@@ -16,6 +17,7 @@ class Check {
         std::printf("  %s  %s\n", passed ? "ok  " : "FAIL", what);
         failures_ += passed ? 0 : 1;
     }
+    void operator()(bool passed, const std::string& what) { (*this)(passed, what.c_str()); }
     [[nodiscard]] int failures() const noexcept { return failures_; }
 
   private:
@@ -50,5 +52,6 @@ void keep(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< the keeper: tabs out
 void keep_robust(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ...and nothing a peer or a program does takes it down; upgrades in place
 void keep_places(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ...and relays other computers' tabs as its own (THP §11)
 void ssh(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ssh: the book, the hosts page, ssh tabs, reconnecting, following a host
+void ssh_live(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ...against a real machine (HAND_LIVE_SSH=host; skipped when unset)
 
 }  // namespace hand::cli::checks

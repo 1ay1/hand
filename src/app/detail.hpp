@@ -164,6 +164,11 @@ HostSources host_sources(const Model& m);
 HostEnv remote_env(const Model& m, const Host& h);
 /// The wall clock, in unix seconds (hosts' "last used").
 std::int64_t unix_now(const Model& m);
+/// Seconds since the run began, by the step clock: what an ssh tab's link
+/// schedules on (a drop, the next try, its countdown). Not m.time, which
+/// only moves with animation frames: an idle or hidden window draws none,
+/// and a dropped tab in it would never come due.
+double link_clock(const Model& m);
 /// The book as the hosts page shows it: every host, with its live tabs,
 /// link and tunnels.
 std::vector<mayag::dsl::SshHost> host_rows(const Model& m);

@@ -171,8 +171,8 @@ void remote(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermB
     const Host& r = *se.remote;
     if (se.link.dropped) {
         layers.push_back(connection_lost(c, "ssh", b, {.alias = r.alias, .command = ssh_command(r),
-                                                       .gone = m.time - se.link.dropped_at, .motion = m.cfg.motion,
-                                                       .retry_in = se.link.retry_at >= 0.0 ? se.link.retry_at - m.time : -1.0,
+                                                       .gone = link_clock(m) - se.link.dropped_at, .motion = m.cfg.motion,
+                                                       .retry_in = se.link.retry_at >= 0.0 ? se.link.retry_at - link_clock(m) : -1.0,
                                                        .attempt = se.link.attempts}));
     } else if (m.cfg.ssh_prod_guard && remote_env(m, r) == HostEnv::prod) {
         std::string who = (r.user.empty() ? "" : r.user + "@") + r.alias;

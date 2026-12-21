@@ -1,0 +1,546 @@
+// hand::cli::checks — ssh against a real machine: HAND_LIVE_SSH=<host>
+// (key login, hand on its PATH or in ~/.local/bin for the places half).
+// Skipped when unset: CI has no second computer.
+//
+//   the window: the hosts page probes the host (its shared connection, a
+//   round trip), connects it in a tab, a far shell answers; its folder
+//   (OSC 7) titles the tab, a new tab and a split follow it there, the size
+//   reaches the far pty, a dropped connection reconnects by itself in the
+//   same tab, a tunnel carries bytes, a logout closes the tab
+//
+//   places (THP over ssh): `hand keep --reach` with the stock recipe, a tab
+//   opened there, keys and size, history to a second window, the link killed
+//   mid-command resumes with what printed meanwhile, a window's handoff, a
+//   flood and a key's round trip, and ssh's password prompt in a window
+//
+// Never the user's own: this runs with HOME at a scratch folder (ssh's
+// shared connections live under it), its own keeper here, and ends what it
+// opened there. Linux only (it finds and kills its own ssh in /proc).
+
+#include "suites.hpp"
+#include "thp_win.hpp"
+
+#include "../../app/detail.hpp"
+#include "../../core/keep_relay.hpp"
+#include "../../view/view.hpp"
+#include <hand/core/keep.hpp>
+#include <hand/core/kept.hpp>
+#include <hand/core/platform.hpp>
+#include <hand/core/proc.hpp>
+#include <hand/core/pty.hpp>
+#include <hand/ssh/hosts.hpp>
+
+#include <mayag/core/target.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <string>
+#include <vector>
+
+#if MAYAG_OS_LINUX
+#include <csignal>
+#include <sys/types.h>
+#endif
+
+namespace hand::cli::checks {
+
+using namespace mayag;
+
+#if MAYAG_OS_LINUX
+namespace {
+
+using namespace thpw;
+namespace fs = std::filesystem;
+
+long long ms_since(Clock::time_point t0) {
+    return static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count());
+}
+
+/// /proc/N: its parent and its argv, NUL-separated
+struct ProcRow { pid_t pid = 0, ppid = 0; std::string cmd; };
+std::vector<ProcRow> procs() {
+    std::vector<ProcRow> r;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator("/proc", ec)) {
+        const std::string name = e.path().filename().string();
+        if (name.empty() || !std::ranges::all_of(name, [](char c) { return c >= '0' && c <= '9'; })) continue;
+        std::ifstream st(e.path() / "stat");
+        std::string s((std::istreambuf_iterator<char>(st)), std::istreambuf_iterator<char>());
+        const auto rp = s.rfind(')');
+        if (rp == std::string::npos) continue;
+        ProcRow p{.pid = static_cast<pid_t>(std::stoi(name))};
+        int pp = 0;
+        char state = 0;
+        if (std::sscanf(s.c_str() + rp + 1, " %c %d", &state, &pp) != 2) continue;
+        p.ppid = static_cast<pid_t>(pp);
+        std::ifstream f(e.path() / "cmdline", std::ios::binary);
+        p.cmd.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        r.push_back(std::move(p));
+    }
+    return r;
+}
+
+/// ssh's "Master running (pid=N)" for the shared connection to `dest`, under `home`
+pid_t master_pid(const std::string& home, const std::string& dest) {
+    const auto r = proc::run({"ssh", "-o", "ControlPath=" + home + "/.cache/hand/ssh/%C", "-O", "check", dest}, {}, 5000);
+    const auto at = r.err.find("pid=");
+    return at == std::string::npos ? 0 : static_cast<pid_t>(std::atoi(r.err.c_str() + at + 4));
+}
+
+std::string screen_of(const hand::Session& se) {
+    std::string s;
+    for (const auto& l : se.term->snapshot().lines) {
+        for (const auto& c : l.cells) s += c.text;
+        s += '\n';
+    }
+    return s;
+}
+
+}  // namespace
+#endif
+
+void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Check& ok) {
+    const char* want = std::getenv("HAND_LIVE_SSH");
+    if (want == nullptr || *want == '\0') return;   // no machine to talk to: nothing to say
+#if !MAYAG_OS_LINUX
+    ok(true, "ssh live: Linux only (it finds its own ssh in /proc)");
+#else
+    using A = hand::App;
+    using E = mayag::Edit<A::Model>;
+    using K = mayag::Key;
+    using S = ext::PlaceInfo::State;
+    const std::string dest = want;
+    const Mods cs{.shift = true, .ctrl = true};
+
+    // HOME at a scratch folder: the shared ssh connections this makes (and
+    // kills) are under it, never the ones the user's own hand window holds.
+    // ssh finds its keys and config by the passwd entry, not $HOME.
+    const std::string home0 = std::getenv("HOME") != nullptr ? std::getenv("HOME") : "";
+    const std::string scratch = (fs::temp_directory_path() / ("hand-live-" + std::to_string(self_pid()))).string();
+    fs::create_directories(scratch + "/home");
+    fs::create_directories(scratch + "/conf");
+    (void)::setenv("HOME", (scratch + "/home").c_str(), 1);
+    const std::string home = scratch + "/home";
+
+    // ═══ the window ══════════════════════════════════════════════════════════
+    {
+        hand::Host h0;
+        h0.alias = h0.hostname = dest;
+        hand::hosts_record_use(hand::HostSources{.store = scratch + "/conf/hosts.vibe"}, h0, 1000);
+        const hand::Config cfg0 = rt.model().cfg;
+        const auto env0 = rt.model().env;
+        rt.send(A::Msg{E{[&](A::Model& mm) {
+            mm.cfg.demo = false;
+            mm.cfg.tabs_keep = false;
+            mm.cfg.ssh_multiplex = true;
+            mm.cfg.ssh_reconnect = true;
+            mm.cfg.ssh_follow = true;
+            mm.cfg.shell_cli.clear();
+            mm.cfg.shell_args.clear();
+            mm.env.keeper = false;
+            mm.env.config_path = scratch + "/conf/hand.vibe";
+            mm.env.home = home0;   // ~/.ssh/config, read as the hosts page would
+        }}});
+        const auto pump_until = [&](int ms, const std::function<bool()>& done) {
+            const auto end = Clock::now() + std::chrono::milliseconds(ms);
+            do {
+                rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(20));
+                rt.tick();
+                if (done()) return true;
+            } while (Clock::now() < end);
+            return false;
+        };
+        const auto type = [&](const std::string& s) { rt.send(A::Msg{E{[s](A::Model& mm) { mm.tab().input += s; }}}); };
+        const auto shows = [&](const std::string& s) { return screen_of(rt.model().tab()).find(s) != std::string::npos; };
+        const auto dump = [&] { std::printf("    (screen:\n%s)\n", screen_of(rt.model().tab()).c_str()); };
+
+        // the hosts page: the book from hosts.vibe, the host probed
+        const std::size_t tabs0 = rt.model().tab_count();
+        rt.press_key(K::h, cs);
+        const bool listed = pump_until(5000, [&] { return rt.model().ssh.book.find(dest) != nullptr; });
+        rt.type("/" + dest);
+        const auto t_probe = Clock::now();
+        const bool probed = pump_until(25000, [&] {
+            const auto l = rt.model().ssh.manager.links.find(dest);
+            return l != rt.model().ssh.manager.links.end() && (l->second.state == dsl::SshHost::Link::up || l->second.state == dsl::SshHost::Link::down);
+        });
+        const auto& links = rt.model().ssh.manager.links;
+        const auto lk = links.find(dest);
+        const bool up = probed && lk->second.state == dsl::SshHost::Link::up;
+        ok(listed && up && lk->second.rtt_ms >= 0, "live: the hosts page lists " + dest + " and its probe finds it up, with a round trip");
+        if (lk != links.end()) std::printf("    (probe: %s, %d ms round trip, %lld ms with the login)\n", up ? "up" : lk->second.error.c_str(), lk->second.rtt_ms, ms_since(t_probe));
+        const pid_t master = master_pid(home, dest);
+        ok(master > 0, "live: ...and left a shared connection up (under this run's HOME)");
+
+        // connect: a new tab, the far shell answers
+        const auto t_conn = Clock::now();
+        rt.press_key(K::enter);
+        const bool answered = pump_until(15000, [&] { return rt.model().tab().remote && rt.model().tab().link.answered; });
+        const SessionId sid = rt.model().tab().sid;
+        ok(answered && rt.model().tab().remote->alias == dest && rt.model().tab_count() == tabs0 + 2,
+           "live: enter connects in a new tab and the far side answers");
+        if (answered) std::printf("    (first bytes after %lld ms, over the shared connection)\n", ms_since(t_conn));
+        type("echo LIVE_$((6*7)) R=$(uname -n)=\r");
+        const bool echoed = pump_until(8000, [&] { return shows("LIVE_42"); });
+        const std::string scr = screen_of(rt.model().tab());
+        std::string far;
+        if (const auto r = scr.rfind("R="); r != std::string::npos && scr.find("=", r + 2) != std::string::npos)
+            far = scr.substr(r + 2, scr.find('=', r + 2) - r - 2);
+        ok(echoed && !far.empty() && far != rt.model().env.host_name && far.find('$') == std::string::npos,
+           "live: typing runs on the far machine (" + far + "), its answer on the screen");
+        if (!echoed) dump();
+
+        // its folder (OSC 7, as a far shell with integration says it) titles the tab
+        type("cd /tmp && printf '\\033]7;file://%s%s\\033\\\\' \"$(uname -n)\" \"$PWD\"\r");
+        const bool cwd = pump_until(5000, [&] { return hand::detail::remote_cwd(rt.model(), rt.model().tab()) == "/tmp"; });
+        const auto ti = hand::view::tab_info(rt.model(), rt.model().active());
+        ok(cwd && ti.process == "ssh" && ti.host.find(dest) != std::string::npos, "live: the far shell's folder is the tab's, and the tab says where it is");
+        if (!cwd) std::printf("    (remote_cwd '%s', title '%s', host '%s')\n", hand::detail::remote_cwd(rt.model(), rt.model().tab()).c_str(), ti.title.c_str(), ti.host.c_str());
+
+        // the size reaches the far pty
+        {
+            const int c = rt.model().tab().term->cols(), r = rt.model().tab().term->rows();
+            type("echo SZ=$(stty size)=\r");
+            const std::string sz = "SZ=" + std::to_string(r) + " " + std::to_string(c) + "=";
+            ok(pump_until(5000, [&] { return shows(sz); }), "live: the far pty is the tab's size (" + std::to_string(c) + "x" + std::to_string(r) + ")");
+        }
+
+        // ctrl+shift+t: another shell there, in that folder; exit closes it
+        rt.press_key(K::t, cs);
+        const bool t2 = pump_until(15000, [&] { return rt.model().tab().sid != sid && rt.model().tab().remote && rt.model().tab().link.answered; });
+        type("echo P=$(pwd)=\r");
+        const bool there = t2 && pump_until(8000, [&] { return shows("P=/tmp="); });
+        ok(there, "live: ctrl+shift+t on it: another shell on that machine, in /tmp");
+        if (t2 && !there) dump();
+        const SessionId sid2 = rt.model().tab().sid;
+        type("exit\r");
+        ok(pump_until(8000, [&] { return !rt.model().session(sid2); }), "live: exit there closes that tab (a clean logout)");
+        for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+            if (rt.model().at(i).sid == sid) rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
+        rt.tick();
+
+        // a split: another shell there, beside it
+        rt.send(A::Msg{A::SplitPane{true}});
+        const bool sp = pump_until(15000, [&] { return rt.model().split() && rt.model().tab().sid != sid && rt.model().tab().remote && rt.model().tab().link.answered; });
+        type("echo SPLIT_$((5*5)) P=$(pwd)=\r");
+        ok(sp && pump_until(8000, [&] { return shows("SPLIT_25") && shows("P=/tmp="); }), "live: a split of it: a shell there, in /tmp, beside it");
+        const SessionId sid3 = rt.model().tab().sid;
+        type("exit\r");
+        ok(pump_until(8000, [&] { return !rt.model().session(sid3); }), "live: ...exit closes the pane");
+        rt.tick();
+
+        // the connection dies (the shared one, as a network would): the tab
+        // stays with its screen, and reconnects by itself
+        type("echo BEFORE_$((7*7))\r");
+        (void)pump_until(5000, [&] { return shows("BEFORE_49"); });
+        if (master > 0) (void)::kill(master, SIGKILL);
+        const auto t_drop = Clock::now();
+        const bool dropped = pump_until(10000, [&] { return rt.model().tab().link.dropped || rt.model().tab().link.attempts > 0 || !rt.model().tab().link.answered; });
+        ok(dropped && rt.model().tab().sid == sid && shows("BEFORE_49"), "live: the shared connection killed: the tab stays, its screen kept");
+        if (dropped) std::printf("    (noticed after %lld ms)\n", ms_since(t_drop));
+        else std::printf("    (link: dropped %d answered %d attempts %d)\n", rt.model().tab().link.dropped, rt.model().tab().link.answered, rt.model().tab().link.attempts);
+        const bool back = pump_until(20000, [&] { return !rt.model().tab().link.dropped && rt.model().tab().link.answered && rt.model().tab().sid == sid; });
+        type("echo AGAIN_$((8*8))\r");
+        const bool again = back && pump_until(8000, [&] { return shows("AGAIN_64"); });
+        ok(again, "live: ...and reconnects by itself, in the same tab, and types again");
+        if (back) std::printf("    (back %lld ms after the kill)\n", ms_since(t_drop));
+        if (!again) {
+            const auto& lk2 = rt.model().tab().link;
+            std::printf("    (link: dropped %d answered %d launched %d attempts %d retry_at %.2f now %.2f pty %d launch %d)\n", lk2.dropped, lk2.answered,
+                        lk2.launched, lk2.attempts, lk2.retry_at, hand::detail::link_clock(rt.model()), rt.model().tab().pty ? 1 : 0, rt.model().tab().launch ? 1 : 0);
+            dump();
+        }
+
+        // a tunnel: L<port> -> the far machine's own sshd, bytes through it
+        {
+            int port = 0;
+            for (int p = 41000 + self_pid() % 1000; p < 42999 && port == 0; ++p) {
+                bool known = true;
+                const auto ls = proc::tcp_listeners(&known);
+                if (std::ranges::none_of(ls, [&](const auto& l) { return l.port == p; })) port = p;
+            }
+            hand::Host th = h0;
+            th.alias = "live-tunnel";
+            th.source = hand::HostSource::saved;   // not in ~/.ssh/config: ssh is given its address
+            th.forwards = {"L" + std::to_string(port) + ":127.0.0.1:22"};
+            rt.send(A::Msg{E{[th](A::Model& mm) { mm.ssh.book.hosts.push_back(th); }}});
+            rt.send(A::Msg{A::ConnectHost{th}});
+            const bool tup = pump_until(15000, [&] { return rt.model().tab().remote && rt.model().tab().remote->alias == "live-tunnel" && rt.model().tab().link.answered; });
+            const SessionId ts = rt.model().tab().sid;
+            std::string banner;
+            for (int i = 0; i < 20 && banner.find("SSH-") == std::string::npos; ++i) {
+                (void)pump_until(150, [] { return false; });
+                const auto r = proc::run({"bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/" + std::to_string(port) + "; head -c 8 <&3"}, {}, 3000);
+                banner = r.out;
+            }
+            ok(tup && banner.rfind("SSH-", 0) == 0, "live: a tunnel (L" + std::to_string(port) + " -> its sshd) carries bytes: '" + banner.substr(0, 7) + "'");
+            if (!tup || banner.empty()) {
+                std::printf("    (tunnel tab up %d)\n", tup ? 1 : 0);
+                dump();
+            }
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)   // the hosts page: where tunnels show
+                if (rt.model().at(i).hosts) rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
+            rt.send(A::Msg{A::TunnelProbe{}});
+            const bool shown = pump_until(5000, [&] {
+                for (const auto& r : hand::detail::host_rows(rt.model()))
+                    if (r.alias == "live-tunnel") return !r.tunnel.empty() && r.tunnel[0] == dsl::SshHost::Tunnel::up;
+                return false;
+            });
+            ok(shown, "live: ...and the hosts page shows that tunnel up");
+            if (!shown)
+                for (const auto& r : hand::detail::host_rows(rt.model()))
+                    if (r.alias == "live-tunnel")
+                        std::printf("    (page open %d, ports known %d, connected %d, tunnel %d '%s')\n", rt.model().ssh.manager.open ? 1 : 0,
+                                    rt.model().ssh.manager.ports_known ? 1 : 0, r.connected ? 1 : 0, r.tunnel.empty() ? -1 : static_cast<int>(r.tunnel[0]),
+                                    r.tunnel_note.empty() ? "" : r.tunnel_note[0].c_str());
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                if (rt.model().at(i).sid == ts) rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
+            type("exit\r");
+            (void)pump_until(8000, [&] { return !rt.model().session(ts); });
+        }
+
+        // done: log out, close the hosts tab, put the shared connection away
+        for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+            if (rt.model().at(i).sid == sid) rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
+        type("exit\r");
+        (void)pump_until(8000, [&] { return !rt.model().session(sid); });
+        for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+            if (rt.model().at(i).hosts) {
+                rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});
+                break;
+            }
+        // (every one: opening the page probed whichever host it started on, too)
+        {
+            std::error_code dec;
+            for (const auto& e : fs::directory_iterator(home + "/.cache/hand/ssh", dec))
+                (void)proc::run({"ssh", "-o", "ControlPath=" + e.path().string(), "-O", "exit", "x"}, {}, 5000);
+        }
+        rt.send(A::Msg{E{[cfg0, env0](A::Model& mm) { mm.cfg = cfg0; mm.env = env0; }}});
+        rt.tick();
+        ok(rt.model().tab_count() == tabs0, "live: every tab it opened is closed again");
+    }
+
+    // ═══ places: THP over the real ssh ═══════════════════════════════════════
+    {
+        const std::string laddr = ipc::keep_address("keep-test-live-" + std::to_string(self_pid()));
+        // the stock recipe, as a user would: `hand keep --reach <host>`
+        const auto t_reach = Clock::now();
+        const auto rr = proc::run({self_exe(), "keep", "--address", laddr, "--reach", dest}, {}, 60000);
+        ok(rr.code == 0 && rr.out.find("up") != std::string::npos, "places: `hand keep --reach " + dest + "` (the stock ssh recipe) brings it up");
+        std::printf("    (%lld ms: %s%s)\n", ms_since(t_reach), rr.out.c_str(), rr.code == 0 ? "" : rr.err.c_str());
+        const auto st = keep::status(laddr);
+        const pid_t keeper = st ? static_cast<pid_t>(st->pid) : 0;
+
+        Win w = hello(laddr);
+        const Step wait = [&] { w.take_wait(5); };
+        (void)until(wait, {}, [&] { return w.place(dest).has_value() && w.last<thp::Tabs>() != nullptr; }, 5000);
+        ok(w.place(dest) && w.place(dest)->state == S::up, "places: a window sees it up (" + (w.place(dest) ? w.place(dest)->who : std::string{"?"}) + ")");
+
+        // a tab there: the far login shell
+        w.send(thp::Open{.req = 1, .cols = 80, .rows = 24, .place = dest});
+        (void)until(wait, {}, [&] { return has_opened(w, 1); }, 15000);
+        const thp::TabId l1 = opened(w, 1);
+        ok(l1 != thp::TabId::none, "places: a tab opens there (its login shell)");
+        w.send(thp::Attach{.tab = l1, .cols = 80, .rows = 24, .formats = {"vt"}});
+        const auto seen_text = [&](thp::TabId t) { return text_of(w.seen(t)); };
+        const auto k0 = Clock::now();
+        w.send(thp::In{.tab = l1, .data = {"echo THP_$((6*7)) R=$(uname -n)=\r"}});
+        const bool rt1 = until(wait, {}, [&] { return seen_text(l1).find("THP_42") != std::string::npos; }, 10000);
+        const std::string t1 = seen_text(l1);
+        const auto rp = t1.rfind("R=");
+        const std::string far = rp == std::string::npos ? std::string{} : t1.substr(rp + 2, t1.find('=', rp + 2) - rp - 2);
+        ok(rt1 && !far.empty() && far.find('$') == std::string::npos && far != rt.model().env.host_name,
+           "places: keys go there and its answer comes back (from " + far + ")");
+        if (rt1) std::printf("    (a command's answer in %lld ms)\n", ms_since(k0));
+        else std::printf("    (seen:\n%s)\n", seen_text(l1).c_str());
+        w.send(thp::Size{.tab = l1, .cols = 101, .rows = 31});
+        w.send(thp::In{.tab = l1, .data = {"echo SZ=$(stty size)=\r"}});
+        ok(until(wait, {}, [&] { return seen_text(l1).find("SZ=31 101=") != std::string::npos; }, 8000), "places: its size here is its size there (31x101)");
+
+        // history: a second window gets all of it
+        w.send(thp::In{.tab = l1, .data = {"seq 1 3000; echo SEQ_$((1+1))\r"}});
+        (void)until(wait, {}, [&] { return w.seen(l1).find("SEQ_2") != std::string::npos; }, 15000);
+        {
+            Win w2 = hello(laddr);
+            const Step wait2 = [&] { w2.take_wait(5); };
+            (void)until(wait2, {}, [&] { return w2.last<thp::Tabs>() != nullptr; }, 3000);
+            w2.send(thp::Attach{.tab = l1, .cols = 101, .rows = 31, .formats = {"vt"}});
+            const bool hist = until(wait2, {}, [&] {
+                const std::string t = text_of(w2.seen(l1), 101, 31);
+                return t.find("\n2999\n") != std::string::npos && t.find("SEQ_2") != std::string::npos;
+            }, 10000);
+            ok(hist, "places: a second window attaching gets its screen and history");
+            w2.send(thp::Detach{.tab = l1});
+            w2.send(thp::Bye{});
+            (void)w2.conn.flush();
+        }
+        // one window shows a tab at a time (§8): the first takes it back
+        w.send(thp::Attach{.tab = l1, .cols = 101, .rows = 31, .formats = {"vt"}});
+        w.send(thp::In{.tab = l1, .data = {"echo BACK_$((2+3))\r"}});
+        ok(until(wait, {}, [&] { return w.seen(l1).find("BACK_5") != std::string::npos; }, 8000), "places: ...and the first window takes it back");
+
+        // the link dies mid-command: it comes back, and what printed meanwhile arrives
+        {
+            const std::size_t before = w.seen(l1).size();
+            w.send(thp::In{.tab = l1, .data = {"sleep 2; echo AFTER_$((3*3))\r"}});
+            (void)until(wait, {}, [] { return false; }, 300);
+            pid_t ssh_pid = 0;
+            for (const auto& p : procs())
+                if (p.ppid == keeper && p.cmd.rfind("ssh", 0) == 0 && p.cmd.find(dest) != std::string::npos) ssh_pid = p.pid;
+            if (ssh_pid > 0) (void)::kill(ssh_pid, SIGKILL);
+            const auto t_kill = Clock::now();
+            const bool down = until(wait, {}, [&] { return w.place(dest) && w.place(dest)->state != S::up; }, 5000);
+            const bool back = until(wait, {}, [&] {
+                return w.place(dest) && w.place(dest)->state == S::up && w.seen(l1).find("AFTER_9") != std::string::npos;
+            }, 20000);
+            ok(ssh_pid > 0 && down && back, "places: ssh killed mid-command: the link came back by itself, and what printed meanwhile arrived");
+            std::printf("    (ssh %d killed; back and caught up %lld ms later)\n", static_cast<int>(ssh_pid), ms_since(t_kill));
+            if (!back) {
+                const auto pl = w.place(dest);
+                std::printf("    (down %d; place %d '%s'; AFTER_9 seen %d; tail:\n%s)\n", down ? 1 : 0, pl ? static_cast<int>(pl->state) : -1,
+                            pl ? pl->detail.c_str() : "", w.seen(l1).find("AFTER_9") != std::string::npos ? 1 : 0,
+                            text_of(w.seen(l1), 101, 31).substr(text_of(w.seen(l1), 101, 31).size() > 400 ? text_of(w.seen(l1), 101, 31).size() - 400 : 0).c_str());
+            }
+            const std::string since = w.seen(l1).substr(std::min(before, w.seen(l1).size()));
+            ok(back && since.find("\x1b" "c") == std::string::npos, "places: ...resumed at the byte: no reset, no redraw");
+        }
+
+        // a window takes it as the app does (handoff): a pty fd, straight through
+        {
+            std::string why;
+            auto h = kept::attach(static_cast<std::uint64_t>(l1), 101, 31, kept::kNothing, kept::Want{.address = laddr}, &why);
+            std::string seen;
+            bool talked = false;
+            if (h) {
+                Pty p{h->pty};
+                seen = p.prelude();
+                p.write("echo HANDOFF_$((40+2))\r");
+                const auto end = Clock::now() + std::chrono::seconds(8);
+                while (seen.find("HANDOFF_42") == std::string::npos && Clock::now() < end) {
+                    std::string got;
+                    if (!pty_read(p.fd(), got, 50)) break;
+                    p.tee(got);
+                    seen += got;
+                }
+                talked = seen.find("HANDOFF_42") != std::string::npos;
+            }   // detached: it stays there
+            ok(talked, "places: a window takes the tab (handoff) and talks to the far shell through it");
+            if (!h) std::printf("    (%s)\n", why.c_str());
+        }
+
+        // a flood there, and a key's round trip, through both keepers and ssh
+        {
+            constexpr int kLines = 300000;
+            std::string why;
+            auto h = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "seq", .args = {"1", std::to_string(kLines)}},
+                                kept::Want{.address = laddr, .place = dest}, &why);
+            std::size_t bytes = 0;
+            bool all = false;
+            const auto t0 = Clock::now();
+            bool eof = false;
+            std::string all_bytes;
+            if (h) {
+                Pty p{h->pty};
+                std::string tail = p.prelude();
+                all_bytes = tail;
+                bytes = tail.size();
+                const std::string last = std::to_string(kLines) + "\r";
+                const auto end = Clock::now() + std::chrono::seconds(40);
+                while (!all && Clock::now() < end) {
+                    std::string got;
+                    const bool alive = pty_read(p.fd(), got, 50);   // the last bytes come with the EOF
+                    p.tee(got);
+                    bytes += got.size();
+                    all_bytes += got;
+                    tail += got;
+                    if (tail.size() > 64) tail.erase(0, tail.size() - 64);
+                    all = tail.find(last) != std::string::npos;
+                    if (!alive) { eof = true; break; }
+                }
+            }
+            const double secs = std::chrono::duration<double>(Clock::now() - t0).count();
+            ok(all, "places: a flood there (seq 1 " + std::to_string(kLines) + ") arrives whole in a window here");
+            if (!all) {
+                std::string esc;
+                for (const char ch : all_bytes.substr(all_bytes.size() > 120 ? all_bytes.size() - 120 : 0))
+                    esc += ch == '\r' ? std::string{"\\r"} : ch == '\n' ? std::string{"\\n"} : ch == '\x1b' ? std::string{"\\e"} : std::string(1, ch);
+                const std::string scr = text_of(all_bytes);
+                std::printf("    (eof %d, %zu bytes, prelude-reset %d, final screen has it %d; last bytes: %s)\n", eof ? 1 : 0, bytes,
+                            all_bytes.find("\x1b" "c") != std::string::npos ? 1 : 0, scr.find(std::to_string(kLines)) != std::string::npos ? 1 : 0, esc.c_str());
+            }
+            const auto t_raw = Clock::now();
+            const auto raw = proc::run({"ssh", "-T", dest, "seq", "1", std::to_string(kLines)}, {}, 30000);
+            const double raw_s = std::chrono::duration<double>(Clock::now() - t_raw).count();
+            std::printf("    (%.1f MB in %.0f ms through the relay; plain `ssh %s seq` %.1f MB in %.0f ms, login included)\n",
+                        static_cast<double>(bytes) / 1e6, secs * 1e3, dest.c_str(), static_cast<double>(raw.out.size()) / 1e6, raw_s * 1e3);
+            if (!h) std::printf("    (%s)\n", why.c_str());
+
+            auto c = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "cat"}, kept::Want{.address = laddr, .place = dest}, &why);
+            if (c) {
+                Pty p{c->pty};
+                (void)p.prelude();
+                std::vector<long long> us;
+                for (int i = 0; i < 20; ++i) {
+                    const char k = static_cast<char>('a' + i);
+                    std::string echo;
+                    const auto kt = Clock::now();
+                    p.write(std::string(1, k));
+                    while (echo.find(k) == std::string::npos && Clock::now() - kt < std::chrono::seconds(3)) {
+                        std::string got;
+                        if (!pty_read(p.fd(), got, 50)) break;
+                        p.tee(got);
+                        echo += got;
+                    }
+                    if (echo.find(k) != std::string::npos)
+                        us.push_back(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - kt).count());
+                }
+                std::ranges::sort(us);
+                ok(us.size() == 20, "places: keys typed into a tab there echo back, every one");
+                if (!us.empty()) std::printf("    (key to echo: median %lld us, worst %lld us, over 20 keys)\n", us[us.size() / 2], us.back());
+                p.end();
+            }
+        }
+
+        // ssh's password prompt, in a window (askpass), and a wrong answer
+        {
+            w.prompts.clear();
+            w.send(ext::Reach{.name = "live-pw", .argv = keep::ssh_recipe(dest, {"-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password",
+                                                                                 "-o", "NumberOfPasswordPrompts=1"})});
+            const auto asked = [&] { return std::ranges::any_of(w.prompts, [](const ext::Prompt& p) { return p.done == 0; }); };
+            const bool q = until(wait, {}, [&] { return asked() || (w.place("live-pw") && w.place("live-pw")->state == S::failed); }, 15000);
+            if (q && asked()) {
+                const ext::Prompt p = *std::ranges::find_if(w.prompts, [](const ext::Prompt& x) { return x.done == 0; });
+                ok(p.kind == ext::Asking::secret && p.text.find("assword") != std::string::npos, "places: ssh's password prompt reaches the window, as a secret ('" + p.text + "')");
+                w.send(ext::Answer{.id = p.id, .text = "not-the-password"});
+                const bool refused = until(wait, {}, [&] { return w.place("live-pw") && w.place("live-pw")->state == S::failed; }, 15000);
+                ok(refused && w.place("live-pw")->detail.find("denied") != std::string::npos,
+                   "places: ...a wrong answer fails it in ssh's words: '" + (w.place("live-pw") ? w.place("live-pw")->detail : std::string{}) + "'");
+            } else {
+                ok(false, "places: ssh's password prompt reaches the window");
+                if (const auto pl = w.place("live-pw")) std::printf("    (live-pw: %s)\n", pl->detail.c_str());
+            }
+            w.send(ext::Leave{.name = "live-pw"});
+        }
+
+        // done: end what it opened there, leave, and the far keeper has nothing of ours
+        for (const auto& t : w.tabs_at(dest)) w.send(thp::End{.tab = thp::TabId{t.id}});
+        const bool ended = until(wait, {}, [&] { return w.tabs_at(dest).empty(); }, 8000);
+        w.send(ext::Leave{.name = dest});
+        (void)until(wait, {}, [&] { return !w.place(dest); }, 5000);
+        w.send(thp::Bye{});
+        (void)w.conn.flush();
+        ok(ended, "places: closing its tabs here ends them there");
+    }
+
+    (void)::setenv("HOME", home0.c_str(), 1);
+    std::error_code ec;
+    fs::remove_all(scratch, ec);
+#endif
+}
+
+}  // namespace hand::cli::checks

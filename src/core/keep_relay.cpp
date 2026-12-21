@@ -1081,8 +1081,12 @@ std::vector<std::string> ssh_recipe(const std::string& dest, const std::vector<s
     argv.insert(argv.end(), ssh_opts.begin(), ssh_opts.end());
     argv.push_back(dest);
     argv.emplace_back("--");
-    // a login shell: hand is often in ~/.local/bin, which only a profile puts on PATH
-    argv.emplace_back("sh -lc 'exec hand keep --stdio'");
+    // a login shell for the user's PATH; hand is often in ~/.local/bin, which
+    // not every profile adds (a real one did not), so it is added here too.
+    // Not there at all: say so in words, not as "exec: hand: not found".
+    argv.emplace_back("sh -lc 'PATH=\"$PATH:$HOME/.local/bin:$HOME/bin\"; "
+                      "command -v hand >/dev/null || { echo \"hand is not installed there\" >&2; exit 127; }; "
+                      "exec hand keep --stdio'");
     return argv;
 }
 

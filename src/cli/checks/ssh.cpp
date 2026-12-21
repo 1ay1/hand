@@ -228,17 +228,20 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
     ok(!rt.model().tab().link.dropped && rt.model().tab().sid == gpu_sid, "enter reconnects, in the same tab");
     {   // ...and by itself: a scheduled try that fails backs off, one that holds resets
         const auto drop = [&](double up_for) {
-            rt.send(A::Msg{E{[up_for](A::Model& m) { m.tab().link.connected_at = m.time - up_for; }}});
+            rt.send(A::Msg{E{[up_for](A::Model& m) { m.tab().link.connected_at = hand::detail::link_clock(m) - up_for; }}});
             rt.send(A::Msg{A::Exited{255, rt.model().tab().sid}});
         };
         drop(60.0);
-        const double first = rt.model().tab().link.retry_at - rt.model().time;
+        const double first = rt.model().tab().link.retry_at - hand::detail::link_clock(rt.model());
         ok(rt.model().tab().link.dropped && first > 0.5 && first < 1.5, "a drop schedules a reconnect in about a second");
-        rt.send(A::Msg{E{[](A::Model& m) { m.time = m.tab().link.retry_at + 0.01; }}});
-        rt.send(A::Msg{A::RetryTick{}});
+        // no frames meanwhile (an idle or hidden window draws none): it comes due by the clock anyway
+        const bool frames_were = rt.host().frames_on();
+        rt.send(A::Msg{E{[](A::Model& m) { m.tab().link.retry_at = hand::detail::link_clock(m) + 0.05; }}});
+        (void)rt.settle([](const A::Model& m) { return !m.tab().link.dropped; }, std::chrono::milliseconds(3000));
         ok(!rt.model().tab().link.dropped, "when it is due, it reconnects by itself (a live terminal: a password prompt works)");
+        if (rt.model().tab().link.dropped) std::printf("    (frames were %d)\n", frames_were ? 1 : 0);
         drop(1.0);
-        const double second = rt.model().tab().link.retry_at - rt.model().time;
+        const double second = rt.model().tab().link.retry_at - hand::detail::link_clock(rt.model());
         ok(rt.model().tab().link.attempts == 1 && second > 1.5 && second < 2.5, "a try that fails backs off (2 s, then 4, 8 ...)");
         rt.press_key(K::enter);
         rt.tick();

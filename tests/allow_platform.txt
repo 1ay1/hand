@@ -19,6 +19,11 @@ src/cli/checks/keep_robust.cpp: 4
 # bridge process in /proc and kills it, as a dying network would.
 src/cli/checks/keep_places.cpp: 4
 
+# ssh against a real machine (HAND_LIVE_SSH; skipped otherwise): Linux
+# only -- it finds its own ssh in /proc and kills it, as a dying network
+# would, and points HOME at a scratch folder for ssh's shared connections.
+src/cli/checks/ssh_live.cpp: 3
+
 # The pty self-test: on Windows the child is hand's own --emit-red (conhost
 # re-renders shell output); POSIX-only checks of signals inherited across exec.
 src/cli/checks/pty.cpp: 2

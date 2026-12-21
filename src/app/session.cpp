@@ -505,10 +505,11 @@ App::Cmd App::update(Model& m, Exited e) {
         se && se->link.launched && se->remote && e.code == 255 && m.cfg.ssh_reconnect) {
         // a link that was up a while dropped: the schedule starts over; one that
         // died within seconds of a try: that try failed, back off
-        const bool was_up = m.time - se->link.connected_at > 10.0;
+        const double now = link_clock(m);
+        const bool was_up = now - se->link.connected_at > 10.0;
         se->link.attempts = was_up ? 0 : se->link.attempts + 1;
-        se->link.retry_at = m.time + Remote::backoff(se->link.attempts);
-        if (was_up || se->link.dropped_at < 0.0) se->link.dropped_at = m.time;   // "how long" counts from the first drop, across failed tries
+        se->link.retry_at = now + Remote::backoff(se->link.attempts);
+        if (was_up || se->link.dropped_at < 0.0) se->link.dropped_at = now;   // "how long" counts from the first drop, across failed tries
         se->link.dropped = true;
         se->pty.reset();
         se->kept = false;
@@ -787,7 +788,7 @@ App::Cmd App::update(Model& m, Probed p) {
             if (s->link.launched) continue;   // a tab hand connected knows its host
             if (t.launched && t.remote) {     // ssh is its program: a kept ssh tab this window adopted -- it can reconnect
                 s->link.launched = s->link.answered = true;
-                s->link.connected_at = m.time;
+                s->link.connected_at = link_clock(m);
             }
             // the book's entry when it has one (prod marks, the hosts page's counts)
             if (t.remote)

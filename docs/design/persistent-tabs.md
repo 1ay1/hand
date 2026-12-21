@@ -472,10 +472,19 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
 - **Upgrade in place.** The link to dev, its command's pid and stderr, and
   every tab's socket ride through exec with the rest; dev never notices.
 - **Commands.** `hand keep --reach dev [-- CMD...]` (asks on this tty if
-  ssh needs it, waits until up or failed), `--leave dev`, `--status`.
+  ssh needs it, waits until up or failed), `--leave dev`, `--status`. The
+  stock recipe runs `sh -lc` there with `~/.local/bin` and `~/bin` added
+  to PATH (a real login profile did not add them), and says "hand is not
+  installed there" rather than `exec: hand: not found`.
 - **Measured** (Dev build, -O0, loopback): key to echo through both
   keepers and the bridge ~50 µs; a 2.7 MB flood ~40 MB/s end to end, which
-  is far above any ssh link.
+  is far above any ssh link. Over a real LAN ssh (gigabit, Dev build):
+  `--reach` up in ~0.6 s, key to echo ~1.2 ms median, `seq 1 300000`
+  (2.4 MB) in ~220 ms -- faster than a plain `ssh host seq` with its login.
+- **Against a real machine:** `HAND_LIVE_SSH=<host> HAND_ONLY_SUITE=24
+  hand --headless --last-resort` (key login; hand on its PATH or in
+  `~/.local/bin`). It runs with HOME at a scratch folder, so it never
+  touches the shared ssh connections a running hand holds.
 
 Not yet: the window UI (chip, prompt sheet, *New tab on…*; today a new
 window adopts relayed tabs like any free tab, titled `dev · …`),

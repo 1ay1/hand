@@ -60,6 +60,8 @@ HostEnv remote_env(const Model& m, const Host& h) {
 
 std::int64_t unix_now(const Model& m) { return m.wall_ms / 1000; }
 
+double link_clock(const Model& m) { return std::chrono::duration<double>(m.now - m.began).count(); }
+
 std::string remote_cwd(const Model& m, const Session& se) {
     if (!se.remote || !se.term) return {};
     // the far shell's OSC 7 names its machine; an older one from the local
@@ -138,7 +140,7 @@ std::vector<SshHost> host_rows(const Model& m) {
 }
 
 void start_ssh(Model& m, Session& se, const Host& h0, const std::string& cwd) {
-    se.link.connected_at = m.time;
+    se.link.connected_at = link_clock(m);
     se.link.dropped = false;
     se.link.answered = false;
     if (m.cfg.demo) return;
@@ -453,7 +455,7 @@ App::Cmd App::update(Model& m, Reconnect r) {
 App::Cmd App::update(Model& m, RetryTick) {
     std::vector<SessionId> due;
     m.each_session([&](const Session& se) {
-        if (se.link.dropped && se.link.retry_at >= 0.0 && m.time >= se.link.retry_at && !se.pty && !se.launch && !se.starting)
+        if (se.link.dropped && se.link.retry_at >= 0.0 && link_clock(m) >= se.link.retry_at && !se.pty && !se.launch && !se.starting)
             due.push_back(se.sid);
     });
     std::vector<Cmd> cmds;
