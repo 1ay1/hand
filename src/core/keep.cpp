@@ -8,6 +8,7 @@
 #include <hand/core/ring.hpp>
 
 #include <toe/term/pack.hpp>
+#include <toe/term/snapshot.hpp>
 #include <toe/term/update.hpp>
 #include <toe/thp/thp.hpp>
 
@@ -16,9 +17,12 @@
 #include <algorithm>
 #include <chrono>
 #include <csignal>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <exception>
 #include <map>
 #include <optional>
 #include <string_view>
@@ -26,27 +30,81 @@
 #include <variant>
 #include <vector>
 
+#if !MAYAG_OS_WINDOWS
+#include <cerrno>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#if MAYAG_OS_LINUX
+#include <sys/mman.h>
+#endif
+#endif
+
 namespace hand::keep {
 
 namespace {
 
 using namespace toe::thp;
 using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
 
 constexpr std::string_view kPack = "x-toe-pack-1";
+constexpr std::string_view kVt = "vt";
 constexpr std::size_t kChunk = 64u << 10;        ///< one `out` frame at most
-constexpr std::size_t kQueued = 256u << 10;      ///< a link's socket backlog before we stop feeding it
+constexpr std::size_t kQueued = 256u << 10;      ///< a link's socket backlog before we stop feeding it output
+constexpr std::size_t kBacklog = 64u << 20;      ///< ...and before we drop it: it stopped reading altogether
 constexpr std::uint64_t kWindow = 1u << 20;      ///< §7 default flow window
-constexpr auto kProbe = std::chrono::milliseconds(1000);
+constexpr std::size_t kMaxLinks = 256;
+constexpr std::size_t kMaxTabs = 1024;
+constexpr std::size_t kMaxLayouts = 64;
+constexpr std::size_t kMaxLayout = 1u << 20;
+constexpr std::size_t kInputCap = 4u << 20;      ///< input queued for a program that is not reading
+constexpr std::uint16_t kMaxCols = 2000, kMaxRows = 1000;   ///< a grid a peer may ask for (~48 MB of cells)
+constexpr auto kProbe = 1000ms;
+constexpr auto kGreet = 5s;                      ///< a link that has not said hello by then is not THP
+constexpr auto kGrace = 3s;                      ///< SIGHUP -> SIGKILL; a closed tty -> reported anyway
+constexpr auto kReapPoll = 20ms;
+#if !MAYAG_OS_WINDOWS
+constexpr auto kSettle = 3s;                     ///< a changed binary must sit still this long
+constexpr auto kVerify = 10s;                    ///< the new binary's dry run, at most
+#endif
+constexpr std::uint32_t kStateMagic = 0x504b4e48u;   // "HNKP"
+constexpr std::uint32_t kStateFormat = 1;
 
 using LinkId = std::uint64_t;
+
+/// SIGUSR2: `hand keep --upgrade` asks. A flag the loop reads (poll wakes
+/// with EINTR; at worst the next probe, a second later, sees it).
+volatile std::sig_atomic_t g_upgrade_asked = 0;
+#if !MAYAG_OS_WINDOWS
+void on_usr2(int) { g_upgrade_asked = 1; }
+#endif
+
+/// hand's version, as `hand keep` was started (an upgraded image says its own).
+std::string g_version;
+
+std::uint16_t clamp_cols(std::uint16_t c) { return c == 0 ? 80 : std::min(c, kMaxCols); }
+std::uint16_t clamp_rows(std::uint16_t r) { return r == 0 ? 24 : std::min(r, kMaxRows); }
+
+std::uint64_t unix_now() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                                          std::chrono::system_clock::now().time_since_epoch())
+                                          .count());
+}
 
 /// One tab: a program on a pty, the output it has made, and what covers it.
 struct Tab {
     TabId id{};
     std::unique_ptr<Pty> pty;
-    bool alive = true;
-    std::int32_t code = 0;
+    bool alive = true;      ///< output may still come
+    bool reaped = false;    ///< the exit is known (`code`); the pid is no longer ours to signal
+    bool hung_up = false;   ///< ended by `end` (or its link): SIGHUP sent, SIGKILL after kGrace
+    bool killed = false;
+    bool gave_up = false;   ///< the tty closed but the program did not exit in time: told as ended
+    std::optional<Clock::time_point> dying_since;
+    std::int32_t code = -1;
     std::uint16_t cols = 80, rows = 24;
     std::string program, title, cwd;
     // output: the shared ring holds [ring.first(), ring.end()); the keeper
@@ -62,6 +120,7 @@ struct Tab {
     std::optional<toe::term::Model> model;
     // ephemeral: ended when the link that opened it goes, unless claimed
     std::optional<LinkId> ephemeral_of;
+    std::string inq;   ///< input the pty has not taken yet (never a blocking write)
 
     [[nodiscard]] std::uint64_t end() const noexcept { return ring.end(); }
     /// The ring from `from`, at most n bytes ("" if it is gone).
@@ -72,6 +131,9 @@ struct Tab {
     }
     /// What the keeper can still replay from: the window may have lapped `base`.
     [[nodiscard]] std::uint64_t held() const noexcept { return std::max(base, ring.first()); }
+    /// Gone for good: links are told `ended` (after the last of the output).
+    [[nodiscard]] bool finished() const noexcept { return !alive && (reaped || gave_up); }
+    [[nodiscard]] pid_t pid() const noexcept { return pty && !reaped ? pty->pid() : -1; }
 };
 
 /// A tab as one link shows it.
@@ -80,6 +142,8 @@ struct Shown {
     std::uint64_t sent = 0;    ///< the next offset this link gets
     std::uint64_t acked = 0;   ///< what it has processed
     bool handed = false;       ///< it reads the pty itself: nothing to send
+    bool packs = false;        ///< it reads x-toe-pack-1 snapshots (else `vt`)
+    bool resync = false;       ///< it fell too far behind: a fresh snapshot, then on from there (§7)
 };
 
 struct Link {
@@ -92,6 +156,8 @@ struct Link {
     std::string who;
     std::uint64_t window = kWindow;
     std::vector<Shown> shown;
+    Clock::time_point born = Clock::now();
+    const char* why = nullptr;   ///< what closed it (for the log)
 
     [[nodiscard]] Shown* showing(TabId t) {
         for (Shown& s : shown)
@@ -100,9 +166,133 @@ struct Link {
     }
     template <Message M>
     void send(const M& m) {
-        if (!closed && !conn.send(encode(m))) closed = true;
+        if (closed) return;
+        if (!conn.send(encode(m))) close("its socket broke");
+        else if (conn.queued() > kBacklog) close("it stopped reading");
+    }
+    void close(const char* w) {
+        if (!closed) why = w;
+        closed = true;
     }
 };
+
+// ── the state an upgrade carries through exec ─────────────────────────────
+// THP's own codec (wire::put / wire::Reader): fields in order, a missing
+// tail reads as defaults, so a newer binary reads an older state as it is.
+
+struct SavedShown {
+    std::uint64_t tab = 0, sent = 0, acked = 0;
+    std::uint8_t handed = 0, packs = 0, resync = 0;
+    auto fields(this auto& s) { return std::tie(s.tab, s.sent, s.acked, s.handed, s.packs, s.resync); }
+};
+struct SavedLink {
+    std::uint64_t id = 0;
+    std::int64_t fd = -1;
+    std::string unsent, pending, who;
+    std::uint8_t greeted = 0, quiet = 0;
+    std::uint64_t window = kWindow;
+    std::vector<SavedShown> shown;
+    auto fields(this auto& s) {
+        return std::tie(s.id, s.fd, s.unsent, s.pending, s.who, s.greeted, s.quiet, s.window, s.shown);
+    }
+};
+struct SavedTab {
+    std::uint64_t id = 0;
+    std::int64_t pty_fd = -1;
+    std::int32_t pid = -1;   ///< -1 once reaped: never signalled again
+    std::uint8_t alive = 1, reaped = 0, hung_up = 0, killed = 0, gave_up = 0;
+    std::int64_t dying_ms = -1;   ///< how long it has been dying (-1: it is not)
+    std::int32_t code = -1;
+    std::uint16_t cols = 80, rows = 24;
+    std::string program, title, cwd;
+    std::int64_t ring_fd = -1;
+    std::uint64_t base = 0, handed = 0, at = 0, ephemeral_of = 0;
+    std::string pack, inq;
+    auto fields(this auto& s) {
+        return std::tie(s.id, s.pty_fd, s.pid, s.alive, s.reaped, s.hung_up, s.killed, s.gave_up, s.dying_ms, s.code,
+                        s.cols, s.rows, s.program, s.title, s.cwd, s.ring_fd, s.base, s.handed, s.at, s.ephemeral_of,
+                        s.pack, s.inq);
+    }
+};
+struct SavedLayout {
+    std::string who, data;
+    auto fields(this auto& s) { return std::tie(s.who, s.data); }
+};
+struct Saved {
+    std::uint32_t magic = 0, format = 0;
+    std::string address, place, who, exe, log;
+    std::uint64_t ring = 0;
+    std::int32_t linger_ms = 0;
+    std::uint8_t auto_upgrade = 0;
+    std::int64_t listen_fd = -1, lock_fd = -1;
+    std::string listen_path;
+    std::uint64_t next_tab = 1, next_link = 1, generation = 1, since = 0;
+    std::vector<SavedTab> tabs;
+    std::vector<SavedLink> links;
+    std::vector<SavedLayout> layouts;
+    std::vector<std::int32_t> graves;
+    auto fields(this auto& s) {
+        return std::tie(s.magic, s.format, s.address, s.place, s.who, s.exe, s.log, s.ring, s.linger_ms, s.auto_upgrade,
+                        s.listen_fd, s.lock_fd, s.listen_path, s.next_tab, s.next_link, s.generation, s.since, s.tabs,
+                        s.links, s.layouts, s.graves);
+    }
+};
+
+/// Read the whole of a state fd (from offset 0) and decode it.
+std::optional<Saved> load_state(int fd, std::string* why) {
+#if MAYAG_OS_WINDOWS
+    (void)fd;
+    if (why != nullptr) *why = "not on Windows";
+    return std::nullopt;
+#else
+    std::string blob;
+    char buf[65536];
+    for (off_t at = 0;;) {
+        const ssize_t n = ::pread(fd, buf, sizeof buf, at);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) {
+            if (why != nullptr) *why = std::string{"the state could not be read: "} + std::strerror(errno);
+            return std::nullopt;
+        }
+        if (n == 0) break;
+        blob.append(buf, static_cast<std::size_t>(n));
+        at += n;
+    }
+    Saved s;
+    wire::Reader r{blob};
+    r.get(s);
+    if (!r.ok() || s.magic != kStateMagic) {
+        if (why != nullptr) *why = "not a keeper's state";
+        return std::nullopt;
+    }
+    if (s.format > kStateFormat) {
+        if (why != nullptr) *why = "a newer keeper's state (format " + std::to_string(s.format) + ")";
+        return std::nullopt;
+    }
+    return s;
+#endif
+}
+
+#if !MAYAG_OS_WINDOWS
+/// A changed binary: what it was when this image started, to compare.
+struct Stamp {
+    std::uint64_t dev = 0, ino = 0, size = 0;
+    std::int64_t mtime_ns = 0;
+    bool ok = false;
+    friend bool operator==(const Stamp&, const Stamp&) = default;
+};
+Stamp stamp(const std::string& path) {
+    struct stat st{};
+    if (path.empty() || ::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & S_IXUSR) == 0) return {};
+#if MAYAG_OS_APPLE
+    const auto& m = st.st_mtimespec;
+#else
+    const auto& m = st.st_mtim;
+#endif
+    return Stamp{static_cast<std::uint64_t>(st.st_dev), static_cast<std::uint64_t>(st.st_ino), static_cast<std::uint64_t>(st.st_size),
+                 static_cast<std::int64_t>(m.tv_sec) * 1'000'000'000 + m.tv_nsec, true};
+}
+#endif
 
 }  // namespace
 
@@ -112,15 +302,130 @@ struct Keeper::Impl {
     std::vector<Link> links;
     std::vector<Tab> tabs;
     std::map<std::string, std::string> layouts;   ///< by the terminal's `who`
+    std::vector<pid_t> graves;                     ///< programs of tabs gone, not yet reaped
     std::uint64_t next_tab = 1;
     LinkId next_link = 1;
+    std::uint64_t generation = 1;
+    std::uint64_t since = unix_now();
     Clock::time_point idle_since = Clock::now();
     Clock::time_point probe_at = Clock::now() + kProbe;
     std::string scratch;
+    std::FILE* log = nullptr;
+    std::string refused;   ///< the last upgrade this keeper refused, and why
+#if !MAYAG_OS_WINDOWS
+    Stamp exe_stamp;       ///< the binary as it was when this image started
+    Stamp exe_failed;      ///< ...a version of it that could not take over (not retried)
+    Stamp exe_seen;        ///< ...what it was at the last look, while it changes
+    std::optional<Clock::time_point> exe_changed;
+#endif
 
     explicit Impl(Options o) : opt(std::move(o)) {
         if (opt.address.empty()) opt.address = ipc::keep_address();
         listener = ipc::Listener::listen(opt.address);
+        start();
+    }
+
+    /// From an upgrade's state: everything the last image had, in this one.
+    explicit Impl(Saved&& s) {
+        opt.address = std::move(s.address);
+        opt.place = std::move(s.place);
+        opt.who = g_version.empty() ? std::move(s.who) : "hand " + g_version;   // the binary serving now
+        opt.exe = std::move(s.exe);
+        opt.log = std::move(s.log);
+        opt.ring = static_cast<std::size_t>(s.ring);
+        opt.linger_ms = s.linger_ms;
+        opt.auto_upgrade = s.auto_upgrade != 0;
+        listener = ipc::Listener::resume(s.listen_fd, s.lock_fd, std::move(s.listen_path));
+        next_tab = s.next_tab;
+        next_link = s.next_link;
+        generation = s.generation + 1;
+        since = s.since;
+        const auto now = Clock::now();
+        for (SavedTab& st : s.tabs) {
+            Tab t;
+            t.id = TabId{st.id};
+            if (st.pty_fd >= 0)
+                t.pty = std::make_unique<Pty>(PtyAdopt{.handles = {static_cast<std::intptr_t>(st.pty_fd)},
+                                                       .pid = st.reaped ? -1 : static_cast<pid_t>(st.pid), .kept = -1});
+            t.alive = st.alive != 0;
+            t.reaped = st.reaped != 0;
+            t.hung_up = st.hung_up != 0;
+            t.killed = st.killed != 0;
+            t.gave_up = st.gave_up != 0;
+            if (st.dying_ms >= 0) t.dying_since = now - std::chrono::milliseconds(st.dying_ms);
+            t.code = st.code;
+            t.cols = clamp_cols(st.cols);
+            t.rows = clamp_rows(st.rows);
+            t.program = std::move(st.program);
+            t.title = std::move(st.title);
+            t.cwd = std::move(st.cwd);
+            if (st.ring_fd >= 0) {
+                t.ring = Ring::adopt(st.ring_fd);
+                (void)ipc::set_inherit(st.ring_fd, false);
+            }
+            t.base = st.base;
+            if (st.handed != 0) t.handed = st.handed;
+            t.at = st.at;
+            t.pack = std::move(st.pack);
+            if (st.ephemeral_of != 0) t.ephemeral_of = st.ephemeral_of;
+            t.inq = std::move(st.inq);
+            tabs.push_back(std::move(t));
+        }
+        for (SavedLink& sl : s.links) {
+            Link l;
+            l.id = sl.id;
+            l.conn = ipc::Conn::resume(sl.fd, std::move(sl.unsent));
+            l.in.feed(sl.pending);
+            l.greeted = sl.greeted != 0;
+            l.quiet = sl.quiet != 0;
+            l.who = std::move(sl.who);
+            l.window = sl.window;
+            for (const SavedShown& ss : sl.shown)
+                l.shown.push_back(Shown{.tab = TabId{ss.tab}, .sent = ss.sent, .acked = ss.acked, .handed = ss.handed != 0,
+                                        .packs = ss.packs != 0, .resync = ss.resync != 0});
+            if (!l.conn.ok()) l.close("its socket did not carry over");
+            links.push_back(std::move(l));
+        }
+        for (SavedLayout& sl : s.layouts) layouts[std::move(sl.who)] = std::move(sl.data);
+        for (const std::int32_t g : s.graves) graves.push_back(static_cast<pid_t>(g));
+        start();
+    }
+
+    ~Impl() {
+        if (log != nullptr) std::fclose(log);
+    }
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+
+    void start() {
+#if !MAYAG_OS_WINDOWS
+        if (opt.exe.empty()) opt.exe = self_exe();
+        exe_stamp = stamp(opt.exe);
+        if (!opt.log.empty()) {
+            const int fd = ::open(opt.log.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+            if (fd >= 0) {
+                struct stat st{};
+                if (::fstat(fd, &st) == 0 && st.st_size > (1 << 20)) (void)::ftruncate(fd, 0);   // bounded: the last MiB or so
+                log = ::fdopen(fd, "a");
+                if (log == nullptr) ::close(fd);
+            }
+        }
+#endif
+    }
+
+    /// One line in the log: when, which image, what.
+    void note(const char* fmt, ...) {
+        if (log == nullptr) return;
+        char when[32];
+        const std::time_t now = std::time(nullptr);
+        std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+        std::fprintf(log, "%s keep[%u] gen %llu: ", when, static_cast<unsigned>(self_pid()), static_cast<unsigned long long>(generation));
+        va_list ap;
+        va_start(ap, fmt);
+        std::vfprintf(log, fmt, ap);
+        va_end(ap);
+        std::fputc('\n', log);
+        std::fflush(log);
     }
 
     Tab* tab(TabId id) {
@@ -131,6 +436,18 @@ struct Keeper::Impl {
 
     // ── what links are told ────────────────────────────────────────────────
 
+    [[nodiscard]] std::vector<std::string> caps() const {
+        std::vector<std::string> c{"checkpoint", "layout", "handoff=" + std::string{pty_kind()},
+                                   "snap=" + std::string{kPack} + "," + std::string{kVt}, "max=" + std::to_string(kMaxFrame),
+                                   "x-hand-pid=" + std::to_string(self_pid()), "x-hand-gen=" + std::to_string(generation),
+                                   "x-hand-since=" + std::to_string(since)};
+#if !MAYAG_OS_WINDOWS
+        c.emplace_back("x-hand-upgrade");
+#endif
+        if (!refused.empty()) c.push_back("x-hand-refused=" + refused);
+        return c;
+    }
+
     [[nodiscard]] Tabs listing() const {
         Tabs out;
         for (const Tab& t : tabs) {
@@ -138,9 +455,9 @@ struct Keeper::Impl {
             for (const Link& l : links) shown = shown || std::ranges::any_of(l.shown, [&](const Shown& s) { return s.tab == t.id; });
             out.list.push_back(TabInfo{.id = static_cast<std::uint64_t>(t.id), .title = t.title, .cwd = t.cwd,
                                        .program = t.program, .cols = t.cols, .rows = t.rows,
-                                       .state = !t.alive ? TabInfo::State::ended
-                                                : shown  ? TabInfo::State::shown
-                                                         : TabInfo::State::free,
+                                       .state = t.finished() || !t.alive ? TabInfo::State::ended
+                                                : shown                  ? TabInfo::State::shown
+                                                                         : TabInfo::State::free,
                                        .at = t.end()});
         }
         return out;
@@ -155,29 +472,65 @@ struct Keeper::Impl {
 
     /// Fold [t.at, upto) into the keeper's own model: the checkpoint moves
     /// to `upto`. Only for output nobody else covered.
-    static void cover(Tab& t, std::uint64_t upto) {
+    void cover(Tab& t, std::uint64_t upto) {
         if (upto <= t.at) return;
-        if (!t.model) {
-            t.model.emplace(toe::term::Config{}, toe::Extent{t.cols, t.rows});
-            if (!t.pack.empty()) (void)toe::term::unpack(*t.model, t.pack);
+        try {
+            if (!t.model) {
+                t.model.emplace(toe::term::Config{}, toe::Extent{t.cols, t.rows});
+                if (!t.pack.empty()) (void)toe::term::unpack(*t.model, t.pack);
+                t.pack.clear();
+            }
+            // a window that read for long without a checkpoint may have lapped
+            // `at`: the screen then continues from what is left (rarely exact,
+            // and the program's next redraw makes it so)
+            const std::uint64_t from = std::max(t.at, t.ring.first());
+            if (from < upto) (void)toe::term::feed_output(*t.model, t.since(from, static_cast<std::size_t>(upto - from)));
+        } catch (const std::exception& e) {
+            // a model the keeper could not keep: start over from a blank
+            // screen rather than lose the tab (its next redraw fixes it)
+            note("tab %llu: its screen could not be kept (%s): starting a fresh one", static_cast<unsigned long long>(t.id), e.what());
+            t.model.reset();
             t.pack.clear();
         }
-        // a window that read for long without a checkpoint may have lapped
-        // `at`: the screen then continues from what is left (rarely exact,
-        // and the program's next redraw makes it so)
-        const std::uint64_t from = std::max(t.at, t.ring.first());
-        if (from < upto) (void)toe::term::feed_output(*t.model, t.since(from, static_cast<std::size_t>(upto - from)));
         t.at = upto;
     }
 
+    /// The screen a link starts from, in a format it reads: a pack if it
+    /// lists x-toe-pack-1, else `vt` -- which any terminal reads (THP §6).
+    Snapshot snapshot_of(Tab& t, bool packs) {
+        if (t.at < t.held()) cover(t, t.held());   // the checkpoint must reach the ring
+        Snapshot s{.tab = t.id, .at = t.at, .cols = t.cols, .rows = t.rows};
+        if (packs) {
+            s.format = std::string{kPack};
+            s.data.data = t.model ? toe::term::pack(*t.model) : t.pack;
+            return s;
+        }
+        s.format = std::string{kVt};
+        if (t.model) {
+            s.data.data = toe::term::vt_snapshot(*t.model);
+        } else {
+            toe::term::Model m{toe::term::Config{}, toe::Extent{t.cols, t.rows}};
+            if (!t.pack.empty()) (void)toe::term::unpack(m, t.pack);
+            s.cols = static_cast<std::uint16_t>(m.screen.size().cols);
+            s.rows = static_cast<std::uint16_t>(m.screen.size().rows);
+            s.data.data = toe::term::vt_snapshot(m);
+        }
+        return s;
+    }
+
     /// Make room in a full ring. Output a link has not been sent yet stays
-    /// (the pty waits instead: the throttle a terminal always was); what
-    /// leaves is first covered. False: nothing could leave.
+    /// (the pty waits instead: the throttle a terminal always was) -- unless
+    /// that link is more than half a ring behind: it will skip ahead with a
+    /// fresh snapshot (§7) rather than hold the program back. What leaves is
+    /// first covered. False: nothing could leave.
     bool make_room(Tab& t) {
         std::uint64_t keep_from = t.end();
-        for (const Link& l : links)
-            for (const Shown& s : l.shown)
-                if (s.tab == t.id && !s.handed) keep_from = std::min(keep_from, s.sent);
+        for (Link& l : links)
+            for (Shown& s : l.shown) {
+                if (s.tab != t.id || s.handed || s.resync) continue;
+                if (t.end() - s.sent > t.ring.cap() / 2) s.resync = true;
+                else keep_from = std::min(keep_from, s.sent);
+            }
         const std::uint64_t base = t.held();
         const std::uint64_t want = base + std::max<std::size_t>(t.ring.cap() / 4, kChunk);
         const std::uint64_t to = std::min(keep_from, want);
@@ -197,38 +550,147 @@ struct Keeper::Impl {
         // earlier in the turn may have taken this pty since (or handed it on)
         if (!t.alive || !t.pty || t.handed) return;
         scratch.clear();
-        const bool alive = pty_read(t.pty->fd(), scratch, 0);
+        bool alive = true;
+#if MAYAG_OS_WINDOWS
+        alive = pty_read(t.pty->fd(), scratch, 0);
         t.ring.append(scratch);
-        if (!alive) ended(t);
+#else
+        // never more than the ring has room for: a read past it would
+        // overwrite output nobody has covered yet (lost for good) -- what
+        // stays in the kernel waits for the next turn, after make_room
+        const std::size_t held = static_cast<std::size_t>(t.end() - t.held());
+        std::size_t room = t.ring.cap() > held ? t.ring.cap() - held : 0;
+        char buf[65536];
+        while (room > 0) {
+            const ssize_t n = ::read(t.pty->fd(), buf, std::min(room, sizeof buf));
+            if (n > 0) {
+                t.ring.append(std::string_view{buf, static_cast<std::size_t>(n)});
+                room -= static_cast<std::size_t>(n);
+                continue;
+            }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+            alive = false;   // EOF / EIO: the tty closed
+            break;
+        }
+#endif
+        if (!alive) {   // the tty closed: the program is leaving (reaped in bury)
+            t.alive = false;
+            t.dying_since = Clock::now();
+            bury(t, Clock::now());
+        }
     }
 
-    void ended(Tab& t) {
-        t.alive = false;
-        int code = -1;
-        for (int i = 0; i < 20 && code < 0; ++i) {   // bounded: ~200 ms at worst
-            code = t.pty->reap();
-            if (code < 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    /// Input the program has not taken yet, written as far as the pty takes
+    /// it now -- never a blocking write: a program that does not read its
+    /// input must not stall the keeper (and with it every other tab).
+    void feed_input(Tab& t) {
+        if (t.inq.empty() || !t.alive || !t.pty) return;
+#if MAYAG_OS_WINDOWS
+        t.pty->write(t.inq);   // ConPTY's input pipe: Pty::write is bounded there
+        t.inq.clear();
+#else
+        while (!t.inq.empty()) {
+            const ssize_t n = ::write(t.pty->fd(), t.inq.data(), t.inq.size());
+            if (n > 0) {
+                t.inq.erase(0, static_cast<std::size_t>(n));
+                continue;
+            }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+            t.inq.clear();   // the tty is gone: the read side will say so
+            return;
         }
-        t.code = std::max(code, 0);
-        // ended reaches a link after the last of the output (pump sends it)
+#endif
+    }
+
+    // ── a program's end ────────────────────────────────────────────────────
+
+    /// `end`, or the link of an ephemeral tab went: hang up, as a terminal
+    /// closing does. SIGHUP to the program and the job it is running; SIGKILL
+    /// after kGrace (bury). Never a blocking wait.
+    void hang_up(Tab& t) {
+        if (t.hung_up || t.reaped) return;
+        t.alive = false;
+        t.hung_up = true;
+        t.handed.reset();
+        t.inq.clear();
+        t.dying_since = Clock::now();
+#if MAYAG_OS_WINDOWS
+        t.pty.reset();   // ConPTY: closing it ends the program
+        t.reaped = true;
+#else
+        if (const pid_t pid = t.pid(); pid > 0) {
+            const pid_t fg = pty_foreground(t.pty->fd());
+            (void)::kill(pid, SIGHUP);
+            if (fg > 0 && fg != pid) (void)::kill(-fg, SIGHUP);
+            (void)::kill(pid, SIGCONT);   // a stopped shell must run to take its hangup
+        } else {
+            t.reaped = true;
+        }
+#endif
+        bury(t, Clock::now());
+    }
+
+    /// A dying tab: reap it if it has gone; past kGrace, SIGKILL what was hung
+    /// up, or report a program that left its tty but lives on (gave_up: its
+    /// pid goes to the graves when the tab does).
+    void bury(Tab& t, Clock::time_point now) {
+        if (t.alive || t.reaped || t.gave_up || !t.dying_since) return;
+        if (t.pid() <= 0) {
+            t.reaped = true;
+            return;
+        }
+        if (const int c = t.pty->reap(); c >= 0) {
+            t.reaped = true;
+            t.code = c;
+            t.pty.reset();   // reaped: the destructor only closes the master
+            return;
+        }
+        if (now - *t.dying_since < kGrace) return;
+#if !MAYAG_OS_WINDOWS
+        if (t.hung_up && !t.killed) {
+            // still our unreaped child: its pid cannot have been reused
+            (void)::kill(t.pid(), SIGKILL);
+            t.killed = true;
+            t.dying_since = now;
+            note("tab %llu: its program ignored the hangup: killed", static_cast<unsigned long long>(t.id));
+            return;
+        }
+#endif
+        t.gave_up = true;
+    }
+
+    /// Children of tabs already gone: reap whatever has exited since.
+    void reap_graves() {
+#if !MAYAG_OS_WINDOWS
+        std::erase_if(graves, [](pid_t p) {
+            const pid_t r = ::waitpid(p, nullptr, WNOHANG);
+            return r == p || (r < 0 && errno == ECHILD);
+        });
+#endif
     }
 
     // ── one link's messages ────────────────────────────────────────────────
 
     void on(Link& l, const Hello& h) {
+        if (l.greeted) return;   // once per link
         l.greeted = true;
-        l.who = h.who;
+        l.who = h.who.substr(0, 256);
         if (const auto w = h.cap("window")) l.window = std::max<std::uint64_t>(std::strtoull(std::string{*w}.c_str(), nullptr, 10), kChunk);
-        l.send(Hello{.who = opt.who, .place = opt.place,
-                     .caps = {"checkpoint", "layout", "handoff=" + std::string{pty_kind()}, "snap=" + std::string{kPack}, "max=" + std::to_string(kMaxFrame)}});
+        l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
         l.send(listing());
         for (const auto& [who, blob] : layouts) l.send(Layout{.who = who, .data = {blob}});
     }
 
     void on(Link& l, const Open& o) {
+        if (std::ranges::count_if(tabs, [](const Tab& t) { return !t.finished(); }) >= static_cast<std::ptrdiff_t>(kMaxTabs)) {
+            l.send(Opened{.req = o.req, .error = "this keeper holds " + std::to_string(kMaxTabs) + " tabs already"});
+            return;
+        }
         PtySpec spec;
-        spec.cols = o.cols;
-        spec.rows = o.rows;
+        spec.cols = clamp_cols(o.cols);
+        spec.rows = clamp_rows(o.rows);
         spec.cwd = o.cwd;
         spec.env = o.env;
         if (!o.argv.empty()) {
@@ -245,8 +707,8 @@ struct Keeper::Impl {
         t.id = TabId{next_tab++};
         t.pty = std::move(pty);
         t.ring = std::move(ring);
-        t.cols = o.cols;
-        t.rows = o.rows;
+        t.cols = static_cast<std::uint16_t>(spec.cols);
+        t.rows = static_cast<std::uint16_t>(spec.rows);
         t.cwd = o.cwd;
         if (o.flags & Open::kEphemeral) t.ephemeral_of = l.id;
         const TabId id = t.id;
@@ -271,6 +733,7 @@ struct Keeper::Impl {
         for (Link& other : links) std::erase_if(other.shown, [&](const Shown& s) { return s.tab == a.tab; });
         t->handed.reset();
         if (a.cols > 0 && a.rows > 0) resize(*t, a.cols, a.rows);
+        const bool packs = std::ranges::find(a.formats, std::string{kPack}) != a.formats.end();
         // §6: resume where the window is, if the ring still holds it
         std::uint64_t from = 0;
         if (a.have != kNothing && a.have >= t->held() && a.have <= t->end()) {
@@ -278,21 +741,15 @@ struct Keeper::Impl {
         } else if (t->at == 0 && t->pack.empty() && !t->model && t->held() == 0) {
             from = 0;   // nothing to rebuild: all of it is here
         } else {
-            const bool packs = std::ranges::find(a.formats, std::string{kPack}) != a.formats.end();
-            if (!packs) {   // phase 1 speaks packs; `vt` painting comes with the remote phase
-                l.send(Error{.tab = a.tab, .code = 2, .text = "snapshot format: x-toe-pack-1 only"});
-                return;
-            }
-            if (t->at < t->held()) cover(*t, t->held());   // the checkpoint must reach the ring
-            l.send(Snapshot{.tab = a.tab, .at = t->at, .format = std::string{kPack}, .cols = t->cols, .rows = t->rows,
-                            .data = {t->model ? toe::term::pack(*t->model) : t->pack}});
-            from = t->at;
+            Snapshot s = snapshot_of(*t, packs);
+            from = s.at;
+            l.send(s);
         }
         if ((a.flags & Attach::kHandoff) && handoff(l, *t, from)) {
-            l.shown.push_back(Shown{.tab = a.tab, .sent = t->end(), .acked = t->end(), .handed = true});
+            l.shown.push_back(Shown{.tab = a.tab, .sent = t->end(), .acked = t->end(), .handed = true, .packs = packs});
             l.quiet = true;
         } else {
-            l.shown.push_back(Shown{.tab = a.tab, .sent = from, .acked = from});
+            l.shown.push_back(Shown{.tab = a.tab, .sent = from, .acked = from, .packs = packs});
         }
         announce();
     }
@@ -323,21 +780,30 @@ struct Keeper::Impl {
         t.base = t.held();
     }
 
-    void resize(Tab& t, std::uint16_t cols, std::uint16_t rows) {
+    void resize(Tab& t, std::uint16_t cols, std::uint16_t rows, std::uint16_t px_w = 0, std::uint16_t px_h = 0) {
+        cols = clamp_cols(cols);
+        rows = clamp_rows(rows);
         if (cols == t.cols && rows == t.rows) return;
         t.cols = cols;
         t.rows = rows;
-        if (t.pty && t.alive) t.pty->resize(cols, rows);
+        if (t.pty && t.alive) t.pty->resize(cols, rows, px_w, px_h);
         if (t.model) toe::term::resize(*t.model, toe::Extent{cols, rows});
     }
 
     void on(Link& l, const In& i) {
         if (l.showing(i.tab) == nullptr) return;   // §5.1: only a shown tab takes input
-        if (Tab* t = tab(i.tab); t && t->alive) t->pty->write(i.data.data);
+        Tab* t = tab(i.tab);
+        if (t == nullptr || !t->alive || !t->pty) return;
+        if (t->inq.size() + i.data.data.size() > kInputCap) {
+            note("tab %llu: its program is not reading: input dropped", static_cast<unsigned long long>(t->id));
+            return;
+        }
+        t->inq += i.data.data;
+        feed_input(*t);
     }
     void on(Link& l, const Size& s) {
         if (l.showing(s.tab) == nullptr) return;
-        if (Tab* t = tab(s.tab); t && s.cols > 0 && s.rows > 0) resize(*t, s.cols, s.rows);
+        if (Tab* t = tab(s.tab); t && s.cols > 0 && s.rows > 0) resize(*t, s.cols, s.rows, s.px_w, s.px_h);
     }
     void on(Link& l, const Ack& a) {
         if (Shown* s = l.showing(a.tab)) s->acked = std::clamp(a.upto, s->acked, s->sent);
@@ -357,21 +823,17 @@ struct Keeper::Impl {
         announce();
     }
     void on(Link&, const End& e) {
-        // Pty's destructor hangs up (POSIX: SIGHUP; ConPTY: input closed), and
-        // kills what does not go within a moment: `how` only matters to a
-        // host that can hang up without killing, which a pty destructor cannot.
-        if (Tab* t = tab(e.tab); t && t->alive && t->pty) {
-            t->pty.reset();
-            t->alive = false;
-            t->handed.reset();
-            t->code = -1;
-        }
+        if (Tab* t = tab(e.tab)) hang_up(*t);
     }
-    void on(Link&, const Layout& lay) { layouts[lay.who] = lay.data.data; }
+    void on(Link&, const Layout& lay) {
+        if (lay.data.data.size() > kMaxLayout) return;
+        if (!layouts.contains(lay.who) && layouts.size() >= kMaxLayouts) return;
+        layouts[lay.who.substr(0, 256)] = lay.data.data;
+    }
     void on(Link& l, const Claim& c) {
         if (Tab* t = tab(c.tab); t && t->ephemeral_of == l.id) t->ephemeral_of.reset();
     }
-    void on(Link& l, const Bye&) { l.closed = true; }
+    void on(Link& l, const Bye&) { l.close(nullptr); }
     void on(Link&, const Error&) {}
     // channels (§13) come with the remote phase: refused, not ignored
     void on(Link& l, const Listen& m) { l.send(Listening{.lid = m.lid, .error = "channels: not yet"}); }
@@ -385,19 +847,20 @@ struct Keeper::Impl {
         scratch.clear();
         const int r = l.conn.read(scratch);
         if (r < 0) {
-            l.closed = true;
+            l.close(nullptr);   // gone (a window closing, or crashing: the same to us)
             return;
         }
         l.in.feed(scratch);
         while (auto m = l.in.next()) {
             // §4.1: hello first, nothing before it
             if (!l.greeted && !std::holds_alternative<Hello>(*m)) {
-                l.closed = true;
+                l.close("it spoke before saying hello");
                 return;
             }
             std::visit([&](const auto& msg) { on(l, msg); }, *m);
+            if (l.closed) return;
         }
-        if (l.in.bad()) l.closed = true;
+        if (l.in.bad()) l.close("it is not speaking THP");
     }
 
     // ── output to the links ────────────────────────────────────────────────
@@ -406,9 +869,19 @@ struct Keeper::Impl {
         for (Shown& s : l.shown) {
             Tab* t = tab(s.tab);
             if (t == nullptr || s.handed) continue;
-            while (s.sent < t->end() && s.sent - s.acked < l.window && l.conn.queued() < kQueued && !l.closed) {
+            // behind what the keeper still holds (or marked so): skip ahead (§7)
+            if ((s.resync || s.sent < t->held()) && l.conn.queued() < kQueued && !l.closed) {
+                Snapshot snap = snapshot_of(*t, s.packs);
+                s.sent = s.acked = snap.at;
+                s.resync = false;
+                l.send(snap);
+            }
+            while (s.sent < t->end() && s.sent >= t->held() && s.sent - s.acked < l.window && l.conn.queued() < kQueued &&
+                   !l.closed) {
                 const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(t->end() - s.sent, kChunk));
-                l.send(Out{.tab = s.tab, .data = {t->since(s.sent, n)}});
+                std::string bytes = t->since(s.sent, n);
+                if (bytes.size() != n) break;   // lapped while copying: resync next turn
+                l.send(Out{.tab = s.tab, .data = {std::move(bytes)}});
                 s.sent += n;
             }
         }
@@ -416,7 +889,7 @@ struct Keeper::Impl {
         std::erase_if(l.shown, [&](const Shown& s) {
             const Tab* t = tab(s.tab);
             if (t == nullptr) return true;
-            if (t->alive || (!s.handed && s.sent < t->end())) return false;
+            if (!t->finished() || (!s.handed && s.sent < t->end())) return false;
             l.send(Ended{.tab = s.tab, .code = t->code});
             return true;
         });
@@ -427,25 +900,23 @@ struct Keeper::Impl {
         for (Link& l : links) {
             if (!l.closed) continue;
             changed = true;
+            if (l.why != nullptr) note("link %llu (%s) dropped: %s", static_cast<unsigned long long>(l.id), l.who.c_str(), l.why);
             // a window that went without a word (closed, crashed, updated):
             // what was handed to it comes back, the program lives on
             for (Tab& t : tabs)
                 if (t.handed == l.id) take_back(t);
             // ephemeral tabs (spare shells) go with the link that opened them
             for (Tab& t : tabs)
-                if (t.ephemeral_of == l.id && t.alive) {
-                    t.pty.reset();
-                    t.handed.reset();
-                    t.alive = false;
-                }
+                if (t.ephemeral_of == l.id && t.alive) hang_up(t);
         }
         std::erase_if(links, [](const Link& l) { return l.closed; });
         // an ended tab nobody shows has nothing left to say
         const auto before = tabs.size();
-        std::erase_if(tabs, [&](const Tab& t) {
-            if (t.alive) return false;
+        std::erase_if(tabs, [&](Tab& t) {
+            if (!t.finished()) return false;
             for (const Link& l : links)
                 if (std::ranges::any_of(l.shown, [&](const Shown& s) { return s.tab == t.id; })) return false;
+            if (const pid_t p = t.pid(); p > 0) graves.push_back(p);   // it may exit later: reaped then
             return true;
         });
         if (changed || tabs.size() != before) announce();
@@ -457,7 +928,9 @@ struct Keeper::Impl {
             if (t.handed) {   // nobody here reads its EOF: ask whether it is still there
                 if (const int c = t.pty->reap(); c >= 0) {
                     t.alive = false;
+                    t.reaped = true;
                     t.code = c;
+                    t.dying_since = Clock::now();
                     continue;
                 }
             }
@@ -468,14 +941,241 @@ struct Keeper::Impl {
             for (Link& l : links)
                 if (l.showing(t.id) && !l.quiet) l.send(Meta{.tab = t.id, .title = t.title, .cwd = t.cwd, .program = t.program});
         }
+        reap_graves();
+        watch_binary();
     }
 
+    // ── becoming a new binary (POSIX) ──────────────────────────────────────
+
+    /// Options::auto_upgrade: the binary this image runs was replaced on
+    /// disk. Once the new one has sat still for kSettle (a linker or package
+    /// manager done writing it), become it -- unless that very version
+    /// already failed to take over.
+    void watch_binary() {
+#if !MAYAG_OS_WINDOWS
+        if (!opt.auto_upgrade || !exe_stamp.ok) return;
+        const Stamp now = stamp(opt.exe);
+        if (!now.ok || now == exe_stamp || now == exe_failed) {
+            exe_changed.reset();
+            return;
+        }
+        // changed: wait until it stops changing
+        if (!exe_changed || !(now == exe_seen)) {
+            exe_changed = Clock::now();
+            exe_seen = now;
+            return;
+        }
+        if (Clock::now() - *exe_changed < kSettle) return;
+        exe_changed.reset();
+        std::string why;
+        if (!upgrade(&why)) exe_failed = now;
+#endif
+    }
+
+    [[nodiscard]] Saved save() {
+        Saved s;
+        s.magic = kStateMagic;
+        s.format = kStateFormat;
+        s.address = opt.address;
+        s.place = opt.place;
+        s.who = opt.who;
+        s.exe = opt.exe;
+        s.log = opt.log;
+        s.ring = opt.ring;
+        s.linger_ms = opt.linger_ms;
+        s.auto_upgrade = opt.auto_upgrade ? 1 : 0;
+        s.listen_fd = listener.native();
+        s.lock_fd = listener.lock_native();
+        s.listen_path = listener.path();
+        s.next_tab = next_tab;
+        s.next_link = next_link;
+        s.generation = generation;
+        s.since = since;
+        const auto now = Clock::now();
+        for (const Tab& t : tabs) {
+            SavedTab st;
+            st.id = static_cast<std::uint64_t>(t.id);
+            st.pty_fd = t.pty ? t.pty->fd() : -1;
+            st.pid = static_cast<std::int32_t>(t.pid());
+            st.alive = t.alive;
+            st.reaped = t.reaped || t.pid() <= 0;
+            st.hung_up = t.hung_up;
+            st.killed = t.killed;
+            st.gave_up = t.gave_up;
+            st.dying_ms = t.dying_since ? std::chrono::duration_cast<std::chrono::milliseconds>(now - *t.dying_since).count() : -1;
+            st.code = t.code;
+            st.cols = t.cols;
+            st.rows = t.rows;
+            st.program = t.program;
+            st.title = t.title;
+            st.cwd = t.cwd;
+            st.ring_fd = t.ring.handle();
+            st.base = t.base;
+            st.handed = t.handed.value_or(0);
+            st.at = t.at;
+            st.ephemeral_of = t.ephemeral_of.value_or(0);
+            st.pack = t.model ? toe::term::pack(*t.model) : t.pack;
+            st.inq = t.inq;
+            s.tabs.push_back(std::move(st));
+        }
+        for (const Link& l : links) {
+            if (l.closed) continue;
+            SavedLink sl;
+            sl.id = l.id;
+            sl.fd = l.conn.native();
+            sl.unsent = std::string{l.conn.unsent()};
+            sl.pending = std::string{l.in.pending()};
+            sl.who = l.who;
+            sl.greeted = l.greeted;
+            sl.quiet = l.quiet;
+            sl.window = l.window;
+            for (const Shown& sh : l.shown)
+                sl.shown.push_back(SavedShown{.tab = static_cast<std::uint64_t>(sh.tab), .sent = sh.sent, .acked = sh.acked,
+                                              .handed = sh.handed, .packs = sh.packs, .resync = sh.resync});
+            s.links.push_back(std::move(sl));
+        }
+        for (const auto& [who, data] : layouts) s.layouts.push_back(SavedLayout{who, data});
+        for (const pid_t g : graves) s.graves.push_back(static_cast<std::int32_t>(g));
+        return s;
+    }
+
+    bool upgrade(std::string* why) {
+        const auto fail = [&](std::string w) {
+            note("upgrade refused: %s", w.c_str());
+            refused = w;
+            if (why != nullptr) *why = std::move(w);
+            return false;
+        };
+#if MAYAG_OS_WINDOWS
+        return fail("an in-place upgrade needs exec (not on Windows): the keeper upgrades when it has no tabs");
+#else
+        if (!listener.ok() || listener.native() < 0) return fail("this keeper is not listening");
+        if (!stamp(opt.exe).ok) return fail("there is no binary at " + opt.exe);
+        for (Link& l : links) {
+            if (l.closed) continue;
+            (void)l.conn.flush();
+            if (l.conn.passing()) return fail("a tab is being handed to a window right now: try again");
+        }
+        std::string blob;
+        try {
+            wire::put(blob, save());
+        } catch (const std::exception& e) {
+            return fail(std::string{"the state could not be written: "} + e.what());
+        }
+        // the state, in memory the next image reads through an inherited fd
+#if MAYAG_OS_LINUX
+        const int sfd = ::memfd_create("hand-keep-state", 0);
+#else
+        std::FILE* tf = std::tmpfile();
+        const int sfd = tf != nullptr ? ::dup(::fileno(tf)) : -1;
+        if (tf != nullptr) std::fclose(tf);
+#endif
+        if (sfd < 0) return fail(std::string{"no memory for the state: "} + std::strerror(errno));
+        for (std::size_t off = 0; off < blob.size();) {
+            const ssize_t n = ::write(sfd, blob.data() + off, blob.size() - off);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) {
+                ::close(sfd);
+                return fail(std::string{"the state could not be written: "} + std::strerror(errno));
+            }
+            off += static_cast<std::size_t>(n);
+        }
+        // what must outlive this image: the listener and its lock, every link,
+        // every pty and ring -- and the state
+        std::vector<std::intptr_t> carry{listener.native(), listener.lock_native(), sfd};
+        for (const Link& l : links)
+            if (!l.closed && l.conn.native() >= 0) carry.push_back(l.conn.native());
+        for (const Tab& t : tabs) {
+            if (t.pty && t.pty->fd() >= 0) carry.push_back(t.pty->fd());
+            if (t.ring.handle() >= 0) carry.push_back(t.ring.handle());
+        }
+        const auto restore = [&] {
+            for (const std::intptr_t h : carry) (void)ipc::set_inherit(h, false);
+            ::close(sfd);
+        };
+        for (const std::intptr_t h : carry)
+            if (!ipc::set_inherit(h, true)) {
+                restore();
+                return fail("a descriptor could not be kept across exec");
+            }
+        // 1. the new binary must read this state -- in a process of its own,
+        //    so that if it cannot, nothing here has changed
+        const std::string fdarg = std::to_string(sfd);
+        std::string verdict;
+        if (!dry_run(fdarg, verdict)) {
+            restore();
+            return fail("the new binary " + verdict);
+        }
+        // 2. become it
+        note("upgrading in place to %s: %zu tabs, %zu links carried over", opt.exe.c_str(), tabs.size(), links.size());
+        if (log != nullptr) std::fflush(log);
+        std::string exe = opt.exe, keep = "keep", resume = "--resume", fd = fdarg;
+        char* argv[] = {exe.data(), keep.data(), resume.data(), fd.data(), nullptr};
+        ::execv(exe.c_str(), argv);
+        const int e = errno;
+        restore();
+        return fail(std::string{"exec failed: "} + std::strerror(e));
+#endif
+    }
+
+#if !MAYAG_OS_WINDOWS
+    /// `exe keep --verify-state FD`, bounded by kVerify: true when it read
+    /// the state and could resume it.
+    bool dry_run(const std::string& fdarg, std::string& verdict) {
+        const pid_t pid = ::fork();
+        if (pid < 0) {
+            verdict = "could not be started";
+            return false;
+        }
+        if (pid == 0) {
+            reset_signals();
+            ::execl(opt.exe.c_str(), opt.exe.c_str(), "keep", "--verify-state", fdarg.c_str(), static_cast<char*>(nullptr));
+            ::_exit(127);
+        }
+        const auto until = Clock::now() + kVerify;
+        int status = 0;
+        for (;;) {
+            const pid_t r = ::waitpid(pid, &status, WNOHANG);
+            if (r == pid) break;
+            if (r < 0 && errno != EINTR) {
+                verdict = "vanished during its dry run";
+                return false;
+            }
+            if (Clock::now() >= until) {
+                (void)::kill(pid, SIGKILL);
+                (void)::waitpid(pid, &status, 0);
+                verdict = "did not answer its dry run in time";
+                return false;
+            }
+            (void)::poll(nullptr, 0, 5);
+        }
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return true;
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 127) verdict = "could not be run";
+        else if (WIFEXITED(status)) verdict = "cannot resume this keeper (it said so: exit " + std::to_string(WEXITSTATUS(status)) + ")";
+        else verdict = "crashed reading this keeper's state";
+        return false;
+    }
+#endif
+
     // ── the loop ───────────────────────────────────────────────────────────
+
+    /// How long the wait may last: until the next probe, a dying tab's next
+    /// reap check, or a silent link's hello deadline.
+    [[nodiscard]] int wait_ms(int timeout_ms) const {
+        auto due = probe_at;
+        const auto now = Clock::now();
+        for (const Tab& t : tabs)
+            if (!t.alive && !t.finished()) due = std::min(due, now + kReapPoll);
+        for (const Link& l : links)
+            if (!l.greeted) due = std::min(due, l.born + kGreet);
+        const int ms = static_cast<int>(std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(due - now).count()));
+        return timeout_ms < 0 ? ms : std::min(timeout_ms, ms);
+    }
 
     bool step(int timeout_ms) {
         // what to wait on, and who each entry belongs to
         std::vector<ipc::Wait> ws;
-        enum class Kind : std::uint8_t { accept, link_in, link_out, pty };
+        enum class Kind : std::uint8_t { accept, link_in, link_out, pty, pty_out };
         std::vector<std::pair<Kind, std::size_t>> who;
         ws.push_back({listener.acceptable(), false});
         who.emplace_back(Kind::accept, 0);
@@ -487,43 +1187,82 @@ struct Keeper::Impl {
                 who.emplace_back(Kind::link_out, i);
             }
         }
-        for (std::size_t i = 0; i < tabs.size(); ++i)
-            if (may_read(tabs[i])) {
-                ws.push_back({pty_handle(tabs[i].pty->fd()), false});
+        for (std::size_t i = 0; i < tabs.size(); ++i) {
+            Tab& t = tabs[i];
+            bool readable = false;
+            try {
+                readable = may_read(t);
+            } catch (const std::exception& e) {
+                note("tab %llu: %s", static_cast<unsigned long long>(t.id), e.what());
+            }
+            if (readable) {
+                ws.push_back({pty_handle(t.pty->fd()), false});
                 who.emplace_back(Kind::pty, i);
             }
-        const auto now = Clock::now();
-        const int until_probe = static_cast<int>(std::max<std::int64_t>(
-            0, std::chrono::duration_cast<std::chrono::milliseconds>(probe_at - now).count()));
+#if !MAYAG_OS_WINDOWS
+            if (!t.inq.empty() && t.alive && t.pty) {
+                ws.push_back({t.pty->fd(), true});
+                who.emplace_back(Kind::pty_out, i);
+            }
+#endif
+        }
         std::vector<char> ready;
-        ipc::wait_any(ws, timeout_ms < 0 ? until_probe : std::min(timeout_ms, until_probe), ready);
+        ipc::wait_any(ws, wait_ms(timeout_ms), ready);
 
         for (std::size_t k = 0; k < ws.size(); ++k) {
             if (!ready[k]) continue;
             const auto [kind, i] = who[k];
-            switch (kind) {
-                case Kind::accept:
-                    while (auto c = listener.accept()) {
-                        Link l;
-                        l.id = next_link++;
-                        l.conn = std::move(*c);
-                        links.push_back(std::move(l));
-                    }
-                    break;
-                case Kind::link_in: serve(links[i]); break;
-                case Kind::link_out:
-                    if (!links[i].conn.flush()) links[i].closed = true;
-                    break;
-                case Kind::pty: read(tabs[i]); break;
+            try {
+                switch (kind) {
+                    case Kind::accept:
+                        while (auto c = listener.accept()) {
+                            if (links.size() >= kMaxLinks) continue;   // full: the connection is dropped
+                            Link l;
+                            l.id = next_link++;
+                            l.conn = std::move(*c);
+                            links.push_back(std::move(l));
+                        }
+                        break;
+                    case Kind::link_in: serve(links[i]); break;
+                    case Kind::link_out:
+                        if (!links[i].conn.flush()) links[i].close("its socket broke");
+                        break;
+                    case Kind::pty: read(tabs[i]); break;
+                    case Kind::pty_out: feed_input(tabs[i]); break;
+                }
+            } catch (const std::exception& e) {
+                // one link's or one tab's trouble stays theirs
+                if (kind == Kind::link_in || kind == Kind::link_out) {
+                    links[i].close("serving it failed");
+                    note("link %llu: %s", static_cast<unsigned long long>(links[i].id), e.what());
+                } else if (kind == Kind::pty || kind == Kind::pty_out) {
+                    note("tab %llu: %s", static_cast<unsigned long long>(tabs[i].id), e.what());
+                }
             }
         }
+        const auto now = Clock::now();
+        for (Link& l : links)
+            if (!l.greeted && now - l.born >= kGreet) l.close("it never said hello");
+        for (Tab& t : tabs) bury(t, now);
         // a pty a link-less ring had stopped reading may have room again;
-        // ended tabs (pty_read said EOF) are done either way
-        for (Link& l : links) pump(l);
+        // finished tabs say so after their last byte
+        for (Link& l : links) {
+            try {
+                pump(l);
+            } catch (const std::exception& e) {
+                l.close("sending to it failed");
+                note("link %llu: %s", static_cast<unsigned long long>(l.id), e.what());
+            }
+        }
         reap_links();
         if (Clock::now() >= probe_at) {
             probe();
             probe_at = Clock::now() + kProbe;
+        }
+        if (g_upgrade_asked != 0) {
+            g_upgrade_asked = 0;
+            note("an upgrade was asked for");
+            (void)upgrade(nullptr);
         }
         if (!tabs.empty() || !links.empty()) idle_since = Clock::now();
         return opt.linger_ms < 0 ||
@@ -532,11 +1271,13 @@ struct Keeper::Impl {
 };
 
 Keeper::Keeper(Options o) : p_(std::make_unique<Impl>(std::move(o))) {}
+Keeper::Keeper(std::unique_ptr<Impl> p) : p_(std::move(p)) {}
 Keeper::~Keeper() = default;
 bool Keeper::ok() const noexcept { return p_->listener.ok(); }
 bool Keeper::step(int timeout_ms) { return p_->step(timeout_ms); }
 std::size_t Keeper::tabs() const noexcept { return p_->tabs.size(); }
 std::size_t Keeper::links() const noexcept { return p_->links.size(); }
+bool Keeper::upgrade(std::string* why) { return p_->upgrade(why); }
 
 int Keeper::run() {
     if (!ok()) return 1;
@@ -544,17 +1285,218 @@ int Keeper::run() {
     return 0;
 }
 
-int main(int argc, char** argv) {
+std::unique_ptr<Keeper> Keeper::resume(int fd, std::string* why) {
+    auto s = load_state(fd, why);
+#if !MAYAG_OS_WINDOWS
+    ::close(fd);
+#endif
+    if (!s) return nullptr;
+    auto impl = std::make_unique<Impl>(std::move(*s));
+    if (!impl->listener.ok()) {
+        if (why != nullptr) *why = "the listener did not carry over";
+        return nullptr;
+    }
+    impl->note("resumed in place: %zu tabs, %zu links", impl->tabs.size(), impl->links.size());
+    return std::unique_ptr<Keeper>{new Keeper(std::move(impl))};
+}
+
+bool Keeper::verify(int fd, std::string* why) {
+    auto s = load_state(fd, why);
+    if (!s) return false;
+#if MAYAG_OS_WINDOWS
+    return false;
+#else
+    const auto open_fd = [](std::int64_t f) { return f >= 0 && ::fcntl(static_cast<int>(f), F_GETFD) >= 0; };
+    const auto bad = [&](std::string w) {
+        if (why != nullptr) *why = std::move(w);
+        return false;
+    };
+    if (!open_fd(s->listen_fd) || !open_fd(s->lock_fd)) return bad("the listener did not carry over");
+    for (const SavedLink& l : s->links)
+        if (!open_fd(l.fd)) return bad("link " + std::to_string(l.id) + "'s socket did not carry over");
+    for (const SavedTab& t : s->tabs) {
+        if (t.pty_fd >= 0 && !open_fd(t.pty_fd)) return bad("tab " + std::to_string(t.id) + "'s pty did not carry over");
+        if (t.ring_fd >= 0) {
+            // map it (this process's own copy of the fd: closing it here is harmless)
+            const int dup = ::fcntl(static_cast<int>(t.ring_fd), F_DUPFD_CLOEXEC, 0);
+            if (dup < 0 || !Ring::adopt(dup).ok()) return bad("tab " + std::to_string(t.id) + "'s ring is not a ring");
+        }
+        if (!t.pack.empty()) {
+            toe::term::Model m{toe::term::Config{}, toe::Extent{clamp_cols(t.cols), clamp_rows(t.rows)}};
+            if (!toe::term::unpack(m, t.pack)) return bad("tab " + std::to_string(t.id) + "'s screen does not unpack");
+        }
+    }
+    return true;
+#endif
+}
+
+// ── asking a running keeper ──────────────────────────────────────────────────
+
+std::optional<Status> status(const std::string& address, int timeout_ms) {
+    const std::string addr = address.empty() ? ipc::keep_address() : address;
+    ipc::Conn c = ipc::Conn::connect(addr);
+    if (!c.ok() || !c.send_all(encode(Hello{.who = "hand keep --status"}), timeout_ms)) return std::nullopt;
+    Decoder<Down> in;
+    std::optional<Status> st;
+    bool listed = false;
+    const auto until = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    std::string buf;
+    while (!listed) {
+        while (auto m = in.next()) {
+            if (const auto* h = std::get_if<Hello>(&*m)) {
+                Status s;
+                s.who = h->who;
+                if (const auto v = h->cap("x-hand-pid")) s.pid = static_cast<std::uint32_t>(std::strtoul(std::string{*v}.c_str(), nullptr, 10));
+                if (const auto v = h->cap("x-hand-gen")) s.generation = std::strtoull(std::string{*v}.c_str(), nullptr, 10);
+                if (const auto v = h->cap("x-hand-since")) s.since = std::strtoull(std::string{*v}.c_str(), nullptr, 10);
+                if (const auto v = h->cap("x-hand-refused")) s.refused = std::string{*v};
+                s.can_upgrade = h->cap("x-hand-upgrade").has_value();
+                if (s.pid == 0) s.pid = c.peer_pid();   // an older keeper does not say: the socket does
+                st = std::move(s);
+            } else if (const auto* t = std::get_if<Tabs>(&*m); t && st) {
+                for (const TabInfo& i : t->list)
+                    st->tabs.push_back(Status::Tab{.id = i.id, .title = i.title, .cwd = i.cwd, .program = i.program, .cols = i.cols,
+                                                   .rows = i.rows, .state = static_cast<std::uint8_t>(i.state)});
+                listed = true;
+            }
+        }
+        if (listed || in.bad()) break;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()).count();
+        if (left <= 0) break;
+        buf.clear();
+        if (c.read_wait(buf, static_cast<int>(left)) < 0) break;
+        in.feed(buf);
+    }
+    (void)c.send_all(encode(Bye{}), 200);
+    if (!listed) return std::nullopt;
+    return st;
+}
+
+bool request_upgrade(const std::string& address, std::string* why, int timeout_ms) {
+    const auto fail = [&](std::string w) {
+        if (why != nullptr) *why = std::move(w);
+        return false;
+    };
+#if MAYAG_OS_WINDOWS
+    (void)address;
+    (void)timeout_ms;
+    return fail("an in-place upgrade needs exec (not on Windows)");
+#else
+    const auto before = status(address);
+    if (!before) return fail("no keeper is running");
+    // SIGUSR2's default action ends a process: only a keeper that says it
+    // handles it may be sent it -- an older one would take every tab with it
+    if (!before->can_upgrade || before->pid == 0)
+        return fail("this keeper predates in-place upgrades: it will be replaced once its tabs are closed");
+    if (::kill(static_cast<pid_t>(before->pid), SIGUSR2) != 0) return fail(std::string{"could not signal it: "} + std::strerror(errno));
+    const auto until = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (Clock::now() < until) {
+        (void)::poll(nullptr, 0, 50);
+        const auto now = status(address, 1000);
+        if (!now) continue;   // between images: the socket is the same, the answer comes once it resumes
+        if (now->pid == before->pid && now->generation > before->generation) return true;
+        if (now->refused != before->refused && !now->refused.empty()) return fail(now->refused);
+    }
+    return fail("it did not come back as the next generation in time");
+#endif
+}
+
+// ── `hand keep` ──────────────────────────────────────────────────────────────
+
+namespace {
+
+std::string age(std::uint64_t since) {
+    const std::uint64_t now = unix_now();
+    const std::uint64_t s = now > since ? now - since : 0;
+    if (s < 60) return std::to_string(s) + "s";
+    if (s < 3600) return std::to_string(s / 60) + "m";
+    if (s < 86400) return std::to_string(s / 3600) + "h" + std::to_string(s % 3600 / 60) + "m";
+    return std::to_string(s / 86400) + "d" + std::to_string(s % 86400 / 3600) + "h";
+}
+
+int print_status(const std::string& address) {
+    const auto s = status(address);
+    if (!s) {
+        std::puts("no keeper is running");
+        return 1;
+    }
+    std::printf("keeper  pid %u · %s", s->pid, s->who.c_str());
+    if (s->since != 0) std::printf(" · generation %llu · up %s", static_cast<unsigned long long>(s->generation), age(s->since).c_str());
+    std::printf("%s\n", s->can_upgrade ? "" : " · predates in-place upgrades");
+    if (!s->refused.empty()) std::printf("        last upgrade refused: %s\n", s->refused.c_str());
+    std::printf("tabs    %zu\n", s->tabs.size());
+    static constexpr const char* kState[] = {"free", "shown", "ended"};
+    for (const Status::Tab& t : s->tabs)
+        std::printf("  %4llu  %-12s %3u×%-3u  %-5s  %s\n", static_cast<unsigned long long>(t.id), t.program.empty() ? "-" : t.program.c_str(),
+                    t.cols, t.rows, t.state < 3 ? kState[t.state] : "?", t.cwd.c_str());
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv, std::string_view version) {
     Options o;
+    bool want_status = false, want_upgrade = false;
+    int resume_fd = -1, verify_fd = -1;
     for (int i = 0; i < argc; ++i) {
         const std::string_view a{argv[i]};
         if (a == "--address" && i + 1 < argc) o.address = argv[++i];
         else if (a == "--linger" && i + 1 < argc) o.linger_ms = std::atoi(argv[++i]);
+        else if (a == "--status") want_status = true;
+        else if (a == "--upgrade") want_upgrade = true;
+        else if (a == "--resume" && i + 1 < argc) resume_fd = std::atoi(argv[++i]);
+        else if (a == "--verify-state" && i + 1 < argc) verify_fd = std::atoi(argv[++i]);
+        else if (a == "--no-auto-upgrade") o.auto_upgrade = false;
+        else if (a == "--exe" && i + 1 < argc) o.exe = argv[++i];   // what to upgrade to (tests; a package's stable path)
+    }
+    if (want_status) return print_status(o.address);
+    g_version = std::string{version};
+    if (want_upgrade) {
+        std::string why;
+        const auto before = status(o.address);
+        if (!request_upgrade(o.address, &why)) {
+            std::fprintf(stderr, "hand keep: not upgraded: %s\n", why.c_str());
+            return 1;
+        }
+        const auto after = status(o.address);
+        std::printf("upgraded in place: pid %u, generation %llu -> %llu, %zu tabs kept (%s)\n", after ? after->pid : 0,
+                    static_cast<unsigned long long>(before ? before->generation : 0),
+                    static_cast<unsigned long long>(after ? after->generation : 0), after ? after->tabs.size() : 0,
+                    after ? after->who.c_str() : "?");
+        return 0;
+    }
+    if (verify_fd >= 0) {
+        std::string why;
+        if (Keeper::verify(verify_fd, &why)) return 0;
+        std::fprintf(stderr, "hand keep --verify-state: %s\n", why.c_str());
+        return 3;
     }
 #if !MAYAG_OS_WINDOWS
     std::signal(SIGPIPE, SIG_IGN);   // a window that vanished mid-write is a closed link, not a death
     std::signal(SIGHUP, SIG_IGN);
+    struct sigaction sa{};
+    sa.sa_handler = on_usr2;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;   // no SA_RESTART: the wait returns, the loop sees the flag
+    (void)::sigaction(SIGUSR2, &sa, nullptr);
 #endif
+    if (resume_fd >= 0) {
+        std::string why;
+        auto k = Keeper::resume(resume_fd, &why);
+        if (!k) {
+            std::fprintf(stderr, "hand keep --resume: %s\n", why.c_str());
+            return 1;
+        }
+        return k->run();
+    }
+    if (!version.empty()) o.who = "hand " + std::string{version};
+    if (const char* v = std::getenv("HAND_KEEP_AUTO_UPGRADE"); v == nullptr || std::string_view{v} != "0") o.auto_upgrade = true;
+    for (int i = 0; i < argc; ++i)
+        if (std::string_view{argv[i]} == "--no-auto-upgrade") o.auto_upgrade = false;
+    if (o.log.empty()) {
+        const std::string addr = o.address.empty() ? ipc::keep_address() : o.address;
+        if (!addr.empty()) o.log = addr + ".log";
+    }
     Keeper k{std::move(o)};
     if (!k.ok()) return 0;   // another keeper serves this user: nothing to do
     return k.run();

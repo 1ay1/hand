@@ -42,6 +42,12 @@ struct Ring::Impl {
     std::intptr_t h = -1;
     void* base = nullptr;
     std::size_t len = 0;
+    /// The capacity, read ONCE (made here, or checked against the mapping
+    /// on adopt) and kept in this process: the header is shared memory the
+    /// other side can write, and every bound below comes from this, never
+    /// from there -- a confused or hostile peer can garble the bytes, not
+    /// make this process read or write outside the mapping.
+    std::size_t cap = 0;
 
     [[nodiscard]] Header& head() const noexcept { return *static_cast<Header*>(base); }
     [[nodiscard]] char* data() const noexcept { return static_cast<char*>(base) + sizeof(Header); }
@@ -114,6 +120,7 @@ Ring Ring::make(std::size_t cap) {
     if (!p->map()) return r;
     p->head().magic = kMagic;
     p->head().cap = cap;
+    p->cap = cap;
     std::atomic_ref<std::uint64_t>{p->head().end}.store(0, std::memory_order_release);
     std::atomic_ref<std::uint64_t>{p->head().next}.store(0, std::memory_order_release);
     r.p_ = std::move(p);
@@ -125,14 +132,15 @@ Ring Ring::adopt(std::intptr_t handle) {
     if (handle == -1) return r;
     auto p = std::make_unique<Impl>();
     p->h = handle;
-    if (!p->map() || p->head().magic != kMagic || p->head().cap + sizeof(Header) > p->len) return r;
+    if (!p->map() || p->head().magic != kMagic || p->head().cap == 0 || p->head().cap > p->len - sizeof(Header)) return r;
+    p->cap = static_cast<std::size_t>(p->head().cap);
     r.p_ = std::move(p);
     return r;
 }
 
 bool Ring::ok() const noexcept { return p_ != nullptr; }
 std::intptr_t Ring::handle() const noexcept { return p_ ? p_->h : -1; }
-std::size_t Ring::cap() const noexcept { return p_ ? static_cast<std::size_t>(p_->head().cap) : 0; }
+std::size_t Ring::cap() const noexcept { return p_ ? p_->cap : 0; }
 std::uint64_t Ring::end() const noexcept { return p_ ? p_->end() : 0; }
 std::uint64_t Ring::first() const noexcept {
     const std::uint64_t e = end();

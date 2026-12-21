@@ -15,10 +15,34 @@
 // so attach is "resume from `have`" when the ring still holds it, else
 // "snapshot + the ring after it" -- exact either way, and a byte is parsed
 // twice only for tabs nobody is watching.
+//
+// Robustness (docs/design/persistent-tabs.md §10) -- the keeper holds every
+// tab, so nothing a peer sends, and nothing a program does, may take it down
+// or stall the others:
+//   * a link is served in isolation: a throw, a garbled stream, a silent
+//     peer (no hello in 5 s) or one that stops reading (64 MiB queued)
+//     closes THAT link; its tabs detach, nothing ends
+//   * every size and count from a peer is clamped (grid, layouts, links, tabs)
+//   * input to a program that is not reading waits in a queue, never in a
+//     blocking write; output a link is too slow for skips ahead with a fresh
+//     snapshot (THP §7) instead of stalling the program
+//   * an ended tab's program gets SIGHUP, then SIGKILL after 3 s, and is
+//     reaped without the loop ever sleeping: no zombies, no stalls
+//   * shared memory is never trusted for a bound (core/ring.hpp)
+//
+// In-place upgrade (POSIX): the keeper becomes a new binary in the SAME
+// process -- pid, ptys, rings, sockets, handed-off tabs and half-arrived
+// frames all carry over through exec, so windows never notice. A dry run of
+// the new binary must read the state first; if it cannot, nothing changes.
+// Triggered by `hand keep --upgrade` (SIGUSR2), or by the keeper itself
+// when the binary it runs is replaced on disk (a rebuild, a package update).
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace hand::keep {
 
@@ -28,6 +52,12 @@ struct Options {
     std::size_t ring = 8u << 20;       ///< output kept per tab before it must be covered
     int linger_ms = 10000;             ///< exit this long after the last tab and link are gone (<0: never)
     std::string who = "hand";
+    /// POSIX: become the binary at `exe` when it changes on disk (and has
+    /// sat still for a few seconds). Off for keepers that live inside
+    /// another program (the self-test): exec would replace that program.
+    bool auto_upgrade = false;
+    std::string exe;                   ///< what to upgrade to; "" = this binary
+    std::string log;                   ///< append a line per event here ("" = nowhere)
 };
 
 class Keeper {
@@ -48,13 +78,48 @@ class Keeper {
     [[nodiscard]] std::size_t tabs() const noexcept;
     [[nodiscard]] std::size_t links() const noexcept;
 
+    /// POSIX: become Options::exe in this process, every tab and link with
+    /// it. Returns only when it did not happen (`why` says why); this image
+    /// then carries on as if never asked.
+    bool upgrade(std::string* why = nullptr);
+
+    /// A keeper resumed from an upgrade's state (`hand keep --resume FD`).
+    [[nodiscard]] static std::unique_ptr<Keeper> resume(int fd, std::string* why);
+    /// Can this binary resume that state? (`hand keep --verify-state FD`,
+    /// the old image's dry run; reads only, starts nothing.)
+    [[nodiscard]] static bool verify(int fd, std::string* why);
+
     struct Impl;
   private:
+    explicit Keeper(std::unique_ptr<Impl> p);
     std::unique_ptr<Impl> p_;
 };
 
-/// `hand keep [--address A] [--linger MS]`: be the keeper. The exit code.
-int main(int argc, char** argv);
+/// What a running keeper says about itself (its hello and tab list).
+struct Status {
+    std::uint32_t pid = 0;
+    std::uint64_t generation = 1;      ///< 1 + upgrades in place so far
+    std::uint64_t since = 0;           ///< unix seconds the first image started
+    std::string who;                   ///< "hand 0.5.0": the binary serving now
+    std::string refused;               ///< the last upgrade it refused, and why
+    bool can_upgrade = false;          ///< it upgrades in place (`x-hand-upgrade`); older keepers do not
+    struct Tab {
+        std::uint64_t id = 0;
+        std::string title, cwd, program;
+        std::uint16_t cols = 0, rows = 0;
+        std::uint8_t state = 0;        ///< THP TabInfo::State: 0 free, 1 shown, 2 ended
+    };
+    std::vector<Tab> tabs;
+};
+[[nodiscard]] std::optional<Status> status(const std::string& address = {}, int timeout_ms = 2000);
+
+/// Ask the keeper at `address` to upgrade in place, and wait (up to
+/// timeout_ms) until it answers as the next generation. False with `why`.
+bool request_upgrade(const std::string& address, std::string* why, int timeout_ms = 15000);
+
+/// `hand keep [--address A] [--linger MS]`: be the keeper; `--status`,
+/// `--upgrade`: ask the running one. The exit code. `version`: hand's.
+int main(int argc, char** argv, std::string_view version = {});
 
 /// A keeper is listening at `address` ("" = this user's), or one is started
 /// (detached, outliving this process) and waited for. False: none could be.

@@ -18,6 +18,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -101,6 +102,17 @@ std::optional<int> fixture(int argc, char** argv) {
     }
 
     // ── --cat / --yes: coreutils' two, the same bytes on every OS ───────
+    // --stubborn: the program a keeper must not be held hostage by -- it
+    // ignores SIGHUP (a hangup does not end it) and never reads its input
+    // (what is typed piles up in the tty). Prints "stubborn", then sleeps.
+    if (argc >= 2 && std::string_view{argv[1]} == "--stubborn") {
+#if !MAYAG_OS_WINDOWS
+        std::signal(SIGHUP, SIG_IGN);
+#endif
+        const std::string_view hi = "stubborn\r\n";
+        plat::write_stdout(hi.data(), hi.size());
+        for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
+    }
     // --lines N first prints "line 1" .. "line N" (the keeper's "nobody
     // watching" flood, no shell needed), then is --cat: it stays, so its tab does.
     const bool lines = argc >= 3 && std::string_view{argv[1]} == "--lines";

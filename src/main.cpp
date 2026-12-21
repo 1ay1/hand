@@ -135,7 +135,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string_view{argv[1]} == "--version") { std::puts("hand " HAND_VERSION); return 0; }
     // `hand keep`: be this computer's keeper (a THP host, core/keep.hpp) -- no
     // window, no GPU, nothing of the app: just the tabs, outliving every window
-    if (argc > 1 && std::string_view{argv[1]} == "keep") return hand::keep::main(argc - 2, argv + 2);
+    if (argc > 1 && std::string_view{argv[1]} == "keep") return hand::keep::main(argc - 2, argv + 2, HAND_VERSION);
     // inline pictures: toe links no codec. PNG is mayag's (kitty's f=100), o=z
     // its inflater; iTerm2's any-format files add the system's JPEG / WebP / GIF
     toe::term::set_png_decoder([](const std::uint8_t* data, std::size_t len, int& w, int& h, std::vector<std::uint8_t>& rgba) {

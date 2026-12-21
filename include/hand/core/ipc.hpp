@@ -75,6 +75,17 @@ class Conn {
     /// The peer's process id (0 when unknown).
     [[nodiscard]] std::uint32_t peer_pid() const noexcept;
 
+    // ── surviving an exec (the keeper's in-place upgrade; POSIX) ────────────────
+    /// The socket (-1 on Windows: no upgrade there).
+    [[nodiscard]] std::intptr_t native() const noexcept;
+    /// Bytes queued for the peer, not yet taken by the socket.
+    [[nodiscard]] std::string_view unsent() const noexcept;
+    /// Handles given (give()) that have not gone yet: an exec would lose them.
+    [[nodiscard]] bool passing() const noexcept;
+    /// A Conn over a socket another image of this program had open (its fd
+    /// survived exec), with what that one still had queued for the peer.
+    [[nodiscard]] static Conn resume(std::intptr_t fd, std::string unsent);
+
     struct Impl;
   private:
     explicit Conn(std::unique_ptr<Impl> p) noexcept;
@@ -98,6 +109,13 @@ class Listener {
     /// The next connection, if one is waiting.
     std::optional<Conn> accept();
 
+    // surviving an exec, as Conn's: the socket, the lock that makes this the
+    // one keeper, and the path (unlinked when the last image lets go)
+    [[nodiscard]] std::intptr_t native() const noexcept;
+    [[nodiscard]] std::intptr_t lock_native() const noexcept;
+    [[nodiscard]] std::string path() const;
+    [[nodiscard]] static Listener resume(std::intptr_t fd, std::intptr_t lock, std::string path);
+
     struct Impl;
   private:
     std::unique_ptr<Impl> p_;
@@ -116,5 +134,9 @@ void wait_any(std::span<const Wait> ws, int timeout_ms, std::vector<char>& ready
 
 /// Close a handle take() gave (an fd / a HANDLE).
 void close_handle(std::intptr_t h) noexcept;
+
+/// Keep `h` open across exec (true) or close it there (false, the default
+/// for every handle this module makes). False when it could not be set.
+bool set_inherit(std::intptr_t h, bool on) noexcept;
 
 }  // namespace hand::ipc

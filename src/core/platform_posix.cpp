@@ -76,7 +76,14 @@ std::string self_exe() {
 #else
     std::error_code ec;
     const auto p = std::filesystem::read_symlink("/proc/self/exe", ec);
-    return ec ? std::string{"hand"} : p.string();
+    if (ec) return std::string{"hand"};
+    // a binary replaced on disk since it started (a rebuild, an update) reads
+    // "<path> (deleted)": the path itself now names the new one -- which is
+    // what a re-exec or a keeper it starts should run
+    std::string s = p.string();
+    constexpr std::string_view kDeleted = " (deleted)";
+    if (s.ends_with(kDeleted)) s.resize(s.size() - kDeleted.size());
+    return s;
 #endif
 }
 

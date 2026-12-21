@@ -52,6 +52,20 @@ Slot* slot_of(int s) {
 template <class M>
 bool send(ipc::Conn& c, const M& m) { return c.send_all(thp::encode(m)); }
 
+/// From the world lane (resize, checkpoint, claim): queue it and push what
+/// the socket takes NOW. Never a wait -- a keeper that is busy (or mid
+/// upgrade, or gone) must not freeze the window; what is queued goes with
+/// the next post, or with release().
+template <class M>
+void post(ipc::Conn& c, const M& m) {
+    (void)c.flush();
+    (void)c.send(thp::encode(m));
+}
+
+/// A checkpoint is a whole screen: while one is still queued, a newer one
+/// would only add to the pile -- skip it, the next will be newer still.
+constexpr std::size_t kCheckpointBacklog = 1u << 20;
+
 /// Read until `done` says a message was the one, or the keeper is gone /
 /// silent for kPatience. Messages before it go to `done` too.
 template <class Done>
@@ -84,7 +98,7 @@ std::optional<Link> greet(const Want& w, std::string* why) {
     if (!keep::ensure(w.address)) return fail("the keeper did not start");
     Link l{ipc::Conn::connect(w.address.empty() ? ipc::keep_address() : w.address), {}};
     if (!l.conn.ok()) return fail("the keeper is not answering");
-    if (!send(l.conn, thp::Hello{.who = "hand", .caps = {"handoff", "checkpoint", "snap=" + std::string{kPack}}}))
+    if (!send(l.conn, thp::Hello{.who = "hand", .caps = {"handoff", "checkpoint", "snap=" + std::string{kPack} + ",vt"}}))
         return fail("the keeper hung up");
     bool greeted = false;
     if (!until(l.conn, l.in, [&](const thp::Down& m) { return greeted = std::holds_alternative<thp::Hello>(m); }))
@@ -224,15 +238,18 @@ std::uint64_t origin(int slot) {
 
 void checkpoint(int slot, std::uint64_t at, std::string pack) {
     std::lock_guard lk{g_mu};
-    if (Slot* s = slot_of(slot))
-        (void)send(s->conn, thp::Checkpoint{.tab = s->tab, .at = at, .format = std::string{kPack}, .data = {std::move(pack)}});
+    Slot* s = slot_of(slot);
+    if (s == nullptr) return;
+    (void)s->conn.flush();
+    if (s->conn.queued() > kCheckpointBacklog) return;
+    post(s->conn, thp::Checkpoint{.tab = s->tab, .at = at, .format = std::string{kPack}, .data = {std::move(pack)}});
 }
 
 void resize(int slot, int cols, int rows, int px_w, int px_h) {
     std::lock_guard lk{g_mu};
     if (Slot* s = slot_of(slot))
-        (void)send(s->conn, thp::Size{.tab = s->tab, .cols = static_cast<std::uint16_t>(cols), .rows = static_cast<std::uint16_t>(rows),
-                                      .px_w = static_cast<std::uint16_t>(px_w), .px_h = static_cast<std::uint16_t>(px_h)});
+        post(s->conn, thp::Size{.tab = s->tab, .cols = static_cast<std::uint16_t>(cols), .rows = static_cast<std::uint16_t>(rows),
+                                .px_w = static_cast<std::uint16_t>(px_w), .px_h = static_cast<std::uint16_t>(px_h)});
 }
 
 void end(int slot) {
@@ -242,7 +259,7 @@ void end(int slot) {
 
 void claim(int slot) {
     std::lock_guard lk{g_mu};
-    if (Slot* s = slot_of(slot)) (void)send(s->conn, thp::Claim{.tab = s->tab});
+    if (Slot* s = slot_of(slot)) post(s->conn, thp::Claim{.tab = s->tab});
 }
 
 int code(int slot) {
@@ -250,6 +267,7 @@ int code(int slot) {
     Slot* s = slot_of(slot);
     if (s == nullptr) return 0;
     if (s->code >= 0) return s->code;
+    (void)s->conn.flush();
     std::string buf;
     if (s->conn.read(buf) > 0) s->in.feed(buf);
     while (auto m = s->in.next())

@@ -385,6 +385,18 @@ void wait_any(std::span<const Wait> ws, int timeout_ms, std::vector<char>& ready
         if (::WaitForSingleObject(hs[k], 0) == WAIT_OBJECT_0) ready[idx[k]] = 1;
 }
 
+// ── surviving an exec: POSIX only (Windows has no exec that keeps handles
+// and the pid; the keeper there upgrades when it has no tabs) ────────────────────
+std::intptr_t Conn::native() const noexcept { return -1; }
+std::string_view Conn::unsent() const noexcept { return {}; }
+bool Conn::passing() const noexcept { return false; }
+Conn Conn::resume(std::intptr_t, std::string) { return {}; }
+std::intptr_t Listener::native() const noexcept { return -1; }
+std::intptr_t Listener::lock_native() const noexcept { return -1; }
+std::string Listener::path() const { return {}; }
+Listener Listener::resume(std::intptr_t, std::intptr_t, std::string) { return {}; }
+bool set_inherit(std::intptr_t, bool) noexcept { return false; }
+
 }  // namespace hand::ipc
 
 #endif  // MAYAG_OS_WINDOWS

@@ -296,6 +296,10 @@ int Conn::read_wait(std::string& out, int timeout_ms) {
 struct Listener::Impl {
     int fd = -1;
     int lock = -1;
+    /// A descriptor held in reserve: out of fds, accept() fails with EMFILE
+    /// and the connection stays queued -- poll says "ready" forever and the
+    /// loop spins. Closing the spare makes room to accept and drop it.
+    int spare = -1;
     std::string path;
     ~Impl() {
         if (fd >= 0) {
@@ -303,6 +307,7 @@ struct Listener::Impl {
             (void)::unlink(path.c_str());
         }
         if (lock >= 0) ::close(lock);   // releases the flock
+        if (spare >= 0) ::close(spare);
     }
 };
 
@@ -335,6 +340,7 @@ Listener Listener::listen(const std::string& addr) {
     (void)::chmod(addr.c_str(), 0600);
     nonblock(p->fd);
     p->path = addr;
+    p->spare = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
     l.p_ = std::move(p);
     return l;
 }
@@ -347,7 +353,17 @@ std::optional<Conn> Listener::accept() {
     if (!ok()) return std::nullopt;
     for (;;) {
         const int fd = ::accept(p_->fd, nullptr, nullptr);
-        if (fd < 0) return std::nullopt;
+        if (fd < 0) {
+            if (errno == EINTR || errno == ECONNABORTED) continue;
+            if ((errno == EMFILE || errno == ENFILE) && p_->spare >= 0) {
+                // out of descriptors: take the one waiting and turn it away
+                ::close(p_->spare);
+                const int drop = ::accept(p_->fd, nullptr, nullptr);
+                if (drop >= 0) ::close(drop);
+                p_->spare = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+            }
+            return std::nullopt;
+        }
         if (!same_user(fd)) {   // the directory is private; this is the belt to its braces
             ::close(fd);
             continue;
@@ -355,6 +371,46 @@ std::optional<Conn> Listener::accept() {
         nonblock(fd);
         return Conn{std::make_unique<Conn::Impl>(fd)};
     }
+}
+
+// ── surviving an exec ─────────────────────────────────────────────────────────────
+
+std::intptr_t Conn::native() const noexcept { return ok() ? p_->fd : -1; }
+std::string_view Conn::unsent() const noexcept { return ok() ? std::string_view{p_->wq} : std::string_view{}; }
+bool Conn::passing() const noexcept { return ok() && !p_->rides.empty(); }
+
+Conn Conn::resume(std::intptr_t fd, std::string unsent) {
+    if (fd < 0) return {};
+    nonblock(static_cast<int>(fd));
+    auto p = std::make_unique<Impl>(static_cast<int>(fd));
+    p->wq = std::move(unsent);
+    return Conn{std::move(p)};
+}
+
+std::intptr_t Listener::native() const noexcept { return ok() ? p_->fd : -1; }
+std::intptr_t Listener::lock_native() const noexcept { return p_ ? p_->lock : -1; }
+std::string Listener::path() const { return p_ ? p_->path : std::string{}; }
+
+Listener Listener::resume(std::intptr_t fd, std::intptr_t lock, std::string path) {
+    Listener l;
+    if (fd < 0 || lock < 0) return l;
+    auto p = std::make_unique<Impl>();
+    p->fd = static_cast<int>(fd);
+    p->lock = static_cast<int>(lock);
+    p->path = std::move(path);
+    nonblock(p->fd);
+    (void)::fcntl(p->lock, F_SETFD, FD_CLOEXEC);
+    p->spare = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+    l.p_ = std::move(p);
+    return l;
+}
+
+bool set_inherit(std::intptr_t h, bool on) noexcept {
+    if (h < 0) return false;
+    const int fd = static_cast<int>(h);
+    const int flags = ::fcntl(fd, F_GETFD);
+    if (flags < 0) return false;
+    return ::fcntl(fd, F_SETFD, on ? (flags & ~FD_CLOEXEC) : (flags | FD_CLOEXEC)) == 0;
 }
 
 // ── waiting ─────────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 # Tabs that go nowhere
 
-Status: phase 1 built (Windows-tested; POSIX written, not yet compiled). Owner: hand core.
+Status: phase 1 built and tested on Linux and Windows; the keeper is hardened
+and upgrades in place (§10). Owner: hand core.
 
 **Built so far.** `tabs.keep` (default on; off in scripted runs, `HAND_KEEP=1`
 turns it on) makes every new tab a keeper tab. The keeper hands the window
@@ -291,7 +292,7 @@ Update**, which reuses the install path.
 | open hand | the same windows, tabs, splits and scroll positions. A tab that printed while you were away has its activity dot. |
 | quit (`ctrl+shift+q`, ⌘Q, strip menu) | **Quit hand · ends 5 tabs**. It asks only if a program other than an idle shell is running (the existing confirm). |
 | hand crashes | the window comes back by itself with *hand restarted · nothing lost*. |
-| update | the next start uses the new hand, and the tabs are untouched. |
+| update | the next start uses the new hand, and the tabs are untouched. The keeper becomes the new hand too, in place, without a tab noticing (§10.2). |
 | reboot | see §5. |
 
 Nothing appears in the tray. The keeper never names itself in the UI. About
@@ -311,7 +312,70 @@ shows "*5 tabs running in the background*" for the curious.
 Mixed links work, such as a Windows hand on a Linux host, because the
 protocol and toe packs do not depend on the OS.
 
-## 10. Budgets
+## 10. Robustness and upgrades
+
+The keeper holds every tab, so it is the one process that must not fall
+over, stall, or need a restart. Code: `core/keep.cpp`; checked by the
+`keep_robust` suite (`src/cli/checks/keep_robust.cpp`).
+
+### 10.1 Nothing a peer or a program does takes it down
+
+| threat | what the keeper does |
+|---|---|
+| a link sends junk, speaks before `hello`, or says nothing for 5 s | that link is closed; its tabs detach, nothing ends |
+| a handler throws (a bad pack, `bad_alloc`) | caught per link and per tab; only that link closes |
+| a peer asks for a 65535×65535 grid | clamped to 2000×1000 (a screen's worth, ~48 MB of cells at most) |
+| a list in a frame claims 4 billion entries | damage, not an allocation (toe's codec; fuzzed in `thp_test`) |
+| a link stops reading | output stops at 256 KiB queued; at 64 MiB the link is dropped |
+| a terminal stops acking (slow network) | past half a ring behind, it **skips ahead** with a fresh snapshot (THP §7); the program is never throttled by it |
+| a program does not read its input | input waits in a per-tab queue (4 MiB), written as the tty takes it; never a blocking write |
+| a program ignores SIGHUP | `end` sends SIGHUP (and to its foreground job), then SIGKILL after 3 s |
+| programs end | reaped without the loop ever sleeping; a program that leaves its tty but lives on is reported ended and reaped later: no zombies |
+| a window corrupts the shared ring's header | every bound comes from the capacity read once, in-process (`core/ring.hpp`) |
+| out of file descriptors | a spare fd is released to accept and drop the waiting connection, so the loop never spins |
+| a burst bigger than the ring's free room | the keeper reads only what fits; the rest waits in the kernel until room is made (covered) |
+| too many links / tabs / layouts | 256 / 1024 / 64, refused politely |
+
+Any terminal can show a kept tab: the keeper serves THP's `vt` snapshot
+(toe's `vt_snapshot`: history, screen, cursor, modes, title, the alternate
+screen with the primary under it), not only hand's toe packs.
+
+### 10.2 Upgrading in place
+
+On POSIX the keeper becomes a new binary **in the same process**. Every
+pty, ring, socket, handed-off tab and half-arrived frame carries over
+through `exec`, so windows notice nothing: the same link, mid-stream, keeps
+going. The pid stays, so the programs stay its children and are reaped as
+before.
+
+1. The keeper writes its state (THP's own codec, versioned, unknown tails
+   read as defaults) to a memfd, and marks the descriptors to keep across
+   exec.
+2. **Dry run.** It runs `<new binary> keep --verify-state FD` in a child.
+   That process reads the whole state, checks every descriptor and maps
+   every ring, and unpacks every screen. Only if it exits 0 does the keeper
+   go on. Otherwise it puts every flag back and carries on as it was. The
+   reason shows in `hand keep --status` and the log.
+3. `exec <new binary> keep --resume FD`. The new image rebuilds the keeper
+   from the state, as generation n+1.
+
+It happens when:
+
+- you ask: `hand keep --upgrade` (it signals SIGUSR2, then waits for the
+  next generation to answer);
+- or the binary the keeper runs is **replaced on disk**: a rebuild or a
+  package update. Once the new file has sat still for 3 s, the keeper becomes
+  it by itself. A version that failed its dry run is not tried again. Turn
+  this off with `HAND_KEEP_AUTO_UPGRADE=0` or `hand keep --no-auto-upgrade`.
+
+`hand keep --status` shows the pid, version, generation, uptime, the last
+refused upgrade, and the tabs. The keeper logs one line per event to
+`$XDG_RUNTIME_DIR/hand/keep.sock.log`, capped at about 1 MiB.
+
+Windows has no exec that keeps handles and the pid, so the keeper there
+upgrades when it has no tabs (§7.8).
+
+## 11. Budgets
 
 - Keystroke to echo, local: at most 50 µs on top of today (one local socket
   hop each way).
@@ -322,7 +386,7 @@ protocol and toe packs do not depend on the OS.
 - Keeper memory: the ring, plus the checkpoint, plus a toe model only while
   no one watches.
 
-## 11. Phases
+## 12. Phases
 
 1. **Local keeper.** `hand keep`, the link codec, ring, attach, and
    checkpoints. hand's tabs become streams, closing a window keeps them, and a
@@ -337,7 +401,17 @@ Each phase ships on its own. A setting, `tabs.keep` (on by default), keeps
 the old in-process ptys for anyone who wants them, and the headless suite
 runs both ways.
 
-## 12. Tests
+## 13. Tests
+
+Built: toe's `thp_test` (every message, the spec's vector, fuzzing in both
+directions, decoder handover) and `paint_test` (`vt` snapshots, exact, on
+and off the alternate screen, 150 random streams). Also hand's `keep` suite
+(resume, checkpoints, handoff, the app) and `keep_robust` suite (`vt` for any
+terminal, hostile peers, stubborn programs and zombies, a stalled reader,
+upgrade in place on request, on a replaced binary, and refused by the dry
+run).
+
+Planned:
 
 - Codec: round trip plus a fuzz pass in the headless suite.
 - Keeper in-process (a loopback link) under `--headless`:
