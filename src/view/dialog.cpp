@@ -6,6 +6,7 @@
 #include <mayag/widget/term_dialog.hpp>
 
 #include <algorithm>
+#include <cctype>
 
 namespace hand::view {
 
@@ -86,9 +87,88 @@ TermDialogSpec close_dialog(const Ctx& c, const Model& m, const Ask& a) {
     return d;
 }
 
+/// ssh's words, trimmed of the prompt's tail (": ", "?").
+std::string trimmed(std::string s) {
+    while (!s.empty() && (s.back() == ' ' || s.back() == ':' || s.back() == '\n' || s.back() == '\r')) s.pop_back();
+    return s;
+}
+
+bool says(const std::string& s, std::string_view w) {
+    return std::ranges::search(s, w, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; }).begin() != s.end();
+}
+
+/// ssh asking on a place's behalf (kept::Question): a password, a key's
+/// passphrase, a code, a new host key. Over everything, like the dialog;
+/// what is typed for a secret is never drawn, only counted.
+void question(const Ctx& c, const Model& m, const kept::Question& q) {
+    using T = DialogAction::Tone;
+    using K = kept::Question::Kind;
+    TermDialogSpec d;
+    d.icon = Icon::key;
+    d.tag = "SSH \u00B7 " + q.place;
+    const std::size_t n = m.ssh.questions.size();
+    d.meta = n > 1 ? "1 of " + std::to_string(n) : "";
+    const std::string text = trimmed(q.text);
+    switch (q.kind) {
+        case K::secret:
+        case K::visible: {
+            d.title = says(text, "passphrase") ? "Unlock your key for " + q.place
+                    : says(text, "code") || says(text, "otp") || says(text, "token") || says(text, "verification") ? q.place + " wants a code"
+                    : says(text, "pin") ? "Your key's PIN, for " + q.place
+                                        : "Sign in to " + q.place;
+            d.body = text;
+            const std::string& typed = m.ssh.draft;
+            std::string shown;
+            if (q.kind == K::visible) shown = typed;
+            else   // one dot a character, not a byte (no more than fit)
+                for (std::size_t i = 0, k = 0; i < typed.size() && k < 48; ++i)
+                    if ((static_cast<unsigned char>(typed[i]) & 0xC0U) != 0x80U) {
+                        shown += "\u2022";
+                        ++k;
+                    }
+            d.field = DialogField{.text = std::move(shown),
+                                  .placeholder = q.kind == K::secret ? "never shown \u00B7 never saved" : "type the answer"};
+            d.actions = {{"cancel", "esc", T::normal}, {q.kind == K::secret ? "sign in" : "answer", "\u23CE", T::primary}};
+            d.focused = 1;
+            break;
+        }
+        case K::confirm: {   // a new host key: its fingerprint, to compare
+            d.tone = c.theme.warning;
+            d.title = "First time on " + q.place;
+            d.body = "ssh has not seen this machine's key before. Compare the fingerprint with the one it shows, then trust it.";
+            // the key, whole (it is what is compared), then what else ssh knows;
+            // its preamble and its question are what the title and buttons say
+            constexpr std::string_view kFp = " key fingerprint is ";
+            for (const std::string& l : split_lines(text)) {
+                if (l.empty() || says(l, "are you sure") || says(l, "authenticity of host")) continue;
+                if (const auto at = l.find(kFp); at != std::string::npos) {
+                    std::string fp = l.substr(at + kFp.size());
+                    while (!fp.empty() && fp.back() == '.') fp.pop_back();
+                    d.preview.insert(d.preview.begin(), {l.substr(0, at) + "  " + fp, false, {}});
+                } else {
+                    d.preview.push_back({l, false, {}});
+                }
+            }
+            d.actions = {{"cancel", "esc", T::normal}, {"trust and connect", "\u23CE", T::primary}};
+            d.focused = 1;
+            break;
+        }
+        case K::notice:   // touch your key: nothing to answer
+            d.title = text.empty() ? q.place + " is waiting" : text;
+            d.body = "ssh goes on by itself once this is done.";
+            d.actions = {{"hide", "esc", T::normal}};
+            break;
+    }
+    d.width = std::min(560.0f, m.area.x - 40.0f);
+    d.appear = m.ssh.asked_t;
+    c.overlay(Overlay{.content = term_dialog(c, "question", d), .id = part_id("question", part_menu),
+                      .placement = Placement::centered, .dismiss = Dismiss::never, .layer = 39, .scrim = 0.35f * d.appear});
+}
+
 }  // namespace
 
 void dialog(const Ctx& c, const Model& m) {
+    if (const kept::Question* q = asking(m); q != nullptr && !m.dialog.ask) question(c, m, *q);
     if (m.dialog.t <= 0.0f) return;
     const Ask& a = m.dialog.ask ? *m.dialog.ask : m.dialog.was;   // closing: the last question fades out
     TermDialogSpec d = a.kind == Ask::Kind::paste ? paste_dialog(c, m, a) : close_dialog(c, m, a);

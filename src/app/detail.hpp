@@ -209,6 +209,10 @@ const SshModel::PlaceLink* place_down(const Model& m, const Session& se);
 /// A tab kept on another machine that a window on a third one took (its
 /// keeper says so): this pane no longer follows it until taken back.
 bool taken_elsewhere(const Model& m, const Session& se);
+/// ssh's question the window shows now (the oldest still open), or null.
+const kept::Question* asking(const Model& m);
+/// ...and it has the keyboard: no dialog over it.
+bool takes_answer(const Model& m);
 
 // ── panes (src/app/panes.cpp) ──
 /// One pane's place, and a divider: the split it belongs to (child indices

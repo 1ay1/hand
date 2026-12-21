@@ -45,9 +45,10 @@ Started start(Launch l, bool spare = false) {
     std::string note;
     if (!l.place.empty() && l.ssh && l.keep) {
         // the host's keeper: this one reaches it by ssh to the same
-        // destination (BatchMode: nobody here answers a password -- such a
-        // host is reached once with `hand keep --reach`), then opens the tab
-        // there: its login shell, in `spec.cwd` there
+        // destination, then opens the tab there: its login shell, in
+        // `spec.cwd` there. ssh's questions (a password, a new host key) go
+        // to the window when it shows them (Launch::asks); else BatchMode --
+        // such a host is plain ssh, or reached once with `hand keep --reach`
         std::vector<std::string> dest;
         ssh_destination(l.ssh->host, l.ssh->book, dest);
         std::string why;
@@ -56,7 +57,7 @@ Started start(Launch l, bool spare = false) {
         if (!dest.empty() && keeper) {
             const std::string to = dest.back();
             dest.pop_back();
-            dest.insert(dest.end(), {"-o", "BatchMode=yes"});
+            if (!l.asks) dest.insert(dest.end(), {"-o", "BatchMode=yes"});
             if (kept::reach(l.place, keep::ssh_recipe(to, dest), kept::Want{.address = *keeper}, &why)) {
                 // going back to a host that kept tabs no window shows: the first of
                 // them, instead of yet another shell (the rest follow, KeptTabs)

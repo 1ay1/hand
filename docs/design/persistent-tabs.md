@@ -47,6 +47,7 @@ test, not claimed.
 | One size for all clients: the smallest wins | the window you last typed in sets it (§7.5) | -- |
 | Two clients on a session fight silently | one window shows a tab; the other is told and offered **take back** | keep_places, live |
 | `ssh dev` then `tmux attach` -- by hand, every time | connecting to dev takes back its kept tabs; a lost link comes back by itself, the tab says so | live suite |
+| A password or OTP host: every reconnect is a dead pane until you retype it into the right one | ssh's question comes to the window as a sheet (password, passphrase, code, new host key); answer once, in any window | ssh checks, keep_places |
 | A job that finishes while detached tells nobody | the keeper notifies the desktop | keep suite |
 | Panes and windows are the multiplexer's; your terminal's own tabs and splits are lost on restart | the window's tabs and splits are kept by the keeper (THP `layout`, once a second when they change) and come back as they were -- order, names, 30/70 splits, the focused pane | keep suite "as it had them" |
 | Closing a pane is final | 8 s undo; **put away** keeps it running off-screen | keep suite |
@@ -257,6 +258,22 @@ have hand, are not offered. Built: ssh.cpp check "typed in a plain tab".
   (publickey)") is the place's `detail`: the user sees ssh's own words.
 - `ControlMaster` is left to the user's ssh config: forcing it would share a
   socket the user did not ask for.
+
+*Built:* the window is one of those that listen. Its places watch lists
+`x-hand-prompt`, so every open question comes as a sheet over the window
+(the dialog's look, a key badge): **Sign in to dev** with ssh's own words
+and a field that draws a dot per character, never the text; **Unlock your
+key for dev** for a passphrase; **dev wants a code** for an OTP; **First
+time on dev** with the fingerprint for a new host key (enter trusts it).
+The sheet has the keyboard (the window's chords pass; a paste goes in, one
+line), enter sends, esc cancels (ssh hears no), and what was typed is wiped
+once sent. Answered in another window or at `hand keep --reach`, it goes
+here too. A tab opened on a host (`ssh.keep_there`) no longer uses
+BatchMode: the watch runs while the tab is being reached, and the reach
+waits as long as a question is open (up to 5 minutes), so a password host
+is kept there like any other, and its reconnects ask the same way. Checks:
+ssh.cpp "a sheet over the window takes the keys", keep_places "the
+window's reach waits while it is open".
 
 ### 7.4 Losing the network, and getting everything back
 
@@ -586,7 +603,7 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   `~/.local/bin`). It runs with HOME at a scratch folder, so it never
   touches the shared ssh connections a running hand holds.
 
-Not yet: the window UI (chip, prompt sheet, *New tab on…*; today a new
-window adopts relayed tabs like any free tab, titled `dev · …`),
-in-band discovery, channels, Windows (needs a socket pair stand-in and
-CreateProcess for the command).
+Not yet: in-band discovery, channels, Windows (needs a socket pair
+stand-in and CreateProcess for the command). The window side -- the card
+and title of a tab kept there, *New tab kept on dev*, the sign-in sheet
+(§7.3) -- is built.

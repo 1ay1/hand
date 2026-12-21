@@ -18,7 +18,7 @@
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
 //        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack
-//        │               InstallHand HandInstalled   the hosts page, ssh tabs
+//        │               InstallHand HandInstalled PlaceAsks QuestionAct   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
 // Each leaf names an intent and carries typed data -- ids are SessionId /
@@ -346,8 +346,16 @@ struct TakeBack { SessionId sid = kNoSession; };
 struct InstallHand { std::string alias; };
 /// ...done (`ok`), or why not; `what`: the far hand's --version, or the reason.
 struct HandInstalled { std::string alias; bool ok = false; std::string what; };
+/// ssh asks something on a place's behalf (kept::watch_places): open, or
+/// put away (`done`).
+struct PlaceAsks { kept::Question q; };
+/// The question in front: typed into, answered, put away.
+struct QuestionAct {
+    enum class Do : std::uint8_t { type, erase, clear, answer, cancel } what = Do::type;
+    std::string text;   ///< type: what was typed or pasted
+};
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
-                            TabLinkProbe, PlaceNews, RetryPlace, TakeBack, InstallHand, HandInstalled>;
+                            TabLinkProbe, PlaceNews, RetryPlace, TakeBack, InstallHand, HandInstalled, PlaceAsks, QuestionAct>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

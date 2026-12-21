@@ -33,6 +33,8 @@ namespace hand::keep::ext {
 namespace thp = toe::thp;
 
 inline constexpr std::string_view kCap = "x-hand-place";
+/// A link that lists it is told ssh's questions (prompt) and may answer them.
+inline constexpr std::string_view kPromptCap = "x-hand-prompt";
 
 enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86 };
 constexpr thp::Type type_of(Ext e) { return static_cast<thp::Type>(e); }

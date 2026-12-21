@@ -284,6 +284,49 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         ok(q2 && in && put_away, "keep/places: ...the right one lets it in, and every window puts the prompt away");
         w.send(ext::Leave{.name = "dev2"});
         (void)until(step, {&w}, [&] { return !w.place("dev2"); }, 3000);
+
+        // ...the window's way (kept::reach, watch_places, answer): the reach
+        // waits as long as the question is open, past its own timeout
+        {
+            std::atomic<int> reached{-1};
+            std::thread reacher([&] {
+                std::string why;
+                reached = kept::reach("dev2", fake, kept::Want{.address = laddr}, &why, 1200) ? 1 : 0;
+            });
+            // what the watch heard: the question (its fields written before
+            // `asked` is set, read after it is seen), and that it went
+            kept::Question heard;
+            std::atomic<bool> asked{false}, went{false};
+            std::jthread watcher([&](const std::stop_token& st) {
+                kept::watch_places(laddr, [&] { return st.stop_requested(); }, [](const std::vector<kept::PlaceNow>&) {},
+                                   [&](kept::Question q) {
+                                       if (q.done) went = true;
+                                       else if (q.place == "dev2" && !asked.load()) {
+                                           heard = std::move(q);
+                                           asked = true;
+                                       }
+                                   });
+            });
+            const bool shown = until(step, {&w}, [&] { return asked.load(); }, 8000);
+            const kept::Question q = shown ? heard : kept::Question{};
+            // hold it past the reach's 1.2 s: it must still be waiting
+            const auto hold = Clock::now() + std::chrono::milliseconds(1800);
+            (void)until(step, {&w}, [&] { return Clock::now() >= hold; }, 3000);
+            const bool waited = reached.load() == -1;
+            std::atomic<bool> answered{false};
+            std::thread answerer([&] { answered = kept::answer(q.address, q.id, "sesame", false); });
+            const bool let_in = until(step, {&w}, [&] { return reached.load() == 1 && went.load(); }, 8000);
+            answerer.join();
+            watcher.request_stop();
+            for (int i = 0; i < 20 && reached.load() == -1; ++i) step();
+            if (reached.load() == -1) (void)until(step, {&w}, [&] { return reached.load() != -1; }, 5000);
+            reacher.join();
+            ok(shown && q.kind == kept::Question::Kind::secret && q.text.find("password") != std::string::npos,
+               "keep/places: a window's watch hears ssh's question (x-hand-prompt), with its kind and words");
+            ok(waited && answered.load() && let_in, "keep/places: ...the window's reach waits while it is open, and its answer lets the place in");
+            w.send(ext::Leave{.name = "dev2"});
+            (void)until(step, {&w}, [&] { return !w.place("dev2"); }, 3000);
+        }
     }
 
     // ── a keeper process: handoff to a window, and an upgrade in place ────

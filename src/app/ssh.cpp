@@ -101,6 +101,9 @@ bool taken_elsewhere(const Model& m, const Session& se) {
            std::ranges::find(it->second.now.elsewhere, se.kept_tab) != it->second.now.elsewhere.end();
 }
 
+const kept::Question* asking(const Model& m) { return m.ssh.questions.empty() ? nullptr : &m.ssh.questions.front(); }
+bool takes_answer(const Model& m) { return asking(m) != nullptr && !m.dialog.ask; }
+
 std::vector<SshHost> host_rows(const Model& m) {
     std::vector<SshHost> out;
     out.reserve(m.ssh.book.hosts.size());
@@ -184,7 +187,10 @@ void start_ssh(Model& m, Session& se, const Host& h0, const std::string& cwd) {
     // keeper like any tab (tabs.keep): the connection outlives the window
     se.launch = Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows, .cwd = place.empty() ? std::string{} : cwd},
                        .ssh = SshTarget{h, m.ssh.book, {.multiplex = m.cfg.ssh_multiplex, .keepalive = m.cfg.ssh_keepalive}},
-                       .keep = keep, .keep_address = m.env.keep_address, .place = place};
+                       .keep = keep, .keep_address = m.env.keep_address, .place = place,
+                       // a password or a new host key: asked in this window (the watch
+                       // runs while the tab is being reached, subscribe.cpp)
+                       .asks = !place.empty()};
 }
 
 }  // namespace detail
@@ -637,6 +643,82 @@ App::Cmd App::update(Model& m, HandInstalled d) {
     say(m, d.what.empty() ? "hand is on " + d.alias : d.what + " is on " + d.alias,
         "new tabs there are kept there: they outlive this window, a reboot here and the network", Toast::Kind::success);
     return {};
+}
+
+namespace {
+/// What was typed for a question, gone: wiped, not only dropped.
+void forget_draft(Model& m) {
+    std::ranges::fill(m.ssh.draft, '\0');
+    m.ssh.draft.clear();
+}
+/// The question in front is settled: the next one (if any) comes in.
+void next_question(Model& m) {
+    forget_draft(m);
+    m.ssh.questions.erase(m.ssh.questions.begin());
+    m.ssh.asked_t = 0.0f;
+}
+}  // namespace
+
+/// ssh asks (a password, a code, a new host key) on a place's behalf: the
+/// window shows it over everything, oldest first, until it is answered here
+/// or anywhere else (another window, `hand keep --reach`).
+App::Cmd App::update(Model& m, PlaceAsks a) {
+    auto& qs = m.ssh.questions;
+    const auto same = [&](const kept::Question& q) { return q.address == a.q.address && q.id == a.q.id; };
+    if (a.q.done) {
+        if (!qs.empty() && same(qs.front())) next_question(m);
+        else std::erase_if(qs, same);
+        return {};
+    }
+    constexpr std::size_t kMaxShown = 8;   // the keeper holds more; they come as these go
+    if (std::ranges::any_of(qs, same) || qs.size() >= kMaxShown) return {};
+    qs.push_back(std::move(a.q));
+    if (qs.size() == 1) {
+        forget_draft(m);
+        m.ssh.asked_t = 0.0f;
+    }
+    // ssh waits on it: a window in the background says so on the desktop
+    if (!m.focused && !m.cfg.demo) {
+        const kept::Question& q = qs.back();
+        const bool key = q.kind == kept::Question::Kind::confirm;
+        return Cmd::run(fx::notify, fx::DesktopNote{.title = q.place + (key ? ": a new host key" : " is asking"),
+                                                    .body = key ? "compare its fingerprint in hand" : q.text.substr(0, q.text.find('\n')),
+                                                    .urgency = 2});
+    }
+    return {};
+}
+
+App::Cmd App::update(Model& m, QuestionAct a) {
+    const kept::Question* q = asking(m);
+    if (q == nullptr) return {};
+    using D = QuestionAct::Do;
+    using K = kept::Question::Kind;
+    const bool typed = q->kind == K::secret || q->kind == K::visible;
+    constexpr std::size_t kMaxAnswer = 1024;
+    switch (a.what) {
+        case D::type:
+            if (typed && m.ssh.draft.size() + a.text.size() <= kMaxAnswer) m.ssh.draft += a.text;
+            std::ranges::fill(a.text, '\0');
+            return {};
+        case D::erase:   // one character, not one byte
+            while (typed && !m.ssh.draft.empty()) {
+                const auto c = static_cast<unsigned char>(m.ssh.draft.back());
+                m.ssh.draft.back() = '\0';
+                m.ssh.draft.pop_back();
+                if ((c & 0xC0U) != 0x80U) break;
+            }
+            return {};
+        case D::clear: forget_draft(m); return {};
+        case D::answer:
+        case D::cancel: break;
+    }
+    const kept::Question asked = *q;
+    const bool cancel = a.what == D::cancel;
+    std::string text = cancel ? std::string{} : asked.kind == K::confirm ? std::string{"yes"} : m.ssh.draft;
+    next_question(m);
+    // a notice has no answer: it goes when ssh is done with it (put away here meanwhile)
+    if (asked.kind == K::notice || m.cfg.demo) return {};
+    return Cmd::task(fx::answer_question, asked.address, asked.id, std::move(text), cancel);
 }
 
 }  // namespace hand

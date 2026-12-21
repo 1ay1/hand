@@ -1274,6 +1274,21 @@ if (shot == "tofu") {   // characters no installed font draws: each is a labelle
     const auto& mt = rt.model().metrics;
     std::printf("tofu: cell %.3f x %.3f  font %.2f\n", mt.cell_w, mt.cell_h, rt.model().font_size);
 }
+if (shot == "question" || shot == "hostkey") {   // ssh asking on a place's behalf: the sign-in sheet, or a new host key's
+    rt.send(hand::App::Msg{hand::App::Output{"\x1b[2J\x1b[H$ ls\r\nbuild  docs  src  tests\r\n$ "}});
+    using Q = hand::kept::Question;
+    rt.send(hand::App::Msg{hand::App::PlaceAsks{
+        shot == "question" ? Q{.address = "-", .id = 1, .place = "dev", .text = "ayush@dev's password: "}
+                           : Q{.address = "-", .id = 1, .place = "dev",
+                               .text = "The authenticity of host 'dev (192.168.0.190)' can't be established.\n"
+                                       "ED25519 key fingerprint is SHA256:Xp3v1x0mJb2l0lYv8Kc5lJzQ7nW3m1rTq9aZ0dE4fGk.\n"
+                                       "This key is not known by any other names.\n"
+                                       "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+                               .kind = Q::Kind::confirm}}});
+    if (shot == "question") rt.type("hunter2");
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.ssh.asked_t = 1.0f; }}});   // its entrance done
+    for (int i = 0; i < 30; ++i) rt.tick();
+}
 if (shot == "rows") {   // where glyphs sit in their cells: inverse video makes each cell's box visible
     rt.send(hand::App::Msg{hand::App::Output{"\x1b[2J\x1b[H\x1b[7mHxgM\x1b[0m \x1b[7m|_^Ag\x1b[0m\r\n\x1b[7mHHHH\x1b[0m\r\n"}});
     for (int i = 0; i < 4; ++i) rt.tick();

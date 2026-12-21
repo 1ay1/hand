@@ -1084,6 +1084,7 @@ App::Cmd App::update(Model& m, Tick t) {
         ease_on_grid(se.out_shift, 0.0f, 1.0f - std::exp(-static_cast<float>(t.dt) * 22.0f),
                      1.0f / std::max(m.metrics.cell_h * m.dpi, 1.0f));
         toward(m.dialog.t, m.dialog.ask.has_value() ? 1.0f : 0.0f, m.cfg.motion ? 20.0f : 1000.0f);
+        toward(m.ssh.asked_t, m.ssh.questions.empty() ? 0.0f : 1.0f, m.cfg.motion ? 20.0f : 1000.0f);
     }
     {   // the peek card and the live tail fade / slide in and out
         const auto ease = [&](float& v, bool on, float rate) {

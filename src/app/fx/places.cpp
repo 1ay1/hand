@@ -8,6 +8,7 @@
 #include <hand/core/proc.hpp>
 #include <hand/ssh/hosts.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 
@@ -15,11 +16,16 @@ namespace hand::fx {
 
 void watch_places(Sink out, std::stop_token st, std::string address) {
     kept::watch_places(address, [&] { return st.stop_requested(); },
-                       [&](std::vector<kept::PlaceNow> list) { (void)out.send(App::PlaceNews{std::move(list)}); });
+                       [&](std::vector<kept::PlaceNow> list) { (void)out.send(App::PlaceNews{std::move(list)}); },
+                       [&](kept::Question q) { (void)out.send(App::PlaceAsks{std::move(q)}); });
 }
 
 void retry_place(Sink /*out*/, std::string address, std::string place) { (void)kept::retry_place(address, place); }
 void take_back(Sink /*out*/, std::string address, std::uint64_t tab) { (void)kept::take_back(address, tab); }
+void answer_question(Sink /*out*/, std::string address, std::uint32_t id, std::string text, bool cancel) {
+    (void)kept::answer(address, id, text, cancel);
+    std::ranges::fill(text, '\0');   // a password: not left lying in freed memory
+}
 
 void install_hand(Sink out, Host h, HostBook book) {
     App::HandInstalled done{.alias = h.alias};

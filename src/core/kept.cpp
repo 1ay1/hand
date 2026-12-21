@@ -249,13 +249,18 @@ bool reach(const std::string& place, const std::vector<std::string>& argv, const
     };
     if (!keep::ensure(w.address)) return fail("the keeper did not start");
     ipc::Conn c = ipc::Conn::connect(w.address.empty() ? ipc::keep_address() : w.address);
-    // the places' news (x-hand-place), and no prompts: nobody here answers them
-    if (!c.ok() || !send(c, thp::Hello{.who = "hand reach", .caps = {std::string{ext::kCap}}}) || !send(c, ext::Reach{.name = place, .argv = argv}))
+    // the places' news (x-hand-place), and ssh's questions -- not to answer
+    // them (a window does), only to wait as long as one is open
+    if (!c.ok() || !send(c, thp::Hello{.who = "hand reach", .caps = {std::string{ext::kCap}, std::string{ext::kPromptCap}}}) ||
+        !send(c, ext::Reach{.name = place, .argv = argv}))
         return fail("the keeper is not answering");
     thp::Decoder<ext::Down> in;
     bool records = true, up = false, said = false, places = false, trying = false;
     std::string err;
-    const auto by = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto by = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    // a question the user is answering holds the clock, but not for ever
+    const auto at_most = Clock::now() + std::chrono::minutes(5);
+    std::vector<std::uint32_t> open;   // its questions not yet answered
     std::string buf;
     while (!said) {
         while (auto m = ext::next(in, records)) {
@@ -277,13 +282,19 @@ bool reach(const std::string& place, const std::vector<std::string>& argv, const
                     if (i.state == S::up) up = said = true;
                     else if (i.state == S::failed || (i.state == S::retrying && trying)) { err = i.detail; said = true; }
                 }
+            } else if (const auto* q = std::get_if<ext::Prompt>(&*m); q && q->place == place) {
+                if (q->done == 0) {
+                    if (std::ranges::find(open, q->id) == open.end()) open.push_back(q->id);
+                } else if (std::erase(open, q->id) != 0 && open.empty()) {
+                    by = std::min(Clock::now() + std::chrono::milliseconds(timeout_ms), at_most);   // answered: ssh goes on
+                }
             }
             if (said) break;
         }
         if (said || in.bad()) break;
-        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(by - Clock::now()).count();
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>((open.empty() ? by : at_most) - Clock::now()).count();
         if (left <= 0) {
-            err = "no answer from " + place + " in time";
+            err = open.empty() ? "no answer from " + place + " in time" : place + "'s question was not answered";
             break;
         }
         buf.clear();

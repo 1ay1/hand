@@ -194,6 +194,21 @@ static std::optional<App::Msg> arrange_key(const Model& m, const KeyEvent& k) {
 
 std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     const Session& se = m.tab();
+    // ssh asks on a place's behalf: the question has the keyboard (over the
+    // hosts page too -- it is often what asked); the window's chords pass
+    if (takes_answer(m)) {
+        using D = QuestionAct::Do;
+        const Key kk = k_in.key;
+        const Mods md0 = k_in.mods;
+        if (kk == Key::escape) return QuestionAct{.what = D::cancel};
+        if (kk == Key::enter) return QuestionAct{.what = D::answer};
+        if (kk == Key::backspace) return QuestionAct{.what = (md0.ctrl || md0.alt || md0.super) ? D::clear : D::erase};
+        if (kk == Key::u && md0.ctrl && !md0.shift) return QuestionAct{.what = D::clear};
+        // a paste (ctrl+shift+v, ctrl+v, ⌘V, shift+insert): a password manager's
+        if ((kk == Key::v && (md0.ctrl || md0.super) && !md0.alt) || (kk == Key::insert && md0.shift && !md0.ctrl)) return PasteReq{};
+        if (kk == Key::ctrl || kk == Key::shift || kk == Key::alt || kk == Key::super) return std::nullopt;
+        if (!window_chord(m, k_in)) return Swallow{};
+    }
     // the hosts tab: a page that reads keys as pressed (⌘S saves a draft,
     // ⌥⏎ connects here) -- the window's own chords pass, nothing reaches a shell
     if (m.ssh.manager.open && !m.dialog.ask && !window_chord(m, k_in)) {
@@ -366,6 +381,7 @@ std::optional<App::Msg> App::on(const Model& m, const ComposeEndEvent&) {
 
 std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
     const Session& se = m.tab();
+    if (takes_answer(m)) return QuestionAct{.what = QuestionAct::Do::type, .text = t.text};
     if (m.dialog.ask.has_value()) return Swallow{};
     if (m.arrange.open && !se.page()) return Swallow{};   // arrange mode: its keys came as KeyEvents
     if (se.copy && !m.settings.open) return CopyKey{Key::unknown, {}, t.text};

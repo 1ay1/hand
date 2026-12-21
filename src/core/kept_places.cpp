@@ -14,6 +14,7 @@
 
 #include <toe/thp/thp.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdlib>
@@ -51,6 +52,7 @@ struct Watch {
     bool records = true;
     Clock::time_point next_try{};
     std::vector<PlaceNow> list;
+    std::vector<std::uint32_t> asking;   ///< its questions still open, as told
 
     /// Gone (or never there): its places go with it. True if that changed them.
     bool lost(Clock::duration again) {
@@ -63,7 +65,7 @@ struct Watch {
 }  // namespace
 
 void watch_places(const std::string& address, const std::function<bool()>& stop,
-                  const std::function<void(std::vector<PlaceNow>)>& on) {
+                  const std::function<void(std::vector<PlaceNow>)>& on, const std::function<void(Question)>& asked) {
     std::array<Watch, 2> ws{};
     ws[0].address = address.empty() ? ipc::keep_address() : address;
     ws[0].as = address;
@@ -72,6 +74,13 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
     std::vector<PlaceNow> last;
     bool said = false;
     std::string buf;
+    // a keeper gone (or its link): its questions can no longer be answered
+    const auto forget = [&](Watch& w) {
+        if (asked)
+            for (const std::uint32_t id : std::exchange(w.asking, {})) asked(Question{.address = w.address, .id = id, .done = true});
+    };
+    std::vector<std::string> caps{std::string{ext::kCap}};
+    if (asked) caps.emplace_back(ext::kPromptCap);
     while (!stop()) {
         bool changed = false;
         for (Watch& w : ws) {
@@ -81,7 +90,7 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
                 w.conn = ipc::Conn::connect(w.address);
                 w.in = {};
                 w.records = true;
-                if (!w.conn.ok() || !w.conn.send_all(thp::encode(thp::Hello{.who = "hand watch", .caps = {std::string{ext::kCap}}}), 1000)) {
+                if (!w.conn.ok() || !w.conn.send_all(thp::encode(thp::Hello{.who = "hand watch", .caps = caps}), 1000)) {
                     changed = w.lost(1s) || changed;
                     continue;
                 }
@@ -89,6 +98,7 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
             buf.clear();
             if (w.conn.read_wait(buf, 50) < 0) {
                 changed = w.lost(1s) || changed;
+                forget(w);
                 continue;
             }
             w.in.feed(buf);
@@ -108,9 +118,20 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
                         w.list = std::move(l);
                         changed = true;
                     }
+                } else if (const auto* q = std::get_if<ext::Prompt>(&*m); q && asked) {
+                    const bool done = q->done != 0;
+                    const auto at = std::ranges::find(w.asking, q->id);
+                    if (done == (at == w.asking.end())) continue;   // nothing new: a repeat, or one never told
+                    if (done) w.asking.erase(at);
+                    else w.asking.push_back(q->id);
+                    asked(Question{.address = w.address, .id = q->id, .place = q->place, .text = q->text,
+                                   .kind = static_cast<Question::Kind>(q->kind), .done = done});
                 }
             }
-            if (w.conn.ok() && w.in.bad()) changed = w.lost(1s) || changed;
+            if (w.conn.ok() && w.in.bad()) {
+                changed = w.lost(1s) || changed;
+                forget(w);
+            }
         }
         if (changed || !said) {
             std::vector<PlaceNow> all = ws[0].list;
@@ -124,6 +145,27 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
     }
     for (Watch& w : ws)
         if (w.conn.ok()) (void)w.conn.send_all(thp::encode(thp::Bye{}), 200);
+}
+
+bool answer(const std::string& address, std::uint32_t id, const std::string& text, bool cancel) {
+    ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
+    if (!c.ok()) return false;
+    std::string out = thp::encode(thp::Hello{.who = "hand answer", .caps = {std::string{ext::kCap}}});
+    out += thp::encode(ext::Answer{.id = id, .cancel = cancel ? std::uint8_t{1} : std::uint8_t{0}, .text = text});
+    if (!c.send_all(out, 1000)) return false;
+    // its hello back: it has read the answer too (see save_layout)
+    thp::Decoder<ext::Down> in;
+    std::string buf;
+    const auto by = Clock::now() + 1s;
+    bool heard = false;
+    while (!heard && Clock::now() < by && !in.bad()) {
+        buf.clear();
+        if (c.read_wait(buf, 100) < 0) break;
+        in.feed(buf);
+        while (auto m = in.next()) heard = heard || std::holds_alternative<thp::Hello>(*m);
+    }
+    (void)c.send_all(thp::encode(thp::Bye{}), 200);
+    return true;
 }
 
 bool retry_place(const std::string& address, const std::string& place) {

@@ -869,7 +869,7 @@ struct Keeper::Impl final : Relay::Host {
         l.who = h.who.substr(0, 256);
         if (const auto w = h.cap("window")) l.window = std::max<std::uint64_t>(std::strtoull(std::string{*w}.c_str(), nullptr, 10), kChunk);
         l.places = h.cap(ext::kCap).has_value();
-        l.prompts = h.cap("x-hand-prompt").has_value();
+        l.prompts = h.cap(ext::kPromptCap).has_value();
         l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
         // the windows' layouts first: a window reading up to the listing has them
         for (const auto& [who, blob] : layouts) l.send(Layout{.who = who, .data = {blob}});
@@ -1771,7 +1771,7 @@ int reach(const std::string& address, const std::string& name, std::vector<std::
         return 1;
     }
     ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
-    std::string hello = encode(Hello{.who = "hand keep --reach", .caps = {std::string{ext::kCap}, "x-hand-prompt"}});
+    std::string hello = encode(Hello{.who = "hand keep --reach", .caps = {std::string{ext::kCap}, std::string{ext::kPromptCap}}});
     encode_into(hello, ext::Reach{.name = name, .argv = std::move(argv)});
     if (!c.ok() || !c.send_all(hello)) {
         std::fputs("hand keep: the keeper is not answering\n", stderr);

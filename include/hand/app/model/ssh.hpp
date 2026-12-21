@@ -54,6 +54,11 @@ struct SshModel {
     /// A host found without hand: the toast's action installs it there.
     std::string offer_install;
     std::set<std::string> installing;   ///< under way now
+    /// ssh's questions for places (PlaceAsks), oldest first: the first is
+    /// the one shown. `draft`: what is typed for it (never shown if secret).
+    std::vector<kept::Question> questions;
+    std::string draft;
+    float asked_t = 0.0f;   ///< 0..1: the front question's entrance (eased in Tick; 0 again for the next)
 };
 
 }  // namespace hand

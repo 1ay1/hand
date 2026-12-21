@@ -40,12 +40,14 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
     bool retrying = false, elsewhere = false;
     m.each_session([&](const Session& se) {
         retrying = retrying || (se.link.dropped && se.link.retry_at >= 0.0) || place_down(m, se) != nullptr;
-        elsewhere = elsewhere || !se.place.empty();
+        // ...or on its way there: ssh may ask this window something meanwhile
+        elsewhere = elsewhere || !se.place.empty() || (se.starting && se.remote && m.cfg.ssh_keep_there);
     });
     if (retrying) s.push_back(Sub::every(std::chrono::milliseconds(250), Msg{RetryTick{}}));
-    // tabs kept on other machines: how their links are doing (the keepers say);
-    // the hosts page too, which counts the tabs kept on each host
-    if ((elsewhere || m.ssh.manager.open) && m.env.keeper && !m.cfg.demo) s.push_back(Sub::stream("places." + m.env.keep_address, fx::watch_places, m.env.keep_address));
+    // tabs kept on other machines: how their links are doing (the keepers say),
+    // and ssh's questions for them; the hosts page too, which counts the tabs
+    // kept on each host; and a question still open (its answer settles it)
+    if ((elsewhere || m.ssh.manager.open || !m.ssh.questions.empty()) && m.env.keeper && !m.cfg.demo) s.push_back(Sub::stream("places." + m.env.keep_address, fx::watch_places, m.env.keep_address));
     // the hosts page's live tunnel status: who listens on each -L / -D port
     if (m.ssh.manager.open) s.push_back(Sub::every(std::chrono::milliseconds(900), Msg{TunnelProbe{}}));
     // the connected ssh tab in front: its round trip, every 20 s, over the
@@ -78,6 +80,7 @@ std::string frames_wanted_by(const Model& m) {
         // if something ELSE was animating -- a toast's frames had masked it.
         {"cursor moved", m.cfg.cursor_fx != CursorFx::none && (cur.col != m.tab().fx.last_col || cur.row != m.tab().fx.last_row)},
         {"dialog", m.dialog.t != (m.dialog.ask.has_value() ? 1.0f : 0.0f)},   // its entrance/exit; the pulse schedules itself
+        {"question", m.ssh.asked_t != (m.ssh.questions.empty() ? 0.0f : 1.0f)},   // ssh's question: its entrance
         {"copy flash", m.cfg.sel_flash && m.time - m.tab().copy_flash_at < 0.45},
         // (the tab pill is a Tracked: the host steps it and asks for its frames
         //  while the strip is drawn -- no reason of ours)

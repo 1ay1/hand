@@ -90,6 +90,10 @@ struct Launch {
     /// ...and a tab kept there that no window shows is taken back instead of
     /// a new shell (connecting to the host again, from the hosts page).
     bool                     resume = false;
+    /// ...and the window shows ssh's questions for it (a password, a new
+    /// host key: kept::watch_places runs while it is reached). Not: ssh runs
+    /// in BatchMode, and a host that needs a password is plain ssh instead.
+    bool                     asks = false;
 };
 
 /// One tab: a shell on a pty, the screen toe keeps for it, and everything

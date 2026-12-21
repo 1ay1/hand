@@ -432,6 +432,37 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
                 mm.ssh.offer.clear();
             }}});
         }
+        // ssh asks on dev's behalf (its keeper's askpass): a sheet over
+        // everything; what is typed goes into it, never drawn; enter answers
+        {
+            using Q = hand::kept::Question;
+            const std::string in2 = rt.model().tab().input;
+            rt.send(A::Msg{A::PlaceAsks{Q{.address = "/nowhere", .id = 7, .place = "dev", .text = "ayush@dev's password: "}}});
+            rt.tick();
+            const bool shown = rt.node_rect(dsl::part_id("question", 1)).has_value() && has_text(rt, "Sign in to dev") &&
+                               has_text(rt, "ayush@dev's password");
+            rt.type("hunter2");
+            rt.press_key(K::backspace);
+            rt.tick();
+            const bool masked = !has_text(rt, "hunter") && has_text(rt, "\u2022\u2022\u2022\u2022\u2022\u2022") &&
+                                !has_text(rt, "\u2022\u2022\u2022\u2022\u2022\u2022\u2022");
+            ok(shown && masked && rt.model().ssh.draft == "hunter" && rt.model().tab().input == in2,
+               "ssh asks for dev's password: a sheet over the window takes the keys, and shows a dot a character, never the text");
+            rt.press_key(K::enter);
+            rt.tick();
+            ok(rt.model().ssh.questions.empty() && rt.model().ssh.draft.empty() && !rt.node_rect(dsl::part_id("question", 1)).has_value(),
+               "...enter sends it: the sheet goes, the draft is wiped");
+            rt.send(A::Msg{A::PlaceAsks{Q{.address = "/nowhere", .id = 8, .place = "dev",
+                                          .text = "The authenticity of host 'dev' can't be established.\nED25519 key fingerprint is SHA256:abc.\n"
+                                                  "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+                                          .kind = Q::Kind::confirm}}});
+            rt.tick();
+            const bool fp = has_text(rt, "First time on dev") && has_text(rt, "SHA256:abc") && !has_text(rt, "Are you sure");
+            rt.send(A::Msg{A::PlaceAsks{Q{.address = "/nowhere", .id = 8, .done = true}}});
+            rt.tick();
+            ok(fp && rt.model().ssh.questions.empty() && !has_text(rt, "First time on dev"),
+               "a new host key: its fingerprint to compare; answered in another window, it goes here too");
+        }
         rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
         if (const auto i = rt.model().tab_of(kt)) rt.send(A::Msg{A::CloseTab{hand::TabIndex{*i}, hand::Confirm::given}});
         rt.send(A::Msg{A::ClosedDue{0}});

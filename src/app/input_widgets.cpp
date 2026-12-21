@@ -73,6 +73,10 @@ std::optional<App::Msg> App::on(const Model& m, const Released&) {
 
 /// The tab strip's buttons, and the search bar's (mayag term_search parts).
 std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
+    if (takes_answer(m)) {   // ssh's question: cancel, or send
+        if (c.node == part_id("question", 0)) return QuestionAct{.what = QuestionAct::Do::cancel};
+        if (c.node == part_id("question", 1)) return QuestionAct{.what = QuestionAct::Do::answer};
+    }
     if (c.node == part_id("toasts", toast_part_action) && m.toast.card && m.toast.card->action == "undo") return UndoClose{};
     if (c.node == part_id("toasts", toast_part_action) && m.toast.card && m.toast.card->action == "bring back" && !m.away.empty())
         return BringBack{m.away.back().serial};

@@ -97,13 +97,31 @@ struct PlaceNow {
     std::vector<std::uint64_t> elsewhere;   ///< its tabs there a window on another machine took (not followed here)
     friend bool operator==(const PlaceNow&, const PlaceNow&) = default;
 };
+/// ssh asking something on a place's behalf (its askpass, through the
+/// keeper): a password, a passphrase, a code, a new host key's yes.
+struct Question {
+    enum class Kind : std::uint8_t { secret = 0, visible = 1, confirm = 2, notice = 3 };
+    std::string address;      ///< the keeper asking (answer there)
+    std::uint32_t id = 0;     ///< its id for it
+    std::string place;        ///< "dev"
+    std::string text;         ///< ssh's own words ("ayush@dev's password: "); may hold newlines
+    Kind kind = Kind::secret;
+    bool done = false;        ///< answered (by any window) or withdrawn: put it away
+    friend bool operator==(const Question&, const Question&) = default;
+};
 /// Follow the places of the keeper at `address` and the one beside it: `on`
 /// gets every place whenever any changes (and once, at first word). Starts
 /// no keeper; one that comes later is found (polled every second), one that
 /// goes takes its places with it. Returns once `stop()` says so (checked
-/// every ~100 ms).
+/// every ~100 ms). With `asked`, the link also hears ssh's questions (each
+/// open one at first word, then as they come and go; a keeper that goes
+/// takes its questions with it, said as done).
 void watch_places(const std::string& address, const std::function<bool()>& stop,
-                  const std::function<void(std::vector<PlaceNow>)>& on);
+                  const std::function<void(std::vector<PlaceNow>)>& on,
+                  const std::function<void(Question)>& asked = {});
+/// Answer question `id` of the keeper at `address` (`cancel`: ssh hears
+/// no). The first answer wins; a late one is dropped. False: not sent.
+bool answer(const std::string& address, std::uint32_t id, const std::string& text, bool cancel);
 /// Ask the keeper that reaches `place` (of `address` and the one beside it)
 /// to try it again now. False: no keeper knows it.
 bool retry_place(const std::string& address, const std::string& place);

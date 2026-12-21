@@ -765,6 +765,31 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             w.send(ext::Leave{.name = "live-pw"});
         }
 
+        // a host key ssh has never seen: asked as a yes/no (with its
+        // fingerprint), and "yes" lets it in -- what the window's sheet sends
+        {
+            w.prompts.clear();
+            const std::string kh = scratch + "/known_hosts_new";
+            w.send(ext::Reach{.name = "live-hk", .argv = keep::ssh_recipe(dest, {"-o", "UserKnownHostsFile=" + kh, "-o", "GlobalKnownHostsFile=/dev/null",
+                                                                                 "-o", "StrictHostKeyChecking=ask", "-o", "ControlPath=none"})});
+            const auto asked = [&] { return std::ranges::any_of(w.prompts, [](const ext::Prompt& p) { return p.done == 0; }); };
+            const bool q = until(wait, {}, [&] { return asked() || (w.place("live-hk") && w.place("live-hk")->state == S::failed); }, 15000);
+            if (q && asked()) {
+                const ext::Prompt p = *std::ranges::find_if(w.prompts, [](const ext::Prompt& x) { return x.done == 0; });
+                ok(p.kind == ext::Asking::confirm && p.text.find("fingerprint") != std::string::npos,
+                   "places: a host key ssh has never seen reaches the window as a yes/no, with its fingerprint");
+                w.send(ext::Answer{.id = p.id, .text = "yes"});
+                const bool in = until(wait, {}, [&] { return w.place("live-hk") && w.place("live-hk")->state == S::up; }, 15000);
+                ok(in, "places: ...trusted, it is up (and the key is kept for next time)");
+                if (!in)
+                    if (const auto pl = w.place("live-hk")) std::printf("    (live-hk: %s)\n", pl->detail.c_str());
+            } else {
+                ok(false, "places: a new host key reaches the window");
+                if (const auto pl = w.place("live-hk")) std::printf("    (live-hk: %s)\n", pl->detail.c_str());
+            }
+            w.send(ext::Leave{.name = "live-hk"});
+        }
+
         // done: end what it opened there, leave, and the far keeper has nothing of ours
         for (const auto& t : w.tabs_at(dest)) w.send(thp::End{.tab = thp::TabId{t.id}});
         const bool ended = until(wait, {}, [&] { return w.tabs_at(dest).empty(); }, 8000);

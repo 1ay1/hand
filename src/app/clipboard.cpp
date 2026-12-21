@@ -130,6 +130,10 @@ App::Cmd App::update(Model& m, Copy) {
 App::Cmd App::update(Model& m, Pasted p) {
     Session& se = m.tab();
     if (p.text.empty()) return {};
+    if (takes_answer(m)) {   // ssh's question has the keyboard: a password from a manager, one line of it
+        std::string line = p.text.substr(0, p.text.find_first_of("\r\n"));
+        return update(m, QuestionAct{.what = QuestionAct::Do::type, .text = std::move(line)});
+    }
     if (place_down(m, se) != nullptr) {   // nothing reaches it now: say so, rather than lose it
         m.toast.card = Toast{.title = "not pasted", .body = se.place + " is out of reach \u00B7 paste again once it is back", .kind = Toast::Kind::warning};
         ++m.toast.serial;
