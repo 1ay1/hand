@@ -324,6 +324,14 @@ menu sends `take` (x-hand-place 0x86), the keeper asks for the tab again
   A split puts away its focused pane, which comes back as a tab. Built:
   `PutAway`/`BringBack`/`AwayBack` (src/app/tabs.cpp), checked in the keep
   suite and live against a host.
+- **Told when it ends.** A tab no window shows -- put away, or left running
+  when hand closed -- is watched by its keeper for the shell's marks (OSC
+  133 C/D, and the title the shell gives the command): a command that was
+  running when the window let go, or that ran 10 s or more since, ends with
+  a desktop notification (*✓ done on dev · cargo build*, *✗ failed (2)*).
+  Only a keeper whose tab a window here had says it, so a host's keeper
+  never notifies that host's desktop. `HAND_KEEP_NOTIFY=0` turns it off.
+  Built: `keep::CommandWatch` (src/core/keep_watch.cpp).
 - Closing the window, or quitting hand, leaves dev's tabs running on dev. The
   next time hand opens, it reconnects to them.
 - *Disconnect dev* (on the strip menu) closes dev's tabs **here** and leaves

@@ -79,6 +79,9 @@ namespace hand::plat {
 /// command line itself is appended as the last argument.
 [[nodiscard]] std::vector<std::string> command_runner();
 
+/// Set this process's environment variable `name` (children inherit it).
+void set_env(const std::string& name, const std::string& value);
+
 /// One OS read from stdin (no stdio buffering): bytes read, 0 at EOF, <0 on error.
 [[nodiscard]] long read_stdin(char* buf, std::size_t n);
 /// Write all of `n` bytes to stdout, unbuffered. False when the reader is gone.

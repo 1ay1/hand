@@ -4,6 +4,8 @@
 
 #include "checks/suites.hpp"
 
+#include <hand/core/platform.hpp>
+
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -53,6 +55,8 @@ int selftest(Runtime& rt, Vec2 size) {
         checks::ssh,
         checks::ssh_live,
     };
+    // keepers the checks start never tell this desktop of their commands
+    plat::set_env("HAND_KEEP_NOTIFY", "0");
     // HAND_ONLY_SUITE=n[,m...]: run those suites alone, in order (0-based;
     // iterating on one check, or on two that share state)
     const char* only = std::getenv("HAND_ONLY_SUITE");

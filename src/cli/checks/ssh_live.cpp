@@ -376,17 +376,17 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 ok(down && rt.node_rect(dsl::node_id("place.reconnect")).has_value(),
                    "keep there: the link killed: the tab shows it, and that it runs on there");
                 const auto t_back = Clock::now();
-                const bool up = down && pump_until(20000, [&] { return hand::detail::place_down(rt.model(), rt.model().tab()) == nullptr; });
-                ok(up && !rt.node_rect(dsl::node_id("place.reconnect")).has_value(), "keep there: ...and back by itself, the card gone");
-                if (up) std::printf("    (back in %lld ms)\n", ms_since(t_back));
+                const bool relinked = down && pump_until(20000, [&] { return hand::detail::place_down(rt.model(), rt.model().tab()) == nullptr; });
+                ok(relinked && !rt.node_rect(dsl::node_id("place.reconnect")).has_value(), "keep there: ...and back by itself, the card gone");
+                if (relinked) std::printf("    (back in %lld ms)\n", ms_since(t_back));
                 type("echo AFTER_$((6*7))\r");
-                ok(up && pump_until(8000, [&] { return shows("AFTER_42"); }) && shows("KEPT_12"), "keep there: ...the same shell, its screen as it was, typing works again");
+                ok(relinked && pump_until(8000, [&] { return shows("AFTER_42"); }) && shows("KEPT_12"), "keep there: ...the same shell, its screen as it was, typing works again");
             }
             // a new tab from it: there too
             rt.press_key(K::t, cs);
-            const bool t2 = pump_until(20000, [&] { return at_place().size() == 2 && rt.model().tab().place == dest; });
-            ok(t2, "keep there: ctrl+shift+t on it: another tab kept there");
-            if (t2) {
+            const bool second = pump_until(20000, [&] { return at_place().size() == 2 && rt.model().tab().place == dest; });
+            ok(second, "keep there: ctrl+shift+t on it: another tab kept there");
+            if (second) {
                 type("exit\r");
                 (void)pump_until(8000, [&] { return at_place().size() == 1; });
             }
@@ -400,22 +400,22 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             const std::size_t before = rt.model().tab_count();
             // ...and connecting again brings it back, its screen as it was
             rt.send(A::Msg{A::ConnectHost{h0}});
-            const bool back = pump_until(30000, [&] {
+            const bool resumed = pump_until(30000, [&] {
                 if (at_place().empty()) return false;
                 for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                     if (rt.model().at(i).place == dest && screen_of(rt.model().at(i)).find("KEPT_12") != std::string::npos) return true;
                 return false;
             });
-            ok(back && rt.model().tab_count() == before + 1 && at_place().size() == 1,
+            ok(resumed && rt.model().tab_count() == before + 1 && at_place().size() == 1,
                "keep there: this machine's keeper killed; connecting again takes the tab back from " + dest + ", screen and all (no extra shell)");
-            if (!back) std::printf("    (tabs at %s here: %zu; tabs %zu, before %zu)\n", dest.c_str(), at_place().size(), rt.model().tab_count(), before);
+            if (!resumed) std::printf("    (tabs at %s here: %zu; tabs %zu, before %zu)\n", dest.c_str(), at_place().size(), rt.model().tab_count(), before);
             // ...and it is still that shell: in /tmp, where it was left
             for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                 if (rt.model().at(i).place == dest && screen_of(rt.model().at(i)).find("KEPT_12") != std::string::npos)
                     rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
             type("echo P=$(pwd)=\r");
-            ok(back && pump_until(8000, [&] { return shows("P=/tmp="); }), "keep there: ...the same shell, still in /tmp");
-            if (back) {   // put away: off this window, still running there; ctrl+shift+r has it back
+            ok(resumed && pump_until(8000, [&] { return shows("P=/tmp="); }), "keep there: ...the same shell, still in /tmp");
+            if (resumed) {   // put away: off this window, still running there; ctrl+shift+r has it back
                 rt.press_key(K::d, cs);
                 const bool free = at_place().empty() && pump_until(8000, [&] {
                     for (const kept::Row& r : kept::list(kaddr))
@@ -424,34 +424,44 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 });
                 ok(free, "keep there: ctrl+shift+d puts the tab away: no window shows it, it runs on at " + dest);
                 rt.press_key(K::r, cs);
-                const bool again = free && pump_until(15000, [&] { return at_place().size() == 1 && rt.model().tab().place == dest && shows("P=/tmp="); });
+                const bool brought = free && pump_until(15000, [&] { return at_place().size() == 1 && rt.model().tab().place == dest && shows("P=/tmp="); });
                 type("echo AWAY_$((6*7))\r");
-                ok(again && pump_until(8000, [&] { return shows("AWAY_42"); }), "keep there: ...ctrl+shift+r brings it back, screen and shell as they were");
+                ok(brought && pump_until(8000, [&] { return shows("AWAY_42"); }), "keep there: ...ctrl+shift+r brings it back, screen and shell as they were");
                 // another computer (a second keeper here, reaching the same host) takes the tab
                 const std::string oaddr = ipc::keep_address("keep-test-live-other-" + std::to_string(self_pid()));
                 const auto rr = proc::run({self_exe(), "keep", "--address", oaddr, "--reach", dest}, {}, 60000);
                 if (rr.code == 0) {
                     Win o = hello(oaddr);
                     const Step owait = [&] { o.take_wait(5); };
-                    (void)until(owait, {}, [&] { return !o.tabs_at(dest).empty(); }, 10000);
-                    const thp::TabId ot = o.tabs_at(dest).empty() ? thp::TabId::none : thp::TabId{o.tabs_at(dest).front().id};
-                    o.send(thp::Attach{.tab = ot, .cols = 100, .rows = 30, .formats = {"vt"}});
-                    o.send(thp::In{.tab = ot, .data = {"echo OTHER_$((7*6))\r"}});
-                    (void)until(owait, {}, [&] { return o.seen(ot).find("OTHER_42") != std::string::npos; }, 8000);
-                    const bool card = pump_until(8000, [&] {
-                        return hand::detail::taken_elsewhere(rt.model(), rt.model().tab()) && rt.node_rect(dsl::node_id("place.take")).has_value();
-                    });
-                    ok(ot != thp::TabId::none && card, "keep there: another computer's window takes the tab: this one shows a card, take back");
-                    rt.press_key(K::enter, {});
-                    const bool mine = card && pump_until(8000, [&] { return !hand::detail::taken_elsewhere(rt.model(), rt.model().tab()); });
-                    type("echo MINE_$((7*6))\r");
-                    ok(mine && pump_until(8000, [&] { return shows("MINE_42"); }) && shows("OTHER_42"),
-                       "keep there: ...enter takes it back: typing works again, and what the other typed is on screen");
-                    const auto gone_there = [&] {
-                        const auto p = o.place(dest);
-                        return p && std::ranges::find(p->elsewhere, static_cast<std::uint64_t>(ot)) != p->elsewhere.end();
+                    // ours: the only tab there (one of the user's own is never touched; the
+                    // far keeper says no folder to tell them apart by)
+                    const auto ours = [&] {
+                        const auto there = o.tabs_at(dest);
+                        return there.size() == 1 ? thp::TabId{there.front().id} : thp::TabId::none;
                     };
-                    ok(until(owait, {}, gone_there, 8000), "keep there: ...and the other computer's keeper says it went (its window shows the same card)");
+                    (void)until(owait, {}, [&] { return ours() != thp::TabId::none; }, 10000);
+                    const thp::TabId ot = ours();
+                    if (ot == thp::TabId::none) {
+                        std::printf("    (take back: skipped, %zu tabs at %s, not only this test's)\n", o.tabs_at(dest).size(), dest.c_str());
+                    } else {
+                        o.send(thp::Attach{.tab = ot, .cols = 100, .rows = 30, .formats = {"vt"}});
+                        o.send(thp::In{.tab = ot, .data = {"echo OTHER_$((7*6))\r"}});
+                        (void)until(owait, {}, [&] { return o.seen(ot).find("OTHER_42") != std::string::npos; }, 8000);
+                        const bool card = pump_until(8000, [&] {
+                            return hand::detail::taken_elsewhere(rt.model(), rt.model().tab()) && rt.node_rect(dsl::node_id("place.take")).has_value();
+                        });
+                        ok(card, "keep there: another computer's window takes the tab: this one shows a card, take back");
+                        rt.press_key(K::enter, {});
+                        const bool mine = card && pump_until(8000, [&] { return !hand::detail::taken_elsewhere(rt.model(), rt.model().tab()); });
+                        type("echo MINE_$((7*6))\r");
+                        ok(mine && pump_until(8000, [&] { return shows("MINE_42"); }) && shows("OTHER_42"),
+                           "keep there: ...enter takes it back: typing works again, and what the other typed is on screen");
+                        const auto gone_there = [&] {
+                            const auto p = o.place(dest);
+                            return p && std::ranges::find(p->elsewhere, static_cast<std::uint64_t>(ot)) != p->elsewhere.end();
+                        };
+                        ok(until(owait, {}, gone_there, 8000), "keep there: ...and the other computer's keeper says it went (its window shows the same card)");
+                    }
                     o.send(thp::Bye{});
                     (void)o.conn.flush();
                 } else {

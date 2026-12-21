@@ -31,7 +31,9 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <variant>
@@ -272,6 +274,33 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             if (!gone) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         ok(gone, "keep: closing the tab ends its program in the keeper");
+        if (std::filesystem::exists("/bin/sh")) {   // a command left running when the window let go: when it ends, the keeper says so
+            const std::string script = "printf '\\033]2;build-it\\007\\033]133;C\\007started\\n'; sleep 1; printf '\\033]133;D;3\\007'; sleep 30";
+            auto w = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "/bin/sh", .args = {"-c", script}}, want, &why);
+            std::string seen2;
+            if (w) {
+                Pty p{w->pty};
+                seen2 = p.prelude();
+                (void)read_until(p, seen2, "started");
+            }   // the window goes (put away, closed) mid-command
+            std::string said;
+            const auto read_file = [](const std::string& path) {
+                std::ifstream f(path, std::ios::binary);
+                return std::string{std::istreambuf_iterator<char>{f}, std::istreambuf_iterator<char>{}};
+            };
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+            while (said.find("failed (3)") == std::string::npos && std::chrono::steady_clock::now() < end) {
+                said = read_file(addr3 + ".log");
+                if (said.find("failed (3)") == std::string::npos) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            ok(w.has_value() && seen2.find("started") != std::string::npos && said.find("failed (3)") != std::string::npos &&
+                   said.find("build-it") != std::string::npos,
+               "keep: a command left running when the window went: its end is told on the desktop (failed (3) \u00B7 build-it)");
+            if (w) {
+                auto retake = kept::attach(w->tab, 80, 24, kept::kNothing, want, &why);
+                if (retake) Pty{retake->pty}.end();
+            }
+        }
     }
 
     // ── the app: with tabs.keep a new tab is a keeper tab, and acts as one ─────
@@ -338,12 +367,12 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             if (!(off && free))
                 std::printf("    (id %llu tabs %zu->%zu away %zu rows %zu)\n", static_cast<unsigned long long>(id), open_now, rt.model().tab_count(),
                             rt.model().away.size(), kept::list(addr4).size());
-            bool listed = false;   // the menu lists it, to be brought back
+            bool in_menu = false;   // the menu lists it, to be brought back
             rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.menu.open = true; mm.menu.kind = hand::MenuModel::Kind::pane; mm.menu.sid = mm.tab().sid; }}});
-            for (const auto& a : hand::detail::menu_actions(rt.model()))
-                listed = listed || (a.section.starts_with("PUT AWAY") && a.enabled);
+            for (const auto& act : hand::detail::menu_actions(rt.model()))
+                in_menu = in_menu || (act.section.starts_with("PUT AWAY") && act.enabled);
             rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.menu.open = false; }}});
-            ok(listed, "keep: ...the menu lists it under PUT AWAY");
+            ok(in_menu, "keep: ...the menu lists it under PUT AWAY");
             rt.press_key(mayag::Key::r, mayag::Mods{.shift = true, .ctrl = true});
             const bool back = pump_until(10000, [&] {
                 const auto& m = rt.model();

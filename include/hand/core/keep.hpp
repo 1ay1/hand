@@ -38,6 +38,7 @@
 // when the binary it runs is replaced on disk (a rebuild, a package update).
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -58,6 +59,12 @@ struct Options {
     bool auto_upgrade = false;
     std::string exe;                   ///< what to upgrade to; "" = this binary
     std::string log;                   ///< append a line per event here ("" = nowhere)
+    /// A command that ends in a tab no window shows (put away, or left
+    /// running when the window closed) is told on the desktop (keep_watch.hpp).
+    /// Off for keepers inside another program; `hand keep` turns it on
+    /// (HAND_KEEP_NOTIFY=0: off). `tell`, if set, is told instead (tests).
+    bool notify = false;
+    std::function<void(const std::string& title, const std::string& body)> tell;
 };
 
 class Keeper {

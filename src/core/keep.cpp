@@ -5,8 +5,10 @@
 #include "keep_relay.hpp"
 
 #include <hand/core/ipc.hpp>
+#include <hand/core/keep_watch.hpp>
 #include <hand/core/keep_wire.hpp>
 #include <hand/core/platform.hpp>
+#include <hand/core/proc.hpp>
 #include <hand/core/pty.hpp>
 #include <hand/core/ring.hpp>
 
@@ -100,6 +102,12 @@ std::uint64_t unix_now() {
                                           .count());
 }
 
+/// `hand keep` tells the desktop of commands that end unseen, unless HAND_KEEP_NOTIFY=0.
+bool notify_wanted() {
+    const char* v = std::getenv("HAND_KEEP_NOTIFY");
+    return v == nullptr || std::string_view{v} != "0";
+}
+
 /// One tab: a program on a pty, the output it has made, and what covers it.
 struct Tab {
     TabId id{};
@@ -128,6 +136,12 @@ struct Tab {
     std::optional<LinkId> ephemeral_of;
     std::string inq;   ///< input the pty has not taken yet (never a blocking write)
     std::string place; ///< "": a program here; else the place it runs, relayed (keep_relay.hpp)
+    // no window shows it: the shell's marks, so a command that ends is told
+    // (keep_watch.hpp) -- for a tab a window here has had (handed): not one
+    // this keeper holds for another machine's keeper
+    CommandWatch watch;
+    bool watching = false;
+    bool was_shown = false;
 
     [[nodiscard]] std::uint64_t end() const noexcept { return ring.end(); }
     /// The ring from `from`, at most n bytes ("" if it is gone).
@@ -372,6 +386,7 @@ struct Keeper::Impl final : Relay::Host {
         opt.ring = static_cast<std::size_t>(s.ring);
         opt.linger_ms = s.linger_ms;
         opt.auto_upgrade = s.auto_upgrade != 0;
+        opt.notify = notify_wanted();   // (a keeper that upgrades is `hand keep`'s)
         listener = ipc::Listener::resume(s.listen_fd, s.lock_fd, std::move(s.listen_path));
         next_tab = s.next_tab;
         next_link = s.next_link;
@@ -481,6 +496,36 @@ struct Keeper::Impl final : Relay::Host {
         for (Tab& t : tabs)
             if (t.id == id) return &t;
         return nullptr;
+    }
+
+    // ── a command that ends unseen ──
+
+    /// A window shows it (handed, or streamed to a link).
+    [[nodiscard]] bool shown_anywhere(TabId id) const {
+        for (const Link& l : links)
+            if (std::ranges::any_of(l.shown, [&](const Shown& s) { return s.tab == id; })) return true;
+        return false;
+    }
+
+    /// A command that ran this long under the watch is worth a word (one
+    /// running when the window let go always is: it was left to finish).
+    static constexpr std::int64_t kTellAfterMs = 10000;
+
+    void tell_finished(const Tab& t, const CommandWatch::Finished& f) {
+        std::string what = !f.title.empty() ? f.title : !t.title.empty() ? t.title : std::string{"a command"};
+        if (what.size() > 60) what = what.substr(0, 57) + "...";
+        const std::string where = t.place.empty() ? std::string{} : " on " + t.place;
+        std::string title = (f.code == 0 ? "\u2713 done" : "\u2717 failed (" + std::to_string(f.code) + ")") + where + " \u00B7 " + what;
+        std::string body = "in a tab no window shows";
+        if (f.ms >= 0) {
+            const std::int64_t s = f.ms / 1000;
+            body = "after " + (s >= 60 ? std::to_string(s / 60) + "m " + std::to_string(s % 60) + "s" : std::to_string(s) + "s") + ", " + body;
+        }
+        body += " \u00B7 open hand to see it";
+        note("tab %llu: %s (%s)", static_cast<unsigned long long>(t.id), title.c_str(), body.c_str());
+        if (opt.tell) opt.tell(title, body);
+        else if (opt.notify) (void)proc::notify(proc::DesktopNote{.title = title, .body = body, .tag = "hand-keep-" + std::to_string(static_cast<std::uint64_t>(t.id)),
+                                                                  .urgency = f.code == 0 ? 1 : 2});
     }
 
     // ── what links are told ────────────────────────────────────────────────
@@ -682,6 +727,15 @@ struct Keeper::Impl final : Relay::Host {
         if (!t.alive || !t.pty || t.handed) return;
         scratch.clear();
         bool alive = true;
+        // nobody looks: what it prints is watched for a command ending
+        const bool unseen = t.was_shown && !shown_anywhere(t.id);
+        if (unseen && !t.watching) {   // from now on: is a command running as the window let go?
+            const std::uint64_t from = t.end() > 4096 ? t.end() - 4096 : 0;
+            t.watch.begin(t.since(std::max(from, t.ring.first()), 4096), Clock::now());
+            t.watching = true;
+        }
+        if (!unseen) t.watching = false;
+        const std::uint64_t before = t.end();
 #if MAYAG_OS_WINDOWS
         alive = pty_read(t.pty->fd(), scratch, 0);
         t.ring.append(scratch);
@@ -705,6 +759,10 @@ struct Keeper::Impl final : Relay::Host {
             break;
         }
 #endif
+        if (t.watching && t.end() > before) {
+            t.watch.feed(t.since(before, static_cast<std::size_t>(t.end() - before)), Clock::now());
+            if (const auto f = t.watch.take(kTellAfterMs)) tell_finished(t, *f);
+        }
         if (!alive) {   // the tty closed: the program is leaving (reaped in bury)
             t.alive = false;
             t.dying_since = Clock::now();
@@ -915,6 +973,8 @@ struct Keeper::Impl final : Relay::Host {
         std::vector<std::uint64_t> names = l.conn.give(hs);
         if (names.size() != hs.size()) return false;
         t.handed = l.id;
+        t.was_shown = true;
+        t.watching = false;   // the window reads it now: watched again from wherever it lets go
         l.send(Handoff{.tab = t.id, .kind = pty_kind(), .from = from, .at = t.end(), .ring = t.ring.cap(),
                        .pid = static_cast<std::uint32_t>(t.pty->pid()), .handles = std::move(names)});
         return true;
@@ -1857,6 +1917,7 @@ int main(int argc, char** argv, std::string_view version) {
     }
     if (!version.empty()) o.who = "hand " + std::string{version};
     if (const char* v = std::getenv("HAND_KEEP_AUTO_UPGRADE"); v == nullptr || std::string_view{v} != "0") o.auto_upgrade = true;
+    o.notify = notify_wanted();
     for (int i = 0; i < argc; ++i)
         if (std::string_view{argv[i]} == "--no-auto-upgrade") o.auto_upgrade = false;
     if (o.log.empty()) {

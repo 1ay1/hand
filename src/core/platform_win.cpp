@@ -123,6 +123,8 @@ std::vector<std::string> command_runner() {
     return {cmd, "/d", "/s", "/c"};
 }
 
+void set_env(const std::string& name, const std::string& value) { (void)::_putenv_s(name.c_str(), value.c_str()); }
+
 long read_stdin(char* buf, std::size_t n) {
     DWORD got = 0;
     if (::ReadFile(::GetStdHandle(STD_INPUT_HANDLE), buf, static_cast<DWORD>(std::min<std::size_t>(n, 1u << 30)), &got, nullptr) == FALSE)

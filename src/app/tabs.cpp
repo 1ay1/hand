@@ -75,7 +75,7 @@ App::Cmd App::update(Model& m, CloseTab c) {
         m.closed.push_back(Model::ClosedTab{.tab = m.tabs.take(i), .at = i, .serial = serial});
         if (m.closed.size() > kMaxClosed) {   // a burst of closes: the oldest ends now
             std::vector<Cmd> old = end_closed(m, m.closed.front().serial);
-            for (Cmd& c : old) teardown.push_back(std::move(c));
+            for (Cmd& x : old) teardown.push_back(std::move(x));
         }
         m.toast.card = Toast{.title = "tab closed" + where,
                              .body = "it ends in " + std::to_string(Model::kUndoMs / 1000) + " s \u00B7 ctrl+shift+r brings it back",

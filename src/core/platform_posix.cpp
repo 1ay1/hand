@@ -49,6 +49,8 @@ std::tm local_time(std::time_t t) {
 
 std::vector<std::string> command_runner() { return {"/bin/sh", "-c"}; }
 
+void set_env(const std::string& name, const std::string& value) { (void)::setenv(name.c_str(), value.c_str(), 1); }
+
 bool pty_repaints_on_resize() { return false; }
 
 bool shell_start_is_slow() { return false; }
