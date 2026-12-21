@@ -618,4 +618,25 @@ App::Cmd App::update(Model& m, TakeBack t) {
     return Cmd::task(fx::take_back, se->kept_address, se->kept_tab);
 }
 
+App::Cmd App::update(Model& m, InstallHand i) {
+    const Host* h = m.ssh.book.find(i.alias);
+    if (h == nullptr || m.cfg.demo || !m.ssh.installing.insert(i.alias).second) return {};
+    if (m.toast.card && m.toast.card->action == "install on " + i.alias) m.toast.card.reset();
+    say(m, "putting hand on " + i.alias + "\u2026", "this machine's hand, to ~/.local/bin there", Toast::Kind::info);
+    return Cmd::task(fx::install_hand, effective_host(*h, m.ssh.book), m.ssh.book);
+}
+
+App::Cmd App::update(Model& m, HandInstalled d) {
+    m.ssh.installing.erase(d.alias);
+    if (!d.ok) {
+        say(m, "hand did not go on " + d.alias, d.what, Toast::Kind::warning);
+        return {};
+    }
+    // the next tab there is kept there
+    m.ssh.not_there.erase(d.alias);
+    say(m, d.what.empty() ? "hand is on " + d.alias : d.what + " is on " + d.alias,
+        "new tabs there are kept there: they outlive this window, a reboot here and the network", Toast::Kind::success);
+    return {};
+}
+
 }  // namespace hand

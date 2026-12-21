@@ -92,6 +92,7 @@ struct App {
     using HostsLoaded = msg::HostsLoaded; using TunnelProbe = msg::TunnelProbe; using TunnelScan = msg::TunnelScan;
     using LinkProbed = msg::LinkProbed; using TabLinkProbe = msg::TabLinkProbe;
     using PlaceNews = msg::PlaceNews; using RetryPlace = msg::RetryPlace; using TakeBack = msg::TakeBack;
+    using InstallHand = msg::InstallHand; using HandInstalled = msg::HandInstalled;
 
     /// What a run starts with (Elm's flags): the configuration main loaded
     /// and the fonts mayag loaded, and the world it started in. Data in,
@@ -251,6 +252,8 @@ struct App {
     static Cmd update(Model& m, PlaceNews n);
     static Cmd update(Model& m, RetryPlace r);
     static Cmd update(Model& m, TakeBack t);
+    static Cmd update(Model& m, InstallHand i);
+    static Cmd update(Model& m, HandInstalled h);
     // Edit: a direct model edit (the self-test and scripted shots only)
     static Cmd update(Model& m, msg::Edit e) { e(m); settle_scroll(m); return {}; }
 

@@ -17,7 +17,8 @@
 //        ├─ DialogMsg    Answer RememberToggle DialogFocus      the question
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
-//        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack   the hosts page, ssh tabs
+//        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack
+//        │               InstallHand HandInstalled   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
 // Each leaf names an intent and carries typed data -- ids are SessionId /
@@ -340,8 +341,13 @@ struct RetryPlace { std::string place; };
 /// A window on another machine took this pane's tab (PlaceNow::elsewhere):
 /// follow it here again, and that window is told.
 struct TakeBack { SessionId sid = kNoSession; };
+/// A host without hand: this machine's hand goes to ~/.local/bin there
+/// (same OS and CPU only), so tabs on it can be kept there.
+struct InstallHand { std::string alias; };
+/// ...done (`ok`), or why not; `what`: the far hand's --version, or the reason.
+struct HandInstalled { std::string alias; bool ok = false; std::string what; };
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
-                            TabLinkProbe, PlaceNews, RetryPlace, TakeBack>;
+                            TabLinkProbe, PlaceNews, RetryPlace, TakeBack, InstallHand, HandInstalled>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

@@ -105,6 +105,9 @@ void watch_places(Sink out, std::stop_token st, std::string address);
 void retry_place(Sink out, std::string address, std::string place);
 /// A relayed tab another machine's window took: shown here again. A Cmd::task.
 void take_back(Sink out, std::string address, std::uint64_t tab);
+/// This hand to `h`'s ~/.local/bin, when it is the same OS and CPU (uname
+/// -sm), over ssh (BatchMode); HandInstalled. A Cmd::task.
+void install_hand(Sink out, Host h, HostBook book);
 
 // ── the desktop (src/app/fx/os.cpp) ────────────────────────────────────────
 /// A desktop notification (proc::notify), off the UI thread.

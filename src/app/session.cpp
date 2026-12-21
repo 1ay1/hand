@@ -740,6 +740,14 @@ App::Cmd App::update(Model& m, Spawned s) {
         m.ssh.not_there[se.remote->alias] = s.note;
         (void)se.term->feed("\x1b[2m\u21C4 not kept on " + se.remote->alias + " (" + s.note + "): an ssh tab instead\x1b[0m\r\n");
         se.grid_key = 0;
+        if (s.note.find("not installed") != std::string::npos && !m.ssh.installing.contains(se.remote->alias)) {
+            // the one thing missing is hand there: offer to put this one there
+            m.ssh.offer_install = se.remote->alias;
+            m.toast.card = Toast{.title = se.remote->alias + " has no hand",
+                                 .body = "with hand there, tabs on it outlive this window, a reboot here and the network",
+                                 .kind = Toast::Kind::info, .action = "install on " + se.remote->alias};
+            ++m.toast.serial;
+        }
     }
     return Cmd::batch(probe_soon(m), std::move(more));   // the drain after this step sends what was typed meanwhile, and any new size
 }

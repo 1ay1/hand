@@ -4,6 +4,12 @@
 #include "fx.hpp"
 
 #include <hand/core/kept.hpp>
+#include <hand/core/platform.hpp>
+#include <hand/core/proc.hpp>
+#include <hand/ssh/hosts.hpp>
+
+#include <fstream>
+#include <iterator>
 
 namespace hand::fx {
 
@@ -14,5 +20,40 @@ void watch_places(Sink out, std::stop_token st, std::string address) {
 
 void retry_place(Sink /*out*/, std::string address, std::string place) { (void)kept::retry_place(address, place); }
 void take_back(Sink /*out*/, std::string address, std::uint64_t tab) { (void)kept::take_back(address, tab); }
+
+void install_hand(Sink out, Host h, HostBook book) {
+    App::HandInstalled done{.alias = h.alias};
+    const auto trim = [](std::string s) {
+        while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+        return s;
+    };
+    std::vector<std::string> base{"ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"};
+    ssh_destination(h, book, base);
+    const auto there = [&](const std::string& cmd, std::string_view in = {}) {
+        std::vector<std::string> a = base;
+        a.push_back(cmd);
+        return proc::run(a, in, 180000);
+    };
+    const proc::Result here = proc::run({"uname", "-sm"}, {}, 5000);
+    const proc::Result far = there("uname -sm");
+    if (!far.started || far.code != 0) {
+        done.what = "it could not be reached without a password (" + trim(far.err.empty() ? far.out : far.err) + ")";
+    } else if (trim(far.out) != trim(here.out)) {
+        done.what = h.alias + " is " + trim(far.out) + "; this hand is built for " + trim(here.out);
+    } else {
+        std::ifstream f(self_exe(), std::ios::binary);
+        const std::string bin{std::istreambuf_iterator<char>{f}, std::istreambuf_iterator<char>{}};
+        // next to it first, then in place in one step: a keeper running the
+        // old one there upgrades itself when the file changes
+        const proc::Result put =
+            bin.empty() ? proc::Result{}
+                        : there("mkdir -p ~/.local/bin && cat > ~/.local/bin/.hand.new && chmod +x ~/.local/bin/.hand.new && "
+                                "mv -f ~/.local/bin/.hand.new ~/.local/bin/hand && ~/.local/bin/hand --version",
+                                bin);
+        done.ok = put.started && put.code == 0;
+        done.what = done.ok ? trim(put.out) : "it did not take (" + trim(put.err.empty() ? put.out : put.err) + ")";
+    }
+    out.send(std::move(done));
+}
 
 }  // namespace hand::fx

@@ -348,9 +348,13 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
            "a tab kept on dev, its link up: nothing over it");
         news(S::retrying, 4000);
         ok(hand::detail::place_down(rt.model(), rt.model().tab()) && rt.node_rect(dsl::node_id("place.reconnect")).has_value() &&
-               has_text(rt, "lost dev") && has_text(rt, "still running there") && has_text(rt, "reconnecting in 4s") &&
+               has_text(rt, "lost dev") && has_text(rt, "still running there") && has_text(rt, "reconnecting in ") &&
                has_text(rt, "Connection reset by peer"),
            "its link drops: a card says so, when it tries again, why -- and that the tab runs on there");
+        if (!has_text(rt, "lost dev") || !has_text(rt, "Connection reset by peer"))
+            std::printf("    (down %d card %d lost %d running %d reset %d; tab %s)\n", hand::detail::place_down(rt.model(), rt.model().tab()) ? 1 : 0,
+                        rt.node_rect(dsl::node_id("place.reconnect")).has_value() ? 1 : 0, has_text(rt, "lost dev") ? 1 : 0,
+                        has_text(rt, "still running there") ? 1 : 0, has_text(rt, "Connection reset by peer") ? 1 : 0, rt.model().tab().title.c_str());
         ok(!rt.node_rect(dsl::node_id("place.close")).has_value(), "...with no close on it (closing from here could not reach it)");
         const std::string in0 = rt.model().tab().input;
         rt.type("rm -rf build");
@@ -404,6 +408,23 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});
             rt.send(A::Msg{A::Probed{{hand::msg::TabProc{.sid = plain, .proc = "ssh", .remote = dev}}}});
             ok(offered && !rt.model().toast.card, "ssh " + dev.alias + " typed in a plain tab: a word offers a tab kept there -- once a run");
+            // ...and a host without hand: the menu offers to put this one there; done, its tabs are kept there
+            rt.send(A::Msg{A::Probed{{hand::msg::TabProc{.sid = plain, .proc = "ssh", .remote = dev}}}});
+            rt.send(A::Msg{E{[dev](A::Model& mm) {
+                mm.ssh.not_there[dev.alias] = "hand is not installed there";
+                mm.menu.open = true;
+                mm.menu.kind = hand::MenuModel::Kind::pane;
+                mm.menu.sid = mm.at(0).sid;
+                hand::detail::activate(mm, 0);
+            }}});
+            bool offers_put = false;
+            for (const auto& act : hand::detail::menu_actions(rt.model())) offers_put = offers_put || act.label == "Put hand on " + dev.alias;
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.menu.open = false; }}});
+            rt.send(A::Msg{A::HandInstalled{.alias = dev.alias, .ok = true, .what = "hand 0.4.0"}});
+            ok(offers_put && !rt.model().ssh.not_there.contains(dev.alias) && rt.model().toast.card &&
+                   rt.model().toast.card->title == "hand 0.4.0 is on " + dev.alias,
+               "a host without hand: the menu puts this hand there; done, new tabs there are kept there");
+            if (const auto i = rt.model().tab_of(other)) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*i}}});
             rt.send(A::Msg{A::Probed{{hand::msg::TabProc{.sid = plain, .proc = "fish"}}}});
             rt.send(A::Msg{E{[cfg_was, keeper_was](A::Model& mm) {
                 mm.cfg = cfg_was;

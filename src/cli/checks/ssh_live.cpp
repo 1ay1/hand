@@ -538,6 +538,31 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         }
     }
 
+    // ═══ putting hand on a host (opt-in: it replaces the host's ~/.local/bin/hand) ═══
+    if (const char* inst = std::getenv("HAND_LIVE_INSTALL"); inst != nullptr && *inst == '1') {
+        hand::Host h;
+        h.alias = h.hostname = dest;
+        const hand::Config cfg1 = rt.model().cfg;
+        rt.send(A::Msg{E{[h](A::Model& mm) {
+            mm.cfg.demo = false;
+            if (mm.ssh.book.find(h.alias) == nullptr) mm.ssh.book.hosts.push_back(h);
+            mm.ssh.not_there[h.alias] = "hand is not installed there";
+        }}});
+        const auto t0 = Clock::now();
+        rt.send(A::Msg{A::InstallHand{dest}});
+        const auto end = Clock::now() + std::chrono::minutes(3);
+        bool done = false;
+        while (!done && Clock::now() < end) {
+            rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(50));
+            rt.tick();
+            done = !rt.model().ssh.installing.contains(dest);
+        }
+        const bool put = done && !rt.model().ssh.not_there.contains(dest);
+        ok(put, "install: this hand goes on " + dest + " (same OS and CPU), and new tabs there are kept there");
+        std::printf("    (%lld ms: %s)\n", ms_since(t0), rt.model().toast.card ? (rt.model().toast.card->title + " / " + rt.model().toast.card->body).c_str() : "");
+        rt.send(A::Msg{E{[cfg1](A::Model& mm) { mm.cfg = cfg1; }}});
+    }
+
     // ═══ places: THP over the real ssh ═══════════════════════════════════════
     {
         const std::string laddr = ipc::keep_address("keep-test-live-" + std::to_string(self_pid()));

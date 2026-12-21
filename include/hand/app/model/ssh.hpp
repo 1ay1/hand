@@ -51,6 +51,9 @@ struct SshModel {
     /// tab kept on dev instead (`offer`: the host the toast's action opens).
     std::set<std::string> offered;
     std::string offer;
+    /// A host found without hand: the toast's action installs it there.
+    std::string offer_install;
+    std::set<std::string> installing;   ///< under way now
 };
 
 }  // namespace hand
