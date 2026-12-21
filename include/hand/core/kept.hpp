@@ -28,6 +28,7 @@ namespace hand::kept {
 struct Want {
     std::string address;      ///< "" = this user's keeper (started if need be)
     bool ephemeral = false;   ///< a spare: ends with this window unless claimed
+    std::string place;        ///< "": this computer; else a place the keeper reaches ("dev")
 };
 
 /// A keeper tab, taken by this window.
@@ -56,6 +57,7 @@ struct Row {
     int cols = 0, rows = 0;
     bool shown = false;   ///< another window has it
     std::uint64_t at = 0;
+    std::string place;    ///< "": this computer; else where it runs ("dev")
 };
 /// The keeper's tabs, without starting one (none running: empty).
 [[nodiscard]] std::vector<Row> list(const std::string& address = {});

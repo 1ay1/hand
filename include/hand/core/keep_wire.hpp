@@ -1,0 +1,159 @@
+#pragma once
+// hand::keep wire -- hand's own THP extension, `x-hand-place` (THP §3 rule 4:
+// types 0x80+, used once both sides list the name in caps).
+//
+// THP itself carries tabs. What it leaves to the terminal is how a host is
+// REACHED: that is policy (ssh, its options, a password) and stays hand's.
+// The keeper relays places (THP §11); these messages are how a window asks
+// for one, sees how it is going, and answers ssh's questions on its behalf:
+//
+//   reach   T->H  reach place `name` by running `argv` (its stdio speaks THP),
+//                 or retry it now; argv empty: the recipe it already has
+//   leave   T->H  drop the link to `name` (dev's tabs live on, on dev)
+//   places  H->T  every place and how it is: sent after hello, and on change
+//   ask     T->H  ssh's askpass (`hand` run as SSH_ASKPASS): a question for
+//                 the user about place `place`
+//   prompt  H->T  ...passed to every window that lists x-hand-place
+//   answer  <->   a window's answer (T->H); the keeper's to askpass (H->T)
+//
+// Kept in hand, not toe: a THP host that is not hand never sees them.
+
+#include <toe/thp/thp.hpp>
+
+#include <cstdint>
+#include <string>
+#include <tuple>
+#include <variant>
+#include <vector>
+
+namespace hand::keep::ext {
+
+namespace thp = toe::thp;
+
+inline constexpr std::string_view kCap = "x-hand-place";
+
+enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85 };
+constexpr thp::Type type_of(Ext e) { return static_cast<thp::Type>(e); }
+
+struct Reach {
+    static constexpr thp::Type type = type_of(Ext::reach);
+    std::string name;                ///< how the user calls it: "dev"
+    std::vector<std::string> argv;   ///< e.g. ssh -T dev -- hand keep --stdio
+    auto fields(this auto& s) { return std::tie(s.name, s.argv); }
+    friend bool operator==(const Reach&, const Reach&) = default;
+};
+struct Leave {
+    static constexpr thp::Type type = type_of(Ext::leave);
+    std::string name;
+    auto fields(this auto& s) { return std::tie(s.name); }
+    friend bool operator==(const Leave&, const Leave&) = default;
+};
+struct PlaceInfo {
+    enum class State : std::uint8_t {
+        connecting = 0,   ///< the command runs; no hello yet
+        up = 1,
+        retrying = 2,     ///< it was up and dropped: trying again (`detail` says when)
+        failed = 3,       ///< it never came up (`detail`: ssh's last words); a reach retries
+    };
+    std::string name;
+    State state = State::connecting;
+    std::string detail;
+    std::uint32_t tabs = 0;     ///< its tabs this keeper relays
+    std::string who;            ///< the far host's software ("hand 0.5.0"), once up
+    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who); }
+    friend bool operator==(const PlaceInfo&, const PlaceInfo&) = default;
+};
+struct Places {
+    static constexpr thp::Type type = type_of(Ext::places);
+    std::vector<PlaceInfo> list;
+    auto fields(this auto& s) { return std::tie(s.list); }
+    friend bool operator==(const Places&, const Places&) = default;
+};
+/// What kind of answer a question wants.
+enum class Asking : std::uint8_t {
+    secret = 0,    ///< a password, a passphrase, a code: never echoed
+    visible = 1,   ///< a user name, anything else
+    confirm = 2,   ///< yes or no (a new host key)
+    notice = 3,    ///< nothing: only to be read (SSH_ASKPASS_PROMPT=none)
+};
+struct Ask {
+    static constexpr thp::Type type = type_of(Ext::ask);
+    std::uint32_t id = 0;
+    std::string place, text;
+    Asking kind = Asking::secret;
+    auto fields(this auto& s) { return std::tie(s.id, s.place, s.text, s.kind); }
+    friend bool operator==(const Ask&, const Ask&) = default;
+};
+struct Prompt {
+    static constexpr thp::Type type = type_of(Ext::prompt);
+    std::uint32_t id = 0;            ///< the keeper's: answer with it
+    std::string place, text;
+    Asking kind = Asking::secret;
+    std::uint8_t done = 0;           ///< 1: answered elsewhere (or withdrawn): put it away
+    auto fields(this auto& s) { return std::tie(s.id, s.place, s.text, s.kind, s.done); }
+    friend bool operator==(const Prompt&, const Prompt&) = default;
+};
+struct Answer {
+    static constexpr thp::Type type = type_of(Ext::answer);
+    std::uint32_t id = 0;
+    std::uint8_t cancel = 0;
+    std::string text;
+    auto fields(this auto& s) { return std::tie(s.id, s.cancel, s.text); }
+    friend bool operator==(const Answer&, const Answer&) = default;
+};
+
+// ── the keeper's message sets: THP's own, then the extension ───────────────
+
+template <class A, class... B> struct cat;
+template <class... A, class... B>
+struct cat<std::variant<A...>, B...> {
+    using type = std::variant<A..., B...>;
+};
+
+/// Terminal -> keeper.
+using Up = cat<thp::Up, Reach, Leave, Ask, Answer>::type;
+/// Keeper -> terminal.
+using Down = cat<thp::Down, Places, Prompt, Answer>::type;
+
+static_assert(thp::wire::set_ok<Up>::value, "keep Up: well-formed, each type once");
+static_assert(thp::wire::set_ok<Down>::value, "keep Down: well-formed, each type once");
+
+// ── an older keeper ───────────────────────────────────────────────────────────────────
+// Keepers from before THP's `rec` (their hello has no `instance` cap) sent
+// each TabInfo as bare fields. One may still be running -- it keeps its tabs
+// until they close -- so a new window reads its list the old way.
+
+/// Does this keeper's hello say it writes records with their length?
+inline bool writes_records(const thp::Hello& h) { return h.cap("instance").has_value(); }
+
+inline thp::Tabs tabs_v1(std::string_view body) {
+    thp::Tabs out;
+    thp::wire::Reader r{body};
+    std::uint32_t n = 0;
+    r.get(n);
+    for (std::uint32_t i = 0; i < n && r.ok() && r.left() > 0; ++i) {
+        thp::TabInfo t;
+        r.get(t.id);
+        r.get(t.title);
+        r.get(t.cwd);
+        r.get(t.program);
+        r.get(t.cols);
+        r.get(t.rows);
+        r.get(t.state);
+        r.get(t.at);
+        if (r.ok()) out.list.push_back(std::move(t));
+    }
+    return out;
+}
+
+/// The next message, reading `tabs` the old way for an older keeper.
+template <class Set>
+std::optional<Set> next(thp::Decoder<Set>& in, bool records) {
+    while (auto f = in.raw()) {
+        if (!records && f->type == thp::Type::tabs) return Set{tabs_v1(f->body)};
+        if (auto m = thp::decode<Set>(*f)) return m;
+    }
+    return std::nullopt;
+}
+
+}  // namespace hand::keep::ext

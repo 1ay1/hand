@@ -133,6 +133,9 @@ std::shared_ptr<typo::FontStack> load_fonts(bool system) {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string_view{argv[1]} == "--version") { std::puts("hand " HAND_VERSION); return 0; }
+    // ssh asking for a password on a keeper's behalf (SSH_ASKPASS is hand)
+    if (hand::keep::is_askpass() && argc <= 2 && (argc < 2 || (argv[1][0] != '-' && std::string_view{argv[1]} != "keep")))
+        return hand::keep::askpass(argc, argv);
     // `hand keep`: be this computer's keeper (a THP host, core/keep.hpp) -- no
     // window, no GPU, nothing of the app: just the tabs, outliving every window
     if (argc > 1 && std::string_view{argv[1]} == "keep") return hand::keep::main(argc - 2, argv + 2, HAND_VERSION);

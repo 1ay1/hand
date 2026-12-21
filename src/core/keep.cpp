@@ -2,7 +2,10 @@
 
 #include <hand/core/keep.hpp>
 
+#include "keep_relay.hpp"
+
 #include <hand/core/ipc.hpp>
+#include <hand/core/keep_wire.hpp>
 #include <hand/core/platform.hpp>
 #include <hand/core/pty.hpp>
 #include <hand/core/ring.hpp>
@@ -25,6 +28,7 @@
 #include <exception>
 #include <map>
 #include <optional>
+#include <random>
 #include <string_view>
 #include <thread>
 #include <variant>
@@ -36,6 +40,7 @@
 #include <poll.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 #if MAYAG_OS_LINUX
 #include <sys/mman.h>
@@ -71,7 +76,8 @@ constexpr auto kSettle = 3s;                     ///< a changed binary must sit 
 constexpr auto kVerify = 10s;                    ///< the new binary's dry run, at most
 #endif
 constexpr std::uint32_t kStateMagic = 0x504b4e48u;   // "HNKP"
-constexpr std::uint32_t kStateFormat = 1;
+constexpr std::uint32_t kStateFormat = 2;            ///< 2: records length-prefixed (THP `rec`), places
+constexpr std::size_t kMaxQuestions = 16;            ///< ssh's questions waiting for a window at once
 
 using LinkId = std::uint64_t;
 
@@ -121,6 +127,7 @@ struct Tab {
     // ephemeral: ended when the link that opened it goes, unless claimed
     std::optional<LinkId> ephemeral_of;
     std::string inq;   ///< input the pty has not taken yet (never a blocking write)
+    std::string place; ///< "": a program here; else the place it runs, relayed (keep_relay.hpp)
 
     [[nodiscard]] std::uint64_t end() const noexcept { return ring.end(); }
     /// The ring from `from`, at most n bytes ("" if it is gone).
@@ -133,7 +140,7 @@ struct Tab {
     [[nodiscard]] std::uint64_t held() const noexcept { return std::max(base, ring.first()); }
     /// Gone for good: links are told `ended` (after the last of the output).
     [[nodiscard]] bool finished() const noexcept { return !alive && (reaped || gave_up); }
-    [[nodiscard]] pid_t pid() const noexcept { return pty && !reaped ? pty->pid() : -1; }
+    [[nodiscard]] pid_t pid() const noexcept { return pty && !reaped && place.empty() ? pty->pid() : -1; }
 };
 
 /// A tab as one link shows it.
@@ -149,10 +156,12 @@ struct Shown {
 struct Link {
     LinkId id = 0;
     ipc::Conn conn;
-    Decoder<Up> in;
+    Decoder<ext::Up> in;
     bool greeted = false;
     bool closed = false;
     bool quiet = false;   ///< a handoff link: told only what it asks (nobody reads it between asks)
+    bool places = false;  ///< it lists x-hand-place: told about places
+    bool prompts = false; ///< it lists x-hand-prompt: it answers ssh's questions
     std::string who;
     std::uint64_t window = kWindow;
     std::vector<Shown> shown;
@@ -192,8 +201,9 @@ struct SavedLink {
     std::uint8_t greeted = 0, quiet = 0;
     std::uint64_t window = kWindow;
     std::vector<SavedShown> shown;
+    std::uint8_t places = 0, prompts = 0;
     auto fields(this auto& s) {
-        return std::tie(s.id, s.fd, s.unsent, s.pending, s.who, s.greeted, s.quiet, s.window, s.shown);
+        return std::tie(s.id, s.fd, s.unsent, s.pending, s.who, s.greeted, s.quiet, s.window, s.shown, s.places, s.prompts);
     }
 };
 struct SavedTab {
@@ -208,10 +218,11 @@ struct SavedTab {
     std::int64_t ring_fd = -1;
     std::uint64_t base = 0, handed = 0, at = 0, ephemeral_of = 0;
     std::string pack, inq;
+    std::string place;
     auto fields(this auto& s) {
         return std::tie(s.id, s.pty_fd, s.pid, s.alive, s.reaped, s.hung_up, s.killed, s.gave_up, s.dying_ms, s.code,
                         s.cols, s.rows, s.program, s.title, s.cwd, s.ring_fd, s.base, s.handed, s.at, s.ephemeral_of,
-                        s.pack, s.inq);
+                        s.pack, s.inq, s.place);
     }
 };
 struct SavedLayout {
@@ -231,10 +242,12 @@ struct Saved {
     std::vector<SavedLink> links;
     std::vector<SavedLayout> layouts;
     std::vector<std::int32_t> graves;
+    std::string relay;   ///< the places (Relay::save)
+    std::string instance;
     auto fields(this auto& s) {
         return std::tie(s.magic, s.format, s.address, s.place, s.who, s.exe, s.log, s.ring, s.linger_ms, s.auto_upgrade,
                         s.listen_fd, s.lock_fd, s.listen_path, s.next_tab, s.next_link, s.generation, s.since, s.tabs,
-                        s.links, s.layouts, s.graves);
+                        s.links, s.layouts, s.graves, s.relay, s.instance);
     }
 };
 
@@ -260,13 +273,19 @@ std::optional<Saved> load_state(int fd, std::string* why) {
     }
     Saved s;
     wire::Reader r{blob};
-    r.get(s);
-    if (!r.ok() || s.magic != kStateMagic) {
+    r.get_fields(s);
+    // a shorter state (an older image's) reads its missing tail as defaults:
+    // only the magic says whether this is a state at all
+    if (s.magic != kStateMagic) {
         if (why != nullptr) *why = "not a keeper's state";
         return std::nullopt;
     }
     if (s.format > kStateFormat) {
         if (why != nullptr) *why = "a newer keeper's state (format " + std::to_string(s.format) + ")";
+        return std::nullopt;
+    }
+    if (s.format < 2) {   // records were not length-prefixed then: not readable field by field
+        if (why != nullptr) *why = "an older keeper's state (format " + std::to_string(s.format) + "): it upgrades once its tabs are closed";
         return std::nullopt;
     }
     return s;
@@ -296,17 +315,35 @@ Stamp stamp(const std::string& path) {
 
 }  // namespace
 
-struct Keeper::Impl {
+struct Keeper::Impl final : Relay::Host {
     Options opt;
     ipc::Listener listener;
     std::vector<Link> links;
     std::vector<Tab> tabs;
+    std::unique_ptr<Relay> relay;                  ///< the places this keeper reaches (keep_relay.hpp)
+    /// ssh's questions (askpass), waiting for a window to answer
+    struct Question {
+        std::uint32_t id = 0;     ///< ours, in `prompt`/`answer` to windows
+        LinkId asker = 0;         ///< askpass's link
+        std::uint32_t ask = 0;    ///< its id for it
+        ext::Prompt prompt;
+    };
+    std::vector<Question> questions;
+    std::uint32_t next_question = 1;
     std::map<std::string, std::string> layouts;   ///< by the terminal's `who`
     std::vector<pid_t> graves;                     ///< programs of tabs gone, not yet reaped
     std::uint64_t next_tab = 1;
     LinkId next_link = 1;
     std::uint64_t generation = 1;
     std::uint64_t since = unix_now();
+    /// THP `instance`: this run's name, random, kept across upgrades in place
+    /// (a reboot, or a keeper that exited and was started again, is a new one)
+    std::string instance = [] {
+        std::random_device rd;
+        char b[33];
+        std::snprintf(b, sizeof b, "%08x%08x%08x%08x", rd(), rd(), rd(), rd());
+        return std::string{b};
+    }();
     Clock::time_point idle_since = Clock::now();
     Clock::time_point probe_at = Clock::now() + kProbe;
     std::string scratch;
@@ -340,6 +377,7 @@ struct Keeper::Impl {
         next_link = s.next_link;
         generation = s.generation + 1;
         since = s.since;
+        if (!s.instance.empty()) instance = std::move(s.instance);
         const auto now = Clock::now();
         for (SavedTab& st : s.tabs) {
             Tab t;
@@ -369,6 +407,7 @@ struct Keeper::Impl {
             t.pack = std::move(st.pack);
             if (st.ephemeral_of != 0) t.ephemeral_of = st.ephemeral_of;
             t.inq = std::move(st.inq);
+            t.place = std::move(st.place);
             tabs.push_back(std::move(t));
         }
         for (SavedLink& sl : s.links) {
@@ -378,20 +417,28 @@ struct Keeper::Impl {
             l.in.feed(sl.pending);
             l.greeted = sl.greeted != 0;
             l.quiet = sl.quiet != 0;
+            l.places = sl.places != 0;
+            l.prompts = sl.prompts != 0;
             l.who = std::move(sl.who);
             l.window = sl.window;
             for (const SavedShown& ss : sl.shown)
                 l.shown.push_back(Shown{.tab = TabId{ss.tab}, .sent = ss.sent, .acked = ss.acked, .handed = ss.handed != 0,
                                         .packs = ss.packs != 0, .resync = ss.resync != 0});
             if (!l.conn.ok()) l.close("its socket did not carry over");
+            // ssh's askpass waits on a question this image does not carry: it
+            // hears "no" and ssh asks again on its next try
+            if (l.who == "hand askpass") l.close(nullptr);
             links.push_back(std::move(l));
         }
         for (SavedLayout& sl : s.layouts) layouts[std::move(sl.who)] = std::move(sl.data);
         for (const std::int32_t g : s.graves) graves.push_back(static_cast<pid_t>(g));
         start();
+        std::string why;
+        if (!relay->restore(s.relay, &why)) note("places did not carry over: %s", why.c_str());
     }
 
-    ~Impl() {
+    ~Impl() override {
+        relay.reset();   // its commands go first (it calls back into this)
         if (log != nullptr) std::fclose(log);
     }
     Impl(const Impl&) = delete;
@@ -411,6 +458,8 @@ struct Keeper::Impl {
             }
         }
 #endif
+        // askpass is this very binary: the image serving now, not a newer one on disk
+        relay = std::make_unique<Relay>(*this, opt.address, self_exe());
     }
 
     /// One line in the log: when, which image, what.
@@ -440,9 +489,12 @@ struct Keeper::Impl {
         std::vector<std::string> c{"checkpoint", "layout", "handoff=" + std::string{pty_kind()},
                                    "snap=" + std::string{kPack} + "," + std::string{kVt}, "max=" + std::to_string(kMaxFrame),
                                    "x-hand-pid=" + std::to_string(self_pid()), "x-hand-gen=" + std::to_string(generation),
-                                   "x-hand-since=" + std::to_string(since)};
+                                   "x-hand-since=" + std::to_string(since),
+                                   "instance=" + instance};
 #if !MAYAG_OS_WINDOWS
         c.emplace_back("x-hand-upgrade");
+        c.emplace_back("relay");
+        c.emplace_back(ext::kCap);
 #endif
         if (!refused.empty()) c.push_back("x-hand-refused=" + refused);
         return c;
@@ -458,7 +510,7 @@ struct Keeper::Impl {
                                        .state = t.finished() || !t.alive ? TabInfo::State::ended
                                                 : shown                  ? TabInfo::State::shown
                                                                          : TabInfo::State::free,
-                                       .at = t.end()});
+                                       .at = t.end(), .place = t.place});
         }
         return out;
     }
@@ -466,6 +518,84 @@ struct Keeper::Impl {
         const Tabs now = listing();
         for (Link& l : links)
             if (l.greeted && !l.quiet) l.send(now);
+    }
+    void announce_places() {
+        const ext::Places now{.list = relay->places()};
+        for (Link& l : links)
+            if (l.greeted && l.places) l.send(now);
+    }
+
+    // ── Relay::Host: the places' tabs, as this keeper's own ───────────────────────
+
+    TabId relay_add(const std::string& place, const TabInfo& info, int fd) override {
+        const auto drop = [&] {
+            ipc::close_handle(fd);
+            return TabId::none;
+        };
+        if (std::ranges::count_if(tabs, [](const Tab& t) { return !t.finished(); }) >= static_cast<std::ptrdiff_t>(kMaxTabs)) return drop();
+        Ring ring = Ring::make(opt.ring);
+        if (!ring.ok()) return drop();
+        Tab t;
+        t.id = TabId{next_tab++};
+        // the socket is this tab's "pty": read, written and handed on like one
+        t.pty = std::make_unique<Pty>(PtyAdopt{.handles = {static_cast<std::intptr_t>(fd)}, .pid = -1, .kept = -1});
+        if (!t.pty->ok()) return TabId::none;   // Pty closed it
+        t.ring = std::move(ring);
+        t.cols = clamp_cols(info.cols);
+        t.rows = clamp_rows(info.rows);
+        t.title = info.title;
+        t.cwd = info.cwd;
+        t.program = info.program;
+        t.place = place;
+        const TabId id = t.id;
+        tabs.push_back(std::move(t));
+        announce();
+        return id;
+    }
+    void relay_meta(TabId id, const TabInfo& info) override {
+        Tab* t = tab(id);
+        if (t == nullptr) return;
+        t->title = info.title;
+        t->cwd = info.cwd;
+        t->program = info.program;
+        for (Link& l : links)
+            if (l.showing(t->id) && !l.quiet) l.send(Meta{.tab = t->id, .title = t->title, .cwd = t->cwd, .program = t->program});
+        announce();
+    }
+    void relay_ended(TabId id, std::int32_t code) override {
+        Tab* t = tab(id);
+        if (t == nullptr) return;
+        t->code = code;
+        // the last output and then EOF wait in the socket: a keeper that
+        // reads it sees the EOF after them; a window it is handed to reads
+        // them itself, and hears `ended` when it asks
+        if (t->handed) {
+            t->alive = false;
+            t->reaped = true;
+        }
+    }
+    void relay_opened(std::uint64_t link, std::uint32_t req, TabId id, const std::string& error) override {
+        for (Link& l : links)
+            if (l.id == link) l.send(Opened{.tab = id, .req = req, .error = error});
+    }
+    void relay_changed() override {
+        announce_places();
+        announce();
+    }
+    void relay_note(const std::string& line) override { note("%s", line.c_str()); }
+
+    // ── ssh's questions ────────────────────────────────────────────────────────────
+
+    void tell_prompt(const ext::Prompt& p) {
+        for (Link& l : links)
+            if (l.greeted && l.prompts) l.send(p);
+    }
+    /// A question is answered, or its asker went: every window puts it away.
+    void settle(std::vector<Question>::iterator q) {
+        ext::Prompt done = q->prompt;
+        done.done = 1;
+        questions.erase(q);
+        tell_prompt(done);
     }
 
     // ── a tab's output ─────────────────────────────────────────────────────
@@ -611,6 +741,7 @@ struct Keeper::Impl {
     /// after kGrace (bury). Never a blocking wait.
     void hang_up(Tab& t) {
         if (t.hung_up || t.reaped) return;
+        if (!t.place.empty()) relay->end(t.id);   // the program is at its place: it ends there
         t.alive = false;
         t.hung_up = true;
         t.handed.reset();
@@ -678,12 +809,21 @@ struct Keeper::Impl {
         l.greeted = true;
         l.who = h.who.substr(0, 256);
         if (const auto w = h.cap("window")) l.window = std::max<std::uint64_t>(std::strtoull(std::string{*w}.c_str(), nullptr, 10), kChunk);
+        l.places = h.cap(ext::kCap).has_value();
+        l.prompts = h.cap("x-hand-prompt").has_value();
         l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
         l.send(listing());
         for (const auto& [who, blob] : layouts) l.send(Layout{.who = who, .data = {blob}});
+        if (l.places) l.send(ext::Places{.list = relay->places()});
+        if (l.prompts)
+            for (const Question& q : questions) l.send(q.prompt);
     }
 
     void on(Link& l, const Open& o) {
+        if (!o.place.empty()) {   // THP §11: a relay opens it at that place
+            relay->open(l.id, o);
+            return;
+        }
         if (std::ranges::count_if(tabs, [](const Tab& t) { return !t.finished(); }) >= static_cast<std::ptrdiff_t>(kMaxTabs)) {
             l.send(Opened{.req = o.req, .error = "this keeper holds " + std::to_string(kMaxTabs) + " tabs already"});
             return;
@@ -786,7 +926,8 @@ struct Keeper::Impl {
         if (cols == t.cols && rows == t.rows) return;
         t.cols = cols;
         t.rows = rows;
-        if (t.pty && t.alive) t.pty->resize(cols, rows, px_w, px_h);
+        if (!t.place.empty()) relay->resize(t.id, cols, rows, px_w, px_h);
+        else if (t.pty && t.alive) t.pty->resize(cols, rows, px_w, px_h);
         if (t.model) toe::term::resize(*t.model, toe::Extent{cols, rows});
     }
 
@@ -835,6 +976,39 @@ struct Keeper::Impl {
     }
     void on(Link& l, const Bye&) { l.close(nullptr); }
     void on(Link&, const Error&) {}
+
+    // x-hand-place (keep_wire.hpp)
+    void on(Link& l, const ext::Reach& r) {
+        std::string why;
+        std::vector<std::string> argv = r.argv;
+        if (argv.size() > 256) argv.clear();
+        if (!relay->reach(r.name, std::move(argv), &why)) {
+            l.send(Error{.code = 4, .text = r.name + ": " + why});
+            announce_places();
+        }
+    }
+    void on(Link&, const ext::Leave& v) { relay->leave(v.name); }
+    void on(Link& l, const ext::Ask& a) {
+        if (questions.size() >= kMaxQuestions) {
+            l.send(ext::Answer{.id = a.id, .cancel = 1});
+            return;
+        }
+        Question q{.id = next_question++, .asker = l.id, .ask = a.id,
+                   .prompt = ext::Prompt{.place = a.place.substr(0, 64), .text = a.text.substr(0, 1024), .kind = a.kind}};
+        q.prompt.id = q.id;
+        note("place %s asks: %s", q.prompt.place.c_str(), q.prompt.text.c_str());
+        questions.push_back(q);
+        // a notice (touch your key) has no answer: it is shown until ssh
+        // ends the askpass that shows it -- the link closing settles it
+        tell_prompt(q.prompt);
+    }
+    void on(Link&, const ext::Answer& a) {
+        const auto q = std::ranges::find_if(questions, [&](const Question& x) { return x.id == a.id; });
+        if (q == questions.end()) return;   // answered already (by another window), or its asker gave up
+        for (Link& asker : links)
+            if (asker.id == q->asker) asker.send(ext::Answer{.id = q->ask, .cancel = a.cancel, .text = a.text});
+        settle(q);
+    }
     // channels (§13) come with the remote phase: refused, not ignored
     void on(Link& l, const Listen& m) { l.send(Listening{.lid = m.lid, .error = "channels: not yet"}); }
     void on(Link& l, const Connect& m) { l.send(Connected{.chan = m.chan, .error = "channels: not yet"}); }
@@ -908,6 +1082,14 @@ struct Keeper::Impl {
             // ephemeral tabs (spare shells) go with the link that opened them
             for (Tab& t : tabs)
                 if (t.ephemeral_of == l.id && t.alive) hang_up(t);
+            // askpass gave up (ssh ended it): its question is no longer asked
+            for (auto q = questions.begin(); q != questions.end();)
+                if (q->asker == l.id) {
+                    settle(q);
+                    q = questions.begin();
+                } else {
+                    ++q;
+                }
         }
         std::erase_if(links, [](const Link& l) { return l.closed; });
         // an ended tab nobody shows has nothing left to say
@@ -917,6 +1099,7 @@ struct Keeper::Impl {
             for (const Link& l : links)
                 if (std::ranges::any_of(l.shown, [&](const Shown& s) { return s.tab == t.id; })) return false;
             if (const pid_t p = t.pid(); p > 0) graves.push_back(p);   // it may exit later: reaped then
+            if (!t.place.empty()) relay->forget(t.id);
             return true;
         });
         if (changed || tabs.size() != before) announce();
@@ -924,7 +1107,7 @@ struct Keeper::Impl {
 
     void probe() {
         for (Tab& t : tabs) {
-            if (!t.alive || !t.pty) continue;
+            if (!t.alive || !t.pty || !t.place.empty()) continue;   // a place's tab: its place says (relay_meta)
             if (t.handed) {   // nobody here reads its EOF: ask whether it is still there
                 if (const int c = t.pty->reap(); c >= 0) {
                     t.alive = false;
@@ -991,6 +1174,7 @@ struct Keeper::Impl {
         s.next_link = next_link;
         s.generation = generation;
         s.since = since;
+        s.instance = instance;
         const auto now = Clock::now();
         for (const Tab& t : tabs) {
             SavedTab st;
@@ -1016,6 +1200,7 @@ struct Keeper::Impl {
             st.ephemeral_of = t.ephemeral_of.value_or(0);
             st.pack = t.model ? toe::term::pack(*t.model) : t.pack;
             st.inq = t.inq;
+            st.place = t.place;
             s.tabs.push_back(std::move(st));
         }
         for (const Link& l : links) {
@@ -1028,6 +1213,8 @@ struct Keeper::Impl {
             sl.who = l.who;
             sl.greeted = l.greeted;
             sl.quiet = l.quiet;
+            sl.places = l.places;
+            sl.prompts = l.prompts;
             sl.window = l.window;
             for (const Shown& sh : l.shown)
                 sl.shown.push_back(SavedShown{.tab = static_cast<std::uint64_t>(sh.tab), .sent = sh.sent, .acked = sh.acked,
@@ -1036,8 +1223,10 @@ struct Keeper::Impl {
         }
         for (const auto& [who, data] : layouts) s.layouts.push_back(SavedLayout{who, data});
         for (const pid_t g : graves) s.graves.push_back(static_cast<std::int32_t>(g));
+        s.relay = relay->save(relay_fds);
         return s;
     }
+    std::vector<std::intptr_t> relay_fds;   ///< what save() found the places need carried
 
     bool upgrade(std::string* why) {
         const auto fail = [&](std::string w) {
@@ -1057,8 +1246,9 @@ struct Keeper::Impl {
             if (l.conn.passing()) return fail("a tab is being handed to a window right now: try again");
         }
         std::string blob;
+        relay_fds.clear();
         try {
-            wire::put(blob, save());
+            wire::put_fields(blob, save());
         } catch (const std::exception& e) {
             return fail(std::string{"the state could not be written: "} + e.what());
         }
@@ -1089,6 +1279,7 @@ struct Keeper::Impl {
             if (t.pty && t.pty->fd() >= 0) carry.push_back(t.pty->fd());
             if (t.ring.handle() >= 0) carry.push_back(t.ring.handle());
         }
+        carry.insert(carry.end(), relay_fds.begin(), relay_fds.end());
         const auto restore = [&] {
             for (const std::intptr_t h : carry) (void)ipc::set_inherit(h, false);
             ::close(sfd);
@@ -1168,6 +1359,7 @@ struct Keeper::Impl {
             if (!t.alive && !t.finished()) due = std::min(due, now + kReapPoll);
         for (const Link& l : links)
             if (!l.greeted) due = std::min(due, l.born + kGreet);
+        due = relay->due(due);
         const int ms = static_cast<int>(std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(due - now).count()));
         return timeout_ms < 0 ? ms : std::min(timeout_ms, ms);
     }
@@ -1175,7 +1367,7 @@ struct Keeper::Impl {
     bool step(int timeout_ms) {
         // what to wait on, and who each entry belongs to
         std::vector<ipc::Wait> ws;
-        enum class Kind : std::uint8_t { accept, link_in, link_out, pty, pty_out };
+        enum class Kind : std::uint8_t { accept, link_in, link_out, pty, pty_out, relay };
         std::vector<std::pair<Kind, std::size_t>> who;
         ws.push_back({listener.acceptable(), false});
         who.emplace_back(Kind::accept, 0);
@@ -1206,6 +1398,12 @@ struct Keeper::Impl {
             }
 #endif
         }
+        std::vector<std::uint64_t> relay_tags;
+        {
+            const std::size_t from = ws.size();
+            relay->waits(ws, relay_tags);
+            for (std::size_t k = from; k < ws.size(); ++k) who.emplace_back(Kind::relay, k - from);
+        }
         std::vector<char> ready;
         ipc::wait_any(ws, wait_ms(timeout_ms), ready);
 
@@ -1229,6 +1427,7 @@ struct Keeper::Impl {
                         break;
                     case Kind::pty: read(tabs[i]); break;
                     case Kind::pty_out: feed_input(tabs[i]); break;
+                    case Kind::relay: relay->ready(relay_tags[i]); break;
                 }
             } catch (const std::exception& e) {
                 // one link's or one tab's trouble stays theirs
@@ -1237,10 +1436,17 @@ struct Keeper::Impl {
                     note("link %llu: %s", static_cast<unsigned long long>(links[i].id), e.what());
                 } else if (kind == Kind::pty || kind == Kind::pty_out) {
                     note("tab %llu: %s", static_cast<unsigned long long>(tabs[i].id), e.what());
+                } else {
+                    note("places: %s", e.what());
                 }
             }
         }
         const auto now = Clock::now();
+        try {
+            relay->tick(now);
+        } catch (const std::exception& e) {
+            note("places: %s", e.what());
+        }
         for (Link& l : links)
             if (!l.greeted && now - l.born >= kGreet) l.close("it never said hello");
         for (Tab& t : tabs) bury(t, now);
@@ -1264,7 +1470,7 @@ struct Keeper::Impl {
             note("an upgrade was asked for");
             (void)upgrade(nullptr);
         }
-        if (!tabs.empty() || !links.empty()) idle_since = Clock::now();
+        if (!tabs.empty() || !links.empty() || relay->live() > 0) idle_since = Clock::now();
         return opt.linger_ms < 0 ||
                std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - idle_since).count() < opt.linger_ms;
     }
@@ -1326,7 +1532,7 @@ bool Keeper::verify(int fd, std::string* why) {
             if (!toe::term::unpack(m, t.pack)) return bad("tab " + std::to_string(t.id) + "'s screen does not unpack");
         }
     }
-    return true;
+    return Relay::verify(s->relay, why);
 #endif
 }
 
@@ -1335,32 +1541,39 @@ bool Keeper::verify(int fd, std::string* why) {
 std::optional<Status> status(const std::string& address, int timeout_ms) {
     const std::string addr = address.empty() ? ipc::keep_address() : address;
     ipc::Conn c = ipc::Conn::connect(addr);
-    if (!c.ok() || !c.send_all(encode(Hello{.who = "hand keep --status"}), timeout_ms)) return std::nullopt;
-    Decoder<Down> in;
+    if (!c.ok() || !c.send_all(encode(Hello{.who = "hand keep --status", .caps = {std::string{ext::kCap}}}), timeout_ms)) return std::nullopt;
+    Decoder<ext::Down> in;
     std::optional<Status> st;
-    bool listed = false;
+    bool listed = false, placed = false, wants_places = false, records = true;
     const auto until = Clock::now() + std::chrono::milliseconds(timeout_ms);
     std::string buf;
-    while (!listed) {
-        while (auto m = in.next()) {
+    while (!listed || (wants_places && !placed)) {
+        while (auto m = ext::next(in, records)) {
             if (const auto* h = std::get_if<Hello>(&*m)) {
                 Status s;
+                records = ext::writes_records(*h);
                 s.who = h->who;
                 if (const auto v = h->cap("x-hand-pid")) s.pid = static_cast<std::uint32_t>(std::strtoul(std::string{*v}.c_str(), nullptr, 10));
                 if (const auto v = h->cap("x-hand-gen")) s.generation = std::strtoull(std::string{*v}.c_str(), nullptr, 10);
                 if (const auto v = h->cap("x-hand-since")) s.since = std::strtoull(std::string{*v}.c_str(), nullptr, 10);
                 if (const auto v = h->cap("x-hand-refused")) s.refused = std::string{*v};
                 s.can_upgrade = h->cap("x-hand-upgrade").has_value();
+                wants_places = h->cap(ext::kCap).has_value();   // an older keeper has none to tell
                 if (s.pid == 0) s.pid = c.peer_pid();   // an older keeper does not say: the socket does
                 st = std::move(s);
-            } else if (const auto* t = std::get_if<Tabs>(&*m); t && st) {
+            } else if (const auto* t = std::get_if<Tabs>(&*m); t && st && !listed) {
                 for (const TabInfo& i : t->list)
                     st->tabs.push_back(Status::Tab{.id = i.id, .title = i.title, .cwd = i.cwd, .program = i.program, .cols = i.cols,
-                                                   .rows = i.rows, .state = static_cast<std::uint8_t>(i.state)});
+                                                   .rows = i.rows, .state = static_cast<std::uint8_t>(i.state), .place = i.place});
                 listed = true;
+            } else if (const auto* p = std::get_if<ext::Places>(&*m); p && st && !placed) {
+                for (const ext::PlaceInfo& i : p->list)
+                    st->places.push_back(Status::Place{.name = i.name, .detail = i.detail, .who = i.who,
+                                                       .state = static_cast<std::uint8_t>(i.state), .tabs = i.tabs});
+                placed = true;
             }
         }
-        if (listed || in.bad()) break;
+        if ((listed && (!wants_places || placed)) || in.bad()) break;
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()).count();
         if (left <= 0) break;
         buf.clear();
@@ -1427,16 +1640,146 @@ int print_status(const std::string& address) {
     std::printf("tabs    %zu\n", s->tabs.size());
     static constexpr const char* kState[] = {"free", "shown", "ended"};
     for (const Status::Tab& t : s->tabs)
-        std::printf("  %4llu  %-12s %3u×%-3u  %-5s  %s\n", static_cast<unsigned long long>(t.id), t.program.empty() ? "-" : t.program.c_str(),
-                    t.cols, t.rows, t.state < 3 ? kState[t.state] : "?", t.cwd.c_str());
+        std::printf("  %4llu  %-12s %3u×%-3u  %-5s  %s%s%s\n", static_cast<unsigned long long>(t.id), t.program.empty() ? "-" : t.program.c_str(),
+                    t.cols, t.rows, t.state < 3 ? kState[t.state] : "?", t.place.empty() ? "" : t.place.c_str(), t.place.empty() ? "" : ": ",
+                    t.cwd.c_str());
+    if (!s->places.empty()) {
+        static constexpr const char* kPlace[] = {"connecting", "up", "retrying", "failed"};
+        std::printf("places  %zu\n", s->places.size());
+        for (const Status::Place& p : s->places)
+            std::printf("  %-12s %-10s %u tabs  %s%s%s\n", p.name.c_str(), p.state < 4 ? kPlace[p.state] : "?", p.tabs, p.who.c_str(),
+                        p.detail.empty() || p.who.empty() ? "" : " · ", p.detail.c_str());
+    }
     return 0;
 }
 
+#if !MAYAG_OS_WINDOWS
+/// A line from the terminal; `secret`: not echoed. nullopt: no terminal.
+std::optional<std::string> ask_tty(const std::string& text, bool secret) {
+    const int fd = ::open("/dev/tty", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return std::nullopt;
+    (void)!::write(fd, text.data(), text.size());
+    if (!text.empty() && text.back() != ' ') (void)!::write(fd, " ", 1);
+    termios saved{};
+    const bool quiet = secret && ::tcgetattr(fd, &saved) == 0;
+    if (quiet) {
+        termios t = saved;
+        t.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+        (void)::tcsetattr(fd, TCSAFLUSH, &t);
+    }
+    std::string line;
+    char c = 0;
+    while (::read(fd, &c, 1) == 1 && c != '\n') line += c;
+    if (quiet) {
+        (void)::tcsetattr(fd, TCSAFLUSH, &saved);
+        (void)!::write(fd, "\n", 1);
+    }
+    ::close(fd);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    return line;
+}
+#endif
+
 }  // namespace
+
+int reach(const std::string& address, const std::string& name, std::vector<std::string> argv) {
+    if (argv.empty()) argv = ssh_recipe(name);
+    if (!ensure(address)) {
+        std::fputs("hand keep: no keeper could be started\n", stderr);
+        return 1;
+    }
+    ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
+    std::string hello = encode(Hello{.who = "hand keep --reach", .caps = {std::string{ext::kCap}, "x-hand-prompt"}});
+    encode_into(hello, ext::Reach{.name = name, .argv = std::move(argv)});
+    if (!c.ok() || !c.send_all(hello)) {
+        std::fputs("hand keep: the keeper is not answering\n", stderr);
+        return 1;
+    }
+    Decoder<ext::Down> in;
+    std::string buf, said;
+    bool records = true;
+    auto deadline = Clock::now() + 120s;
+    std::optional<Clock::time_point> up_since;
+    std::uint32_t tabs = 0;
+    std::string who;
+    for (;;) {
+        while (auto m = ext::next(in, records)) {
+            if (const auto* h = std::get_if<Hello>(&*m)) {
+                records = ext::writes_records(*h);
+                if (!h->cap(ext::kCap)) {
+                    std::fputs("hand keep: this keeper predates places: it will be replaced once its tabs are closed\n", stderr);
+                    return 1;
+                }
+            } else if (const auto* e = std::get_if<Error>(&*m); e && e->code == 4) {
+                std::fprintf(stderr, "hand keep: %s\n", e->text.c_str());
+                return 1;
+            } else if (const auto* p = std::get_if<ext::Places>(&*m)) {
+                for (const ext::PlaceInfo& i : p->list) {
+                    if (i.name != name) continue;
+                    using S = ext::PlaceInfo::State;
+                    if (i.state == S::up) {
+                        if (!up_since) up_since = Clock::now();
+                        tabs = i.tabs;
+                        who = i.who;
+                    } else if (i.state == S::failed) {
+                        std::fprintf(stderr, "%s: could not be reached: %s\n", name.c_str(), i.detail.c_str());
+                        return 1;
+                    } else if (i.detail != said) {
+                        said = i.detail;
+                        std::fprintf(stderr, "%s: %s\n", name.c_str(), said.c_str());
+                    }
+                }
+            } else if (const auto* q = std::get_if<ext::Prompt>(&*m); q && q->done == 0) {
+#if !MAYAG_OS_WINDOWS
+                const std::string text = (q->place.empty() ? std::string{} : q->place + ": ") + q->text;
+                std::optional<std::string> a;
+                if (q->kind == ext::Asking::notice) std::fprintf(stderr, "%s\n", text.c_str());
+                else a = ask_tty(text, q->kind == ext::Asking::secret);
+                if (q->kind != ext::Asking::notice)
+                    (void)c.send_all(encode(ext::Answer{.id = q->id, .cancel = a ? std::uint8_t{0} : std::uint8_t{1}, .text = a.value_or("")}));
+                deadline = Clock::now() + 120s;   // the user answered: ssh goes on
+#endif
+            }
+        }
+        // up: a moment for dev's list to arrive, then say what came
+        if (up_since && Clock::now() - *up_since >= 300ms) {
+            std::printf("%s: up · %u tab%s (%s)\n", name.c_str(), tabs, tabs == 1 ? "" : "s", who.c_str());
+            (void)c.send_all(encode(Bye{}), 200);
+            return 0;
+        }
+        if (in.bad()) return 1;
+        const auto now = Clock::now();
+        if (now >= deadline) {
+            std::fprintf(stderr, "%s: no answer in time (it is still being tried: hand keep --status)\n", name.c_str());
+            return 1;
+        }
+        const auto left = up_since ? 50ms : std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+        buf.clear();
+        if (c.read_wait(buf, static_cast<int>(left.count())) < 0) {
+            std::fputs("hand keep: the keeper went away\n", stderr);
+            return 1;
+        }
+        in.feed(buf);
+    }
+}
+
+int leave(const std::string& address, const std::string& name) {
+    ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
+    if (!c.ok()) {
+        std::puts("no keeper is running");
+        return 1;
+    }
+    std::string out = encode(Hello{.who = "hand keep --leave", .caps = {std::string{ext::kCap}}});
+    encode_into(out, ext::Leave{.name = name});
+    encode_into(out, Bye{});
+    return c.send_all(out) ? 0 : 1;
+}
 
 int main(int argc, char** argv, std::string_view version) {
     Options o;
-    bool want_status = false, want_upgrade = false;
+    bool want_status = false, want_upgrade = false, want_stdio = false;
+    std::optional<std::string> want_reach, want_leave;
+    std::vector<std::string> via;
     int resume_fd = -1, verify_fd = -1;
     for (int i = 0; i < argc; ++i) {
         const std::string_view a{argv[i]};
@@ -1444,12 +1787,22 @@ int main(int argc, char** argv, std::string_view version) {
         else if (a == "--linger" && i + 1 < argc) o.linger_ms = std::atoi(argv[++i]);
         else if (a == "--status") want_status = true;
         else if (a == "--upgrade") want_upgrade = true;
+        else if (a == "--stdio") want_stdio = true;
+        else if (a == "--reach" && i + 1 < argc) want_reach = argv[++i];
+        else if (a == "--leave" && i + 1 < argc) want_leave = argv[++i];
+        else if (a == "--" && want_reach) {   // the command that reaches it (default: ssh)
+            via.assign(argv + i + 1, argv + argc);
+            break;
+        }
         else if (a == "--resume" && i + 1 < argc) resume_fd = std::atoi(argv[++i]);
         else if (a == "--verify-state" && i + 1 < argc) verify_fd = std::atoi(argv[++i]);
         else if (a == "--no-auto-upgrade") o.auto_upgrade = false;
         else if (a == "--exe" && i + 1 < argc) o.exe = argv[++i];   // what to upgrade to (tests; a package's stable path)
     }
     if (want_status) return print_status(o.address);
+    if (want_stdio) return bridge(o.address);
+    if (want_reach) return reach(o.address, *want_reach, std::move(via));
+    if (want_leave) return leave(o.address, *want_leave);
     g_version = std::string{version};
     if (want_upgrade) {
         std::string why;

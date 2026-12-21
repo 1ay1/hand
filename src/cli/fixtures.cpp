@@ -6,6 +6,7 @@
 //   hand --cat        `cat`: copy stdin to stdout (the tty echoes each key) -- the echo_latency program
 //   hand --yes        `yes`: "y" lines as fast as the pty takes them -- the flood
 //   hand --lines N    "line 1".."line N", then --cat: a tab that printed and stays (the keeper's checks)
+//   hand --fake-ssh A ssh with no network: asks a password via SSH_ASKPASS, then is `hand keep --stdio` to A
 //
 // --cat and --yes make the perf gates one program on every OS: Windows has no
 // coreutils, so they used to be skipped there, and its pty path went unmeasured.
@@ -32,6 +33,7 @@
 #  include <windows.h>   // --cat-v puts the console in raw mode
 #else
 #  include <termios.h>
+#  include <sys/wait.h>
 #  include <unistd.h>
 #endif
 
@@ -40,6 +42,45 @@ namespace hand::cli {
 using namespace mayag;
 
 std::optional<int> fixture(int argc, char** argv) {
+#if !MAYAG_OS_WINDOWS
+    // ── --fake-ssh ADDR: ssh as the keeper sees it, with no network ────────
+    // Asks for a password through $SSH_ASKPASS exactly as ssh does (the
+    // prompt as its argument, the answer on its stdout); "sesame" lets you
+    // in -- to the keeper at ADDR, as `hand keep --stdio` -- anything else
+    // is refused the way ssh refuses (stderr, exit 255).
+    if (argc >= 3 && std::string_view{argv[1]} == "--fake-ssh") {
+        const char* ask = std::getenv("SSH_ASKPASS");
+        std::string answer;
+        if (ask != nullptr) {
+            int fds[2];
+            if (::pipe(fds) == 0) {
+                const pid_t pid = ::fork();
+                if (pid == 0) {
+                    ::dup2(fds[1], 1);
+                    ::close(fds[0]);
+                    ::execl(ask, ask, "dev's password: ", static_cast<char*>(nullptr));
+                    ::_exit(127);
+                }
+                ::close(fds[1]);
+                char buf[256];
+                ssize_t n = 0;
+                while ((n = ::read(fds[0], buf, sizeof buf)) > 0) answer.append(buf, static_cast<std::size_t>(n));
+                ::close(fds[0]);
+                int status = 0;
+                (void)::waitpid(pid, &status, 0);
+                if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) answer.clear();
+            }
+        }
+        while (!answer.empty() && (answer.back() == '\n' || answer.back() == '\r')) answer.pop_back();
+        if (answer != "sesame") {
+            std::fputs("dev: Permission denied (password).\n", stderr);
+            return 255;
+        }
+        const std::string self = plat::self_exe();
+        ::execl(self.c_str(), self.c_str(), "keep", "--stdio", "--address", argv[2], static_cast<char*>(nullptr));
+        return 127;
+    }
+#endif
     // ── --emit-red: the colour-through-the-pty fixture ──────────────────
     // Writing SGR from a program's own stdout is the only reliable way to
     // get colour through a ConPTY: escapes typed on stdin are eaten by the

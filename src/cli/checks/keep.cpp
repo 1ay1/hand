@@ -329,8 +329,8 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 std::printf("    (tabs %zu->%zu adopted %d screen \"%s\")\n", before, rt.model().tab_count(), se ? 1 : 0,
                             se ? screen(*se).c_str() : "");
             }
-            const auto rows = kept::list(addr4);
-            ok(rows.size() == 1 && rows.front().shown, "keep: ...and is shown by it now");
+            const auto now_rows = kept::list(addr4);
+            ok(now_rows.size() == 1 && now_rows.front().shown, "keep: ...and is shown by it now");
             for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                 if (rt.model().at(i).kept) {
                     rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});

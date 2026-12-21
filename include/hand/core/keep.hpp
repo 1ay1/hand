@@ -108,21 +108,45 @@ struct Status {
         std::string title, cwd, program;
         std::uint16_t cols = 0, rows = 0;
         std::uint8_t state = 0;        ///< THP TabInfo::State: 0 free, 1 shown, 2 ended
+        std::string place;             ///< "": here; else where it runs (relayed)
     };
     std::vector<Tab> tabs;
+    struct Place {
+        std::string name, detail, who;
+        std::uint8_t state = 0;        ///< keep_wire.hpp PlaceInfo::State: 0 connecting, 1 up, 2 retrying, 3 failed
+        std::uint32_t tabs = 0;
+    };
+    std::vector<Place> places;
 };
 [[nodiscard]] std::optional<Status> status(const std::string& address = {}, int timeout_ms = 2000);
+
+/// Ask the keeper at `address` to reach place `name` by running `argv`
+/// (empty: an ssh to `name`, keep_relay.hpp ssh_recipe), answering ssh's
+/// questions on this process's terminal; wait until it is up or failed.
+/// The exit code for `hand keep --reach`.
+int reach(const std::string& address, const std::string& name, std::vector<std::string> argv);
+/// Drop the link to place `name` (its tabs live on there).
+int leave(const std::string& address, const std::string& name);
 
 /// Ask the keeper at `address` to upgrade in place, and wait (up to
 /// timeout_ms) until it answers as the next generation. False with `why`.
 bool request_upgrade(const std::string& address, std::string* why, int timeout_ms = 15000);
 
 /// `hand keep [--address A] [--linger MS]`: be the keeper; `--status`,
-/// `--upgrade`: ask the running one. The exit code. `version`: hand's.
+/// `--upgrade`: ask the running one; `--stdio`: be a link to it on stdin and
+/// stdout (what ssh runs); `--reach NAME [-- CMD...]`, `--leave NAME`:
+/// places. The exit code. `version`: hand's.
 int main(int argc, char** argv, std::string_view version = {});
 
 /// A keeper is listening at `address` ("" = this user's), or one is started
 /// (detached, outliving this process) and waited for. False: none could be.
 [[nodiscard]] bool ensure(const std::string& address = {});
+
+/// Is this process ssh's SSH_ASKPASS, run by a keeper reaching a place
+/// (HAND_ASKPASS is set)? main() asks before anything else.
+[[nodiscard]] bool is_askpass();
+/// Be it: ask the keeper (which asks a window), print the answer. The exit
+/// code ssh reads (0: answered).
+int askpass(int argc, char** argv);
 
 }  // namespace hand::keep

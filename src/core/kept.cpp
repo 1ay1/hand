@@ -4,6 +4,7 @@
 
 #include <hand/core/ipc.hpp>
 #include <hand/core/keep.hpp>
+#include <hand/core/keep_wire.hpp>
 #include <hand/core/ring.hpp>
 
 #include <toe/thp/thp.hpp>
@@ -67,13 +68,15 @@ void post(ipc::Conn& c, const M& m) {
 constexpr std::size_t kCheckpointBacklog = 1u << 20;
 
 /// Read until `done` says a message was the one, or the keeper is gone /
-/// silent for kPatience. Messages before it go to `done` too.
+/// silent for kPatience. Messages before it go to `done` too. `records`:
+/// whether the keeper writes TabInfo with its length (an older one does
+/// not: keep_wire.hpp) -- read as each message arrives, so a hello can set it.
 template <class Done>
-bool until(ipc::Conn& c, thp::Decoder<thp::Down>& in, Done&& done) {
+bool until(ipc::Conn& c, thp::Decoder<thp::Down>& in, Done&& done, const bool* records = nullptr) {
     const auto by = Clock::now() + std::chrono::milliseconds(kPatience);
     std::string buf;
     for (;;) {
-        while (auto m = in.next())
+        while (auto m = keep::ext::next(in, records == nullptr || *records))
             if (done(*m)) return true;
         if (in.bad()) return false;
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(by - Clock::now()).count();
@@ -174,7 +177,7 @@ std::optional<Taken> open(const PtySpec& spec, const Want& w, std::string* why) 
     auto l = greet(w, why);
     if (!l) return std::nullopt;
     thp::Open o{.req = 1, .cols = static_cast<std::uint16_t>(spec.cols), .rows = static_cast<std::uint16_t>(spec.rows),
-                .cwd = spec.cwd, .env = spec.env, .flags = w.ephemeral ? thp::Open::kEphemeral : std::uint8_t{0}};
+                .cwd = spec.cwd, .env = spec.env, .flags = w.ephemeral ? thp::Open::kEphemeral : std::uint8_t{0}, .place = w.place};
     if (!spec.shell.empty()) {
         o.argv.push_back(spec.shell);
         o.argv.insert(o.argv.end(), spec.args.begin(), spec.args.end());
@@ -206,15 +209,17 @@ std::vector<Row> list(const std::string& address) {
     ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
     if (!c.ok() || !send(c, thp::Hello{.who = "hand"})) return out;
     thp::Decoder<thp::Down> in;
+    bool records = true;
     (void)until(c, in, [&](const thp::Down& m) {
+        if (const auto* h = std::get_if<thp::Hello>(&m)) records = keep::ext::writes_records(*h);
         const auto* t = std::get_if<thp::Tabs>(&m);
         if (t == nullptr) return false;
         for (const thp::TabInfo& i : t->list)
             if (i.state != thp::TabInfo::State::ended)
                 out.push_back(Row{.id = i.id, .title = i.title, .cwd = i.cwd, .program = i.program, .cols = i.cols,
-                                  .rows = i.rows, .shown = i.state == thp::TabInfo::State::shown, .at = i.at});
+                                  .rows = i.rows, .shown = i.state == thp::TabInfo::State::shown, .at = i.at, .place = i.place});
         return true;
-    });
+    }, &records);
     (void)send(c, thp::Bye{});
     return out;
 }
