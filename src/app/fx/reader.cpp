@@ -32,6 +32,10 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
     // buffer -- not erased off the front of up to 4 MB after every slice.
     std::string buf;
     std::size_t head = 0;
+    // a keeper's tab (core/pty.hpp is_kept): what it held that this window
+    // has not shown comes first, and every byte read goes to the shared ring
+    buf = pty->prelude();
+    const bool kept = pty->is_kept();
     const auto pending = [&] { return buf.size() - head; };
     bool alive = true;
     const auto ship = [&] {
@@ -97,7 +101,13 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
         const bool room = pending() < kCap;
         // At the cap the reader stops reading: what the kernel holds must
         // not wait there untranslated across a mode change (LineFeeds).
-        if (!room && !held) { held = true; alive = lines.rest(buf); continue; }
+        if (!room && !held) {
+            held = true;
+            const std::size_t was = buf.size();
+            alive = lines.rest(buf);
+            if (kept) pty->tee(std::string_view{buf}.substr(was));
+            continue;
+        }
         if (room) held = false;
         // 50 ms: stop is always prompt. pty = -1 while back-pressured, so a
         // stalled reader waits only on the credit, never on the pty.
@@ -106,13 +116,23 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
         const plat::Ready r = credit->wait(room ? pty_handle(fd) : -1, gather ? 1 : 50);
         if (r.error) { alive = false; continue; }
         if (r.woke) credit->settle();
-        if (room && r.data) { compact(); alive = lines.read(buf); }
+        if (room && r.data) {
+            compact();
+            const std::size_t was = buf.size();
+            alive = lines.read(buf);
+            if (kept) pty->tee(std::string_view{buf}.substr(was));
+        }
         // A quiet pty: ask whether the child is gone. On POSIX a dead child
         // breaks the pty (r.data, then EOF above); a ConPTY pipe stays open
         // until the pseudoconsole is closed, so only pty_read can tell, and
         // without this `exit` left the tab (and the window) open forever.
         // Quiet for the whole wait: a flood is over (LineFeeds::rest).
-        else if (room && !r.woke) { compact(); alive = gather ? lines.read(buf) : lines.rest(buf); }
+        else if (room && !r.woke) {
+            compact();
+            const std::size_t was = buf.size();
+            alive = gather ? lines.read(buf) : lines.rest(buf);
+            if (kept) pty->tee(std::string_view{buf}.substr(was));
+        }
     }
 }
 

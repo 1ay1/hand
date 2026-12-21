@@ -66,6 +66,13 @@ struct Launch {
     PtySpec                  spec;
     bool                     integrate = false;
     std::string              command_line;   ///< `-e "a b | c"`: run through the OS's runner (sh -c / cmd /c)
+    /// tabs.keep: the program runs in the keeper (core/kept.hpp) and outlives
+    /// this window; the window takes its pty over, as fast as its own.
+    bool                     keep = false;
+    std::string              keep_address;   ///< the keeper's ("": this user's)
+    /// ...an existing keeper tab to take over instead of starting `spec`
+    /// (0: none) -- the last window's, still running.
+    std::uint64_t            adopt = 0;
 };
 
 /// One tab: a shell on a pty, the screen toe keeps for it, and everything
@@ -141,6 +148,12 @@ struct Session {
     /// race the 1 Hz sample -- it did, and a key's echo read as lost.
     std::uint64_t           bytes = 0;
     std::uint64_t           bytes_sampled = 0;    ///< `bytes` at the last activity sample
+    // tabs.keep: where this window stands in its kept tab's output (THP
+    // offsets: kept_origin + bytes - kept_base), and the last checkpoint
+    bool                    kept = false;         ///< the pty is a keeper tab's (core/kept.hpp)
+    std::uint64_t           kept_origin = 0;      ///< the tab offset of the kept pty's first byte here
+    std::uint64_t           kept_base = 0;        ///< `bytes` when that byte came
+    std::uint64_t           kept_saved = 0;       ///< `bytes` at the last checkpoint sent
     std::vector<float>      activity;             ///< output rate, one sample a second
     // what runs in it, as the last probe found (Probe / Probed)
     std::string             proc;                 ///< the foreground process ("fish", "nvim")

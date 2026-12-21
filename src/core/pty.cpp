@@ -27,6 +27,8 @@
 #include <fstream>
 #include <vector>
 
+#include <hand/core/kept.hpp>
+
 namespace hand {
 
 /// A child starts with the signals a terminal's program expects: every
@@ -46,12 +48,40 @@ void reset_signals() noexcept {
 }
 
 Pty::~Pty() {
+    if (kept >= 0) {   // the keeper's program: let go of our fd, tell it, never signal
+        if (master >= 0) ::close(master);
+        kept::release(kept);
+        return;
+    }
     if (master >= 0) ::close(master);
     if (child > 0 && !reaped.read([](const bool& r) { return r; })) {
         ::kill(child, SIGHUP);
         (void)::waitpid(child, nullptr, WNOHANG);
     }
 }
+
+Pty::Started Pty::adopt(const PtyAdopt& a) {
+    if (a.handles.empty() || a.handles.front() < 0) {
+        for (std::intptr_t h : a.handles)
+            if (h >= 0) ::close(static_cast<int>(h));
+        if (a.kept >= 0) kept::release(a.kept);
+        return {};
+    }
+    const int fd = static_cast<int>(a.handles.front());
+    ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+    ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+    for (std::size_t i = 1; i < a.handles.size(); ++i) ::close(static_cast<int>(a.handles[i]));
+    return Started{fd, a.pid, a.kept};
+}
+
+void pty_pause(int /*fd*/, std::string& /*out*/) {}   // nothing is ever in flight: reads happen when poll says
+
+std::vector<std::intptr_t> pty_handles(int fd) {
+    if (fd < 0) return {};
+    return {fd};
+}
+
+const char* pty_kind() noexcept { return "posix"; }
 
 std::string Pty::resolve_shell(std::string shell) {
     if (shell.empty()) {
@@ -128,6 +158,10 @@ void Pty::write(std::string_view bytes) const {
 }
 
 void Pty::resize(int cols, int rows, int px_w, int px_h) const {
+    if (kept >= 0) {   // the keeper sizes it (and keeps its own record of the size)
+        kept::resize(kept, cols, rows, px_w, px_h);
+        return;
+    }
     if (master < 0) return;
     winsize ws{};
     ws.ws_col = static_cast<unsigned short>(cols);
@@ -263,7 +297,8 @@ bool LineFeeds::rest(std::string& out) {
 
 int Pty::reap() {
     if (reaped.read([](const bool& r) { return r; })) return -1;
-    const int code = pty_reap(child);
+    // not our child to wait for: the keeper says how it ended
+    const int code = kept >= 0 ? kept::code(kept) : pty_reap(child);
     if (code >= 0) reaped.with([](bool& r) { r = true; });
     return code;
 }

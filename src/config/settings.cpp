@@ -254,6 +254,8 @@ const std::vector<Row>& rows() {
          GET(c.option_as_alt), SET(c.option_as_alt = v > 0.5f)},
         {"tabs", "always", "show the tab strip even with a single tab ({newtab} opens a tab)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.tabs_always), SET(c.tabs_always = v > 0.5f)},
+        {"tabs", "keep", "tabs outlive the window: closing hand, a crash or an update keeps every shell running, and the next hand opens them where they were", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.tabs_keep), SET(c.tabs_keep = v > 0.5f)},
         {"tabs", "style", "line: compact mono cells, tmux-like; pill: a lifted card; underline: a sliding bar; flat: a filled block", Kind::choice, 0, 3, 1, 0, "", 1,
          [](const Config&) { return std::vector<std::string>{"pill", "underline", "flat", "line"}; },
          GET(static_cast<int>(c.tab_style)), SET(c.tab_style = static_cast<TabStyle>(std::clamp(static_cast<int>(v), 0, 3)))},

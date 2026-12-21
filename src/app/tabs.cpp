@@ -46,8 +46,14 @@ App::Cmd App::update(Model& m, CloseTab c) {
         }
     }
     if (m.tab_count() == 1) {   // the last one: like foot, the window goes with it
-        if (!m.cfg.demo) return Cmd::batch(Cmd::run(fx::save_config, m.cfg, m.env.config_path), Cmd::quit());
-        return Cmd::quit();
+        // ...and its programs end, kept or not: closing a tab is not closing the window
+        std::vector<Cmd> out;
+        if (m.at(i).pty) out.push_back(Cmd::run(fx::pty_release, m.at(i).pty.share()));
+        for (const Session& p : m.at(i).panes)
+            if (p.pty) out.push_back(Cmd::run(fx::pty_release, p.pty.share()));
+        if (!m.cfg.demo) out.push_back(Cmd::run(fx::save_config, m.cfg, m.env.config_path));
+        out.push_back(Cmd::quit());
+        return Cmd::batch(std::move(out));
     }
     if (i == m.active()) {
         const std::size_t to = i + 1 < m.tab_count() ? i + 1 : i - 1;   // the neighbour on the right, else left

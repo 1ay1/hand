@@ -192,6 +192,8 @@ App::Session App::spawn_session(Model& m, const std::string& cwd) {
                       .cwd = cwd},
              .integrate = m.cfg.shell_integration && !cmdline && m.cfg.shell_args.empty()};
     if (cmdline) l.command_line = m.cfg.shell_cli;
+    l.keep = m.cfg.tabs_keep && m.env.keeper;
+    l.keep_address = m.env.keep_address;
     if (!cwd.empty()) l.spec.env.emplace_back("PWD", cwd);
     se.launch = std::move(l);   // the drain after this step starts it (fx::spawn)
     return se;
@@ -215,6 +217,14 @@ App::Cmd App::init(Model& m, const Flags& f) {
     fit(m);
     m.tab() = spawn_session(m, "");   // Tabs starts with one empty session: the shell goes in it
     std::vector<Cmd> cmds;
+    // tabs.keep: the last window's tabs may still be running in the keeper.
+    // The first shell waits for its answer (a few ms; none running: at once)
+    // and the tabs come back in its place (KeptTabs).
+    if (m.tab().launch && m.tab().launch->keep && m.cfg.shell_cli.empty()) {
+        m.first_launch = std::exchange(m.tab().launch, std::nullopt);
+        m.tab().starting = true;   // keys typed meanwhile wait for whichever shell comes
+        cmds.push_back(Cmd::task(fx::kept_tabs, m.env.keep_address));
+    }
     cmds.push_back(SetTitle{"hand"});
     // font.features: the terminal face's OpenType features (ss01, cv05=2, -calt)
     if (!m.cfg.font_features.empty()) cmds.push_back(mayag::SetFontFeatures{family_of(m.cfg), m.cfg.font_features});
@@ -565,25 +575,30 @@ App::Cmd App::drain(Model& m) {
     // The same program, from the same place: a spare started for one serves the other.
     const auto same_program = [](const Launch& a, const Launch& b) {
         return a.spec.shell == b.spec.shell && a.spec.args == b.spec.args && a.spec.env == b.spec.env &&
-               a.spec.cwd == b.spec.cwd && a.integrate == b.integrate && a.command_line == b.command_line;
+               a.spec.cwd == b.spec.cwd && a.integrate == b.integrate && a.command_line == b.command_line &&
+               a.keep == b.keep;
     };
     m.each_session([&](Session& se) {
         if (auto l = std::exchange(se.launch, std::nullopt)) {
             // a new program for this session: whatever it had is gone with its sid
-            se.pty.reset();
+            if (se.pty) cmds.push_back(Cmd::run(fx::pty_release, std::exchange(se.pty, PtyRef{}).share()));
             se.starting = true;
             if (se.term) { l->spec.cols = se.term->cols(); l->spec.rows = se.term->rows(); }   // the size fit() gave its pane
             se.pty_cols = l->spec.cols;
             se.pty_rows = l->spec.rows;
             // the plain interactive shell (no -e command) takes the spare when one waits
             SpareShell& sp = m.spare;
-            const bool plain = m.env.spare_shell && l->command_line.empty() && l->integrate;
+            const bool plain = m.env.spare_shell && l->command_line.empty() && l->integrate && l->adopt == 0;
             const bool matches = sp.launch && same_program(*sp.launch, *l);
             if (plain && matches && sp.pty) {
                 se.pty = std::exchange(sp.pty, PtyRef{});
                 se.starting = false;
+                se.kept_base = se.kept_saved = se.bytes;
+                se.kept = sp.kept;
+                se.kept_origin = 0;
                 if (se.term) se.term->set_prompt_protect(!sp.reflow_aware);
                 sp.launch.reset();
+                if (se.kept) cmds.push_back(Cmd::run(fx::pty_claim, se.pty.share()));   // a tab now: it outlives this window
                 // it started at the size of the pane before
                 cmds.push_back(Cmd::run(fx::pty_resize, se.pty.share(), se.pty_cols, se.pty_rows,
                                         static_cast<int>(static_cast<float>(se.pty_cols) * m.metrics.cell_w),
@@ -652,6 +667,13 @@ App::Cmd App::update(Model& m, Spawned s) {
     }
     se.pty = PtyRef{std::move(*s.pty)};
     se.term->set_prompt_protect(!s.reflow_aware);
+    se.kept_base = se.kept_saved = se.bytes;
+    se.kept = s.kept;
+    se.kept_origin = s.origin;
+    if (!s.pack.empty()) {   // a kept tab whose start the keeper no longer holds: its screen, as it was
+        (void)se.term->unpack(s.pack);
+        se.grid_key = 0;
+    }
     return probe_soon(m);   // the drain after this step sends what was typed meanwhile, and any new size
 }
 
@@ -660,6 +682,39 @@ App::Cmd App::update(Model& m, SpareReady s) {
     if (!s.pty) { m.spare.launch.reset(); return {}; }
     m.spare.pty = PtyRef{std::move(*s.pty)};
     m.spare.reflow_aware = s.reflow_aware;
+    m.spare.kept = s.kept;
+    return {};
+}
+
+/// The keeper answered (tabs.keep, at start): the tabs no window shows --
+/// the last window's, still running -- come back, the first in the tab the
+/// window opened with; none: that tab starts its fresh shell now.
+App::Cmd App::update(Model& m, KeptTabs k) {
+    std::optional<Launch> first = std::exchange(m.first_launch, std::nullopt);
+    if (!first || m.tab_count() == 0) return {};
+    Session& home = m.at(0);
+    const bool home_free = !home.pty && !home.launch;
+    if (k.tabs.empty()) {
+        if (home_free) home.launch = std::move(first);
+        return {};
+    }
+    const auto adopt = [&](Session& se, const msg::KeptTab& t, Launch l) {
+        l.adopt = t.id;
+        se.launch = std::move(l);
+        if (!t.title.empty()) se.title = t.title;
+    };
+    std::size_t i = 0;
+    if (home_free) adopt(home, k.tabs[i++], *first);
+    for (; i < k.tabs.size(); ++i) {
+        Session se = spawn_session(m, k.tabs[i].cwd);
+        adopt(se, k.tabs[i], *first);
+        (void)m.tabs.push_back(std::move(se));
+    }
+    fit(m);
+    const std::size_t n = k.tabs.size();
+    m.toast.card = Toast{.title = n == 1 ? "your tab is back" : std::to_string(n) + " tabs are back",
+                         .body = "they kept running while hand was closed", .kind = Toast::Kind::info};
+    ++m.toast.serial;
     return {};
 }
 
@@ -697,13 +752,24 @@ App::Cmd App::update(Model& m, Probed p) {
 App::Cmd App::update(Model& m, Second) {
     ++m.clock;
     m.tab().grid_key = 0;
+    std::vector<Cmd> cmds;
     // one activity sample a second per tab: bytes in, as a 0..1 rate
     m.each_session([&](Session& se) {
+        // tabs.keep: the screen to the keeper once output rests (a whole
+        // second quiet), or every MB of a flood -- so a later window starts
+        // from it instead of replaying the ring through its parser
+        const bool quiet = se.bytes == se.bytes_sampled;
+        if (se.pty && se.kept && se.term && se.bytes != se.kept_saved &&
+            (quiet || se.bytes - se.kept_saved > (1u << 20))) {
+            const std::uint64_t at = se.kept_origin + (se.bytes - se.kept_base);
+            cmds.push_back(Cmd::run(fx::pty_checkpoint, se.pty.share(), at, se.term->pack()));
+            se.kept_saved = se.bytes;
+        }
         se.activity.push_back(std::clamp(std::log1p(static_cast<float>(se.bytes - se.bytes_sampled)) / 9.0f, 0.0f, 1.0f));
         if (se.activity.size() > 20) se.activity.erase(se.activity.begin());
         se.bytes_sampled = se.bytes;
     });
-    return {};
+    return Cmd::batch(std::move(cmds));
 }
 
 bool detail::blink_resting(const Model& m) {

@@ -1,7 +1,7 @@
 #pragma once
 // hand::msg — everything that can happen, as a closed tree of sums.
 //
-//   Msg ─┬─ ShellMsg     Output Exited Spawned SpareReady Probe Probed    a pty spoke
+//   Msg ─┬─ ShellMsg     Output Exited Spawned SpareReady KeptTabs Probe Probed    a pty spoke
 //        ├─ TabMsg       NewTab CloseTab SelectTab StepTab MoveTab TabPress TabDrag TabDragAt TabRelease
 //        ├─ PaneMsg      SplitPane ClosePane FocusPane FocusDir ResizePane ZoomPane Divider*
 //        │               JoinTab MovePane SendPane BringTab BreakPane SwapPane RotatePanes EqualizePanes FlipSplit
@@ -49,10 +49,16 @@ struct Output { std::string bytes; SessionId sid = kNoSession; std::optional<may
 struct Exited { int code = 0; SessionId sid = kNoSession; };        ///< a pty's program ended
 /// A spawn effect finished: the session's pty (empty: it did not start), and
 /// whether its shell rewraps its own prompt (fish with hand's integration).
-struct Spawned { SessionId sid = kNoSession; std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; };
+struct Spawned { SessionId sid = kNoSession; std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false;
+                 bool kept = false; std::uint64_t origin = 0;   ///< a keeper tab, and the tab offset its first byte here has
+                 std::string pack; };   ///< a kept tab taken over: the screen it starts from (a toe pack; "": the prelude has it all)
 /// The spare shell the warm effect started (Model::spare): for the next
 /// launch of the same program (empty pty: it did not start).
-struct SpareReady { std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; };
+struct SpareReady { std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; bool kept = false; };
+/// A tab the keeper holds that no window shows (tabs.keep): this window opens it.
+struct KeptTab { std::uint64_t id = 0; std::string title, cwd, program; };
+/// The keeper's free tabs, asked for at start: the last window's tabs, still running.
+struct KeptTabs { std::vector<KeptTab> tabs; };
 /// What runs in each tab now (the probe effect read it off the ptys).
 struct TabProc { SessionId sid = kNoSession; std::string proc; };
 struct Probe {};                                                   ///< ask the ptys what runs in them
@@ -61,7 +67,7 @@ struct ResizeSettle {};                                            ///< a grid s
 /// A tab's program opened a synchronized frame (DEC 2026) a while ago and has
 /// not closed it: stop holding the last whole frame, draw what is there.
 struct FrameDue { SessionId sid = kNoSession; std::uint64_t serial = 0; };
-using ShellMsg = std::variant<Output, Exited, Spawned, SpareReady, Probe, Probed, ResizeSettle, FrameDue>;
+using ShellMsg = std::variant<Output, Exited, Spawned, SpareReady, KeptTabs, Probe, Probed, ResizeSettle, FrameDue>;
 
 // ── tabs ───────────────────────────────────────────────────────────────────
 struct NewTab {};

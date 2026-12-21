@@ -23,6 +23,7 @@
 //              rotate, even out, turn and zoom panes (see arrange_key, input_keys.cpp)
 
 #include "detail.hpp"
+#include "fx/fx.hpp"
 
 #include <mayag/widget/toast.hpp>
 
@@ -289,12 +290,17 @@ App::Cmd App::update(Model& m, ClosePane c) {
         focus_in_tab(m, *t, heir_of(slot.layout, c.sid));
     Session& tab = m.at(*t);
     (void)remove_leaf(tab.layout, c.sid);
-    std::erase_if(tab.panes, [&](const Session& p) { return p.sid == c.sid; });   // its pty dies with it
+    // its program ends with it (a kept tab's too: closing is not detaching),
+    // torn down on the world lane as a closing tab's is
+    Cmd teardown;
+    for (const Session& p : tab.panes)
+        if (p.sid == c.sid && p.pty) teardown = Cmd::run(fx::pty_release, p.pty.share());
+    std::erase_if(tab.panes, [&](const Session& p) { return p.sid == c.sid; });
     if (tab.panes.empty()) { tab.layout = {}; tab.zoomed = false; }
     if (m.dialog.ask && m.dialog.ask->sid == c.sid) m.dialog.ask.reset();
     if (*t == m.active()) m.origin_goal = -1.0f;
     fit(m);
-    return *t == m.active() ? Cmd{SetTitle{m.tab().title}} : Cmd{};
+    return Cmd::batch(std::move(teardown), *t == m.active() ? Cmd{SetTitle{m.tab().title}} : Cmd{});
 }
 
 App::Cmd App::update(Model& m, FocusPane f) {

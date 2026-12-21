@@ -1,0 +1,76 @@
+#pragma once
+// hand::kept — a window's side of keeper tabs (THP over ipc, handoff, §2.3).
+//
+// A kept tab's program runs in the keeper (core/keep.hpp), so it outlives
+// the window. On this machine the keeper hands the window the pty itself:
+// the window reads and writes it exactly as its own (no hop, no copy),
+// tees what it reads into the ring the keeper shares, and talks THP only
+// for what the pty cannot carry -- size, checkpoints, end. So:
+//
+//   open / attach   one link per tab: hello, open?, attach{handoff} -> Taken
+//   Pty(adopt)      the window's Pty over the handed handles (core/pty.hpp)
+//   ~Pty            detach: the keeper reads again, the program lives on
+//   Pty::end        ...unless the tab was closed: then the program ends
+//
+// The slots below are the links, by number, for Pty (which must stay a
+// plain Sync value: jaal checks it field by field).
+
+#include <hand/core/pty.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace hand::kept {
+
+struct Want {
+    std::string address;      ///< "" = this user's keeper (started if need be)
+    bool ephemeral = false;   ///< a spare: ends with this window unless claimed
+};
+
+/// A keeper tab, taken by this window.
+struct Taken {
+    std::uint64_t tab = 0;
+    PtyAdopt pty;
+    /// The screen to start from, when the ring no longer reaches `have`:
+    /// a toe pack as of offset `pack_at` (the prelude continues from it).
+    std::string pack;
+    std::uint64_t pack_at = 0;
+};
+
+/// Start `spec` as a new keeper tab and take it. nullopt: no keeper could
+/// be had, or it could not start the program (`why` says which).
+[[nodiscard]] std::optional<Taken> open(const PtySpec& spec, const Want& w = {}, std::string* why = nullptr);
+/// Take tab `tab`, which this window last showed up to offset `have`
+/// (kNothing: shows nothing yet).
+[[nodiscard]] std::optional<Taken> attach(std::uint64_t tab, int cols, int rows, std::uint64_t have,
+                                          const Want& w = {}, std::string* why = nullptr);
+inline constexpr std::uint64_t kNothing = ~std::uint64_t{0};
+
+/// A tab the keeper holds.
+struct Row {
+    std::uint64_t id = 0;
+    std::string title, cwd, program;
+    int cols = 0, rows = 0;
+    bool shown = false;   ///< another window has it
+    std::uint64_t at = 0;
+};
+/// The keeper's tabs, without starting one (none running: empty).
+[[nodiscard]] std::vector<Row> list(const std::string& address = {});
+
+// ── for Pty (by slot) ───────────────────────────────────────────────────────
+[[nodiscard]] std::string prelude(int slot);
+void tee(int slot, std::string_view bytes);
+[[nodiscard]] std::uint64_t origin(int slot);
+void checkpoint(int slot, std::uint64_t at, std::string pack);
+void resize(int slot, int cols, int rows, int px_w, int px_h);
+void end(int slot);
+void claim(int slot);
+/// The program's exit code if the keeper has said, else -1.
+[[nodiscard]] int code(int slot);
+/// The window lets go: detach (or end, after end()), and the slot is free.
+void release(int slot);
+
+}  // namespace hand::kept

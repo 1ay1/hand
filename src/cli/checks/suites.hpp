@@ -46,5 +46,6 @@ void mac(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< the Mac: command shor
 void theme_editor(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< colours: Oklch maths, bold is bright, the Theme page end to end
 void desktop_pair(Runtime& rt, Check& ok);   ///< (in theme_editor) colors.pair: the desktop's light / dark, and the portal client
 void config_roundtrip(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< hand.vibe: every row survives save and load
+void keep(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< the keeper: tabs outlive their window, resume exactly
 
 }  // namespace hand::cli::checks

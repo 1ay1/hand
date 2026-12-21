@@ -72,6 +72,7 @@ struct App {
     using Dropped = msg::Dropped;
     using Spawned = msg::Spawned;       using Probe = msg::Probe;           using Probed = msg::Probed;
     using SpareReady = msg::SpareReady;
+    using KeptTabs = msg::KeptTabs;
     using ResizeSettle = msg::ResizeSettle;
     using FrameDue = msg::FrameDue;
     using SplitPane = msg::SplitPane;   using ClosePane = msg::ClosePane;   using FocusPane = msg::FocusPane;
@@ -111,6 +112,7 @@ struct App {
     static Cmd update(Model& m, Exited e);
     static Cmd update(Model& m, Spawned s);
     static Cmd update(Model& m, SpareReady s);
+    static Cmd update(Model& m, KeptTabs k);
     static Cmd update(Model& m, Probe);
     static Cmd update(Model& m, Probed p);
     static Cmd update(Model& m, ResizeSettle);

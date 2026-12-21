@@ -194,6 +194,7 @@ struct Config {
     float notify_after = 10.0f;     ///< seconds; notify when a longer command ends unfocused (0 = off)
     // behaviour
     bool  tabs_always = false;      ///< show the tab strip with one tab too (else: from the second)
+    bool  tabs_keep = true;         ///< tabs live in the keeper (`hand keep`): they outlive the window
     bool  decorations = false;      ///< the system title bar; off: the tab strip is the title area (restart to apply)
     bool  option_as_alt = false;    ///< macOS: ⌥ is Alt/Meta for the shell, not a character key (restart to apply)
     /// The strip shows with one tab too. Off on an undecorated window, the

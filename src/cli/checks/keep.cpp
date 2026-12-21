@@ -1,0 +1,350 @@
+// hand::cli::checks — the keeper: tabs that go nowhere (core/keep.hpp).
+//
+// A real keeper, real shells on real ptys, a real local pipe -- driven in
+// this process, one step at a time, with no thread: the test plays the
+// window. It checks the promises a user feels:
+//
+//   * closing the window (the link drops, no goodbye: a crash) ends nothing;
+//   * the next window finds the tab and resumes it from the exact byte, with
+//     no snapshot (nothing redrawn);
+//   * a window's checkpoint is what a fresh window is given;
+//   * output nobody watches never stalls the shell: the keeper folds what
+//     leaves its ring into its own model, and a later window still gets all
+//     of it;
+//   * ending a tab ends it.
+
+#include "suites.hpp"
+
+#include <hand/core/ipc.hpp>
+#include <hand/core/keep.hpp>
+#include <hand/core/kept.hpp>
+#include <hand/core/platform.hpp>
+#include <hand/core/pty.hpp>
+
+#include <toe/term/pack.hpp>
+#include <toe/term/update.hpp>
+#include <toe/thp/thp.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <thread>
+#include <variant>
+#include <vector>
+
+namespace hand::cli::checks {
+
+namespace {
+
+namespace thp = toe::thp;
+
+/// One window's end of a link, for the test.
+struct Window {
+    ipc::Conn conn;
+    thp::Decoder<thp::Down> in;
+    std::vector<thp::Down> got;
+    std::string out;   ///< every `out` byte, in order
+    bool snapshot = false;
+    thp::Snapshot snap;
+    bool ended = false;
+
+    template <class M>
+    void send(const M& m) { (void)conn.send_all(thp::encode(m)); }
+    void take() {
+        std::string bytes;
+        if (conn.read(bytes) > 0) in.feed(bytes);
+        while (auto m = in.next()) {
+            if (const auto* o = std::get_if<thp::Out>(&*m)) out += o->data.data;
+            if (const auto* s = std::get_if<thp::Snapshot>(&*m)) { snapshot = true; snap = *s; }
+            if (std::holds_alternative<thp::Ended>(*m)) ended = true;
+            got.push_back(std::move(*m));
+        }
+    }
+    template <class M>
+    [[nodiscard]] const M* last() const {
+        for (auto it = got.rbegin(); it != got.rend(); ++it)
+            if (const auto* m = std::get_if<M>(&*it)) return m;
+        return nullptr;
+    }
+};
+
+/// Step the keeper and read the window until `done` or `ms` pass.
+bool until(keep::Keeper& k, Window& w, const std::function<bool()>& done, int ms) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (std::chrono::steady_clock::now() < end) {
+        (void)k.step(5);
+        w.take();
+        if (done()) return true;
+    }
+    return false;
+}
+
+Window connect(keep::Keeper& k, const std::string& addr) {
+    Window w;
+    w.conn = ipc::Conn::connect(addr);
+    w.send(thp::Hello{.who = "hand-test", .caps = {"window=1048576"}});
+    (void)until(k, w, [&] { return w.last<thp::Tabs>() != nullptr; }, 2000);
+    return w;
+}
+
+/// A keeper of the test's own, beside this user's real one.
+std::string address(const char* name) {
+    return ipc::keep_address(std::string{"keep-test-"} + name + "-" + std::to_string(self_pid()));
+}
+
+/// hand itself is the program in the tabs (cli/fixtures.cpp): the same bytes
+/// on every OS, no shell. --cat echoes what is typed; --lines N prints N
+/// lines first, then does the same.
+std::vector<std::string> cat() { return {self_exe(), "--cat"}; }
+std::vector<std::string> lines(int n) { return {self_exe(), "--lines", std::to_string(n)}; }
+
+}  // namespace
+
+void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
+    const std::string addr = address("a");
+    keep::Keeper k{keep::Options{.address = addr, .linger_ms = -1}};
+    ok(k.ok(), "keep: the keeper listens on a private local address");
+    if (!k.ok()) return;
+    ok(!keep::Keeper{keep::Options{.address = addr}}.ok(), "keep: a second keeper for the same address stands down");
+
+    // ── a window opens a tab ──────────────────────────────────────────────
+    Window a = connect(k, addr);
+    const auto* hi = a.last<thp::Hello>();
+    ok(hi != nullptr && hi->cap("checkpoint").has_value(), "keep: hello answered, checkpoints offered");
+    a.send(thp::Open{.req = 1, .cols = 80, .rows = 24, .argv = cat()});
+    (void)until(k, a, [&] { return a.last<thp::Opened>() != nullptr; }, 5000);
+    const thp::TabId tab = a.last<thp::Opened>() ? a.last<thp::Opened>()->tab : thp::TabId::none;
+    ok(tab != thp::TabId::none, "keep: open starts a program and names its tab");
+    a.send(thp::Attach{.tab = tab, .cols = 80, .rows = 24, .formats = {"x-toe-pack-1"}});
+    a.send(thp::In{.tab = tab, .data = {"first-words\r"}});
+    ok(until(k, a, [&] { return a.out.find("first-words") != std::string::npos; }, 8000) && !a.snapshot,
+       "keep: a fresh tab streams from its first byte (no snapshot needed)");
+
+    // ── the window goes away without a word (a crash, a closed window) ───
+    const std::uint64_t had = a.out.size();
+    a.conn = ipc::Conn{};
+    for (int i = 0; i < 20; ++i) (void)k.step(5);
+    ok(k.tabs() == 1 && k.links() == 0, "keep: closing the window ends nothing: the tab is still there");
+
+    // ── the next window resumes from the exact byte ───────────────────────
+    Window b = connect(k, addr);
+    const auto* listed = b.last<thp::Tabs>();
+    ok(listed && listed->list.size() == 1 && listed->list[0].state == thp::TabInfo::State::free && listed->list[0].at >= had,
+       "keep: the next window finds the tab, free, with its output");
+    b.send(thp::Attach{.tab = tab, .cols = 80, .rows = 24, .have = had, .formats = {"x-toe-pack-1"}});
+    b.send(thp::In{.tab = tab, .data = {"second-words\r"}});
+    ok(until(k, b, [&] { return b.out.find("second-words") != std::string::npos; }, 8000) && !b.snapshot,
+       "keep: reattach with `have` resumes the byte stream -- no snapshot, nothing redrawn");
+
+    // ── a checkpoint is what a fresh window gets ──────────────────────────
+    {
+        toe::term::Model m{toe::term::Config{}, toe::Extent{80, 24}};
+        (void)toe::term::feed_output(m, a.out.substr(0, had) + b.out);
+        const std::uint64_t at = had + b.out.size();
+        const std::string packed = toe::term::pack(m);
+        b.send(thp::Checkpoint{.tab = tab, .at = at, .format = "x-toe-pack-1", .data = {packed}});
+        for (int i = 0; i < 10; ++i) (void)k.step(5);
+        b.conn = ipc::Conn{};
+        Window c = connect(k, addr);
+        c.send(thp::Attach{.tab = tab, .cols = 80, .rows = 24, .formats = {"x-toe-pack-1"}});
+        (void)until(k, c, [&] { return c.snapshot; }, 3000);
+        ok(c.snapshot && c.snap.at == at && c.snap.data.data == packed,
+           "keep: a fresh window gets the latest checkpoint, at its offset");
+
+        // ── ending a tab ends it ──────────────────────────────────────────
+        c.send(thp::End{.tab = tab});
+        ok(until(k, c, [&] { return c.ended; }, 5000), "keep: end ends the program, and the window hears it");
+        for (int i = 0; i < 10; ++i) (void)k.step(5);
+        ok(k.tabs() == 0, "keep: an ended tab is gone");
+    }
+
+    // ── nobody watching: the shell never stalls, nothing is lost ──────────
+    {
+        const std::string addr2 = address("b");
+        // a ring far smaller than what is printed while nobody watches
+        keep::Keeper small{keep::Options{.address = addr2, .ring = 4u << 10, .linger_ms = -1}};
+        Window w = connect(small, addr2);
+        w.send(thp::Open{.req = 2, .cols = 80, .rows = 24, .argv = lines(3000)});   // opened, never shown
+        (void)until(small, w, [&] { return w.last<thp::Opened>() != nullptr; }, 5000);
+        const thp::TabId t2 = w.last<thp::Opened>() ? w.last<thp::Opened>()->tab : thp::TabId::none;
+        for (int i = 0; i < 400; ++i) (void)small.step(5);   // it prints all 3000 lines to nobody
+        Window v = connect(small, addr2);
+        v.send(thp::Attach{.tab = t2, .cols = 80, .rows = 24, .formats = {"x-toe-pack-1"}});
+        const bool whole = until(small, v, [&] {
+            return v.snapshot && (v.snap.data.data + v.out).find("line 3000") != std::string::npos;
+        }, 15000);
+        ok(whole && v.snap.at > 0, "keep: 3000 lines nobody watched: the ring moved on, the keeper's own model kept them");
+        if (!whole || v.snap.at == 0)
+            std::printf("    (snapshot %d at %llu, %zu pack bytes, %zu out bytes, tail: %s)\n", v.snapshot ? 1 : 0,
+                        static_cast<unsigned long long>(v.snap.at), v.snap.data.data.size(), v.out.size(),
+                        v.out.substr(v.out.size() > 60 ? v.out.size() - 60 : 0).c_str());
+        v.send(thp::End{.tab = t2});
+        ok(until(small, v, [&] { return v.ended; }, 5000), "keep: ending a tab while it prints is clean");
+    }
+
+    // ── handoff (THP §2.3): a real keeper process hands the window its pty ──
+    {
+        const std::string addr3 = address("h");
+        const kept::Want want{.address = addr3};
+        // read the window's own pty (as fx/reader.cpp does) until `what` shows
+        const auto read_until = [](const Pty& p, std::string& seen, std::string_view what) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (seen.find(what) == std::string::npos && std::chrono::steady_clock::now() < end) {
+                std::string got;
+                const bool alive = pty_read(p.fd(), got, 50);
+                p.tee(got);   // what the window reads, the keeper's ring holds
+                seen += got;
+                if (!alive) break;
+            }
+            return seen.find(what) != std::string::npos;
+        };
+        std::string why;
+        auto t = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, want, &why);
+        ok(t.has_value(), "keep: a keeper process starts and hands a new tab's pty to the window");
+        if (!t) {
+            std::printf("    (%s)\n", why.c_str());
+            return;
+        }
+        const std::uint64_t id = t->tab;
+        std::string seen;
+        {
+            Pty p{t->pty};
+            seen = p.prelude();
+            ok(p.ok() && p.is_kept(), "keep: ...the window's Pty over the keeper's handles");
+            p.write("handed-1\r");
+            ok(read_until(p, seen, "handed-1"), "keep: ...typed and read directly, no hop through the keeper");
+        }   // the window goes (detach): the program stays
+        const auto rows = kept::list(addr3);
+        const bool free = rows.size() == 1 && rows.front().id == id && !rows.front().shown;
+        ok(free && rows.front().at >= seen.size(), "keep: the window let go: the tab is free, and the ring holds what the window read");
+        auto again = kept::attach(id, 80, 24, 0, want, &why);
+        ok(again.has_value(), "keep: the next window takes the same tab");
+        if (!again) {
+            std::printf("    (%s)\n", why.c_str());
+            return;
+        }
+        {
+            Pty p{again->pty};
+            std::string seen2 = p.prelude();
+            ok(seen2.find("handed-1") != std::string::npos, "keep: ...its first bytes are what the last window read (the shared ring)");
+            p.write("handed-2\r");
+            ok(read_until(p, seen2, "handed-2"), "keep: ...and the same program answers it");
+            p.end();
+        }   // closed, not detached: the program ends
+        bool gone = false;
+        for (int i = 0; i < 100 && !gone; ++i) {
+            const auto r = kept::list(addr3);
+            gone = std::ranges::none_of(r, [&](const kept::Row& x) { return x.id == id; });
+            if (!gone) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        ok(gone, "keep: closing the tab ends its program in the keeper");
+    }
+
+    // ── the app: with tabs.keep a new tab is a keeper tab, and acts as one ─────
+    {
+        using A = hand::App;
+        const std::string addr4 = address("app");
+        const auto text = [&] {
+            std::string t;
+            for (const auto& l : rt.model().tab().term->snapshot().lines)
+                for (const auto& c : l.cells) t += c.text;
+            return t;
+        };
+        const auto pump_until = [&](int ms, const std::function<bool()>& done) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            do {
+                rt.settle([](const auto&) { return false; }, std::chrono::milliseconds(20));
+                rt.tick();
+                if (done()) return true;
+            } while (std::chrono::steady_clock::now() < end);
+            return false;
+        };
+        const hand::Config was = rt.model().cfg;
+        rt.send(A::Msg{mayag::Edit<A::Model>{[addr4](A::Model& mm) {
+            mm.env.keeper = true;
+            mm.env.keep_address = addr4;
+            mm.cfg.tabs_keep = true;
+            mm.cfg.demo = false;   // real programs in new tabs
+            mm.cfg.shell_cli = self_exe();   // hand --cat: the same echo on every OS
+            mm.cfg.shell_args = {"--cat"};
+        }}});
+        rt.send(A::Msg{A::NewTab{}});
+        const bool kept = pump_until(10000, [&] { return rt.model().tab().pty && rt.model().tab().kept; });
+        ok(kept, "keep: tabs.keep -- a new tab's program runs in the keeper, its pty handed to the window");
+        if (!kept)
+            std::printf("    (pty %d kept %d starting %d launch %d tabs %zu, keeper lists %zu)\n", rt.model().tab().pty ? 1 : 0,
+                        rt.model().tab().kept ? 1 : 0, rt.model().tab().starting ? 1 : 0, rt.model().tab().launch ? 1 : 0,
+                        rt.model().tab_count(), kept::list(addr4).size());
+        rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "kept-in-app\r"; }}});
+        ok(kept && pump_until(5000, [&] { return text().find("kept-in-app") != std::string::npos; }),
+           "keep: ...typing reaches it and its echo the screen, straight through the window's own reader");
+        const auto rows = kept::list(addr4);
+        ok(rows.size() == 1 && rows.front().shown, "keep: ...the keeper lists it, shown by this window");
+        rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+        ok(pump_until(5000, [&] { return kept::list(addr4).empty(); }), "keep: closing the tab ends its program (closing is not detaching)");
+        {   // a tab the last window left (it closed, crashed, updated): the next one opens it
+            auto t = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--lines", "3"}}, kept::Want{.address = addr4});
+            if (t) {
+                Pty p{t->pty};
+                std::string seen = p.prelude();
+                const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                while (seen.find("line 3") == std::string::npos && std::chrono::steady_clock::now() < end) {
+                    std::string got;
+                    const bool alive = pty_read(p.fd(), got, 50);
+                    p.tee(got);
+                    seen += got;
+                    if (!alive) break;
+                }
+            }   // ...and the window goes without a word
+            const std::size_t before = rt.model().tab_count();
+            const std::uint64_t id = t ? t->tab : 0;
+            rt.send(A::Msg{mayag::Edit<A::Model>{[addr4](A::Model& mm) {
+                Launch l;
+                l.keep = true;
+                l.keep_address = addr4;
+                mm.first_launch = l;
+            }}});
+            rt.send(A::Msg{A::KeptTabs{.tabs = {{.id = id, .title = "lines"}}}});
+            const auto adopted = [&]() -> const hand::Session* {
+                const auto& m = rt.model();
+                for (std::size_t i = 0; i < m.tab_count(); ++i)
+                    if (m.at(i).pty && m.at(i).kept) return &m.at(i);
+                return nullptr;
+            };
+            const auto screen = [](const hand::Session& se) {
+                std::string s;
+                for (const auto& l : se.term->snapshot().lines)
+                    for (const auto& c : l.cells) s += c.text;
+                return s;
+            };
+            const bool back = pump_until(10000, [&] {
+                const hand::Session* se = adopted();
+                return se != nullptr && screen(*se).find("line 3") != std::string::npos;
+            });
+            ok(t.has_value() && back, "keep: the last window's tab comes back in the next one, its screen as it was");
+            if (!back) {
+                const hand::Session* se = adopted();
+                std::printf("    (tabs %zu->%zu adopted %d screen \"%s\")\n", before, rt.model().tab_count(), se ? 1 : 0,
+                            se ? screen(*se).c_str() : "");
+            }
+            const auto rows = kept::list(addr4);
+            ok(rows.size() == 1 && rows.front().shown, "keep: ...and is shown by it now");
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                if (rt.model().at(i).kept) {
+                    rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});
+                    break;
+                }
+            (void)pump_until(5000, [&] { return kept::list(addr4).empty(); });
+        }
+        rt.send(A::Msg{mayag::Edit<A::Model>{[was](A::Model& mm) {
+            mm.env.keeper = false;
+            mm.env.keep_address.clear();
+            mm.cfg = was;
+        }}});
+        for (int i = 0; i < 10; ++i) rt.tick();
+    }
+}
+
+}  // namespace hand::cli::checks

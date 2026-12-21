@@ -20,10 +20,18 @@ namespace {
 /// The paste dialog's actions, in the order the view lists them.
 enum class PasteAction : std::size_t { cancel = 0, one_line = 1, paste = 2 };
 
-/// Saving quits the app: hand.vibe first (a demo never writes it).
+/// Saving quits the app: hand.vibe first (a demo never writes it). Kept
+/// tabs (tabs.keep) hand the keeper their screens as they leave: the next
+/// window starts from exactly what this one showed.
 App::Cmd save_and_quit(const Model& m) {
-    if (m.cfg.demo) return App::Cmd::quit();
-    return App::Cmd::batch(App::Cmd::run(fx::save_config, m.cfg, m.env.config_path), App::Cmd::quit());   // in order: saved, then gone
+    std::vector<App::Cmd> out;
+    m.each_session([&](const Session& se) {
+        if (se.pty && se.kept && se.term && se.bytes != se.kept_saved)
+            out.push_back(App::Cmd::run(fx::pty_checkpoint, se.pty.share(), se.kept_origin + (se.bytes - se.kept_base), se.term->pack()));
+    });
+    if (!m.cfg.demo) out.push_back(App::Cmd::run(fx::save_config, m.cfg, m.env.config_path));
+    out.push_back(App::Cmd::quit());   // in order: checkpoints and hand.vibe, then gone
+    return App::Cmd::batch(std::move(out));
 }
 
 /// "Don't ask again": the next question of this kind is not asked.
@@ -49,7 +57,9 @@ std::string one_line(const std::string& text) {
 App::Cmd App::update(Model& m, RequestQuit) {
     if (m.cfg.close_confirm != CloseConfirm::never && !m.dialog.ask) {
         bool busy = false;
-        m.each_session([&](const Session& s) { busy = busy || !busy_of(m, s, nullptr).empty(); });
+        // a kept tab's program outlives the window (tabs.keep): quitting
+        // loses nothing there, so only this window's own shells ask
+        m.each_session([&](const Session& s) { busy = busy || (!s.kept && !busy_of(m, s, nullptr).empty()); });
         if (busy || m.cfg.close_confirm == CloseConfirm::always) {
             m.dialog.ask = Ask{.kind = Ask::Kind::quit, .focus = 1};
             return {};

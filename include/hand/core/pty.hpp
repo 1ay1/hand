@@ -45,6 +45,14 @@ struct PtySpec {
     std::string cwd;                                        ///< "" = inherit
 };
 
+/// A pty another process runs (the keeper, THP §2.3), handed to this one.
+struct PtyAdopt {
+    /// POSIX: {master}; Windows: {input, output, process}. This Pty closes them.
+    std::vector<std::intptr_t> handles;
+    pid_t pid = -1;
+    int kept = -1;   ///< the keeper link's slot (core/kept.hpp), which outlives nothing
+};
+
 /// A program on a pseudo-terminal, started when constructed.
 ///
 /// Shared by the tab (writes, resizes) and its reader thread (reads, reaps)
@@ -54,12 +62,16 @@ struct PtySpec {
 /// thing that changes, "the child was reaped", is a Cell. Every member
 /// function is a syscall the kernel makes thread-safe. (static_assert below.)
 class Pty {
-    struct Started { int fd = -1; pid_t pid = -1; };
-    explicit Pty(Started s) noexcept : master(s.fd), child(s.pid) {}
+    struct Started { int fd = -1; pid_t pid = -1; int kept = -1; };
+    explicit Pty(Started s) noexcept : master(s.fd), child(s.pid), kept(s.kept) {}
     [[nodiscard]] static Started start(const PtySpec& spec);
+    [[nodiscard]] static Started adopt(const PtyAdopt& a);
 
   public:
     explicit Pty(const PtySpec& spec) : Pty(start(spec)) {}
+    /// Take over a keeper's pty: this process reads and writes it, the
+    /// keeper keeps the program (closing this Pty detaches, never kills).
+    explicit Pty(const PtyAdopt& a) : Pty(adopt(a)) {}
     Pty(const Pty&) = delete;
     Pty& operator=(const Pty&) = delete;
     ~Pty();
@@ -82,9 +94,31 @@ class Pty {
     /// ResizePseudoConsole on Windows, where px_w/px_h are ignored).
     void resize(int cols, int rows, int px_w = 0, int px_h = 0) const;
 
+    // ── a keeper's tab (kept >= 0; no-ops on this process's own pty) ───────
+    /// Is the program the keeper's (it outlives this process)?
+    [[nodiscard]] bool is_kept() const noexcept { return kept >= 0; }
+    /// Output the keeper held that this window has not shown yet: the
+    /// reader's first bytes, before any it reads itself. Taken once.
+    [[nodiscard]] std::string prelude() const;
+    /// The reader read `bytes` (after any LineFeeds translation): into the
+    /// shared ring, so the keeper has them should this window go.
+    void tee(std::string_view bytes) const;
+    /// The tab offset of the prelude's first byte: a window that has shown
+    /// n bytes since stands at origin() + n.
+    [[nodiscard]] std::uint64_t origin() const;
+    /// The screen as of offset `at` (a toe pack): what a later window
+    /// starts from if the ring no longer reaches back that far.
+    void checkpoint(std::uint64_t at, std::string pack) const;
+    /// The tab is closed, not just this window: the program ends with this
+    /// Pty instead of staying in the keeper.
+    void end() const;
+    /// A spare shell became a tab: it no longer ends with this window.
+    void claim() const;
+
     // Public on purpose: these ARE the state, and they are what jaal checks.
     const int         master = -1;   ///< the pty's master fd (a table slot on Windows)
     const pid_t       child = -1;
+    const int         kept = -1;     ///< the keeper link's slot (core/kept.hpp); -1: our own child
     mayag::Cell<bool> reaped;        ///< the reader reaped the child
 };
 static_assert(mayag::Sync<Pty>, "Pty must be safe to share between the tab and its reader");
@@ -162,5 +196,16 @@ void reset_signals() noexcept;
 /// DETACHED_PROCESS on Windows): never blocks, never leaves a zombie.
 /// For opening links, notifications.
 void spawn_detached(const std::vector<std::string>& argv);
+
+/// Stop this process's in-flight read on `fd` (ConPTY keeps one armed),
+/// appending what it had already taken: before the pty is handed to
+/// another reader, so no byte goes to a reader that will not show it.
+/// The next pty_handle()/pty_read() arms again. No-op on POSIX.
+void pty_pause(int fd, std::string& out);
+/// The handles a keeper passes for `fd` (PtyAdopt::handles' order); empty
+/// when there are none to pass. Still this Pty's: the caller dups them.
+[[nodiscard]] std::vector<std::intptr_t> pty_handles(int fd);
+/// "posix" | "conpty": which handles pty_handles() gives (THP Handoff::kind).
+[[nodiscard]] const char* pty_kind() noexcept;
 
 }  // namespace hand

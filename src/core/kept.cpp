@@ -1,0 +1,295 @@
+// hand::kept — a window's side of keeper tabs (include/hand/core/kept.hpp).
+
+#include <hand/core/kept.hpp>
+
+#include <hand/core/ipc.hpp>
+#include <hand/core/keep.hpp>
+#include <hand/core/ring.hpp>
+
+#include <toe/thp/thp.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <utility>
+
+namespace hand::kept {
+
+namespace {
+
+namespace thp = toe::thp;
+using Clock = std::chrono::steady_clock;
+
+constexpr std::string_view kPack = "x-toe-pack-1";
+constexpr int kPatience = 5000;   ///< ms for the keeper to answer a step of the dance
+
+/// One tab's link to the keeper, while a Pty holds it.
+struct Slot {
+    ipc::Conn conn;
+    thp::Decoder<thp::Down> in;
+    thp::TabId tab{};
+    Ring ring;
+    std::string prelude;
+    std::uint64_t origin = 0;
+    bool ending = false;
+    int code = -1;
+};
+
+// The links by slot number. Taken on open (a spawn task), by the reader's
+// tee, and on resize / checkpoint / release (the world lane): never held
+// across a wait except the short sends below.
+std::mutex g_mu;
+std::map<int, std::unique_ptr<Slot>> g_slots;
+int g_next = 0;
+
+Slot* slot_of(int s) {
+    const auto it = g_slots.find(s);
+    return it != g_slots.end() ? it->second.get() : nullptr;
+}
+
+template <class M>
+bool send(ipc::Conn& c, const M& m) { return c.send_all(thp::encode(m)); }
+
+/// Read until `done` says a message was the one, or the keeper is gone /
+/// silent for kPatience. Messages before it go to `done` too.
+template <class Done>
+bool until(ipc::Conn& c, thp::Decoder<thp::Down>& in, Done&& done) {
+    const auto by = Clock::now() + std::chrono::milliseconds(kPatience);
+    std::string buf;
+    for (;;) {
+        while (auto m = in.next())
+            if (done(*m)) return true;
+        if (in.bad()) return false;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(by - Clock::now()).count();
+        if (left <= 0) return false;
+        buf.clear();
+        const int r = c.read_wait(buf, static_cast<int>(left));
+        if (r < 0) return false;
+        in.feed(buf);
+    }
+}
+
+struct Link {
+    ipc::Conn conn;
+    thp::Decoder<thp::Down> in;
+};
+
+std::optional<Link> greet(const Want& w, std::string* why) {
+    const auto fail = [&](const char* what) -> std::optional<Link> {
+        if (why != nullptr) *why = what;
+        return std::nullopt;
+    };
+    if (!keep::ensure(w.address)) return fail("the keeper did not start");
+    Link l{ipc::Conn::connect(w.address.empty() ? ipc::keep_address() : w.address), {}};
+    if (!l.conn.ok()) return fail("the keeper is not answering");
+    if (!send(l.conn, thp::Hello{.who = "hand", .caps = {"handoff", "checkpoint", "snap=" + std::string{kPack}}}))
+        return fail("the keeper hung up");
+    bool greeted = false;
+    if (!until(l.conn, l.in, [&](const thp::Down& m) { return greeted = std::holds_alternative<thp::Hello>(m); }))
+        return fail("the keeper did not say hello");
+    return l;
+}
+
+std::optional<Taken> take(Link l, thp::TabId tab, int cols, int rows, std::uint64_t have, std::string* why) {
+    const auto fail = [&](std::string what) -> std::optional<Taken> {
+        if (why != nullptr) *why = std::move(what);
+        return std::nullopt;
+    };
+    thp::Attach a{.tab = tab, .cols = static_cast<std::uint16_t>(cols), .rows = static_cast<std::uint16_t>(rows),
+                  .have = have, .formats = {std::string{kPack}}, .flags = thp::Attach::kHandoff};
+    if (!send(l.conn, a)) return fail("the keeper hung up");
+    Taken t;
+    t.tab = static_cast<std::uint64_t>(tab);
+    std::optional<thp::Handoff> h;
+    std::string error;
+    const bool got = until(l.conn, l.in, [&](const thp::Down& m) {
+        if (const auto* s = std::get_if<thp::Snapshot>(&m); s && s->tab == tab) {
+            t.pack = s->data.data;
+            t.pack_at = s->at;
+        } else if (const auto* e = std::get_if<thp::Error>(&m); e && e->tab == tab) {
+            error = e->text;
+            return true;
+        } else if (const auto* o = std::get_if<thp::Handoff>(&m); o && o->tab == tab) {
+            h = *o;
+            return true;
+        }
+        return false;
+    });
+    if (!got || !h) return fail(error.empty() ? "the keeper did not hand the tab over" : error);
+    std::vector<std::intptr_t> hs = l.conn.take(h->handles);
+    const auto drop = [&] {
+        for (std::intptr_t x : hs) ipc::close_handle(x);
+    };
+    if (hs.size() < 2 || std::ranges::find(hs, -1) != hs.end() || h->kind != pty_kind()) {
+        drop();
+        return fail("the keeper's pty could not be taken");
+    }
+    // the ring is the last handle; the pty's own come before it
+    Ring ring = Ring::adopt(hs.back());
+    hs.pop_back();
+    if (!ring.ok()) {
+        drop();
+        return fail("the keeper's ring could not be mapped");
+    }
+    auto s = std::make_unique<Slot>();
+    s->tab = tab;
+    s->origin = h->from;
+    if (h->from < h->at && !ring.copy(h->from, h->at, s->prelude)) {
+        // overwritten while we came (nothing writes during a handoff, so
+        // only a keeper bug gets here): start from what is still there
+        s->origin = ring.first();
+        s->prelude.clear();
+        (void)ring.copy(s->origin, h->at, s->prelude);
+    }
+    s->ring = std::move(ring);
+    s->conn = std::move(l.conn);
+    s->in = std::move(l.in);
+    t.pty.handles = std::move(hs);
+    t.pty.pid = static_cast<pid_t>(h->pid);
+    std::lock_guard lk{g_mu};
+    t.pty.kept = g_next++;
+    g_slots.emplace(t.pty.kept, std::move(s));
+    return t;
+}
+
+}  // namespace
+
+std::optional<Taken> open(const PtySpec& spec, const Want& w, std::string* why) {
+    auto l = greet(w, why);
+    if (!l) return std::nullopt;
+    thp::Open o{.req = 1, .cols = static_cast<std::uint16_t>(spec.cols), .rows = static_cast<std::uint16_t>(spec.rows),
+                .cwd = spec.cwd, .env = spec.env, .flags = w.ephemeral ? thp::Open::kEphemeral : std::uint8_t{0}};
+    if (!spec.shell.empty()) {
+        o.argv.push_back(spec.shell);
+        o.argv.insert(o.argv.end(), spec.args.begin(), spec.args.end());
+    }
+    if (!send(l->conn, o)) return std::nullopt;
+    std::optional<thp::Opened> opened;
+    if (!until(l->conn, l->in, [&](const thp::Down& m) {
+            if (const auto* x = std::get_if<thp::Opened>(&m); x && x->req == o.req) opened = *x;
+            return opened.has_value();
+        }) || !opened) {
+        if (why != nullptr) *why = "the keeper did not open the tab";
+        return std::nullopt;
+    }
+    if (opened->tab == thp::TabId::none) {
+        if (why != nullptr) *why = opened->error;
+        return std::nullopt;
+    }
+    return take(std::move(*l), opened->tab, spec.cols, spec.rows, 0, why);
+}
+
+std::optional<Taken> attach(std::uint64_t tab, int cols, int rows, std::uint64_t have, const Want& w, std::string* why) {
+    auto l = greet(w, why);
+    if (!l) return std::nullopt;
+    return take(std::move(*l), thp::TabId{tab}, cols, rows, have == kNothing ? thp::kNothing : have, why);
+}
+
+std::vector<Row> list(const std::string& address) {
+    std::vector<Row> out;
+    ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
+    if (!c.ok() || !send(c, thp::Hello{.who = "hand"})) return out;
+    thp::Decoder<thp::Down> in;
+    (void)until(c, in, [&](const thp::Down& m) {
+        const auto* t = std::get_if<thp::Tabs>(&m);
+        if (t == nullptr) return false;
+        for (const thp::TabInfo& i : t->list)
+            if (i.state != thp::TabInfo::State::ended)
+                out.push_back(Row{.id = i.id, .title = i.title, .cwd = i.cwd, .program = i.program, .cols = i.cols,
+                                  .rows = i.rows, .shown = i.state == thp::TabInfo::State::shown, .at = i.at});
+        return true;
+    });
+    (void)send(c, thp::Bye{});
+    return out;
+}
+
+std::string prelude(int slot) {
+    std::lock_guard lk{g_mu};
+    Slot* s = slot_of(slot);
+    return s != nullptr ? std::exchange(s->prelude, std::string{}) : std::string{};
+}
+
+void tee(int slot, std::string_view bytes) {
+    std::lock_guard lk{g_mu};
+    if (Slot* s = slot_of(slot)) s->ring.append(bytes);
+}
+
+std::uint64_t origin(int slot) {
+    std::lock_guard lk{g_mu};
+    const Slot* s = slot_of(slot);
+    return s != nullptr ? s->origin : 0;
+}
+
+void checkpoint(int slot, std::uint64_t at, std::string pack) {
+    std::lock_guard lk{g_mu};
+    if (Slot* s = slot_of(slot))
+        (void)send(s->conn, thp::Checkpoint{.tab = s->tab, .at = at, .format = std::string{kPack}, .data = {std::move(pack)}});
+}
+
+void resize(int slot, int cols, int rows, int px_w, int px_h) {
+    std::lock_guard lk{g_mu};
+    if (Slot* s = slot_of(slot))
+        (void)send(s->conn, thp::Size{.tab = s->tab, .cols = static_cast<std::uint16_t>(cols), .rows = static_cast<std::uint16_t>(rows),
+                                      .px_w = static_cast<std::uint16_t>(px_w), .px_h = static_cast<std::uint16_t>(px_h)});
+}
+
+void end(int slot) {
+    std::lock_guard lk{g_mu};
+    if (Slot* s = slot_of(slot)) s->ending = true;
+}
+
+void claim(int slot) {
+    std::lock_guard lk{g_mu};
+    if (Slot* s = slot_of(slot)) (void)send(s->conn, thp::Claim{.tab = s->tab});
+}
+
+int code(int slot) {
+    std::lock_guard lk{g_mu};
+    Slot* s = slot_of(slot);
+    if (s == nullptr) return 0;
+    if (s->code >= 0) return s->code;
+    std::string buf;
+    if (s->conn.read(buf) > 0) s->in.feed(buf);
+    while (auto m = s->in.next())
+        if (const auto* e = std::get_if<thp::Ended>(&*m); e && e->tab == s->tab) s->code = std::max(e->code, 0);
+    return s->code;
+}
+
+void release(int slot) {
+    std::unique_ptr<Slot> s;
+    {
+        std::lock_guard lk{g_mu};
+        const auto it = g_slots.find(slot);
+        if (it == g_slots.end()) return;
+        s = std::move(it->second);
+        g_slots.erase(it);
+    }
+    if (s->ending) (void)send(s->conn, thp::End{.tab = s->tab});
+    else (void)send(s->conn, thp::Detach{.tab = s->tab});
+    (void)send(s->conn, thp::Bye{});
+}
+
+}  // namespace hand::kept
+
+namespace hand {
+
+// ── Pty's keeper side (the platform halves are pty.cpp / pty_win.cpp) ─────────
+
+std::string Pty::prelude() const { return kept >= 0 ? kept::prelude(kept) : std::string{}; }
+void Pty::tee(std::string_view bytes) const {
+    if (kept >= 0) kept::tee(kept, bytes);
+}
+std::uint64_t Pty::origin() const { return kept >= 0 ? kept::origin(kept) : 0; }
+void Pty::checkpoint(std::uint64_t at, std::string pack) const {
+    if (kept >= 0) kept::checkpoint(kept, at, std::move(pack));
+}
+void Pty::end() const {
+    if (kept >= 0) kept::end(kept);
+}
+void Pty::claim() const {
+    if (kept >= 0) kept::claim(kept);
+}
+
+}  // namespace hand

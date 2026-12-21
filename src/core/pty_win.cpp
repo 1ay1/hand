@@ -20,6 +20,7 @@
 
 #if MAYAG_OS_WINDOWS
 
+#include <hand/core/kept.hpp>
 #include <hand/core/platform.hpp>
 
 #include <windows.h>
@@ -27,6 +28,7 @@
 
 #include <shlwapi.h>    // PathMatchSpecA — Win32's fnmatch
 #include <tlhelp32.h>   // process enumeration, for the foreground child
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -416,6 +418,23 @@ std::string narrow(const std::wstring& w) {
 
 Pty::~Pty() {
     if (master < 0 || master >= kMaxSessions) return;
+    if (kept >= 0) {   // the keeper's program: our handles go, the program stays
+        std::string late;
+        pty_pause(master, late);   // a read that landed but was never shown: the keeper's ring has it
+        if (!late.empty()) tee(late);
+        {
+            std::lock_guard lk{g_mu};
+            Session* s = session_of(master);
+            if (s != nullptr) {
+                for (HANDLE h : {s->in, s->out, s->proc})
+                    if (h != INVALID_HANDLE_VALUE && h != nullptr) ::CloseHandle(h);
+                if (s->ev != nullptr) ::CloseHandle(s->ev);
+                *s = Session{};
+            }
+        }
+        kept::release(kept);
+        return;
+    }
     std::lock_guard lk{g_mu};
     Session* s = session_of(master);
     if (s == nullptr) return;
@@ -466,6 +485,55 @@ namespace {
 bool start_child(HPCON pc, const std::string& shell, const std::vector<std::pair<std::string, std::string>>& env,
                  const std::vector<std::string>& args, const std::string& cwd, HANDLE& proc_out, DWORD& pid_out);
 }  // namespace
+
+Pty::Started Pty::adopt(const PtyAdopt& a) {
+    // {input, output, process}: the keeper's own pipes and child, duplicated
+    // into this process. The output pipe was made overlapped, and a
+    // duplicate shares that mode, so the reader waits on it as on its own.
+    const auto give_up = [&]() -> Started {
+        for (std::intptr_t h : a.handles)
+            if (h != -1 && h != 0) ::CloseHandle(reinterpret_cast<HANDLE>(h));
+        if (a.kept >= 0) kept::release(a.kept);
+        return {};
+    };
+    if (a.handles.size() != 3 || std::ranges::find(a.handles, std::intptr_t{-1}) != a.handles.end()) return give_up();
+    int slot = -1;
+    std::lock_guard lk{g_mu};
+    for (int i = 0; i < kMaxSessions && slot < 0; ++i)
+        if (!g_sessions[static_cast<std::size_t>(i)].used) slot = i;
+    if (slot < 0) return give_up();
+    Session& s = g_sessions[static_cast<std::size_t>(slot)];
+    s = Session{};
+    s.ev = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (s.ev == nullptr) return give_up();
+    s.used = true;
+    s.in = reinterpret_cast<HANDLE>(a.handles[0]);
+    s.out = reinterpret_cast<HANDLE>(a.handles[1]);
+    s.proc = reinterpret_cast<HANDLE>(a.handles[2]);
+    s.pid = static_cast<DWORD>(a.pid);
+    s.ov.hEvent = s.ev;
+    return Started{slot, a.pid, a.kept};
+}
+
+void pty_pause(int fd, std::string& out) {
+    Session* s = session_of(fd);
+    if (s == nullptr || !s->pending) return;
+    ::CancelIoEx(s->out, &s->ov);
+    DWORD got = 0;
+    if (::GetOverlappedResult(s->out, &s->ov, &got, TRUE) != FALSE && got > 0) out.append(s->rbuf.data(), got);
+    s->pending = false;
+    ::ResetEvent(s->ev);
+}
+
+std::vector<std::intptr_t> pty_handles(int fd) {
+    Session* s = session_of(fd);
+    if (s == nullptr || s->in == INVALID_HANDLE_VALUE || s->out == INVALID_HANDLE_VALUE || s->proc == INVALID_HANDLE_VALUE)
+        return {};
+    return {reinterpret_cast<std::intptr_t>(s->in), reinterpret_cast<std::intptr_t>(s->out),
+            reinterpret_cast<std::intptr_t>(s->proc)};
+}
+
+const char* pty_kind() noexcept { return "conpty"; }
 
 Pty::Started Pty::start(const PtySpec& spec) {
     // "Ignore Ctrl-C" is inherited through CreateProcess. A launcher that set it
@@ -658,6 +726,10 @@ void Pty::write(std::string_view bytes) const {
 }
 
 void Pty::resize(int cols, int rows, int /*px_w*/, int /*px_h*/) const {
+    if (kept >= 0) {   // the keeper owns the pseudoconsole (and keeps its own record of the size)
+        kept::resize(kept, cols, rows, 0, 0);
+        return;
+    }
     std::lock_guard lk{g_mu};   // the table is shared with tasks starting other tabs
     Session* s = session_of(master);
     if (s == nullptr) return;

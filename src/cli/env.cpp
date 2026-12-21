@@ -36,6 +36,11 @@ Env read_env(bool scripted) {
     e.resize_settle_ms = plat::pty_repaints_on_resize() ? 150 : 0;
     if (const std::string s = var("HAND_RESIZE_SETTLE_MS"); !s.empty()) e.resize_settle_ms = std::atoi(s.c_str());
     e.spare_shell = plat::shell_start_is_slow();   // HAND_PREWARM=0: none (measuring)
+    // tabs.keep: an interactive run's tabs live in the keeper; a scripted
+    // one's are its own (HAND_KEEP=0/1 overrides either way)
+    e.keeper = !scripted;
+    if (const std::string k = var("HAND_KEEP"); !k.empty()) e.keeper = k != "0";
+    e.keep_address = var("HAND_KEEP_ADDRESS");
     e.wall_epoch_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::system_clock::now().time_since_epoch()).count();
     // scripted runs are reproducible: a fixed seed and a fixed epoch

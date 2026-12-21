@@ -38,6 +38,13 @@ void pty_write(mayag::CoOwned<Pty> pty, std::string bytes);
 /// Let go of a closing tab's pty here, on the world lane: its teardown
 /// (closing the ConPTY, waiting on the shell) may take 250 ms.
 void pty_release(mayag::CoOwned<Pty> pty);
+/// A spare shell became a tab: a keeper's no longer ends it with this window.
+void pty_claim(mayag::CoOwned<Pty> pty);
+/// The screen as of tab offset `at` (a toe pack) to the keeper, so a later
+/// window starts from it (tabs.keep). No-op for a pty of this window's own.
+void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack);
+/// The keeper's tabs no window shows, as KeptTabs (none running: empty). A Cmd::task.
+void kept_tabs(Sink out, std::string address);
 void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h);
 /// What runs in each tab now: the foreground process. One Probed, only when
 /// something changed.

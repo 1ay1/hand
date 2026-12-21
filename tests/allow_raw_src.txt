@@ -15,6 +15,13 @@
 # hand's own: the lanes are jaal's.
 core/pty_win.cpp: mutex
 
+# Keeper tabs (core/kept.cpp): g_mu guards the table of links to the keeper,
+# one per kept tab, by slot -- Pty holds only the slot number, so it stays a
+# plain Sync value. Taken by the spawn task that opens a tab, the reader's
+# tee, and the world lane's resize/checkpoint/release; never across a wait
+# longer than one short THP send.
+core/kept.cpp: mutex
+
 # POSIX exec* takes char* const argv[]; the strings outlive the call and exec
 # never writes them. The C API's signature, not a mutation.
 core/pty.cpp: const_cast

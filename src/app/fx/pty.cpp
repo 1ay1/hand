@@ -4,6 +4,7 @@
 #include "fx.hpp"
 
 #include <hand/core/platform.hpp>
+#include <hand/core/kept.hpp>
 #include <hand/core/shell.hpp>
 
 #include <algorithm>
@@ -12,11 +13,26 @@ namespace hand::fx {
 
 namespace {
 
-struct Started { PtyRef pty; bool reflow_aware = false; };
+struct Started { PtyRef pty; bool reflow_aware = false; std::string pack; };
+
+/// A keeper tab, taken over: empty when it could not be had (the caller
+/// then starts its own -- a tab that does not outlive the window beats none).
+Started take(std::optional<kept::Taken> t, bool reflow_aware) {
+    if (!t) return {};
+    auto p = mayag::CoOwned<Pty>::make(t->pty);
+    if (!p->ok()) return {};
+    return {PtyRef{std::move(p)}, reflow_aware, std::move(t->pack)};
+}
 
 /// The Launch on a new pty: conhost and the shell's process, here and now
 /// (on the task this runs on, never the UI thread).
-Started start(Launch l) {
+Started start(Launch l, bool spare = false) {
+    if (l.adopt != 0) {   // the last window's tab: its shell is already running
+        if (Started st = take(kept::attach(l.adopt, l.spec.cols, l.spec.rows, kept::kNothing, kept::Want{.address = l.keep_address}), false);
+            st.pty)
+            return st;
+        l.adopt = 0;   // gone meanwhile (or taken by another window): a fresh shell in its place
+    }
     PtySpec spec = std::move(l.spec);
     bool reflow_aware = false;
     if (!l.command_line.empty()) {   // the OS's runner: sh -c / cmd /c
@@ -31,27 +47,46 @@ Started start(Launch l) {
         spec.args.insert(spec.args.end(), si.args.begin(), si.args.end());
         reflow_aware = si.reflow_aware;
     }
+    if (l.keep)
+        if (Started st = take(kept::open(spec, kept::Want{.address = l.keep_address, .ephemeral = spare}), reflow_aware); st.pty)
+            return st;
     return {PtyRef::make(spec), reflow_aware};
 }
 
 }  // namespace
 
 void spawn(Sink out, SessionId sid, Launch l) {
-    const Started st = start(std::move(l));
-    App::Spawned s{.sid = sid, .reflow_aware = st.reflow_aware};
-    if (st.pty) s.pty = st.pty.share();
+    Started st = start(std::move(l));
+    App::Spawned s{.sid = sid, .reflow_aware = st.reflow_aware, .pack = std::move(st.pack)};
+    if (st.pty) {
+        s.kept = st.pty->is_kept();
+        s.origin = st.pty->origin();
+        s.pty = st.pty.share();
+    }
     out.send(std::move(s));
 }
 
 void warm(Sink out, Launch l) {
-    const Started st = start(std::move(l));
+    const Started st = start(std::move(l), true);
     App::SpareReady s{.reflow_aware = st.reflow_aware};
-    if (st.pty) s.pty = st.pty.share();
+    if (st.pty) {
+        s.kept = st.pty->is_kept();
+        s.pty = st.pty.share();
+    }
     out.send(std::move(s));
 }
 
 void pty_write(mayag::CoOwned<Pty> pty, std::string bytes) { pty->write(bytes); }
-void pty_release(mayag::CoOwned<Pty> pty) { (void)pty; }   // the parameter's destructor is the work
+void pty_release(mayag::CoOwned<Pty> pty) { pty->end(); }   // closed, not detached; the parameter's destructor is the work
+void pty_claim(mayag::CoOwned<Pty> pty) { pty->claim(); }
+void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) { pty->checkpoint(at, std::move(pack)); }
+
+void kept_tabs(Sink out, std::string address) {
+    App::KeptTabs k;
+    for (const kept::Row& r : kept::list(address))
+        if (!r.shown) k.tabs.push_back({.id = r.id, .title = r.title, .cwd = r.cwd, .program = r.program});
+    out.send(std::move(k));
+}
 
 void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h) {
     pty->resize(cols, rows, px_w, px_h);

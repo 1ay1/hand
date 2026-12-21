@@ -68,6 +68,11 @@ class Term {
     /// Fold output in. `now_ms`: when it arrived on the wall clock (unix
     /// ms), the time OSC 133 command blocks are stamped with.
     Effects feed(std::string_view bytes, std::int64_t now_ms = 0);
+    /// The screen, its history and modes as a toe pack (a THP checkpoint).
+    [[nodiscard]] std::string pack() const;
+    /// Become the screen a pack holds (a keeper's snapshot). False: damaged
+    /// (what was read before the damage stays).
+    bool unpack(std::string_view packed);
     void resize(int cols, int rows);
     /// For a pty that repaints its viewport after a resize (ConPTY): a
     /// drag reshapes the grid every frame, but the pty only hears the final

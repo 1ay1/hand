@@ -6,6 +6,7 @@
 
 #include <toe/input/keymap.hpp>
 #include <toe/core/target.hpp>
+#include <toe/term/pack.hpp>
 #include <toe/term/update.hpp>
 #include <mayag/core/target.hpp>
 
@@ -340,6 +341,19 @@ Effects Term::feed(std::string_view bytes, std::int64_t now_ms) {
         shown_cursor_ = {s.cursor().col.get(), s.cursor().row.get(), s.cursor_shown() && s.cursor_visible()};
     }
     return fx;
+}
+
+std::string Term::pack() const { return toe::term::pack(p_->m); }
+
+bool Term::unpack(std::string_view packed) {
+    const int c = cols(), r = rows();
+    drop_pty_sized();   // the screen is replaced wholesale: nothing to rewind to
+    const bool ok = toe::term::unpack(p_->m, packed);
+    ++epoch_; ++content_epoch_;
+    const auto& s = p_->m.screen;
+    shown_cursor_ = {s.cursor().col.get(), s.cursor().row.get(), s.cursor_shown() && s.cursor_visible()};
+    resize(c, r);   // this window's grid, whatever size the pack was made at
+    return ok;
 }
 
 void Term::resize(int cols, int rows) {
