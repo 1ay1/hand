@@ -396,6 +396,36 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});   // the moment passes
         ok(rt.model().closed.empty() && pump_until(5000, [&] { return kept::list(addr4).empty(); }),
            "keep: ...once its moment passes, its program ends (closing is not detaching)");
+        if (std::filesystem::exists("/bin/sh")) {   // what tmux drops on attach comes back here: marks, colours, keyboard mode, pictures
+            const std::string script =
+                "printf '\\033]133;A\\007$ \\033]133;B\\007make\\r\\n\\033]133;C\\007built\\r\\n\\033]133;D;2\\007"
+                "\\033]133;A\\007$ \\033]133;B\\007\\033]11;rgb:01/02/03\\007\\033[>5u"
+                "\\033_Ga=T,f=24,s=1,v=1,c=2,r=1,q=2;/wAA\\033\\\\MARK-READY'; sleep 600";
+            rt.send(A::Msg{mayag::Edit<A::Model>{[script](A::Model& mm) { mm.cfg.shell_cli = "/bin/sh"; mm.cfg.shell_args = {"-c", script}; }}});
+            rt.send(A::Msg{A::NewTab{}});
+            const auto state = [&](const hand::Session& se) {
+                const auto& t = *se.term;
+                const auto& cs = t.commands();
+                const bool marks = std::ranges::any_of(cs, [](const auto& c) { return c.finished && c.exit_code == 2; });
+                const auto ov = t.overrides();
+                return std::string{marks ? "marks " : "-marks "} + (ov.bg && *ov.bg == 0x010203u ? "bg " : "-bg ") +
+                       (t.kitty_flags() == 5 ? "kitty " : "-kitty ") + (!t.pictures().empty() ? "picture" : "-picture");
+            };
+            const bool up = pump_until(10000, [&] { return rt.model().tab().kept && text().find("MARK-READY") != std::string::npos; });
+            const std::string before = up ? state(rt.model().tab()) : std::string{"(never started)"};
+            rt.press_key(mayag::Key::d, mayag::Mods{.shift = true, .ctrl = true});
+            rt.press_key(mayag::Key::r, mayag::Mods{.shift = true, .ctrl = true});
+            const bool back = up && pump_until(10000, [&] { return rt.model().away.empty() && rt.model().tab().pty && text().find("MARK-READY") != std::string::npos; });
+            const std::string after = back ? state(rt.model().tab()) : "(not back: away " + std::to_string(rt.model().away.size()) + ", pty " +
+                                                                       std::to_string(rt.model().tab().pty ? 1 : 0) + ", screen \"" + text().substr(0, 120) + "\")";
+            ok(before == "marks bg kitty picture" && after == before,
+               "keep: put away and back, a tab keeps what multiplexers drop: command marks, a program's colours, its keyboard mode, its picture");
+            if (after != before || before != "marks bg kitty picture") std::printf("    (before: %s; after: %s)\n", before.c_str(), after.c_str());
+            rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+            rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});
+            (void)pump_until(5000, [&] { return kept::list(addr4).empty(); });
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.cfg.shell_cli = self_exe(); mm.cfg.shell_args = {"--cat"}; }}});
+        }
         {   // a tab the last window left (it closed, crashed, updated): the next one opens it
             auto t = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--lines", "3"}}, kept::Want{.address = addr4});
             if (t) {

@@ -31,6 +31,31 @@ The user sees only these words:
 - **Place**: where a tab runs. This is either *this computer* or a host name
   (`dev`, `pi`). A tab shows its place only when it is not this computer.
 
+## 0. What multiplexers get wrong, and what hand does instead
+
+The problem is the one tmux, screen and zellij solve badly: work that must
+outlive the window, the laptop lid and the network. Each row is checked by a
+test, not claimed.
+
+| tmux & co. | hand | checked by |
+|---|---|---|
+| You must remember to start it *before* the long job | every tab is kept, always (`tabs.keep`) | keep suite |
+| A second terminal emulator between the program and you: every byte parsed twice, a keystroke takes a hop | the window reads the keeper's pty itself (handoff); one parser; a key is a `write` | keep suite ("no hop") |
+| Attach redraws *its* idea of the screen: pictures, command marks, a program's colours, keyboard protocol, tab stops are gone | the tab comes back as it was -- replayed byte for byte, or as a pack / vt snapshot that carries all of it | toe `reattach_test` (table: every feature kept, every way); keep suite "keeps what multiplexers drop" |
+| Scrollback in a copy mode, mouse and selection fight the outer terminal | the window's own scrollback, selection and search | -- |
+| A prefix key in front of everything; nesting tmux in ssh in tmux | no prefix, no nesting: a tab kept on dev is a tab | -- |
+| One size for all clients: the smallest wins | the window you last typed in sets it (§7.5) | -- |
+| Two clients on a session fight silently | one window shows a tab; the other is told and offered **take back** | keep_places, live |
+| `ssh dev` then `tmux attach` -- by hand, every time | connecting to dev takes back its kept tabs; a lost link comes back by itself, the tab says so | live suite |
+| A job that finishes while detached tells nobody | the keeper notifies the desktop | keep suite |
+| Closing a pane is final | 8 s undo; **put away** keeps it running off-screen | keep suite |
+
+Fast, measured (Release, toe `reattach_test`): a busy tab -- 10k lines of
+history, 50 commands, a 1024x1024 picture -- packs in 9 ms and unpacks in
+9 ms (6 MB); as a vt snapshot, 12 + 10 ms. A 4 MB kitty picture sent in
+icat's 4 KB chunks parses in 9 ms (it was 132 ms: the upload buffer was
+reallocated per chunk). A key echo on a LAN host: 1-3 ms.
+
 ## 1. Why not zero's way, and what we keep from it
 
 zero runs toe in its server, runs toe again in each client, and then the

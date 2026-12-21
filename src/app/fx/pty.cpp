@@ -9,6 +9,8 @@
 #include <hand/core/shell.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 
 namespace hand::fx {
 
@@ -143,12 +145,20 @@ void kept_tabs(Sink out, std::string address, std::string place) {
 }
 
 void away_check(Sink out, msg::KeptTab t) {
+    // just put away, it may still be ours a moment (the pty's detach is on its
+    // way on the world lane): an undo pressed at once waits for it, ~1 s at most
     bool alive = false;
-    for (const kept::Row& r : kept::list(t.address))
-        if (r.id == t.id && !r.shown) {
-            alive = true;
-            if (!r.title.empty()) t.title = r.title;
-        }
+    for (int tries = 0; tries < 50 && !alive; ++tries) {
+        bool there = false;
+        for (const kept::Row& r : kept::list(t.address))
+            if (r.id == t.id) {
+                there = true;
+                alive = !r.shown;
+                if (!r.title.empty()) t.title = r.title;
+            }
+        if (!there) break;   // ended
+        if (!alive) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
     out.send(App::AwayBack{.tab = std::move(t), .alive = alive});
 }
 
