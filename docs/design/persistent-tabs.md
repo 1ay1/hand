@@ -376,6 +376,15 @@ The chip says **dev has no hand · Install**. hand checks dev's OS and CPU
 (`uname -sm`), downloads the matching release from GitHub, and copies it to
 `~/.local/bin/hand`. Before anything runs, it shows you the exact command.
 
+*Built (first step):* a tab to dev that could not be kept because hand is
+not there says **dev has no hand** with **install on dev**; the pane menu
+has *Put hand on dev*. When dev's `uname -sm` is this machine's, this very
+hand is streamed over ssh (BatchMode) to `~/.local/bin/.hand.new`, moved
+into place in one step, and run once (`--version`); a keeper already
+running the old one there upgrades itself. Then new tabs to dev are kept
+there. Another OS or CPU says so (the GitHub download is next). Checked:
+ssh suite; live with `HAND_LIVE_INSTALL=1`.
+
 ### 7.8 Versions
 
 The link is additive (§3), so mixed versions work with what both sides have.
