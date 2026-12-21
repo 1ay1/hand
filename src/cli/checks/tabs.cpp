@@ -3,6 +3,7 @@
 #include "suites.hpp"
 
 #include "../../app/detail.hpp"
+#include "../../view/view.hpp"
 
 #include <algorithm>
 #include <array>
@@ -95,9 +96,10 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         using E9 = mayag::Edit<hand::App::Model>;
         int flicker = 0;
         std::string which;
-        for (int style = 0; style < 4; ++style) {
+        for (int style = 0; style < 8; ++style) {
             rt.send(hand::App::Msg{E9{[style](hand::App::Model& mm) {
-                mm.cfg.tab_style = static_cast<hand::TabStyle>(style); mm.cfg.tab_height = style == 3 ? 26.0f : 36.0f;
+                mm.cfg.tab_style = static_cast<hand::TabStyle>(style);
+                mm.cfg.tab_height = dsl::tab_style_mono(mm.cfg.tab_style) ? 26.0f : 36.0f;
                 hand::App::fit(mm); }}});
             settle();
             for (std::size_t t = 0; t < 2; ++t) {
@@ -135,6 +137,89 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.window().move_to(Vec2{-50.0f, -50.0f});
         rt.send(hand::App::Msg{E9{[](hand::App::Model& mm) { mm.cfg.tab_style = hand::TabStyle::pill; mm.cfg.tab_height = 40.0f; hand::App::fit(mm); }}});
         settle();
+    }
+    {
+        // ── responsive: six tabs, every style, wide to narrow ──────────
+        using A = hand::App;
+        using E7 = mayag::Edit<hand::App::Model>;
+        const std::size_t was = rt.model().active(), had = rt.model().tab_count();
+        const Vec2 win0 = rt.model().win;
+        std::vector<hand::SessionId> before;
+        std::vector<std::string> procs0;
+        for (std::size_t i = 0; i < had; ++i) { before.push_back(rt.model().at(i).sid); procs0.push_back(rt.model().at(i).proc); }
+        while (rt.model().tab_count() < 6) rt.send(A::Msg{A::NewTab{}});
+        settle();
+        rt.send(A::Msg{E7{[](A::Model& mm) {
+            static const char* procs[] = {"nvim", "cargo", "zsh", "htop", "less", "python3"};
+            for (std::size_t i = 0; i < mm.tab_count(); ++i) mm.at(i).proc = procs[i % 6];
+            mm.cfg.tab_title = hand::TabTitle::folder_program; }}});
+        std::string bad;
+        for (int style = 0; style < 8; ++style) {
+            for (const float w : {1400.0f, 640.0f, 400.0f}) {
+                rt.window().resize(Vec2{w, size.y});
+                rt.send(A::Msg{E7{[style](A::Model& mm) {
+                    mm.cfg.tab_style = static_cast<hand::TabStyle>(style);
+                    mm.cfg.tab_height = dsl::tab_style_mono(mm.cfg.tab_style) ? 26.0f : 36.0f;
+                    A::fit(mm); }}});
+                settle();
+                const auto strip = rt.node_rect(dsl::node_id("tabs"));
+                const auto plus = rt.node_rect(dsl::part_id("tabs", dsl::part_inc));
+                std::optional<mayag::Rect> prev;
+                const std::string at = " s" + std::to_string(style) + "@" + std::to_string(static_cast<int>(w));
+                if (!strip || !plus || plus->right() > strip->right() + 0.5f) { bad += at + ":+"; continue; }
+                for (std::size_t i = 0; i < rt.model().tab_count(); ++i) {
+                    const auto r = rt.node_rect(dsl::part_id("tabs", i));
+                    if (!r || r->left() < strip->left() - 0.5f || r->right() > strip->right() + 0.5f) { bad += at + ":off" + std::to_string(i); break; }
+                    if (prev && r->left() < prev->right() - 0.5f) { bad += at + ":over" + std::to_string(i); break; }
+                    prev = r;
+                }
+                if (prev && prev->right() > plus->left() + 0.5f) bad += at + ":under+";
+            }
+        }
+        if (!bad.empty()) std::printf("    strip:%s\n", bad.c_str());
+        ok(bad.empty(), "every tab style, six tabs, 1400 to 400 px wide: every tab and the + on the strip, side by side");
+        rt.window().resize(win0);
+        // the marker of each new style on its tab
+        std::string off;
+        for (const auto st : {hand::TabStyle::browser, hand::TabStyle::segment, hand::TabStyle::minimal}) {
+            rt.send(A::Msg{E7{[st](A::Model& mm) { mm.cfg.tab_style = st; mm.cfg.tab_height = 36.0f; mm.cfg.tab_anim = hand::TabAnim::slide; A::fit(mm); }}});
+            rt.click(dsl::part_id("tabs", 2));
+            settle();
+            const auto tab = rt.node_rect(dsl::part_id("tabs", 2)), mk = rt.node_rect(dsl::node_id("tabs.marker"));
+            const bool good = tab && mk && std::fabs(mk->center().x - tab->center().x) < 1.0f &&
+                              (st == hand::TabStyle::minimal ? mk->width() < tab->width() : std::fabs(mk->width() - tab->width()) < 1.0f) &&
+                              (st != hand::TabStyle::segment || std::fabs(mk->top() - tab->top()) < 1.0f);
+            if (!good) {
+                off += " " + std::to_string(static_cast<int>(st));
+                if (tab && mk) std::printf("    marker %d: tab %.1f,%.1f %.1fx%.1f  marker %.1f,%.1f %.1fx%.1f\n", static_cast<int>(st), tab->left(), tab->top(),
+                                           tab->width(), tab->height(), mk->left(), mk->top(), mk->width(), mk->height());
+            }
+        }
+        ok(off.empty(), "browser, segment, minimal: the marker lands on its tab" + (off.empty() ? std::string{} : " (off:" + off + ")"));
+        // the folder, then the program in it; an idle shell: the folder alone
+        rt.send(A::Msg{A::Output{std::string{"\x1b]7;file:///tmp/fp-check\a"}}});
+        rt.tick();
+        dsl::TermTabInfo prog, idle;
+        rt.send(A::Msg{E7{[&](A::Model& mm) {
+            mm.tab().proc = "nvim"; prog = hand::view::tab_info(mm, mm.active());
+            mm.tab().proc = "zsh";  idle = hand::view::tab_info(mm, mm.active()); }}});
+        ok(prog.title == "fp-check" && prog.detail == "nvim" && idle.title == "fp-check" && idle.detail.empty(),
+           "tabs.title folder_program: the folder, then the program in it (an idle shell: the folder alone)");
+        ok(dsl::cut_cells("hand", 3) == "ha\u2026" && dsl::cut_cells("\u65E5\u672C\u8A9E\u30D5\u30A9", 5) == "\u65E5\u672C\u2026" &&
+               dsl::cut_cells("notes", 9) == "notes",
+           "a mono tab's words cut by cells, between graphemes (wide ones count two)");
+        // the tabs this opened go again, by identity (a new tab opens beside the active one)
+        for (std::size_t i = rt.model().tab_count(); i-- > 0;)
+            if (std::ranges::find(before, rt.model().at(i).sid) == before.end())
+                rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});
+        settle();
+        if (const auto k = rt.model().tab_of(before[std::min(was, before.size() - 1)])) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*k}}});
+        rt.send(A::Msg{E7{[&](A::Model& mm) {   // the programs this made up go too: a busy tab asks before it closes
+            for (std::size_t k = 0; k < before.size(); ++k)
+                if (hand::Session* s = mm.session(before[k])) s->proc = procs0[k];
+            mm.cfg.tab_style = hand::TabStyle::pill; mm.cfg.tab_height = 40.0f; A::fit(mm); }}});
+        settle();
+        if (rt.model().tab_count() != had) std::printf("    tabs left: %zu (had %zu)\n", rt.model().tab_count(), had);
     }
     rt.press_key(K::w, Mods{.shift = true, .ctrl = true});
     settle();

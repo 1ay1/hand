@@ -31,12 +31,20 @@ std::string title_of(const Model& m, const Session& se, const std::string& proc,
                             se.title.find(cwd.empty() ? "\x01" : base) != std::string::npos;
     const std::string folder = !base.empty() ? base : nowhere;
     switch (m.cfg.tab_title) {
-        case TabTitle::folder:  return folder;
+        case TabTitle::folder:  case TabTitle::folder_program: return folder;
         case TabTitle::program: return !shell_proc ? proc : proc.empty() ? folder : proc;
         case TabTitle::shell:   return se.title.empty() ? folder : se.title;
         case TabTitle::smart:   return !running.empty() ? running : !shell_proc ? proc : !path_title ? se.title : folder;
     }
     return folder;
+}
+
+/// folder_program: what runs in the folder, after its name -- the command
+/// going now (its first line), else a program that is not the shell.
+std::string detail_of(const Model& m, const std::string& proc, const std::string& running) {
+    if (m.cfg.tab_title != TabTitle::folder_program) return {};
+    if (!running.empty()) return running.substr(0, running.find('\n'));
+    return is_shell(proc) ? std::string{} : proc;
 }
 
 /// One tab, as the strip shows it.
@@ -70,6 +78,8 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
     }
     const std::string running = last && !last->finished ? se.term->command_text(*last) : std::string{};
     ti.title = title_of(m, se, proc, cwd, running, far ? far->alias : std::string{"shell"});
+    ti.detail = detail_of(m, proc, running);
+    if (ti.detail == ti.title) ti.detail.clear();
     if (!se.place.empty() && ti.title.find(se.place) == std::string::npos) ti.title = se.place + " \u00B7 " + ti.title;   // a tab that runs elsewhere says where
     if (far && se.name.empty() && ti.title != far->alias && ti.title.find(far->alias) == std::string::npos &&
         (far->hostname.empty() || ti.title.find(far->hostname) == std::string::npos))
@@ -119,11 +129,12 @@ Node tabs(const Ctx& c, const Model& m, float height) {
     // while a frame subscription runs, so the spinner froze whenever nothing
     // else animated. The parameter is gone, so that cannot happen again.
     // Every tab stays on the strip: the floor is 96 px until there are more
-    // tabs than that fits, then
-    // they share what there is -- down to an icon's width -- instead of the
-    // last ones (the active one, even) being clipped off the end.
+    // tabs than that fits, then they share what there is -- down to a couple
+    // of letters -- instead of the last ones (the active one, even) being
+    // clipped off the end. Told the strip's width, each tab picks what to
+    // say for the room it gets (the strip's responsive tiers).
     const float reserve = (cfg.tab_new_button ? 40.0f : 0.0f) + (!cfg.decorations ? 3.0f * std::round(height * 1.55f) : 0.0f) + 16.0f;
-    const float fit = (m.area.x - reserve) / static_cast<float>(std::max<std::size_t>(m.tab_count(), 1)) - 4.0f;
+    const float fit = (m.win.x - reserve) / static_cast<float>(std::max<std::size_t>(m.tab_count(), 1)) - 4.0f;
     const float floor = std::clamp(fit, 34.0f, std::min(96.0f, cfg.tab_width));
     // a translucent window: the strip is the same glass, a little denser
     // (its paper lies over the window's: alpha 0.35 over 0.8 reads ~0.87)
@@ -131,7 +142,7 @@ Node tabs(const Ctx& c, const Model& m, float height) {
     return tab_strip(c, "tabs", infos, static_cast<int>(m.active()), &m.strip.motion,
                      {.show_numbers = m.strip.show_numbers || (m.arrange.open && !m.tab().page()),
                       .max_tab = cfg.tab_width, .min_tab = floor,
-                      .height = height,
+                      .height = height, .width = m.win.x,
                       .style = cfg.tab_style,
                       .radius = cfg.tab_radius >= 0.0f ? cfg.tab_radius : 3.0f * cfg.roundness,
                       .icon = cfg.tab_icon, .subtitle = cfg.tab_subtitle && height >= 36.0f,

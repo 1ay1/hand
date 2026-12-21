@@ -1469,16 +1469,23 @@ if (shot.rfind("fx-", 0) == 0) {
 }
 if (shot == "tabs") {
     using E3 = mayag::Edit<hand::App::Model>;
-    const char* outs[] = {"\x1b]7;file://h/home/u/src/hand\a\x1b]133;A\a\u276F \x1b]133;B\acargo build\r\n\x1b]133;C\a   Compiling hand\r\n\x1b]9;4;1;65\a",
-                          "\x1b]7;file://h/home/u/notes\a\x1b]133;A\a\u276F \x1b]133;B\amake test\r\n\x1b]133;C\aerror\r\n\x1b]133;D;2\a",
-                          "\x1b]7;file://h/var/log\a\x1b]133;A\a\u276F \x1b]133;B\atail -f syslog\r\n\x1b]133;C\a"};
-    for (int t = 0; t < 3; ++t) {
+    const char* outs[] = {"\x1b]7;file:///home/u/src/hand\a\x1b]133;A\a\u276F \x1b]133;B\acargo build\r\n\x1b]133;C\a   Compiling hand\r\n\x1b]9;4;1;65\a",
+                          "\x1b]7;file:///home/u/notes\a\x1b]133;A\a\u276F \x1b]133;B\amake test\r\n\x1b]133;C\aerror\r\n\x1b]133;D;2\a",
+                          "\x1b]7;file:///var/log\a\x1b]133;A\a\u276F \x1b]133;B\atail -f syslog\r\n\x1b]133;C\a",
+                          "\x1b]7;file:///home/u/src/mayag\a\x1b]133;A\a\u276F \x1b]133;B\a\r\n\x1b]133;C\a\x1b]133;D;0\a"};
+    const int count = std::getenv("HAND_TABS") ? std::clamp(std::atoi(std::getenv("HAND_TABS")), 1, 24) : 3;
+    for (int t = 0; t < count; ++t) {
         if (t > 0) rt.press_key(mayag::Key::t, mayag::Mods{.shift = true, .ctrl = true});
-        rt.send(hand::App::Msg{hand::App::Output{std::string{outs[t]}}});
+        rt.send(hand::App::Msg{hand::App::Output{std::string{outs[t % 4]}}});
         rt.tick();
     }
     rt.send(hand::App::Msg{E3{[](hand::App::Model& m) {
-        m.tabs[0].unread = true; m.tabs[1].bell = true; m.strip.t = 1.0f; m.strip.switch_t = 1.0f;
+        m.tabs[0].unread = true; if (m.tab_count() > 1) m.tabs[1].bell = true; m.strip.t = 1.0f; m.strip.switch_t = 1.0f;
+        m.toast.card.reset();   // the strip is the subject
+        static const char* procs[] = {"cargo", "make", "tail", "nvim"};
+        for (std::size_t i = 0; i < m.tab_count(); ++i) m.at(i).proc = procs[i % 4];
+        if (const char* tt = std::getenv("HAND_TABTITLE")) m.cfg.tab_title = static_cast<hand::TabTitle>(std::clamp(std::atoi(tt), 0, 4));
+        if (std::getenv("HAND_TABRICH")) { m.cfg.tab_icon = true; m.cfg.tab_subtitle = true; m.cfg.tab_activity = true; }
         if (const char* v = std::getenv("HAND_TABSTYLE")) {   // "style,radius,height,bottom,round"
             int st = 0, bot = 0; float r = -1, hgt = 40, rd = 1;
             std::sscanf(v, "%d,%f,%f,%d,%f", &st, &r, &hgt, &bot, &rd);

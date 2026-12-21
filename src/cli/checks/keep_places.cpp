@@ -294,20 +294,20 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                 reached = kept::reach("dev2", fake, kept::Want{.address = laddr}, &why, 1200) ? 1 : 0;
             });
             // what the watch heard: the question (its fields written before
-            // `asked` is set, read after it is seen), and that it went
+            // `heard_it` is set, read after it is seen), and that it went
             kept::Question heard;
-            std::atomic<bool> asked{false}, went{false};
+            std::atomic<bool> heard_it{false}, went{false};
             std::jthread watcher([&](const std::stop_token& st) {
                 kept::watch_places(laddr, [&] { return st.stop_requested(); }, [](const std::vector<kept::PlaceNow>&) {},
                                    [&](kept::Question q) {
                                        if (q.done) went = true;
-                                       else if (q.place == "dev2" && !asked.load()) {
+                                       else if (q.place == "dev2" && !heard_it.load()) {
                                            heard = std::move(q);
-                                           asked = true;
+                                           heard_it = true;
                                        }
                                    });
             });
-            const bool shown = until(step, {&w}, [&] { return asked.load(); }, 8000);
+            const bool shown = until(step, {&w}, [&] { return heard_it.load(); }, 8000);
             const kept::Question q = shown ? heard : kept::Question{};
             // hold it past the reach's 1.2 s: it must still be waiting
             const auto hold = Clock::now() + std::chrono::milliseconds(1800);

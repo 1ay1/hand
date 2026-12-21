@@ -45,7 +45,7 @@ namespace motion = mayag::dsl::cursor_fx;   ///< cursor physics and particle eff
 
 enum class CursorShape : std::uint8_t { block, beam, underline };
 enum class BlinkStyle : std::uint8_t { hard, fade, breathe };
-enum class TabTitle : std::uint8_t { smart, folder, program, shell };   ///< what a tab is named after
+enum class TabTitle : std::uint8_t { smart, folder, program, shell, folder_program };   ///< what a tab is named after
 /// When a paste asks first.
 enum class PasteConfirm : std::uint8_t { never, risky, multiline, unbracketed };
 /// When closing a tab / the window asks first.
@@ -201,7 +201,7 @@ struct Config {
     /// window's buttons float small in the top-left corner instead.
     [[nodiscard]] bool strip_always() const noexcept { return tabs_always; }
     TabStyle tab_style = TabStyle::line;
-    TabTitle tab_title = TabTitle::folder;
+    TabTitle tab_title = TabTitle::folder_program;
     TabClose tab_close = TabClose::hover;
     TabAnim  tab_anim = TabAnim::slide;    ///< how the active marker moves between tabs
     float tab_height = 22.0f;

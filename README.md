@@ -72,6 +72,16 @@ Every shell can go anywhere in the window and keeps running while it moves:
 the program, its screen and its scrollback come along. It only notices the
 new size. You don't need to learn anything first: the window shows you.
 
+- **Eight tab styles.** `line` (tmux-like mono cells, the default),
+  `powerline`, `pill`, `underline`, `flat`, `browser`, `segment` and
+  `minimal`, top or bottom (Settings → Tabs, `tabs { style }`). With
+  `tabs { title folder_program }` (the default) a tab says its folder and
+  what runs there: `hand · nvim`.
+- **Tabs that fit.** However many tabs and however narrow the window, every
+  tab stays on the strip. Each one gives up words in order: the program
+  first, then the end of the folder name, then all but a short word or its
+  number. Hover a shortened tab for the whole name.
+
 - **Right-click anything.** A pane's menu splits it, zooms it, moves it to
   a new tab or into any other tab, brings your last tab in beside it, and
   opens arrange mode. A tab's menu puts it beside the tab in front, side by
