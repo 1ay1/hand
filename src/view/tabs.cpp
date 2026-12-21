@@ -58,6 +58,7 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
     }
     const std::string running = last && !last->finished ? se.term->command_text(*last) : std::string{};
     ti.title = title_of(m, se, proc, cwd, running);
+    if (!se.place.empty()) ti.title = se.place + " · " + ti.title;   // a tab that runs elsewhere says where
     ti.cwd = short_path(m, cwd);
     ti.process = proc;
     ti.unread = se.unread && i != m.active();

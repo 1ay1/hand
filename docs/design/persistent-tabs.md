@@ -1,7 +1,8 @@
 # Tabs that go nowhere
 
 Status: phase 1 built and tested on Linux and Windows; the keeper is hardened
-and upgrades in place (§10). Owner: hand core.
+and upgrades in place (§10); it relays other computers' tabs over ssh
+(§14, POSIX; the window UI for it is next). Owner: hand core.
 
 **Built so far.** `tabs.keep` (default on; off in scripted runs, `HAND_KEEP=1`
 turns it on) makes every new tab a keeper tab. The keeper hands the window
@@ -206,13 +207,19 @@ appear right after the current tab, in the remote host's colour.
 
 ### 7.3 Signing in
 
-- The keeper runs `ssh dev hand keep --stdio` in a pty. While ssh asks for a
-  password, an OTP or a host-key "yes", hand shows that pty in a small sheet
-  over the tab area. You answer it exactly as you would answer ssh, and the
-  sheet closes when the link comes up.
-- With an agent or keys the sheet never appears.
-- On POSIX the keeper adds `-o ControlMaster=auto -o ControlPersist=10m`, so
-  new links reuse the same connection.
+- The keeper runs `ssh -T dev -- sh -lc 'exec hand keep --stdio'` with no
+  tty and `SSH_ASKPASS=hand`, `SSH_ASKPASS_REQUIRE=force`. ssh asks every
+  question (a password, a passphrase, an OTP, a host key's "yes") through
+  askpass. hand-as-askpass asks the keeper; the keeper asks every window
+  that listens (`prompt`), and the first answer wins: the others put the
+  question away. With an agent or keys nothing is asked.
+- Why askpass and not a pty: a pty would make hand parse ssh's prompts out
+  of a byte stream; askpass hands over each question whole, with its kind
+  (`SSH_ASKPASS_PROMPT`), as ssh itself intends.
+- When ssh fails, its last line on stderr ("Permission denied
+  (publickey)") is the place's `detail`: the user sees ssh's own words.
+- `ControlMaster` is left to the user's ssh config: forcing it would share a
+  socket the user did not ask for.
 
 ### 7.4 Losing the network, and getting everything back
 
@@ -392,8 +399,12 @@ upgrades when it has no tabs (§7.8).
    checkpoints. hand's tabs become streams, closing a window keeps them, and a
    hand restart restores them. This works on all three OSes.
 2. **Disk.** State file and reboot restore.
-3. **Remote.** Bridge, `place` and `prompt`, the host chip, *New tab on…*,
-   OSC discovery, reconnect and skip-ahead.
+3. **Remote.** Built in the keeper: the bridge (`hand keep --stdio`),
+   places (`reach`, `leave`, `places`, askpass `prompt`s), relaying,
+   reconnect with backoff, resume by offset, a restarted place's new
+   `instance`, open at a place, and carrying places through an upgrade in
+   place (§14). To build in the window: the host chip, the prompt sheet,
+   *New tab on…*, in-band discovery, channels (forwards, the agent).
 4. **Many windows** in one hand, and moving tabs between them.
 5. **Install and update** a remote hand.
 
@@ -404,12 +415,16 @@ runs both ways.
 ## 13. Tests
 
 Built: toe's `thp_test` (every message, the spec's vector, fuzzing in both
-directions, decoder handover) and `paint_test` (`vt` snapshots, exact, on
-and off the alternate screen, 150 random streams). Also hand's `keep` suite
-(resume, checkpoints, handoff, the app) and `keep_robust` suite (`vt` for any
-terminal, hostile peers, stubborn programs and zombies, a stalled reader,
-upgrade in place on request, on a replaced binary, and refused by the dry
-run).
+directions, records that grow inside lists, decoder handover) and
+`paint_test` (`vt` snapshots, exact, on and off the alternate screen, 150
+random streams). Also hand's `keep` suite (resume, checkpoints, handoff,
+the app), `keep_robust` (`vt` for any terminal, hostile peers, stubborn
+programs and zombies, a stalled reader, upgrade in place on request, on a
+replaced binary, and refused by the dry run) and `keep_places` (relaying,
+history, keys, open/size/end at a place, a dropped link resumed exactly
+with late keys dropped, a restarted place, askpass right and wrong, handoff
+of a relayed tab, an upgrade carrying the link, throughput and latency
+through two keeper processes).
 
 Planned:
 
@@ -421,5 +436,48 @@ Planned:
   - kill-and-relaunch recovers the screen.
 - Real processes (`ctest keep_*`): start a keeper, run `printf` in a tab,
   kill hand, start hand, and compare screens.
-- Remote: a loopback "host" (`ssh` replaced by `hand keep --stdio` directly)
-  runs the same tests over the stdio path.
+- Remote: built as the `keep_places` suite (below).
+
+## 14. Places: how the keeper relays another computer's tabs
+
+Code: `core/keep_relay.{hpp,cpp}` (the relay, the bridge, askpass),
+`core/keep_wire.hpp` (the `x-hand-place` extension), `core/keep.cpp` (the
+keeper as the relay's host). Checked by `keep_places`
+(`src/cli/checks/keep_places.cpp`).
+
+```
+window ── handoff: the socket itself ── keeper here ── relay ── ssh ── hand keep --stdio ── keeper on dev ── pty
+                                         │ one socket pair per relayed tab
+                                         └ the keeper's end is the tab's "pty"
+```
+
+- **A relayed tab is a tab.** Each gets a socket pair. The keeper's end is
+  the tab's pty: read into its ring, written with keys, handed to a window
+  (THP §2.3) exactly like a pty. So rings, checkpoints, skip-ahead, handoff
+  and upgrade in place have no relay case; a window reading a dev tab reads
+  a local socket, as fast as a local tab.
+- **Hop by hop** (THP §11). The relay resumes dev by dev's offsets; this
+  keeper keeps its own copy. A hand restart needs no network. A dropped
+  link costs no redraw. When dev skips ahead, its `vt` snapshot arrives as
+  `RIS`, `CSI 3 J`, then the snapshot: the stream stays one stream.
+- **Flow.** dev's window is 4 MiB, acked every 1 MiB, and only for bytes
+  the tab's socket has taken: a window that reads slowly slows dev's sends,
+  never the keeper. A peer that sends past its window is dropped.
+- **The link drops.** Tabs stay. Keys typed meanwhile are dropped. A link
+  that was up retries with backoff (1, 2, 4 … 30 s); one that never came up
+  is `failed` until reached again (a wrong password must not loop). The
+  command gets EOF first, SIGTERM after 1 s, SIGKILL after 3 more.
+- **A new instance** (dev rebooted, or its keeper was restarted) ends the
+  old relayed tabs here and relays the new ones: ids are per instance.
+- **Upgrade in place.** The link to dev, its command's pid and stderr, and
+  every tab's socket ride through exec with the rest; dev never notices.
+- **Commands.** `hand keep --reach dev [-- CMD...]` (asks on this tty if
+  ssh needs it, waits until up or failed), `--leave dev`, `--status`.
+- **Measured** (Dev build, -O0, loopback): key to echo through both
+  keepers and the bridge ~50 µs; a 2.7 MB flood ~40 MB/s end to end, which
+  is far above any ssh link.
+
+Not yet: the window UI (chip, prompt sheet, *New tab on…*; today a new
+window adopts relayed tabs like any free tab, titled `dev · …`),
+in-band discovery, channels, Windows (needs a socket pair stand-in and
+CreateProcess for the command).

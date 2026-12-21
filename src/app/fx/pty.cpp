@@ -84,7 +84,7 @@ void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack)
 void kept_tabs(Sink out, std::string address) {
     App::KeptTabs k;
     for (const kept::Row& r : kept::list(address))
-        if (!r.shown) k.tabs.push_back({.id = r.id, .title = r.title, .cwd = r.cwd, .program = r.program});
+        if (!r.shown) k.tabs.push_back({.id = r.id, .title = r.title, .cwd = r.cwd, .program = r.program, .place = r.place});
     out.send(std::move(k));
 }
 

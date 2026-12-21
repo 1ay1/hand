@@ -701,6 +701,7 @@ App::Cmd App::update(Model& m, KeptTabs k) {
     const auto adopt = [&](Session& se, const msg::KeptTab& t, Launch l) {
         l.adopt = t.id;
         se.launch = std::move(l);
+        se.place = t.place;
         if (!t.title.empty()) se.title = t.title;
     };
     std::size_t i = 0;

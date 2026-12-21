@@ -512,6 +512,23 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         w.send(ext::Leave{.name = "dev4"});
         w.send(thp::Bye{});
         (void)until(none, {&w}, [] { return false; }, 100);
+        // the tab lives on at dev4 by design (leaving is not ending): end it
+        // there, so dev4's keeper has nothing left and lingers out
+        Win dv = hello(raddr, {});
+        const Step wait_dv = [&] {
+            (void)dv.conn.flush();
+            std::string b;
+            if (dv.conn.read_wait(b, 5) > 0) dv.in.feed(b);
+        };
+        (void)until(wait_dv, {&dv}, [&] { return dv.last<thp::Tabs>() != nullptr; }, 3000);
+        if (const auto* ts = dv.last<thp::Tabs>())
+            for (const auto& i : ts->list) dv.send(thp::End{.tab = thp::TabId{i.id}});
+        (void)until(wait_dv, {&dv}, [&] {
+            const auto* ts = dv.last<thp::Tabs>();
+            return ts != nullptr && ts->list.empty();
+        }, 5000);
+        dv.send(thp::Bye{});
+        (void)dv.conn.flush();
     }
 #endif
 }

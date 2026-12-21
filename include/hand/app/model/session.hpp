@@ -98,6 +98,7 @@ struct Session {
     std::shared_ptr<Term>   term;
     std::string             title = "hand";       ///< OSC 0/2
     std::string             name;                 ///< a name the user gave the tab ("" = automatic)
+    std::string             place;                ///< "": runs on this computer; else where (a keeper's place: "dev")
     double                  bell_at = -1.0;
     bool                    selecting = false;
     int                     mouse_button = -1;    ///< reported to the app while held

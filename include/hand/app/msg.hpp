@@ -56,7 +56,7 @@ struct Spawned { SessionId sid = kNoSession; std::optional<mayag::CoOwned<Pty>> 
 /// launch of the same program (empty pty: it did not start).
 struct SpareReady { std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; bool kept = false; };
 /// A tab the keeper holds that no window shows (tabs.keep): this window opens it.
-struct KeptTab { std::uint64_t id = 0; std::string title, cwd, program; };
+struct KeptTab { std::uint64_t id = 0; std::string title, cwd, program, place; };
 /// The keeper's free tabs, asked for at start: the last window's tabs, still running.
 struct KeptTabs { std::vector<KeptTab> tabs; };
 /// What runs in each tab now (the probe effect read it off the ptys).
