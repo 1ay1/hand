@@ -69,7 +69,7 @@ struct KeptTab { std::uint64_t id = 0; std::string title, cwd, program, place, a
 /// The keeper's free tabs, asked for at start: the last window's, still
 /// running. `place`: the free tabs at that place, asked for when a tab there
 /// opened (they come back with it: the far machine kept them).
-struct KeptTabs { std::vector<KeptTab> tabs; std::string place; };
+struct KeptTabs { std::vector<KeptTab> tabs; std::string place; std::string layout; };   ///< `layout`: the last window's (layout_kept.cpp)
 /// What runs in each tab now (the probe effect read it off the ptys).
 /// `remote`: the destination of an `ssh ...` in the foreground; `launched`:
 /// ssh is the tab's own program (no shell around it).

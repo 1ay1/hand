@@ -170,6 +170,12 @@ Session* closed_session(Model& m, SessionId sid);
 /// A keeper's tab into session `se` (its pty is taken over, as the program
 /// runs on): the last window's, a host's, one put away.
 void adopt_kept(Model& m, Session& se, const msg::KeptTab& t, Launch l);
+/// The window's tabs and splits, as the keeper keeps them (layout_kept.cpp).
+std::string window_layout(const Model& m);
+/// Free keeper tabs back where `blob` had them -- split, named, in order --
+/// taking them from `pool` (what is left: loose tabs). The first goes into
+/// the home tab when it waits empty (`home_free`). How many tabs it made.
+std::size_t restore_layout(Model& m, std::vector<msg::KeptTab>& pool, std::string_view blob, const Launch& first, bool home_free);
 /// Can pane `se` be put away (ctrl+shift+d)? Its program runs in a keeper
 /// that knows it; else why not, for the toast.
 std::string cannot_put_away(const Session& se);

@@ -791,18 +791,25 @@ App::Cmd App::update(Model& m, KeptTabs k) {
         if (home_free) home.launch = std::move(first);
         return {};
     }
+    const std::size_t n = k.tabs.size();
+    // the last window's tabs as it had them -- in order, split -- then any loose ones
+    const std::size_t laid = k.layout.empty() ? 0 : restore_layout(m, k.tabs, k.layout, *first, home_free);
+    const bool home_still_free = !m.at(0).pty && !m.at(0).launch;
     std::size_t i = 0;
-    if (home_free) adopt(home, k.tabs[i++], *first);
+    if (home_still_free && i < k.tabs.size()) adopt(m.at(0), k.tabs[i++], *first);
     for (; i < k.tabs.size(); ++i) {
         Session se = spawn_session(m, k.tabs[i].cwd);
         adopt(se, k.tabs[i], *first);
         (void)m.tabs.push_back(std::move(se));
     }
+    if (m.at(0).launch == std::nullopt && !m.at(0).pty && home_still_free) m.at(0).launch = std::move(first);
     fit(m);
-    const std::size_t n = k.tabs.size();
     m.toast.card = Toast{.title = n == 1 ? "your tab is back" : std::to_string(n) + " tabs are back",
-                         .body = "they kept running while hand was closed", .kind = Toast::Kind::info};
+                         .body = laid > 0 ? "as you left them, split and all \u00B7 they kept running while hand was closed"
+                                          : "they kept running while hand was closed",
+                         .kind = Toast::Kind::info};
     ++m.toast.serial;
+    m.layout_saved = k.layout;
     return {};
 }
 
@@ -900,6 +907,15 @@ App::Cmd App::update(Model& m, Second) {
         if (se.activity.size() > 20) se.activity.erase(se.activity.begin());
         se.bytes_sampled = se.bytes;
     });
+    // the window's tabs and splits to the keeper, when they changed: the next
+    // window puts them back as they were (layout_kept.cpp)
+    if (m.env.keeper && m.cfg.tabs_keep && !m.cfg.demo && !m.first_launch) {
+        std::string blob = window_layout(m);
+        if (blob != m.layout_saved && blob.find("k:") != std::string::npos) {
+            m.layout_saved = blob;
+            cmds.push_back(Cmd::run(fx::save_layout, m.env.keep_address, std::move(blob)));
+        }
+    }
     return Cmd::batch(std::move(cmds));
 }
 

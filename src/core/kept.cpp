@@ -206,7 +206,7 @@ std::optional<Taken> attach(std::uint64_t tab, int cols, int rows, std::uint64_t
     return take(std::move(*l), thp::TabId{tab}, cols, rows, have == kNothing ? thp::kNothing : have, why);
 }
 
-std::vector<Row> list(const std::string& address) {
+std::vector<Row> list(const std::string& address, std::map<std::string, std::string>* layouts) {
     std::vector<Row> out;
     ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
     if (!c.ok() || !send(c, thp::Hello{.who = "hand"})) return out;
@@ -214,6 +214,7 @@ std::vector<Row> list(const std::string& address) {
     bool records = true;
     (void)until(c, in, [&](const thp::Down& m) {
         if (const auto* h = std::get_if<thp::Hello>(&m)) records = keep::ext::writes_records(*h);
+        if (const auto* l = std::get_if<thp::Layout>(&m); l && layouts != nullptr) (*layouts)[l->who] = l->data.data;   // (sent before the listing)
         const auto* t = std::get_if<thp::Tabs>(&m);
         if (t == nullptr) return false;
         for (const thp::TabInfo& i : t->list)
@@ -224,6 +225,20 @@ std::vector<Row> list(const std::string& address) {
     }, &records);
     (void)send(c, thp::Bye{});
     return out;
+}
+
+bool save_layout(const std::string& address, const std::string& who, const std::string& data) {
+    ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
+    if (!c.ok()) return false;
+    std::string out = thp::encode(thp::Hello{.who = "hand layout"});
+    out += thp::encode(thp::Layout{.who = who, .data = {data}});
+    if (!c.send_all(out, 1000)) return false;
+    // its hello back: it has read ours, and the layout with it (an older
+    // keeper dropped what came after a reply it could not send)
+    thp::Decoder<thp::Down> in;
+    (void)until(c, in, [](const thp::Down& m) { return std::holds_alternative<thp::Hello>(m); }, nullptr, 1000);
+    (void)send(c, thp::Bye{});
+    return true;
 }
 
 bool reach(const std::string& place, const std::vector<std::string>& argv, const Want& w, std::string* why, int timeout_ms) {

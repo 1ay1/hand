@@ -34,6 +34,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <string>
 #include <thread>
 #include <variant>
@@ -425,6 +426,102 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});
             (void)pump_until(5000, [&] { return kept::list(addr4).empty(); });
             rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.cfg.shell_cli = self_exe(); mm.cfg.shell_args = {"--cat"}; }}});
+        }
+        {   // the last window's tabs come back as it had them: in order, split, named
+            std::vector<std::uint64_t> ids;
+            for (int n = 0; n < 3; ++n)
+                if (auto t = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = addr4})) {
+                    ids.push_back(t->tab);
+                    Pty p{t->pty};
+                }   // the window goes: they stay, free
+            const auto leaf = [&](std::uint64_t id) {
+                std::string a;
+                for (const char c : addr4) {
+                    static constexpr char kHex[] = "0123456789abcdef";
+                    a.push_back(kHex[static_cast<unsigned char>(c) >> 4]);
+                    a.push_back(kHex[static_cast<unsigned char>(c) & 15]);
+                }
+                return "k:" + a + ":" + std::to_string(id);
+            };
+            if (ids.size() == 3) {
+                // tab 1: "build", split side by side 30/70, its right pane focused; tab 2: one pane
+                const std::string blob = "hand-layout 1\nactive 0\ntab 6275696c64 0 " + leaf(ids[1]) + " ( a 0.300 " + leaf(ids[0]) + " " + leaf(ids[1]) +
+                                         " )\ntab - 0 " + leaf(ids[2]) + " " + leaf(ids[2]) + "\n";
+                ok(kept::save_layout(addr4, "hand window", blob), "keep: a window's layout goes to the keeper");
+                std::map<std::string, std::string> layouts;
+                (void)pump_until(3000, [&] {   // (the keeper serves the two links in its own order)
+                    layouts.clear();
+                    (void)kept::list(addr4, &layouts);
+                    return layouts["hand window"] == blob;
+                });
+                ok(layouts["hand window"] == blob, "keep: ...and the next window reads it back with the tabs");
+                if (layouts["hand window"] != blob) {
+                    std::printf("    (%zu layouts:", layouts.size());
+                    for (const auto& [w, d] : layouts) std::printf(" [%s] %zu bytes", w.c_str(), d.size());
+                    std::printf("; want %zu)\n", blob.size());
+                }
+                {   // a peer that says its piece and goes at once (no wait for an answer): it still counts
+                    ipc::Conn c = ipc::Conn::connect(addr4);
+                    (void)c.send_all(thp::encode(thp::Hello{.who = "hasty"}) + thp::encode(thp::Layout{.who = "hasty", .data = {"said"}}) +
+                                     thp::encode(thp::Bye{}));
+                }
+                std::map<std::string, std::string> l2;
+                ok(pump_until(3000, [&] {
+                       l2.clear();
+                       (void)kept::list(addr4, &l2);
+                       return l2.contains("hasty") && l2["hasty"] == "said";
+                   }),
+                   "keep: what a window said before it went still counts (its socket broke under the keeper's answer)");
+                const std::size_t before = rt.model().tab_count();
+                std::vector<hand::msg::KeptTab> free;
+                for (const std::uint64_t id : ids) free.push_back({.id = id, .title = "cat", .address = addr4});
+                std::reverse(free.begin(), free.end());   // (in whatever order the keeper lists them)
+                // as KeptTabs does at start (here beside the window's own tabs, not into its first)
+                rt.send(A::Msg{mayag::Edit<A::Model>{[free, blob, addr4](A::Model& mm) {
+                    Launch l;
+                    l.keep = true;
+                    l.keep_address = addr4;
+                    std::vector<hand::msg::KeptTab> pool = free;
+                    (void)hand::detail::restore_layout(mm, pool, blob, l, false);
+                }}});
+                const auto build = [&]() -> const hand::Session* {
+                    for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                        if (rt.model().at(i).name == "build") return &rt.model().at(i);
+                    return nullptr;
+                };
+                const hand::Session* bt = build();
+                const bool split = bt != nullptr && bt->panes.size() == 1 && !bt->layout.empty() && bt->layout.across &&
+                                   std::abs(bt->layout.ratio - 0.3f) < 0.01f;
+                ok(split && rt.model().tab_count() == before + 2,
+                   "keep: the last window's tabs come back as it had them -- the split at 30/70, its name, then the other tab");
+                const bool up = pump_until(10000, [&] {
+                    const hand::Session* s = build();
+                    return s != nullptr && s->pty && s->panes.size() == 1 && s->panes[0].pty;
+                });
+                ok(up && build()->kept_tab == ids[1], "keep: ...both panes the programs that kept running, the one that had the focus has it");
+                // what this window would give the next one: the same
+                rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) {
+                    for (std::size_t i = 0; i < mm.tab_count(); ++i)
+                        if (mm.at(i).name == "build") mm.layout_saved = hand::detail::window_layout(mm);
+                }}});
+                const std::string again = rt.model().layout_saved;
+                ok(again.find("tab 6275696c64 0 " + leaf(ids[1]) + " ( a 0.300 " + leaf(ids[0]) + " " + leaf(ids[1]) + " )") != std::string::npos,
+                   "keep: ...and this window's layout says the same");
+                if (!split) std::printf("    (tabs %zu -> %zu; build %d panes %zu)\n", before, rt.model().tab_count(), bt ? 1 : 0, bt ? bt->panes.size() : 0);
+                for (int guard = 0; guard < 4; ++guard)   // end them
+                    for (std::size_t i = 0; i < rt.model().tab_count(); ++i) {
+                        const hand::Session& se = rt.model().at(i);
+                        const bool ours = se.launch ? std::ranges::find(ids, se.launch->adopt) != ids.end()
+                                                    : se.kept && std::ranges::find(ids, se.kept_tab) != ids.end();
+                        if (ours) {
+                            rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});
+                            break;
+                        }
+                    }
+                rt.send(A::Msg{A::ClosedDue{0}});
+                (void)pump_until(5000, [&] { return kept::list(addr4).empty(); });
+                rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.layout_saved.clear(); }}});
+            }
         }
         {   // a tab the last window left (it closed, crashed, updated): the next one opens it
             auto t = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--lines", "3"}}, kept::Want{.address = addr4});

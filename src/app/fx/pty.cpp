@@ -16,6 +16,8 @@ namespace hand::fx {
 
 namespace {
 
+constexpr std::string_view kLayoutWho = "hand window";   ///< who the window's layout is kept as (layout_kept.cpp)
+
 struct Started { PtyRef pty; bool reflow_aware = false; std::string pack; std::string place, note; bool resumed = false;
                  std::uint64_t kept_tab = 0; std::string kept_address; };
 
@@ -137,12 +139,17 @@ void kept_tabs(Sink out, std::string address, std::string place) {
     App::KeptTabs k{.place = place};
     // this machine's keeper, and the one beside it (an old keeper's: tabs on
     // other machines, kept::places_address)
-    for (const std::string& a : {address, kept::beside(address)})
-        for (const kept::Row& r : kept::list(a))
+    for (const std::string& a : {address, kept::beside(address)}) {
+        std::map<std::string, std::string> layouts;
+        for (const kept::Row& r : kept::list(a, a == address ? &layouts : nullptr))
             if (!r.shown && (place.empty() || r.place == place))
                 k.tabs.push_back({.id = r.id, .title = r.title, .cwd = r.cwd, .program = r.program, .place = r.place, .address = a});
+        if (const auto it = layouts.find(std::string{kLayoutWho}); it != layouts.end()) k.layout = it->second;
+    }
     out.send(std::move(k));
 }
+
+void save_layout(std::string address, std::string blob) { (void)kept::save_layout(address, std::string{kLayoutWho}, blob); }
 
 void away_check(Sink out, msg::KeptTab t) {
     // just put away, it may still be ours a moment (the pty's detach is on its

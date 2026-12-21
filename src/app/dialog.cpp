@@ -31,6 +31,10 @@ App::Cmd save_and_quit(Model& m) {
             out.push_back(App::Cmd::run(fx::pty_checkpoint, se.pty.share(), se.kept_origin + (se.bytes - se.kept_base), se.term->pack()));
     });
     if (!m.cfg.demo) out.push_back(App::Cmd::run(fx::save_config, m.cfg, m.env.config_path));
+    // ...and the tabs and splits as they are now, for the next window
+    if (m.env.keeper && m.cfg.tabs_keep && !m.cfg.demo)
+        if (std::string blob = window_layout(m); blob != m.layout_saved && blob.find("k:") != std::string::npos)
+            out.push_back(App::Cmd::run(fx::save_layout, m.env.keep_address, std::move(blob)));
     out.push_back(App::Cmd::quit());   // in order: checkpoints and hand.vibe, then gone
     return App::Cmd::batch(std::move(out));
 }

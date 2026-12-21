@@ -871,8 +871,9 @@ struct Keeper::Impl final : Relay::Host {
         l.places = h.cap(ext::kCap).has_value();
         l.prompts = h.cap("x-hand-prompt").has_value();
         l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
-        l.send(listing());
+        // the windows' layouts first: a window reading up to the listing has them
         for (const auto& [who, blob] : layouts) l.send(Layout{.who = who, .data = {blob}});
+        l.send(listing());
         if (l.places) l.send(ext::Places{.list = relay->places()});
         if (l.prompts)
             for (const Question& q : questions) l.send(q.prompt);
@@ -1103,8 +1104,16 @@ struct Keeper::Impl final : Relay::Host {
                 l.close("it spoke before saying hello");
                 return;
             }
+            if (l.closed) {
+                // its socket broke under our answer: it said its piece and went
+                // (a layout, a detach, a take...). What it said still counts;
+                // nothing that wants an answer is served.
+                const bool said = std::holds_alternative<Layout>(*m) || std::holds_alternative<Detach>(*m) || std::holds_alternative<End>(*m) ||
+                                  std::holds_alternative<Checkpoint>(*m) || std::holds_alternative<Claim>(*m) ||
+                                  std::holds_alternative<ext::Take>(*m) || std::holds_alternative<ext::Leave>(*m);
+                if (!said || std::string_view{l.why == nullptr ? "" : l.why} != "its socket broke") return;
+            }
             std::visit([&](const auto& msg) { on(l, msg); }, *m);
-            if (l.closed) return;
         }
         if (l.in.bad()) l.close("it is not speaking THP");
     }

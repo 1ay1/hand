@@ -74,9 +74,13 @@ pid_t bridge_pid(const std::string& addr) {
     for (const auto& e : fs::directory_iterator("/proc", ec)) {
         const std::string name = e.path().filename().string();
         if (name.empty() || !std::ranges::all_of(name, [](char c) { return c >= '0' && c <= '9'; })) continue;
-        std::ifstream f(e.path() / "cmdline", std::ios::binary);
-        std::string cmd((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        if (cmd.find("--stdio") != std::string::npos && cmd.find(addr) != std::string::npos) return static_cast<pid_t>(std::stoi(name));
+        try {   // (one that ends while read throws: not there any more)
+            std::ifstream f(e.path() / "cmdline", std::ios::binary);
+            std::string cmd((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            if (cmd.find("--stdio") != std::string::npos && cmd.find(addr) != std::string::npos) return static_cast<pid_t>(std::stoi(name));
+        } catch (const std::exception&) {
+            continue;
+        }
     }
     return 0;
 }

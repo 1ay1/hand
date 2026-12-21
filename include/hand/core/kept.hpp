@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <map>
 
 namespace hand::kept {
 
@@ -61,7 +62,11 @@ struct Row {
     std::string place;    ///< "": this computer; else where it runs ("dev")
 };
 /// The keeper's tabs, without starting one (none running: empty).
-[[nodiscard]] std::vector<Row> list(const std::string& address = {});
+/// `layouts`: the windows' layouts the keeper holds, by who saved them.
+[[nodiscard]] std::vector<Row> list(const std::string& address = {}, std::map<std::string, std::string>* layouts = nullptr);
+/// Keep `data` in the keeper as `who`'s layout (THP layout): the next
+/// window reads it with list(). False: not sent.
+bool save_layout(const std::string& address, const std::string& who, const std::string& data);
 
 /// Have the keeper reach place `place` by `argv` (keep::ssh_recipe) and wait
 /// until it is up (true) or has failed (`why`: ssh's last words). Asks no

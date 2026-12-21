@@ -33,7 +33,7 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
         for (const Session& p : ct.tab.panes)
             if (p.pty) s.push_back(Sub::stream("pty." + std::to_string(p.sid.get()), fx::read_pty, p.pty.share(), p.sid));
     }
-    if (m.tab_count() > 1) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));   // activity sparklines
+    if (m.tab_count() > 1 || !m.tab().panes.empty()) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));   // activity sparklines; the layout kept
     // colors.pair: the desktop's light / dark, watched only while there is a pair to switch to
     if (m.cfg.scheme_pair >= 0 && m.env.watch_desktop) s.push_back(Sub::stream("desktop", fx::watch_desktop));
     // a dropped ssh tab reconnects by itself, on a schedule (the card counts down)

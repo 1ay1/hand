@@ -70,18 +70,24 @@ std::vector<ProcRow> procs() {
     for (const auto& e : fs::directory_iterator("/proc", ec)) {
         const std::string name = e.path().filename().string();
         if (name.empty() || !std::ranges::all_of(name, [](char c) { return c >= '0' && c <= '9'; })) continue;
-        std::ifstream st(e.path() / "stat");
-        std::string s((std::istreambuf_iterator<char>(st)), std::istreambuf_iterator<char>());
-        const auto rp = s.rfind(')');
-        if (rp == std::string::npos) continue;
-        ProcRow p{.pid = static_cast<pid_t>(std::stoi(name))};
-        int pp = 0;
-        char state = 0;
-        if (std::sscanf(s.c_str() + rp + 1, " %c %d", &state, &pp) != 2) continue;
-        p.ppid = static_cast<pid_t>(pp);
-        std::ifstream f(e.path() / "cmdline", std::ios::binary);
-        p.cmd.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        r.push_back(std::move(p));
+        // a process that ends while it is read fails the read (ESRCH), and
+        // libstdc++ throws for that: it is simply not there any more
+        try {
+            std::ifstream st(e.path() / "stat");
+            std::string s((std::istreambuf_iterator<char>(st)), std::istreambuf_iterator<char>());
+            const auto rp = s.rfind(')');
+            if (rp == std::string::npos) continue;
+            ProcRow p{.pid = static_cast<pid_t>(std::stoi(name))};
+            int pp = 0;
+            char state = 0;
+            if (std::sscanf(s.c_str() + rp + 1, " %c %d", &state, &pp) != 2) continue;
+            p.ppid = static_cast<pid_t>(pp);
+            std::ifstream f(e.path() / "cmdline", std::ios::binary);
+            p.cmd.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            r.push_back(std::move(p));
+        } catch (const std::exception&) {
+            continue;
+        }
     }
     return r;
 }

@@ -48,6 +48,7 @@ test, not claimed.
 | Two clients on a session fight silently | one window shows a tab; the other is told and offered **take back** | keep_places, live |
 | `ssh dev` then `tmux attach` -- by hand, every time | connecting to dev takes back its kept tabs; a lost link comes back by itself, the tab says so | live suite |
 | A job that finishes while detached tells nobody | the keeper notifies the desktop | keep suite |
+| Panes and windows are the multiplexer's; your terminal's own tabs and splits are lost on restart | the window's tabs and splits are kept by the keeper (THP `layout`, once a second when they change) and come back as they were -- order, names, 30/70 splits, the focused pane | keep suite "as it had them" |
 | Closing a pane is final | 8 s undo; **put away** keeps it running off-screen | keep suite |
 
 Fast, measured (Release, toe `reattach_test`): a busy tab -- 10k lines of

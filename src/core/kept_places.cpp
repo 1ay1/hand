@@ -164,8 +164,20 @@ bool take_back(const std::string& address, std::uint64_t tab) {
     if (!c.ok()) return false;
     std::string out = thp::encode(thp::Hello{.who = "hand take", .caps = {std::string{ext::kCap}}});
     out += thp::encode(ext::Take{.tab = tab});
-    out += thp::encode(thp::Bye{});
-    return c.send_all(out, 1000);
+    if (!c.send_all(out, 1000)) return false;
+    // its hello back: it has read the take too (see save_layout)
+    thp::Decoder<ext::Down> in;
+    std::string buf;
+    const auto by = Clock::now() + 1s;
+    bool heard = false;
+    while (!heard && Clock::now() < by && !in.bad()) {
+        buf.clear();
+        if (c.read_wait(buf, 100) < 0) break;
+        in.feed(buf);
+        while (auto m = in.next()) heard = heard || std::holds_alternative<thp::Hello>(*m);
+    }
+    (void)c.send_all(thp::encode(thp::Bye{}), 200);
+    return true;
 }
 
 }  // namespace hand::kept

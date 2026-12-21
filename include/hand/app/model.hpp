@@ -190,6 +190,7 @@ struct Model {
         std::uint64_t serial = 0;
     };
     std::vector<AwayTab>    away;
+    std::string             layout_saved;         ///< the layout the keeper has of this window (sent when it changes)
     // what floats over the terminal
     SettingsModel           settings;             ///< ctrl+,
     DialogModel             dialog;               ///< the one open question

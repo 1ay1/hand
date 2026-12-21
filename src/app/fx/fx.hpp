@@ -48,6 +48,8 @@ void pty_claim(mayag::CoOwned<Pty> pty);
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack);
 /// The keeper's tabs no window shows, as KeptTabs (none running: empty). A Cmd::task.
 void kept_tabs(Sink out, std::string address, std::string place);
+/// The window's layout to the keeper (THP layout). A Cmd::run.
+void save_layout(std::string address, std::string blob);
 /// A put-away tab, still running and free? As AwayBack (its title now). A Cmd::task.
 void away_check(Sink out, msg::KeptTab t);
 void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h);
