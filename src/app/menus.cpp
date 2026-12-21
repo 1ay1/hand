@@ -157,6 +157,15 @@ std::vector<Action> detail::menu_actions(const Model& m) {
         r.section = "KEPT ON " + se.place;
         out.push_back(std::move(r));
         out.push_back(rule());
+    } else if (se.remote && se.place.empty() && m.cfg.tabs_keep && m.cfg.ssh_keep_there && m.env.keeper &&
+               se.remote->command.empty() && se.remote->forwards.empty() && !m.ssh.not_there.contains(se.remote->alias)) {
+        // plain ssh, gone with this window: a tab kept there instead
+        if (const Host* h = m.ssh.book.find(se.remote->alias)) {
+            Action r = item("New tab kept on " + h->alias, "", App::ConnectHost{*h});
+            r.section = "SSH";
+            out.push_back(std::move(r));
+            out.push_back(rule());
+        }
     }
     Action a = item("Split right" + on, chord(m, "ctrl+shift+E", "\u2318D"), App::SplitPane{true});
     a.section = "PANE";

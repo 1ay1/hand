@@ -864,6 +864,17 @@ App::Cmd App::update(Model& m, Probed p) {
             // the book's entry when it has one (prod marks, the hosts page's counts)
             if (t.remote)
                 if (const Host* b = m.ssh.book.find(t.remote->alias)) t.remote = *b;
+            // `ssh dev` typed in a plain tab: it dies with this window, this
+            // machine's sleep or the network -- once a run, offer one kept there
+            if (t.remote && !t.launched && !s->remote && m.cfg.tabs_keep && m.cfg.ssh_keep_there && m.env.keeper &&
+                m.ssh.book.find(t.remote->alias) != nullptr && t.remote->command.empty() && t.remote->forwards.empty() &&
+                !m.ssh.not_there.contains(t.remote->alias) && m.ssh.offered.insert(t.remote->alias).second) {
+                m.ssh.offer = t.remote->alias;
+                m.toast.card = Toast{.title = "ssh " + t.remote->alias + " lives in this tab only",
+                                     .body = "kept on " + t.remote->alias + ", a tab outlives this window, a reboot here and the network",
+                                     .kind = Toast::Kind::info, .action = "keep on " + t.remote->alias};
+                ++m.toast.serial;
+            }
             s->remote = std::move(t.remote);
         }
     return {};

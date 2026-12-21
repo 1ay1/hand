@@ -10,6 +10,7 @@
 #include <mayag/widget/ssh_manager.hpp>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,10 @@ struct SshModel {
         double retry_at = -1.0;   ///< link clock of the keeper's next try (-1: none said)
     };
     std::map<std::string, PlaceLink> places;
+    /// `ssh dev` typed in a plain tab: once a run per host, a word offers a
+    /// tab kept on dev instead (`offer`: the host the toast's action opens).
+    std::set<std::string> offered;
+    std::string offer;
 };
 
 }  // namespace hand

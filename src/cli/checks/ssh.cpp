@@ -391,6 +391,26 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         ok(!hand::detail::taken_elsewhere(rt.model(), rt.model().tab()) && !rt.node_rect(dsl::node_id("place.take")).has_value(),
            "...enter takes it back: the card goes");
         if (const auto i = rt.model().tab_of(other)) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*i}}});
+        // `ssh dev` typed in a plain tab: once, a word offers a tab kept on dev
+        {
+            const auto cfg_was = rt.model().cfg;
+            const bool keeper_was = rt.model().env.keeper;
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.cfg.tabs_keep = mm.cfg.ssh_keep_there = true; mm.env.keeper = true; mm.ssh.offered.clear(); }}});
+            const hand::Host dev = rt.model().ssh.book.hosts[2];
+            const SessionId plain = rt.model().at(0).sid;   // the window's first tab: a plain local shell
+            rt.send(A::Msg{A::Probed{{hand::msg::TabProc{.sid = plain, .proc = "ssh", .remote = dev}}}});
+            const bool offered = rt.model().toast.card && rt.model().toast.card->action == "keep on " + dev.alias;
+            rt.send(A::Msg{A::Probed{{hand::msg::TabProc{.sid = plain, .proc = "fish"}}}});
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});
+            rt.send(A::Msg{A::Probed{{hand::msg::TabProc{.sid = plain, .proc = "ssh", .remote = dev}}}});
+            ok(offered && !rt.model().toast.card, "ssh " + dev.alias + " typed in a plain tab: a word offers a tab kept there -- once a run");
+            rt.send(A::Msg{A::Probed{{hand::msg::TabProc{.sid = plain, .proc = "fish"}}}});
+            rt.send(A::Msg{E{[cfg_was, keeper_was](A::Model& mm) {
+                mm.cfg = cfg_was;
+                mm.env.keeper = keeper_was;
+                mm.ssh.offer.clear();
+            }}});
+        }
         rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
         if (const auto i = rt.model().tab_of(kt)) rt.send(A::Msg{A::CloseTab{hand::TabIndex{*i}, hand::Confirm::given}});
         rt.send(A::Msg{A::ClosedDue{0}});

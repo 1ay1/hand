@@ -198,6 +198,13 @@ appear right after the current tab, in the remote host's colour.
    current one.
 4. **`hand dev`** from any shell opens a window on dev's tabs.
 
+*Built (1, simpler):* a plain `ssh dev` typed in a local tab is seen by the
+foreground probe; once a run per host, a word says **ssh dev lives in this
+tab only** with **keep on dev**, which opens a tab kept there (taking back a
+kept tab dev already has). The pane menu has *New tab kept on dev* for such
+a tab any time. Hosts with their own command or tunnels, or known not to
+have hand, are not offered. Built: ssh.cpp check "typed in a plain tab".
+
 ### 7.2 Looking local
 
 - A remote tab has the same strip, drag, split, arrange, menus, search,
