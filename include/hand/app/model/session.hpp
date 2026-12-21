@@ -171,6 +171,8 @@ struct Session {
     // tabs.keep: where this window stands in its kept tab's output (THP
     // offsets: kept_origin + bytes - kept_base), and the last checkpoint
     bool                    kept = false;         ///< the pty is a keeper tab's (core/kept.hpp)
+    std::uint64_t           kept_tab = 0;         ///< ...its id in the keeper (0: not known)
+    std::string             kept_address;         ///< ...and the keeper's address ("": this user's)
     std::uint64_t           kept_origin = 0;      ///< the tab offset of the kept pty's first byte here
     std::uint64_t           kept_base = 0;        ///< `bytes` when that byte came
     std::uint64_t           kept_saved = 0;       ///< `bytes` at the last checkpoint sent

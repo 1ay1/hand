@@ -115,6 +115,9 @@ App::Cmd App::update(Model& m, SelectTab st) {
 }
 
 App::Cmd App::update(Model& m, UndoClose) {
+    // whichever went last: a tab closed, or one put away
+    if (!m.away.empty() && (m.closed.empty() || m.away.back().serial > m.closed.back().serial))
+        return update(m, BringBack{m.away.back().serial});
     if (m.closed.empty()) {
         m.toast.card = Toast{.title = "nothing to bring back", .body = "a closed tab can be had back for " + std::to_string(Model::kUndoMs / 1000) + " s",
                              .kind = Toast::Kind::info};
@@ -145,6 +148,75 @@ std::vector<App::Cmd> detail::end_closed(Model& m, std::uint64_t serial) {
         return true;
     });
     return out;
+}
+
+std::string detail::cannot_put_away(const Session& se) {
+    if (se.page()) return "it is a page, not a shell";
+    if (!se.pty) return "its shell has not started yet";
+    if (!se.kept || se.kept_tab == 0) return "only a kept tab keeps running without a window (tabs.keep)";
+    return {};
+}
+
+/// Put away: the pane's pty goes (detached, not ended) and the pane with it,
+/// as a close would take it -- but the program runs on in its keeper, and
+/// the menu (and ctrl+shift+r) has it back, screen and all.
+App::Cmd App::update(Model& m, PutAway p) {
+    const auto t = m.tab_of(p.sid);
+    Session* se = m.session(p.sid);
+    if (!t || se == nullptr) return {};
+    if (const std::string why = cannot_put_away(*se); !why.empty()) {
+        m.toast.card = Toast{.title = "this tab can't be put away", .body = why, .kind = Toast::Kind::info};
+        ++m.toast.serial;
+        return {};
+    }
+    const std::string title = !se->name.empty() ? se->name : se->title;
+    m.away.push_back(Model::AwayTab{.id = se->kept_tab, .address = se->kept_address, .title = title, .place = se->place,
+                                    .serial = ++m.closed_serial});
+    if (m.away.size() > kMaxAway) m.away.erase(m.away.begin());   // still running: a new window has them back
+    const std::string where = se->place.empty() ? std::string{} : " on " + se->place;
+    std::vector<Cmd> out;
+    out.push_back(Cmd::run(fx::pty_let_go, std::exchange(se->pty, PtyRef{}).share()));
+    // without its pty, closing it ends nothing: the pane (or tab) just goes
+    if (m.at(*t).panes.empty() && m.tab_count() == 1) {
+        // the window's only tab: a fresh shell here takes its place, the window stays
+        (void)m.tabs.push_back(spawn_session(m, ""));
+        activate(m, 1);
+        out.push_back(update(m, CloseTab{TabIndex{0}, Confirm::given, true}));
+    } else {
+        out.push_back(update(m, ClosePane{p.sid, Confirm::given, true}));
+    }
+    m.toast.card = Toast{.title = "put away" + where + " \u00B7 " + (title.empty() ? "shell" : title),
+                         .body = "it keeps running \u00B7 ctrl+shift+r or the menu brings it back",
+                         .kind = Toast::Kind::info, .action = "bring back"};
+    ++m.toast.serial;
+    return Cmd::batch(std::move(out));
+}
+
+App::Cmd App::update(Model& m, BringBack b) {
+    const auto it = std::ranges::find(m.away, b.serial, &Model::AwayTab::serial);
+    if (it == m.away.end()) return {};
+    msg::KeptTab t{.id = it->id, .title = it->title, .place = it->place, .address = it->address};
+    m.away.erase(it);
+    if (m.toast.card && m.toast.card->action == "bring back") m.toast.card.reset();   // taken up: the offer goes
+    return Cmd::task(fx::away_check, std::move(t));
+}
+
+App::Cmd App::update(Model& m, AwayBack a) {
+    if (!a.alive) {   // it ended while away (exit, the host rebooted), or another window took it
+        m.toast.card = Toast{.title = (a.tab.title.empty() ? std::string{"the tab"} : a.tab.title) + " is not there any more",
+                             .body = "it ended while put away, or another window has it", .kind = Toast::Kind::info};
+        ++m.toast.serial;
+        return {};
+    }
+    Session se = spawn_session(m, "");
+    adopt_kept(m, se, a.tab, Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true, .keep_address = m.env.keep_address});
+    const std::size_t at = m.tabs.insert(m.active() + 1, std::move(se));
+    m.strip.switch_dir = 1;
+    activate(m, at);
+    m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+    m.ssh.manager.open = m.tab().hosts;
+    fit(m);
+    return SetTitle{m.tab().title};
 }
 
 Session* detail::closed_session(Model& m, SessionId sid) {

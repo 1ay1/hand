@@ -159,12 +159,20 @@ App::Cmd split_with(Model& m, Session ns, bool across);
 // ── closed tabs, held for an undo (src/app/tabs.cpp) ──
 /// How many closed tabs wait for an undo at once; one more ends the oldest.
 inline constexpr std::size_t kMaxClosed = 5;
+/// How many put-away tabs the menu lists (older ones still run: a new window has them back).
+inline constexpr std::size_t kMaxAway = 9;
 /// Held tabs end now -- `serial`'s, or (0) every one: their programs' ends,
 /// for the world lane (a pty's teardown may wait on its shell).
 std::vector<App::Cmd> end_closed(Model& m, std::uint64_t serial = 0);
 /// A held tab's session by id (a pane of one too), or nullptr: its output
 /// still lands on its screen while it waits.
 Session* closed_session(Model& m, SessionId sid);
+/// A keeper's tab into session `se` (its pty is taken over, as the program
+/// runs on): the last window's, a host's, one put away.
+void adopt_kept(Model& m, Session& se, const msg::KeptTab& t, Launch l);
+/// Can pane `se` be put away (ctrl+shift+d)? Its program runs in a keeper
+/// that knows it; else why not, for the toast.
+std::string cannot_put_away(const Session& se);
 
 // ── ssh (src/app/ssh.cpp) ──
 /// Where the host book comes from: ~/.ssh under the run's home, hosts.vibe

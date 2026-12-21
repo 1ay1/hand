@@ -64,6 +64,7 @@ struct App {
     using HintBackspace = msg::HintBackspace; using HintTyped = msg::HintTyped;
     using TabPress = msg::TabPress;     using TabDrag = msg::TabDrag;       using TabRelease = msg::TabRelease;
     using TabDragAt = msg::TabDragAt; using UndoClose = msg::UndoClose; using ClosedDue = msg::ClosedDue;
+    using PutAway = msg::PutAway;     using BringBack = msg::BringBack;   using AwayBack = msg::AwayBack;
     using DialogFocus = msg::DialogFocus;
     using Answer = msg::Answer;         using RememberToggle = msg::RememberToggle;
     using RequestQuit = msg::RequestQuit; using WindowAct = msg::WindowAct;
@@ -157,6 +158,9 @@ struct App {
     static Cmd update(Model& m, TabRelease);
     static Cmd update(Model& m, UndoClose);
     static Cmd update(Model& m, ClosedDue d);
+    static Cmd update(Model& m, PutAway p);
+    static Cmd update(Model& m, BringBack b);
+    static Cmd update(Model& m, AwayBack a);
     // PaneMsg (src/app/panes.cpp)
     static Cmd update(Model& m, SplitPane s);
     static Cmd update(Model& m, ClosePane c);

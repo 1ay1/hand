@@ -75,6 +75,8 @@ struct SpareShell {
     PtyRef                pty;      ///< the waiting shell, once it is up
     bool                  reflow_aware = false;
     bool                  kept = false;      ///< a keeper tab (ephemeral until a tab takes it)
+    std::uint64_t         kept_tab = 0;      ///< ...its id there, and the keeper's address
+    std::string           kept_address;
     bool                  warming = false;   ///< a warm effect is in flight
 };
 
@@ -176,6 +178,18 @@ struct Model {
     std::vector<ClosedTab>  closed;
     std::uint64_t           closed_serial = 0;
     static constexpr int    kUndoMs = 8000;
+    /// Tabs put away (ctrl+shift+d): gone from the window, still running in
+    /// their keeper -- here, or at their place. The menu lists them;
+    /// ctrl+shift+r brings back the last (closed or put away, whichever was
+    /// later: `serial` is closed_serial's). A new window brings back every
+    /// tab no window shows, these too.
+    struct AwayTab {
+        std::uint64_t id = 0;         ///< the keeper's tab
+        std::string   address;        ///< ...in the keeper at ("": this user's)
+        std::string   title, place;   ///< as it was; where it runs ("": here)
+        std::uint64_t serial = 0;
+    };
+    std::vector<AwayTab>    away;
     // what floats over the terminal
     SettingsModel           settings;             ///< ctrl+,
     DialogModel             dialog;               ///< the one open question

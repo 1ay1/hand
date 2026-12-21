@@ -632,6 +632,8 @@ App::Cmd App::drain(Model& m) {
                 se.starting = false;
                 se.kept_base = se.kept_saved = se.bytes;
                 se.kept = sp.kept;
+                se.kept_tab = sp.kept_tab;
+                se.kept_address = sp.kept_address;
                 se.kept_origin = 0;
                 if (se.term) se.term->set_prompt_protect(!sp.reflow_aware);
                 sp.launch.reset();
@@ -706,6 +708,10 @@ App::Cmd App::update(Model& m, Spawned s) {
     se.term->set_prompt_protect(!s.reflow_aware);
     se.kept_base = se.kept_saved = se.bytes;
     se.kept = s.kept;
+    se.kept_tab = s.kept_tab;
+    se.kept_address = std::move(s.kept_address);
+    if (se.kept_tab != 0)   // a put-away tab taken back another way (connecting to its host): not away any more
+        std::erase_if(m.away, [&](const Model::AwayTab& a) { return a.id == se.kept_tab && a.address == se.kept_address; });
     se.kept_origin = s.origin;
     if (!s.pack.empty()) {   // a kept tab whose start the keeper no longer holds: its screen, as it was
         (void)se.term->unpack(s.pack);
@@ -744,6 +750,8 @@ App::Cmd App::update(Model& m, SpareReady s) {
     m.spare.pty = PtyRef{std::move(*s.pty)};
     m.spare.reflow_aware = s.reflow_aware;
     m.spare.kept = s.kept;
+    m.spare.kept_tab = s.kept_tab;
+    m.spare.kept_address = std::move(s.kept_address);
     return {};
 }
 
@@ -751,19 +759,7 @@ App::Cmd App::update(Model& m, SpareReady s) {
 /// the last window's, still running -- come back, the first in the tab the
 /// window opened with; none: that tab starts its fresh shell now.
 App::Cmd App::update(Model& m, KeptTabs k) {
-    const auto adopt = [&](Session& se, const msg::KeptTab& t, Launch l) {
-        l.adopt = t.id;
-        l.keep_address = t.address;
-        l.place.clear();
-        l.ssh.reset();
-        se.launch = std::move(l);
-        se.place = t.place;
-        if (!t.title.empty()) se.title = t.title;
-        // a host's tab: the book's entry, so it is named for it and a new tab
-        // from it goes there too (ssh.follow)
-        if (!t.place.empty())
-            if (const Host* h = m.ssh.book.find(t.place)) se.remote = *h;
-    };
+    const auto adopt = [&](Session& se, const msg::KeptTab& t, Launch l) { adopt_kept(m, se, t, std::move(l)); };
     if (!k.place.empty()) {   // a tab at that host opened: the rest of its tabs come back beside it
         std::size_t n = 0;
         for (const msg::KeptTab& t : k.tabs) {
@@ -771,6 +767,8 @@ App::Cmd App::update(Model& m, KeptTabs k) {
             m.each_session([&](const Session& se) {
                 mine = mine || (se.launch && se.launch->adopt == t.id && se.launch->keep_address == t.address);
             });
+            // put away here on purpose: it stays away until asked for
+            mine = mine || std::ranges::any_of(m.away, [&](const Model::AwayTab& a) { return a.id == t.id && a.address == t.address; });
             if (mine) continue;
             Session se = spawn_session(m, "");
             Launch l{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true, .keep_address = m.env.keep_address};
@@ -806,6 +804,20 @@ App::Cmd App::update(Model& m, KeptTabs k) {
                          .body = "they kept running while hand was closed", .kind = Toast::Kind::info};
     ++m.toast.serial;
     return {};
+}
+
+void detail::adopt_kept(Model& m, Session& se, const msg::KeptTab& t, Launch l) {
+    l.adopt = t.id;
+    l.keep_address = t.address;
+    l.place.clear();
+    l.ssh.reset();
+    se.launch = std::move(l);
+    se.place = t.place;
+    if (!t.title.empty()) se.title = t.title;
+    // a host's tab: the book's entry, so it is named for it and a new tab
+    // from it goes there too (ssh.follow)
+    if (!t.place.empty())
+        if (const Host* h = m.ssh.book.find(t.place)) se.remote = *h;
 }
 
 App::Cmd App::probe_soon(Model& m) {

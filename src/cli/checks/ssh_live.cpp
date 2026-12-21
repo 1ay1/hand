@@ -415,6 +415,19 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                     rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
             type("echo P=$(pwd)=\r");
             ok(back && pump_until(8000, [&] { return shows("P=/tmp="); }), "keep there: ...the same shell, still in /tmp");
+            if (back) {   // put away: off this window, still running there; ctrl+shift+r has it back
+                rt.press_key(K::d, cs);
+                const bool free = at_place().empty() && pump_until(8000, [&] {
+                    for (const kept::Row& r : kept::list(kaddr))
+                        if (r.place == dest && !r.shown) return true;
+                    return false;
+                });
+                ok(free, "keep there: ctrl+shift+d puts the tab away: no window shows it, it runs on at " + dest);
+                rt.press_key(K::r, cs);
+                const bool again = free && pump_until(15000, [&] { return at_place().size() == 1 && rt.model().tab().place == dest && shows("P=/tmp="); });
+                type("echo AWAY_$((6*7))\r");
+                ok(again && pump_until(8000, [&] { return shows("AWAY_42"); }), "keep there: ...ctrl+shift+r brings it back, screen and shell as they were");
+            }
             // done: end them there, and this machine's keeper
             for (int guard = 0; guard < 6 && !at_place().empty(); ++guard) {
                 const SessionId s0 = at_place().front();

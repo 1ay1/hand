@@ -39,6 +39,8 @@ void pty_write(mayag::CoOwned<Pty> pty, std::string bytes);
 /// Let go of a closing tab's pty here, on the world lane: its teardown
 /// (closing the ConPTY, waiting on the shell) may take 250 ms.
 void pty_release(mayag::CoOwned<Pty> pty);
+/// ...a tab put away: the pty goes, the program stays in the keeper (Detach).
+void pty_let_go(mayag::CoOwned<Pty> pty);
 /// A spare shell became a tab: a keeper's no longer ends it with this window.
 void pty_claim(mayag::CoOwned<Pty> pty);
 /// The screen as of tab offset `at` (a toe pack) to the keeper, so a later
@@ -46,6 +48,8 @@ void pty_claim(mayag::CoOwned<Pty> pty);
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack);
 /// The keeper's tabs no window shows, as KeptTabs (none running: empty). A Cmd::task.
 void kept_tabs(Sink out, std::string address, std::string place);
+/// A put-away tab, still running and free? As AwayBack (its title now). A Cmd::task.
+void away_check(Sink out, msg::KeptTab t);
 void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h);
 /// What runs in each tab now: the foreground process, (want_cwd: the shell
 /// never sent OSC 7) the shell's folder, and (watch_ssh) the destination of

@@ -3,6 +3,7 @@
 //
 //   Msg ─┬─ ShellMsg     Output Exited Spawned SpareReady KeptTabs Probe Probed    a pty spoke
 //        ├─ TabMsg       NewTab CloseTab SelectTab StepTab MoveTab TabPress TabDrag TabDragAt TabRelease
+//        │               UndoClose ClosedDue PutAway BringBack AwayBack
 //        ├─ PaneMsg      SplitPane ClosePane FocusPane FocusDir ResizePane ZoomPane Divider*
 //        │               JoinTab MovePane SendPane BringTab BreakPane SwapPane RotatePanes EqualizePanes FlipSplit
 //        ├─ ClockMsg     Blink TextBlink PictureFrame Tick Clock ToastExpired HudExpired
@@ -55,10 +56,12 @@ struct Spawned { SessionId sid = kNoSession; std::optional<mayag::CoOwned<Pty>> 
                  bool kept = false; std::uint64_t origin = 0;   ///< a keeper tab, and the tab offset its first byte here has
                  std::string pack;   ///< a kept tab taken over: the screen it starts from (a toe pack; "": the prelude has it all)
                  std::string place;  ///< it runs at this place (Launch::place had)
-                 std::string note; bool resumed = false; };   ///< Launch::place not had: why (ssh runs here instead); `resumed`: a tab kept there, taken back (Launch::resume)
+                 std::string note; bool resumed = false;   ///< Launch::place not had: why (ssh runs here instead); `resumed`: a tab kept there, taken back (Launch::resume)
+                 std::uint64_t kept_tab = 0; std::string kept_address; };   ///< the keeper's tab and its address (put away: Session::kept_tab)
 /// The spare shell the warm effect started (Model::spare): for the next
 /// launch of the same program (empty pty: it did not start).
-struct SpareReady { std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; bool kept = false; };
+struct SpareReady { std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; bool kept = false;
+                    std::uint64_t kept_tab = 0; std::string kept_address; };
 /// A tab the keeper holds that no window shows (tabs.keep): this window opens it.
 /// `address`: the keeper holding it ("": this user's; else the one beside
 /// an old keeper, kept::beside, or HAND_KEEP_ADDRESS's).
@@ -94,7 +97,15 @@ struct TabRelease {};                                              ///< the drag
 struct UndoClose {};
 /// A closed tab's moment to come back is over: its program ends now.
 struct ClosedDue { std::uint64_t serial = 0; };
-using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, TabPress, TabDrag, TabDragAt, TabRelease, UndoClose, ClosedDue>;
+/// A kept pane goes from the window but keeps running in its keeper (here or
+/// at its place): ctrl+shift+d. The focused pane of a split, else the tab.
+struct PutAway { SessionId sid = kNoSession; };
+/// A put-away tab back into the window (Model::away): the menu, ctrl+shift+r.
+struct BringBack { std::uint64_t serial = 0; };
+/// ...the keeper said whether it still runs, free (fx::away_check).
+struct AwayBack { KeptTab tab; bool alive = false; };
+using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, TabPress, TabDrag, TabDragAt, TabRelease, UndoClose, ClosedDue,
+                            PutAway, BringBack, AwayBack>;
 
 // ── panes: a tab split into several shells ──────────────────────────────────────────────────────
 using Dir = hand::Dir;

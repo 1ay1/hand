@@ -305,6 +305,16 @@ last, and the other's keys were dropped.
 - Connecting to a host that kept tabs no window shows takes the first of
   them back instead of starting another shell; the rest come back beside it.
   The hosts page shows **◆ N kept there** on each such host.
+- **Put away** (ctrl+shift+d, or the menu) takes a kept tab -- here or on
+  dev -- off the window without ending it: the window lets go of its pty
+  (Detach), the program runs on in its keeper. The menu lists put-away tabs
+  under **PUT AWAY · STILL RUNNING**; a pick, or ctrl+shift+r (which brings
+  back whichever went last, closed or put away), takes it back with its
+  screen from the keeper. A tab that ended meanwhile says so instead of
+  starting a stranger shell. Putting away the only tab leaves a fresh shell.
+  A split puts away its focused pane, which comes back as a tab. Built:
+  `PutAway`/`BringBack`/`AwayBack` (src/app/tabs.cpp), checked in the keep
+  suite and live against a host.
 - Closing the window, or quitting hand, leaves dev's tabs running on dev. The
   next time hand opens, it reconnects to them.
 - *Disconnect dev* (on the strip menu) closes dev's tabs **here** and leaves

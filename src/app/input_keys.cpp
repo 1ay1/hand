@@ -87,7 +87,7 @@ static bool window_chord(const App::Model& m, const KeyEvent& k_in) {
     const KeyEvent k = mac && mac->key != Key::unknown ? *mac : k_in;
     const Mods md = k.mods;
     const bool cs = md.ctrl && md.shift && !md.alt && !md.super;
-    if (cs && (k.key == Key::t || k.key == Key::w || k.key == Key::r || k.key == Key::h || k.key == Key::tab || k.key == Key::left ||
+    if (cs && (k.key == Key::t || k.key == Key::w || k.key == Key::r || k.key == Key::d || k.key == Key::h || k.key == Key::tab || k.key == Key::left ||
                k.key == Key::right || k.key == Key::page_up || k.key == Key::page_down))
         return true;
     if (md.ctrl && !md.alt && !md.super && (k.key == Key::tab || k.key == Key::page_up || k.key == Key::page_down)) return true;
@@ -270,6 +270,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     if (k.key == Key::alt && m.tab_count() > 1 && !m.strip.show_numbers) return ModifierDown{Modifier::alt};
     if (cs && k.key == Key::t) return NewTab{};
     if (cs && k.key == Key::r) return UndoClose{};   // the tab just closed, back as it was
+    if (cs && k.key == Key::d && !se.page()) return PutAway{se.sid};   // the focused pane (else the tab) away, still running
     if (cs && k.key == Key::w) {   // the focused pane of a split tab, else the tab
         if (m.split()) return ClosePane{se.sid};
         return CloseTab{TabIndex{m.active()}};

@@ -15,6 +15,8 @@
 
 #include "suites.hpp"
 
+#include "../../app/detail.hpp"
+
 #include <hand/core/ipc.hpp>
 #include <hand/core/keep.hpp>
 #include <hand/core/kept.hpp>
@@ -322,6 +324,45 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
            "keep: ...ctrl+shift+r brings it back as it was, its screen and all");
         rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "back-again\r"; }}});
         ok(pump_until(5000, [&] { return text().find("back-again") != std::string::npos; }), "keep: ...the same program: it still echoes");
+        {   // put away: off the window, still running in the keeper; ctrl+shift+r has it back
+            const std::size_t open_now = rt.model().tab_count();
+            const std::uint64_t id = rt.model().tab().kept_tab;
+            rt.press_key(mayag::Key::d, mayag::Mods{.shift = true, .ctrl = true});
+            const bool off = id != 0 && rt.model().tab_count() == open_now - 1 && rt.model().away.size() == 1 && rt.model().away.back().id == id &&
+                             rt.model().toast.card && rt.model().toast.card->action == "bring back";
+            const bool free = pump_until(5000, [&] {
+                const auto r = kept::list(addr4);
+                return r.size() == 1 && r.front().id == id && !r.front().shown;
+            });
+            ok(off && free, "keep: ctrl+shift+d puts the tab away: off the strip, still running in the keeper, no window showing it");
+            if (!(off && free))
+                std::printf("    (id %llu tabs %zu->%zu away %zu rows %zu)\n", static_cast<unsigned long long>(id), open_now, rt.model().tab_count(),
+                            rt.model().away.size(), kept::list(addr4).size());
+            bool listed = false;   // the menu lists it, to be brought back
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.menu.open = true; mm.menu.kind = hand::MenuModel::Kind::pane; mm.menu.sid = mm.tab().sid; }}});
+            for (const auto& a : hand::detail::menu_actions(rt.model()))
+                listed = listed || (a.section.starts_with("PUT AWAY") && a.enabled);
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.menu.open = false; }}});
+            ok(listed, "keep: ...the menu lists it under PUT AWAY");
+            rt.press_key(mayag::Key::r, mayag::Mods{.shift = true, .ctrl = true});
+            const bool back = pump_until(10000, [&] {
+                const auto& m = rt.model();
+                return m.tab_count() == open_now && m.away.empty() && m.tab().pty && m.tab().kept && m.tab().kept_tab == id &&
+                       text().find("back-again") != std::string::npos;
+            });
+            ok(back, "keep: ...ctrl+shift+r brings it back: the same program, its screen from the keeper");
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "after-away\r"; }}});
+            ok(pump_until(5000, [&] { return text().find("after-away") != std::string::npos; }), "keep: ...and it answers as before");
+            for (std::size_t i = 0; i < rt.model().tab_count(); ++i)   // a tab of the window's own: nothing to keep it running
+                if (!rt.model().at(i).kept && !rt.model().at(i).page()) {
+                    const std::size_t n = rt.model().tab_count();
+                    rt.send(A::Msg{A::PutAway{rt.model().at(i).sid}});
+                    ok(rt.model().tab_count() == n && rt.model().away.empty() && rt.model().toast.card &&
+                           rt.model().toast.card->title == "this tab can't be put away",
+                       "keep: ...a tab not kept is not put away (it would end): a toast says why");
+                    break;
+                }
+        }
         rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
         rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});   // the moment passes
         ok(rt.model().closed.empty() && pump_until(5000, [&] { return kept::list(addr4).empty(); }),

@@ -14,22 +14,24 @@ namespace hand::fx {
 
 namespace {
 
-struct Started { PtyRef pty; bool reflow_aware = false; std::string pack; std::string place, note; bool resumed = false; };
+struct Started { PtyRef pty; bool reflow_aware = false; std::string pack; std::string place, note; bool resumed = false;
+                 std::uint64_t kept_tab = 0; std::string kept_address; };
 
 /// A keeper tab, taken over: empty when it could not be had (the caller
 /// then starts its own -- a tab that does not outlive the window beats none).
-Started take(std::optional<kept::Taken> t, bool reflow_aware) {
+Started take(std::optional<kept::Taken> t, bool reflow_aware, const std::string& address) {
     if (!t) return {};
     auto p = mayag::CoOwned<Pty>::make(t->pty);
     if (!p->ok()) return {};
-    return {PtyRef{std::move(p)}, reflow_aware, std::move(t->pack)};
+    return {.pty = PtyRef{std::move(p)}, .reflow_aware = reflow_aware, .pack = std::move(t->pack), .kept_tab = t->tab, .kept_address = address};
 }
 
 /// The Launch on a new pty: conhost and the shell's process, here and now
 /// (on the task this runs on, never the UI thread).
 Started start(Launch l, bool spare = false) {
     if (l.adopt != 0) {   // the last window's tab: its shell is already running
-        if (Started st = take(kept::attach(l.adopt, l.spec.cols, l.spec.rows, kept::kNothing, kept::Want{.address = l.keep_address}), false);
+        if (Started st = take(kept::attach(l.adopt, l.spec.cols, l.spec.rows, kept::kNothing, kept::Want{.address = l.keep_address}), false,
+                              l.keep_address);
             st.pty)
             return st;
         l.adopt = 0;   // gone meanwhile (or taken by another window): a fresh shell in its place
@@ -57,14 +59,14 @@ Started start(Launch l, bool spare = false) {
                 if (l.resume)
                     for (const kept::Row& r : kept::list(*keeper))
                         if (r.place == l.place && !r.shown)
-                            if (Started st = take(kept::attach(r.id, spec.cols, spec.rows, kept::kNothing, kept::Want{.address = *keeper}), false);
+                            if (Started st = take(kept::attach(r.id, spec.cols, spec.rows, kept::kNothing, kept::Want{.address = *keeper}), false, *keeper);
                                 st.pty) {
                                 st.place = l.place;
                                 st.resumed = true;
                                 return st;
                             }
                 Started st = take(kept::open(PtySpec{.cols = spec.cols, .rows = spec.rows, .cwd = spec.cwd},
-                                             kept::Want{.address = *keeper, .place = l.place}, &why), false);
+                                             kept::Want{.address = *keeper, .place = l.place}, &why), false, *keeper);
                 if (st.pty) {
                     st.place = l.place;
                     return st;
@@ -92,11 +94,11 @@ Started start(Launch l, bool spare = false) {
         reflow_aware = si.reflow_aware;
     }
     if (l.keep)
-        if (Started st = take(kept::open(spec, kept::Want{.address = l.keep_address, .ephemeral = spare}), reflow_aware); st.pty) {
+        if (Started st = take(kept::open(spec, kept::Want{.address = l.keep_address, .ephemeral = spare}), reflow_aware, l.keep_address); st.pty) {
             st.note = std::move(note);
             return st;
         }
-    return {PtyRef::make(spec), reflow_aware, {}, {}, std::move(note)};
+    return {.pty = PtyRef::make(spec), .reflow_aware = reflow_aware, .note = std::move(note)};
 }
 
 }  // namespace
@@ -104,7 +106,7 @@ Started start(Launch l, bool spare = false) {
 void spawn(Sink out, SessionId sid, Launch l) {
     Started st = start(std::move(l));
     App::Spawned s{.sid = sid, .reflow_aware = st.reflow_aware, .pack = std::move(st.pack), .place = std::move(st.place), .note = std::move(st.note),
-                   .resumed = st.resumed};
+                   .resumed = st.resumed, .kept_tab = st.kept_tab, .kept_address = std::move(st.kept_address)};
     if (st.pty) {
         s.kept = st.pty->is_kept();
         s.origin = st.pty->origin();
@@ -114,8 +116,8 @@ void spawn(Sink out, SessionId sid, Launch l) {
 }
 
 void warm(Sink out, Launch l) {
-    const Started st = start(std::move(l), true);
-    App::SpareReady s{.reflow_aware = st.reflow_aware};
+    Started st = start(std::move(l), true);
+    App::SpareReady s{.reflow_aware = st.reflow_aware, .kept_tab = st.kept_tab, .kept_address = std::move(st.kept_address)};
     if (st.pty) {
         s.kept = st.pty->is_kept();
         s.pty = st.pty.share();
@@ -125,6 +127,7 @@ void warm(Sink out, Launch l) {
 
 void pty_write(mayag::CoOwned<Pty> pty, std::string bytes) { pty->write(bytes); }
 void pty_release(mayag::CoOwned<Pty> pty) { pty->end(); }   // closed, not detached; the parameter's destructor is the work
+void pty_let_go(mayag::CoOwned<Pty>) {}   // put away, not closed: the destructor detaches and the program stays in the keeper
 void pty_claim(mayag::CoOwned<Pty> pty) { pty->claim(); }
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) { pty->checkpoint(at, std::move(pack)); }
 
@@ -137,6 +140,16 @@ void kept_tabs(Sink out, std::string address, std::string place) {
             if (!r.shown && (place.empty() || r.place == place))
                 k.tabs.push_back({.id = r.id, .title = r.title, .cwd = r.cwd, .program = r.program, .place = r.place, .address = a});
     out.send(std::move(k));
+}
+
+void away_check(Sink out, msg::KeptTab t) {
+    bool alive = false;
+    for (const kept::Row& r : kept::list(t.address))
+        if (r.id == t.id && !r.shown) {
+            alive = true;
+            if (!r.title.empty()) t.title = r.title;
+        }
+    out.send(App::AwayBack{.tab = std::move(t), .alive = alive});
 }
 
 void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h) {

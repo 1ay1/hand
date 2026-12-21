@@ -41,6 +41,28 @@ Action item(std::string label, std::string keys, msg::Any act, bool enabled = tr
 }
 Action rule() { return Action{.separator = true}; }
 
+/// The tabs put away (newest first), each brought back by a pick: a section of its own.
+void away_items(const Model& m, std::vector<Action>& out) {
+    if (m.away.empty()) return;
+    bool first = true;
+    for (auto it = m.away.rbegin(); it != m.away.rend(); ++it) {
+        std::string label = it->title.empty() ? std::string{"shell"} : it->title;
+        if (label.size() > 32) label = label.substr(0, 31) + "\u2026";
+        if (!it->place.empty()) label += " \u00b7 on " + it->place;
+        Action a = item(label, first ? chord(m, "ctrl+shift+R", "\u2303\u21e7R") : "", App::BringBack{it->serial});
+        if (first) a.section = "PUT AWAY \u00b7 STILL RUNNING";
+        first = false;
+        out.push_back(std::move(a));
+    }
+    out.push_back(rule());
+}
+
+/// "Put away": only a kept pane can (its program outlives the window); else no entry.
+void put_away_item(const Model& m, const Session& se, bool front, std::vector<Action>& out) {
+    if (cannot_put_away(se).empty())
+        out.push_back(item("Put away \u00b7 keeps running", front ? chord(m, "ctrl+shift+D", "\u2303\u21e7D") : "", App::PutAway{se.sid}));
+}
+
 /// Run one message of a table, as the update seam would (minus its drain: the seam does that).
 App::Cmd run(Model& m, msg::Any a) {
     return std::visit([&](auto&& domain) -> App::Cmd {
@@ -105,6 +127,8 @@ std::vector<Action> detail::menu_actions(const Model& m) {
         if (!m.closed.empty()) out.push_back(item("Bring back the tab just closed", chord(m, "ctrl+shift+R", "\u2303\u21e7R"), App::UndoClose{}));
         if (front && m.split()) out.push_back(item("Arrange panes\u2026", chord(m, "ctrl+shift+A", "\u2318\u21e7A"), App::ToggleArrange{}));
         out.push_back(rule());
+        away_items(m, out);
+        if (m.at(i).panes.empty()) put_away_item(m, m.at(i), front, out);
         Action close = item("Close tab", front ? chord(m, "ctrl+shift+W", "\u2318W") : "", App::CloseTab{TabIndex{i}});
         close.danger = true;
         out.push_back(std::move(close));
@@ -162,6 +186,8 @@ std::vector<Action> detail::menu_actions(const Model& m) {
     out.push_back(rule());
     out.push_back(item("Hosts\u2026", chord(m, "ctrl+shift+H", "\u2303\u21e7H"), App::ToggleHosts{}));
     out.push_back(rule());
+    away_items(m, out);
+    put_away_item(m, se, true, out);
     Action close = split ? item("Close pane", chord(m, "ctrl+shift+W", "\u2318W"), App::ClosePane{se.sid})
                          : item("Close tab", chord(m, "ctrl+shift+W", "\u2318W"), App::CloseTab{TabIndex{m.active()}});
     close.danger = true;
