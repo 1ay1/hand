@@ -916,6 +916,9 @@ std::string proc_name(pid_t pid) {
     return name;
 }
 
+// another process's cwd is in its PEB: not worth reading for a tab title
+std::string proc_cwd(pid_t /*pid*/) { return {}; }
+
 void spawn_detached(const std::vector<std::string>& argv) {
     if (argv.empty() || argv[0].empty()) return;
     std::string cmd;

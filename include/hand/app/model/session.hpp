@@ -158,6 +158,7 @@ struct Session {
     std::vector<float>      activity;             ///< output rate, one sample a second
     // what runs in it, as the last probe found (Probe / Probed)
     std::string             proc;                 ///< the foreground process ("fish", "nvim")
+    std::string             proc_cwd;             ///< the shell's folder by the OS, for when it never said (no OSC 7 yet)
     double                  opened_at = 0.0;      ///< the tab's own entrance animation
     // snapshot cache: a pure function of the term and the decorations, keyed
     mutable std::shared_ptr<const mayag::dsl::TermGrid> grid;   // memo: equals recomputing it

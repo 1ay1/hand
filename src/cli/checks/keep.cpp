@@ -28,17 +28,41 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <thread>
 #include <variant>
 #include <vector>
 
+#if !MAYAG_OS_WINDOWS
+#include <cerrno>
+#include <csignal>
+#endif
+
 namespace hand::cli::checks {
 
 namespace {
 
 namespace thp = toe::thp;
+
+/// A test keeper's lock and log stay beside the user's own keeper once it
+/// ends (its address is keep-test-NAME-PID): those of runs that are gone go.
+void sweep_test_files() {
+#if !MAYAG_OS_WINDOWS
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path{ipc::keep_address("x")}.parent_path();
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator{dir, ec}) {
+        const std::string n = e.path().filename().string();
+        if (!n.starts_with("keep-test-")) continue;
+        const std::size_t sock = n.find(".sock"), dash = n.rfind('-', sock);
+        if (sock == std::string::npos || dash == std::string::npos) continue;
+        const long pid = std::strtol(n.c_str() + dash + 1, nullptr, 10);
+        if (pid > 0 && ::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) fs::remove(e.path(), ec);
+    }
+#endif
+}
 
 /// One window's end of a link, for the test.
 struct Window {
@@ -103,6 +127,7 @@ std::vector<std::string> lines(int n) { return {self_exe(), "--lines", std::to_s
 }  // namespace
 
 void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
+    sweep_test_files();
     const std::string addr = address("a");
     keep::Keeper k{keep::Options{.address = addr, .linger_ms = -1}};
     ok(k.ok(), "keep: the keeper listens on a private local address");
@@ -331,6 +356,20 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             }
             const auto now_rows = kept::list(addr4);
             ok(now_rows.size() == 1 && now_rows.front().shown, "keep: ...and is shown by it now");
+#if MAYAG_OS_LINUX || MAYAG_OS_APPLE
+            {   // its program never said where it is (no OSC 7): the OS does, so a
+                // folder-titled tab says the folder, as one of the window's own would
+                rt.send(A::Msg{A::Probe{}});
+                const bool where = pump_until(5000, [&] {
+                    const hand::Session* se = adopted();
+                    return se != nullptr && !se->proc_cwd.empty();
+                });
+                const hand::Session* se = adopted();
+                std::error_code ec;
+                ok(where && std::filesystem::is_directory(se->proc_cwd, ec),
+                   "keep: ...its folder is known though the program never said it (tab titles, new tabs there)");
+            }
+#endif
             for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                 if (rt.model().at(i).kept) {
                     rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});

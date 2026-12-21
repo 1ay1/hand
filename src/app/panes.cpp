@@ -251,7 +251,7 @@ App::Cmd App::update(Model& m, SplitPane s) {
         return {};
     }
     if (tab.zoomed) tab.zoomed = false;
-    const std::string cwd = tab.term->cwd();   // the new pane opens where you are
+    const std::string cwd = cwd_of(tab);   // the new pane opens where you are
     Session ns = spawn_session(m, cwd);
     const SessionId old = tab.sid, fresh = ns.sid;
     // the focused leaf becomes a split: the old pane first, the new one after it

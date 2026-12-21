@@ -737,7 +737,9 @@ App::Cmd App::update(Model& m, Probe) {
     if (m.cfg.demo) return {};
     std::vector<fx::ProbeTab> tabs;
     m.each_session([&](const Session& se) {
-        fx::ProbeTab t{.sid = se.sid, .was = se.proc};
+        fx::ProbeTab t{.sid = se.sid, .was = se.proc, .was_cwd = se.proc_cwd};
+        // a relayed tab's pid is another computer's
+        t.want_cwd = se.place.empty() && se.term && se.term->cwd().empty();
         if (se.pty) t.pty = se.pty.share();
         tabs.push_back(std::move(t));
     });
@@ -746,7 +748,10 @@ App::Cmd App::update(Model& m, Probe) {
 
 App::Cmd App::update(Model& m, Probed p) {
     for (auto& t : p.tabs)
-        if (Session* s = m.session(t.sid)) s->proc = std::move(t.proc);
+        if (Session* s = m.session(t.sid)) {
+            s->proc = std::move(t.proc);
+            s->proc_cwd = std::move(t.cwd);
+        }
     return {};
 }
 

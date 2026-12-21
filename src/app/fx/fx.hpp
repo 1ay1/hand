@@ -46,9 +46,15 @@ void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack)
 /// The keeper's tabs no window shows, as KeptTabs (none running: empty). A Cmd::task.
 void kept_tabs(Sink out, std::string address);
 void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h);
-/// What runs in each tab now: the foreground process. One Probed, only when
+/// What runs in each tab now: the foreground process, and (want_cwd: the
+/// shell never sent OSC 7) the shell's folder. One Probed, only when
 /// something changed.
-struct ProbeTab { SessionId sid; std::optional<mayag::CoOwned<Pty>> pty; std::string was; };
+struct ProbeTab {
+    SessionId sid;
+    std::optional<mayag::CoOwned<Pty>> pty;
+    std::string was, was_cwd;
+    bool want_cwd = false;
+};
 std::optional<App::Msg> probe(std::vector<ProbeTab> tabs);
 /// The pty reader: a background stream for as long as the shell lives.
 /// Coalesces bursts (cat of a big file) into one Output per wakeup, and keeps

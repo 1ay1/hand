@@ -330,6 +330,23 @@ std::string proc_name(pid_t pid) {
 #endif
 }
 
+std::string proc_cwd(pid_t pid) {
+    if (pid <= 0) return {};
+#if MAYAG_OS_APPLE
+    proc_vnodepathinfo vi{};
+    if (::proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &vi, sizeof vi) != static_cast<int>(sizeof vi)) return {};
+    return vi.pvi_cdir.vip_path;
+#elif MAYAG_OS_LINUX
+    char buf[4096];
+    const std::string link = "/proc/" + std::to_string(pid) + "/cwd";
+    const ssize_t n = ::readlink(link.c_str(), buf, sizeof buf);
+    if (n <= 0 || static_cast<std::size_t>(n) >= sizeof buf) return {};
+    return std::string{buf, static_cast<std::size_t>(n)};
+#else
+    return {};
+#endif
+}
+
 void spawn_detached(const std::vector<std::string>& argv) {
     if (argv.empty() || argv[0].empty()) return;
     const pid_t pid = ::fork();

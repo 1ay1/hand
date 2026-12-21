@@ -29,6 +29,11 @@ bool in_strip(const Model& m, Vec2 p) { return in_strip(m, p.y); }
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se) { return se.proc; }
 
+std::string cwd_of(const Session& se) {
+    std::string c = se.term ? se.term->cwd() : std::string{};
+    return c.empty() ? se.proc_cwd : c;
+}
+
 const Session* terminal_of(const Model&, const Session& se) { return se.page() ? nullptr : &se; }
 Session* terminal_of(Model&, Session& se) { return se.page() ? nullptr : &se; }
 

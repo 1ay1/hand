@@ -98,6 +98,9 @@ const Session* terminal_of(const Model& m, const Session& se);
 Session* terminal_of(Model& m, Session& se);
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se);
+/// Where a session's shell is: what it said (OSC 7), else what the OS says
+/// (a shell without hand's integration, or a kept tab's screen from before).
+std::string cwd_of(const Session& se);
 /// The minimap maps the normal screen's history: a full-screen app (the
 /// alternate screen: vim, htop, cmatrix) owns the whole window and gets none.
 /// The command whose output is under the top of the view, when the sticky header applies.

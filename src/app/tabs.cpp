@@ -22,7 +22,7 @@ using namespace mayag::dsl;
 using namespace hand::detail;
 
 App::Cmd App::update(Model& m, NewTab) {
-    const std::string cwd = m.tab().term ? m.tab().term->cwd() : std::string{};   // the new tab opens where you are
+    const std::string cwd = cwd_of(m.tab());   // the new tab opens where you are
     const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
     const std::size_t i = m.tabs.push_back(spawn_session(m, cwd));
     m.strip.switch_dir = 1;

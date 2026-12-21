@@ -60,7 +60,7 @@ struct KeptTab { std::uint64_t id = 0; std::string title, cwd, program, place; }
 /// The keeper's free tabs, asked for at start: the last window's tabs, still running.
 struct KeptTabs { std::vector<KeptTab> tabs; };
 /// What runs in each tab now (the probe effect read it off the ptys).
-struct TabProc { SessionId sid = kNoSession; std::string proc; };
+struct TabProc { SessionId sid = kNoSession; std::string proc, cwd; };
 struct Probe {};                                                   ///< ask the ptys what runs in them
 struct Probed { std::vector<TabProc> tabs; };                      ///< ...and they answered (only on a change)
 struct ResizeSettle {};                                            ///< a grid size may have held long enough to reach its pty

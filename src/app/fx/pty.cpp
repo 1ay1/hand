@@ -100,8 +100,12 @@ std::optional<App::Msg> probe(std::vector<ProbeTab> tabs) {
         if (t.pty) {
             const pid_t pg = pty_foreground((*t.pty)->fd());
             tp.proc = pg > 0 ? proc_name(pg) : t.was;
+            if (t.want_cwd) {   // the shell never said where it is: ask the OS
+                tp.cwd = proc_cwd((*t.pty)->pid());
+                if (tp.cwd.empty()) tp.cwd = t.was_cwd;
+            }
         }
-        changed = changed || tp.proc != t.was;
+        changed = changed || tp.proc != t.was || tp.cwd != t.was_cwd;
         out.tabs.push_back(std::move(tp));
     }
     if (!changed) return std::nullopt;   // the common case: nothing to fold

@@ -49,7 +49,7 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         return ti;
     }
     const std::string proc = fg_process(se);
-    const std::string cwd = se.term ? se.term->cwd() : std::string{};
+    const std::string cwd = cwd_of(se);
     // the last command that ran: going now, or how it ended
     std::optional<Term::Command> last;
     if (se.term) {

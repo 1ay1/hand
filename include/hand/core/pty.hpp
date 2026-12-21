@@ -186,6 +186,9 @@ int pty_reap(pid_t pid);
 [[nodiscard]] pid_t pty_foreground(int fd);
 /// A process's short name ("fish", "nvim"); "" when it is gone.
 [[nodiscard]] std::string proc_name(pid_t pid);
+/// A process's working directory ("/home/u/src"); "" when it is gone or the
+/// OS will not say (Windows).
+[[nodiscard]] std::string proc_cwd(pid_t pid);
 
 /// In a fork child, before exec: every signal disposition default, nothing
 /// blocked (ignored signals survive exec; a child must not inherit hand's).
