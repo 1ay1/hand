@@ -92,6 +92,13 @@ std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
         if (c.node == part_id(bar, tab_part_window + 2)) return RequestQuit{};
     }
     if (c.node == part_id("tabs", part_inc) || (c.node == node_id("tabs") && c.count == 2 && m.cfg.decorations)) return NewTab{};
+    if (c.node == part_id("tabs", part_menu)) return ToggleHosts{};   // the ⌄ beside +: somewhere else
+    // a dropped ssh tab's card
+    if (c.node == node_id("ssh.reconnect")) return Reconnect{};
+    if (c.node == node_id("ssh.close")) {
+        if (m.split()) return ClosePane{m.tab().sid, Confirm::given};
+        return CloseTab{TabIndex{m.active()}, Confirm::given};
+    }
     if (m.dialog.ask.has_value()) {
         for (std::size_t i = 0; i < 3; ++i) if (c.node == part_id("ask", i)) return Answer::choose(i);
         if (c.node == part_id("ask", 100)) return RememberToggle{};

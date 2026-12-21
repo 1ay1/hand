@@ -4,8 +4,20 @@
 # FIXTURE or the process entry point, never app behaviour.
 
 # The --emit-red / --cat-v fixtures hand runs as a child to test its own pty:
-# they talk to the console the child got (a Windows console mode vs termios).
-src/cli/fixtures.cpp: 3
+# they talk to the console the child got (a Windows console mode vs termios);
+# --stubborn ignores SIGHUP (POSIX signals), --fake-ssh stands in for ssh
+# over a unix socket (the keeper's places are POSIX-only for now).
+src/cli/fixtures.cpp: 5
+
+# The keeper's robustness checks: a program that ignores SIGHUP, the pid the
+# handoff names, and a real keeper process upgraded in place by SIGUSR2 --
+# signals and exec, which Windows does not have (its keeper is tested apart).
+src/cli/checks/keep_robust.cpp: 4
+
+# The keeper's places (another computer's tabs over ssh): POSIX only for now
+# (a socket pair per tab, fork+exec of ssh); the link-drop check finds the
+# bridge process in /proc and kills it, as a dying network would.
+src/cli/checks/keep_places.cpp: 4
 
 # The pty self-test: on Windows the child is hand's own --emit-red (conhost
 # re-renders shell output); POSIX-only checks of signals inherited across exec.

@@ -49,5 +49,6 @@ void config_roundtrip(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< hand.vib
 void keep(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< the keeper: tabs outlive their window, resume exactly
 void keep_robust(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ...and nothing a peer or a program does takes it down; upgrades in place
 void keep_places(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ...and relays other computers' tabs as its own (THP §11)
+void ssh(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ssh: the book, the hosts page, ssh tabs, reconnecting, following a host
 
 }  // namespace hand::cli::checks

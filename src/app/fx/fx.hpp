@@ -9,9 +9,10 @@
 // the OS anything (tests/purity.cmake); each is a plain function of its
 // arguments, so the runtime can run it after the step that asked.
 //
-//   pty.cpp     spawn a shell, write, resize, probe what runs in a tab
-//   store.cpp   hand.vibe: save
+//   pty.cpp     spawn a shell / ssh, write, resize, probe what runs in a tab
+//   store.cpp   hand.vibe and hosts.vibe: save, load, the host book
 //   os.cpp      open a link, notify
+//   ssh.cpp     a host's link (up, its round trip), the ports tunnels hold
 
 #include <hand/app.hpp>
 #include <hand/core/proc.hpp>
@@ -46,14 +47,18 @@ void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack)
 /// The keeper's tabs no window shows, as KeptTabs (none running: empty). A Cmd::task.
 void kept_tabs(Sink out, std::string address);
 void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h);
-/// What runs in each tab now: the foreground process, and (want_cwd: the
-/// shell never sent OSC 7) the shell's folder. One Probed, only when
-/// something changed.
+/// What runs in each tab now: the foreground process, (want_cwd: the shell
+/// never sent OSC 7) the shell's folder, and (watch_ssh) the destination of
+/// an `ssh ...` running there -- `launched` when ssh IS the tab's program
+/// (a kept ssh tab a new window adopted). One Probed, only when something
+/// changed.
 struct ProbeTab {
     SessionId sid;
     std::optional<mayag::CoOwned<Pty>> pty;
     std::string was, was_cwd;
     bool want_cwd = false;
+    bool watch_ssh = false;
+    bool had_remote = false;
 };
 std::optional<App::Msg> probe(std::vector<ProbeTab> tabs);
 /// The pty reader: a background stream for as long as the shell lives.
@@ -65,8 +70,26 @@ std::optional<App::Msg> probe(std::vector<ProbeTab> tabs);
 /// ctrl-C behind seconds of queued output.
 void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId sid);
 
-// ── hand.vibe (src/app/fx/store.cpp) ───────────────────────────────────────
+// ── hand.vibe and hosts.vibe (src/app/fx/store.cpp) ───────────────────────
 void save_config(Config c, std::string path);
+/// The host book, read fresh (~/.ssh/config may have changed); with PuTTY and
+/// MobaXterm's sessions too when `imports`.
+App::Msg load_hosts(HostSources s, bool imports);
+void record_use(HostSources s, Host h, std::int64_t now_s);
+void set_pinned(HostSources s, Host h, bool pinned);
+void save_host(HostSources s, Host h, std::string old_alias);
+void remove_host(HostSources s, std::string alias);
+void save_folder(HostSources s, Folder f, std::string old_name);
+void remove_folder(HostSources s, std::string name);
+
+// ── ssh (src/app/fx/ssh.cpp) ───────────────────────────────────────────────
+/// The host's link: its shared connection up, then one timed round trip
+/// (LinkProbed: up + rtt, or down + why). A Cmd::task: it may wait on ssh.
+void probe_link(Sink out, Host h, HostBook book);
+/// ...the same, returned (the self-test calls it directly).
+App::LinkProbed probe_link_now(const Host& h, const HostBook& book);
+/// Every listening TCP port and who holds it (the page's live tunnels).
+void tunnel_scan(Sink out);
 
 // ── the desktop (src/app/fx/os.cpp) ────────────────────────────────────────
 /// A desktop notification (proc::notify), off the UI thread.

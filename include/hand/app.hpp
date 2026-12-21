@@ -86,6 +86,10 @@ struct App {
     using PaneGrab = msg::PaneGrab;     using PaneGrabAt = msg::PaneGrabAt; using PaneDrop = msg::PaneDrop;
     using MenuOpen = msg::MenuOpen;     using MenuPick = msg::MenuPick;     using MenuClose = msg::MenuClose;
     using ArrangePick = msg::ArrangePick;
+    using Where = msg::Where;           using ToggleHosts = msg::ToggleHosts; using Manager = msg::Manager;
+    using ConnectHost = msg::ConnectHost; using Reconnect = msg::Reconnect; using RetryTick = msg::RetryTick;
+    using HostsLoaded = msg::HostsLoaded; using TunnelProbe = msg::TunnelProbe; using TunnelScan = msg::TunnelScan;
+    using LinkProbed = msg::LinkProbed; using TabLinkProbe = msg::TabLinkProbe;
 
     /// What a run starts with (Elm's flags): the configuration main loaded
     /// and the fonts mayag loaded, and the world it started in. Data in,
@@ -226,6 +230,17 @@ struct App {
     static Cmd update(Model& m, MenuPick p);
     static Cmd update(Model& m, MenuClose);
     static Cmd update(Model& m, ArrangePick p);
+    // SshMsg (src/app/ssh.cpp)
+    static Cmd update(Model& m, ToggleHosts);
+    static Cmd update(Model& m, Manager p);
+    static Cmd update(Model& m, ConnectHost c);
+    static Cmd update(Model& m, Reconnect r);
+    static Cmd update(Model& m, RetryTick);
+    static Cmd update(Model& m, HostsLoaded h);
+    static Cmd update(Model& m, TunnelProbe);
+    static Cmd update(Model& m, TunnelScan s);
+    static Cmd update(Model& m, LinkProbed p);
+    static Cmd update(Model& m, TabLinkProbe);
     // Edit: a direct model edit (the self-test and scripted shots only)
     static Cmd update(Model& m, msg::Edit e) { e(m); settle_scroll(m); return {}; }
 
@@ -260,6 +275,12 @@ struct App {
     /// A new session asking for a shell (in `cwd`, "" = the current one); the
     /// drain after this step starts it.
     static Session spawn_session(Model& m, const std::string& cwd);
+    /// A session running ssh to `h` (no shell around it), in folder `cwd`
+    /// there ("" = the login's own).
+    static Session spawn_ssh(Model& m, const Host& h, const std::string& cwd = {});
+    /// A new session to stand beside `from` (a new tab, a split): another
+    /// shell where it is -- on its machine too, for an ssh tab (ssh.follow).
+    static Session spawn_like(Model& m, const Session& from);
     /// Size the grid to what the window holds (the drain tells the ptys).
     static void fit(Model& m);
     /// The most cells one interactive frame may re-wrap. toe re-wraps only

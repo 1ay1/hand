@@ -30,6 +30,16 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
     if (m.tab_count() > 1) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));   // activity sparklines
     // colors.pair: the desktop's light / dark, watched only while there is a pair to switch to
     if (m.cfg.scheme_pair >= 0 && m.env.watch_desktop) s.push_back(Sub::stream("desktop", fx::watch_desktop));
+    // a dropped ssh tab reconnects by itself, on a schedule (the card counts down)
+    bool retrying = false;
+    m.each_session([&](const Session& se) { retrying = retrying || (se.link.dropped && se.link.retry_at >= 0.0); });
+    if (retrying) s.push_back(Sub::every(std::chrono::milliseconds(250), Msg{RetryTick{}}));
+    // the hosts page's live tunnel status: who listens on each -L / -D port
+    if (m.ssh.manager.open) s.push_back(Sub::every(std::chrono::milliseconds(900), Msg{TunnelProbe{}}));
+    // the connected ssh tab in front: its round trip, every 20 s, over the
+    // shared connection (without multiplexing each probe would be a login)
+    if (const Session& se = m.tab(); se.remote && m.cfg.ssh_multiplex && se.link.launched && se.link.answered && !se.link.dropped)
+        s.push_back(Sub::every(std::chrono::milliseconds(20000), Msg{TabLinkProbe{}}));
     // (the blink is a one-shot timer the update seam re-arms each time its
     // phase restarts -- a key, output, focus -- and stops once it rests: an
     // idle window has no timer left and draws nothing)
@@ -77,6 +87,7 @@ std::string frames_wanted_by(const Model& m) {
         {"live tail", m.tab().tail_t != (tail_wanted(m) ? 1.0f : 0.0f)},
         {"recentre", (m.origin_goal >= 0.0f && m.metrics.origin_x != m.origin_goal) || (m.origin_goal_y >= 0.0f && m.metrics.origin_y != m.origin_goal_y)},
         {"sticky header", m.tab().sticky_t != (sticky_of(m) ? 1.0f : 0.0f)},
+        {"link dropped", m.tab().link.dropped && m.time - m.tab().link.dropped_at < 0.3},   // the card's entrance
     };
     std::string why;
     for (const auto& [name, on] : reasons)

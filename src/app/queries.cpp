@@ -29,8 +29,11 @@ bool in_strip(const Model& m, Vec2 p) { return in_strip(m, p.y); }
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se) { return se.proc; }
 
-std::string cwd_of(const Session& se) {
+std::string cwd_of(const Model& m, const Session& se) {
     std::string c = se.term ? se.term->cwd() : std::string{};
+    // an `ssh` typed in it: the far shell's folder is no path here
+    if (const std::string h = se.term ? se.term->cwd_host() : std::string{}; !h.empty() && h != "localhost" && h != m.env.host_name)
+        c.clear();
     return c.empty() ? se.proc_cwd : c;
 }
 
@@ -233,6 +236,7 @@ void activate(Model& m, std::size_t i) {
     wake_blink(m);
     m.tab().cur_a = 1.0f;
     m.settings.open = m.tab().settings;   // the settings have the keyboard exactly while their tab is in front
+    m.ssh.manager.open = m.tab().hosts;   // so do the hosts, while theirs is
     if (split_before || m.split()) {   // the focused pane moved: the grid takes its place at once
         m.origin_goal = -1.0f;
         App::fit(m);

@@ -1,0 +1,39 @@
+#pragma once
+// hand::model — SSH: where hosts come from, and the hosts page (ctrl+shift+h),
+// a tab like the settings. Every ssh tab reads the same HostBook.
+
+#include <hand/core/types.hpp>
+#include <hand/ssh/hosts.hpp>
+
+#include <mayag/mayag.hpp>
+#include <mayag/widget/ssh_manager.hpp>
+
+#include <map>
+#include <string>
+#include <vector>
+
+namespace hand {
+
+/// The hosts page: every host, organised and editable, one keystroke from a tab.
+struct ManagerModel {
+    bool                                    open = false;   ///< its tab is in front (the page has the keyboard)
+    mayag::dsl::SshManagerState             ui;
+    std::vector<int>                        ports;          ///< listening TCP ports (tunnel status), ~1 Hz while open
+    std::vector<std::string>                port_owners;
+    bool                                    ports_known = true;
+    std::vector<ImportSource>               imports;        ///< PuTTY / MobaXterm sessions (read when the page opens)
+    /// The last link probe per host (only hosts you selected): up + round trip, or why not.
+    struct Link { mayag::dsl::SshHost::Link state = mayag::dsl::SshHost::Link::unknown; int rtt_ms = -1; std::string error; };
+    std::map<std::string, Link>             links;
+    std::string                             probed;         ///< the alias the last probe was asked for (one in flight per selection)
+    /// The tab you opened the page from: "Here" types the ssh into it.
+    SessionId                               from = kNoSession;
+};
+
+struct SshModel {
+    HostSources  sources;
+    HostBook     book;      ///< loaded at start and whenever the page opens (the files can change)
+    ManagerModel manager;
+};
+
+}  // namespace hand

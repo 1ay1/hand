@@ -226,6 +226,9 @@ App::Cmd App::init(Model& m, const Flags& f) {
         cmds.push_back(Cmd::task(fx::kept_tabs, m.env.keep_address));
     }
     cmds.push_back(SetTitle{"hand"});
+    // the host book: prod marks and typed `ssh` on tabs need it before the hosts page ever opens
+    m.ssh.sources = host_sources(m);
+    if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::load_hosts, m.ssh.sources, false));
     // font.features: the terminal face's OpenType features (ss01, cv05=2, -calt)
     if (!m.cfg.font_features.empty()) cmds.push_back(mayag::SetFontFeatures{family_of(m.cfg), m.cfg.font_features});
     if (m.cfg.font_look != 0) cmds.push_back(mayag::SetTextLook{m.cfg.font_look == 1});   // font.look
@@ -379,12 +382,15 @@ App::Cmd App::update(Model& m, Output o) {
         Cmd due, notes;
         if (const auto i = m.tab_of(o.sid)) {
             Session& bg = *m.session(o.sid);
+            if (bg.link.launched && !o.bytes.empty()) bg.link.answered = true;   // the server spoke: connected
             const std::uint64_t opened = bg.term->frames_opened();
             notes = feed_background(m, *i, bg, o.bytes);
             due = frame_due(bg, opened);
         }
         return Cmd::batch(std::move(due), std::move(notes), probe_soon(m));
     }
+    const bool first_word = m.tab().link.launched && !m.tab().link.answered && !o.bytes.empty();
+    if (first_word) m.tab().link.answered = true;   // the server spoke (a banner, a password prompt, a shell): connected
     m.tab().bytes += o.bytes.size();
     const bool blink_woke = m.cfg.cursor_blink && !modal_open(m) && blink_resting(m);
     m.blinks_idle = 0;   // output wakes a resting cursor blink
@@ -444,6 +450,7 @@ App::Cmd App::update(Model& m, Output o) {
     if (m.cursor_on && m.cfg.blink_style != BlinkStyle::fade) m.tab().cur_a = 1.0f;
     m.tab().active_at = m.time;
     std::vector<Cmd> cmds;
+    if (first_word && m.cfg.ssh_multiplex) cmds.push_back(update(m, TabLinkProbe{}));   // connected: its round trip, on the tab, now
     if (fx.title_set) { m.tab().title = fx.title.empty() ? "hand" : fx.title; cmds.push_back(SetTitle{m.tab().title}); }
     if (fx.bell) m.tab().bell = false;   // seen: it is the tab you are looking at
     if (fx.clipboard_set) cmds.push_back(WriteClipboard{fx.clipboard});
@@ -491,11 +498,33 @@ App::Cmd App::update(Model& m, FrameDue d) {
 }
 
 App::Cmd App::update(Model& m, Exited e) {
+    // ssh's own failure (255: refused, timed out, the link died) on a tab hand
+    // connected: keep it and its scrollback, reconnect on a schedule. A
+    // logout (the remote shell's status) closes it like any shell.
+    if (Session* se = e.sid == kNoSession ? &m.tab() : m.session(e.sid);
+        se && se->link.launched && se->remote && e.code == 255 && m.cfg.ssh_reconnect) {
+        // a link that was up a while dropped: the schedule starts over; one that
+        // died within seconds of a try: that try failed, back off
+        const bool was_up = m.time - se->link.connected_at > 10.0;
+        se->link.attempts = was_up ? 0 : se->link.attempts + 1;
+        se->link.retry_at = m.time + Remote::backoff(se->link.attempts);
+        if (was_up || se->link.dropped_at < 0.0) se->link.dropped_at = m.time;   // "how long" counts from the first drop, across failed tries
+        se->link.dropped = true;
+        se->pty.reset();
+        se->kept = false;
+        se->grid_key = 0;
+        if (const auto i = m.tab_of(se->sid); i && *i != m.active() && was_up) {
+            se->unread = true;
+            m.toast.card = Toast{.title = "\u21C4 " + se->remote->alias + " disconnected",
+                                 .body = "tab " + std::to_string(*i + 1) + " \u00B7 reconnecting by itself", .kind = Toast::Kind::warning};
+            ++m.toast.serial;
+        }
+        return {};
+    }
     // whose program ended (kNoSession: the front tab's, from a scripted run)
     if (e.sid == kNoSession) return update(m, CloseTab{TabIndex{m.active()}, Confirm::given});
     // the shell left: nothing to ask. A pane of a split tab closes alone.
     if (m.tab_of(e.sid)) return update(m, ClosePane{e.sid, Confirm::given});
-    (void)e.code;
     return {};
 }
 
@@ -738,8 +767,12 @@ App::Cmd App::update(Model& m, Probe) {
     std::vector<fx::ProbeTab> tabs;
     m.each_session([&](const Session& se) {
         fx::ProbeTab t{.sid = se.sid, .was = se.proc, .was_cwd = se.proc_cwd};
-        // a relayed tab's pid is another computer's
-        t.want_cwd = se.place.empty() && se.term && se.term->cwd().empty();
+        // a relayed tab's pid is another computer's; an ssh tab's folder is the far one's
+        const std::string th = se.term ? se.term->cwd_host() : std::string{};
+        const bool far = !th.empty() && th != "localhost" && th != m.env.host_name;   // an `ssh` typed in it said where it is, there
+        t.want_cwd = se.place.empty() && !se.link.launched && se.term && (se.term->cwd().empty() || far);
+        t.watch_ssh = se.place.empty() && !se.link.launched;   // an `ssh host` typed in it (or a kept ssh tab, adopted)
+        t.had_remote = se.remote.has_value();
         if (se.pty) t.pty = se.pty.share();
         tabs.push_back(std::move(t));
     });
@@ -751,6 +784,15 @@ App::Cmd App::update(Model& m, Probed p) {
         if (Session* s = m.session(t.sid)) {
             s->proc = std::move(t.proc);
             s->proc_cwd = std::move(t.cwd);
+            if (s->link.launched) continue;   // a tab hand connected knows its host
+            if (t.launched && t.remote) {     // ssh is its program: a kept ssh tab this window adopted -- it can reconnect
+                s->link.launched = s->link.answered = true;
+                s->link.connected_at = m.time;
+            }
+            // the book's entry when it has one (prod marks, the hosts page's counts)
+            if (t.remote)
+                if (const Host* b = m.ssh.book.find(t.remote->alias)) t.remote = *b;
+            s->remote = std::move(t.remote);
         }
     return {};
 }

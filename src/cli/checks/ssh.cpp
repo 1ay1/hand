@@ -1,0 +1,330 @@
+// hand::cli::checks — ssh: ~/.ssh/config, hosts.vibe, the hosts page
+// (ctrl+shift+h), ssh tabs, a dropped link, reconnecting, following a host
+// into new tabs and panes.
+
+#include "suites.hpp"
+
+#include "../../app/detail.hpp"
+#include "../../view/view.hpp"
+#include <hand/core/platform.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace hand::cli::checks {
+
+using namespace mayag;
+
+namespace {
+
+/// Every text node in the window (and its overlays) that holds `s`.
+bool has_text(Runtime& rt, std::string_view s) {
+    const std::function<bool(const Node&)> walk = [&](const Node& n) {
+        if (n.kind() == NodeKind::text && n.text().find(s) != std::string_view::npos) return true;
+        for (const auto& k : n.children()) if (walk(k)) return true;
+        return false;
+    };
+    for (const auto& o : rt.host().overlays().items()) if (walk(o.content)) return true;
+    return walk(rt.tree());
+}
+
+std::optional<std::size_t> hosts_tab(const hand::App::Model& m) {
+    for (std::size_t i = 0; i < m.tab_count(); ++i) if (m.at(i).hosts) return i;
+    return std::nullopt;
+}
+
+}  // namespace
+
+void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
+    using A = hand::App;
+    using E = mayag::Edit<A::Model>;
+    using K = mayag::Key;
+    const Mods cs{.shift = true, .ctrl = true};
+
+    // ── the book: ~/.ssh/config the way ssh reads it, known_hosts, hosts.vibe ──
+    const std::string dir = (std::filesystem::temp_directory_path() / ("hand-ssh-" + std::to_string(hand::self_pid()))).string();
+    std::filesystem::create_directories(dir + "/conf.d");
+    const auto put = [](const std::string& p, const std::string& s) { std::FILE* f = std::fopen(p.c_str(), "w"); std::fputs(s.c_str(), f); std::fclose(f); };
+    put(dir + "/config",
+        "# test\nHost *.internal\n  User ops\nHost prod-db\n  HostName 10.0.3.4\n  User deploy\n  ProxyJump bastion\n"
+        "Host bastion gpu-box !nope\n  HostName %h.example.com\nHost gpu-box\n  Port 2222\n  User root\n"
+        "Include " + std::string{dir} + "/conf.d/*\nHost *\n  User fallback\n  IdentityFile ~/.ssh/id_ed25519\n");
+    put(dir + "/conf.d/extra", "Host api.staging.internal\n");
+    put(dir + "/known", "seen.example.org ssh-ed25519 AAAA\n[odd.example.org]:2200 ssh-rsa AAAA\n|1|hashed= ssh-rsa AAAA\n10.0.3.4 ssh-ed25519 AAAA\n");
+    const hand::HostSources src{.ssh_config = dir + "/config", .known_hosts = dir + "/known", .store = dir + "/hosts.vibe"};
+    auto book = hand::hosts_load(src);
+    const auto* db = book.find("prod-db");
+    const auto* gpu = book.find("gpu-box");
+    const auto* api = book.find("api.staging.internal");
+    ok(db && db->hostname == "10.0.3.4" && db->user == "deploy" && db->jump == "bastion" && db->env == hand::HostEnv::prod,
+       "ssh_config: HostName / User / ProxyJump, and prod-db reads as prod");
+    ok(gpu && gpu->hostname == "gpu-box.example.com" && gpu->port == 2222 && gpu->user == "root" && !book.find("nope") && !book.find("*.internal"),
+       "ssh_config: %h, first-wins across blocks, globs and !negations are not hosts");
+    ok(api && api->user == "ops" && api->env == hand::HostEnv::staging, "ssh_config: Include, a glob block applies, staging from the name");
+    ok(book.find("seen.example.org") && book.find("odd.example.org:2200") && book.find("odd.example.org:2200")->port == 2200 &&
+       !book.find("10.0.3.4"), "known_hosts: new machines listed, [host]:port kept, hashed and known ones skipped");
+    const auto d = hand::parse_destination("deploy@10.0.0.9:2201");
+    const auto s = hand::ssh_destination({"ssh", "-t", "-p", "2022", "-l", "me", "-o", "Foo=bar", "box.lan", "uptime"});
+    ok(d && d->user == "deploy" && d->hostname == "10.0.0.9" && d->port == 2201 && !hand::parse_destination("a b") &&
+       s && s->hostname == "box.lan" && s->user == "me" && s->port == 2022, "destinations: typed user@host:port, and a running ssh's argv");
+    if (gpu) {
+        const auto argv = hand::ssh_argv(*gpu, book, {});
+        const bool muxed = std::find(argv.begin(), argv.end(), "ControlMaster=auto") != argv.end();
+        ok(argv.back() == "gpu-box" && muxed == hand::plat::ssh_can_share(),
+           "a config host runs as `ssh <alias>`, its connection shared where this OS's ssh can share one");
+        hand::hosts_record_use(src, *gpu, 1000);
+        hand::hosts_record_use(src, *gpu, 2000);
+    }
+    if (db) hand::hosts_set_pinned(src, *db, true);
+    if (d) hand::hosts_record_use(src, *d, 1500);
+    book = hand::hosts_load(src);
+    ok(book.find("gpu-box") && book.find("gpu-box")->uses == 2 && book.find("gpu-box")->last == 2000 && book.find("prod-db")->pinned &&
+       book.find("deploy@10.0.0.9:2201") && book.find("deploy@10.0.0.9:2201")->port == 2201,
+       "hosts.vibe: uses, last, pinned, and a typed host remembered");
+    std::filesystem::remove_all(dir);
+
+    // ── the hosts page: a tab like the settings ─────────────────────────────
+    // the demo: no real ssh runs, and no host book is read from disk to
+    // replace the fixture (a scripted run's tabs have no shell either)
+    const bool demo_was = rt.model().cfg.demo;
+    rt.send(A::Msg{E{[](A::Model& mm) {
+        mm.cfg.demo = true;
+        mm.ssh.book = hand::HostBook{};
+        for (const char* a : {"prod-db", "gpu-box", "build-01"}) { hand::Host h; h.alias = a; h.hostname = a; mm.ssh.book.hosts.push_back(h); }
+        mm.ssh.book.hosts[0].env = hand::HostEnv::prod;
+        mm.ssh.book.hosts[0].user = "deploy";
+    }}});
+    rt.tick();
+    const std::size_t tabs0 = rt.model().tab_count();
+    const SessionId home = rt.model().tab().sid;
+    rt.press_key(K::h, cs);
+    rt.tick();
+    ok(rt.model().ssh.manager.open && rt.model().tab().hosts && rt.model().tab_count() == tabs0 + 1 &&
+           rt.node_rect(dsl::node_id("mgr.connect")).has_value() && rt.host().overlays().items().empty(),
+       "ctrl+shift+h opens the hosts as a tab (no overlay), on a host, ready to connect");
+    {
+        const auto r = rt.node_rect(dsl::node_id("mgr"));
+        const auto strip = rt.node_rect(dsl::node_id("tabs"));
+        ok(r && strip && std::fabs(r->width() - rt.model().size.x) < 2.0f && !r->intersects(*strip),
+           "...filling the content column beside the tab strip, like the settings (no card, no scrim)");
+    }
+    ok(!rt.node_rect(dsl::part_id("mgr.tab", 1)).has_value(), "...with no Files tab (a host's files are a terminal's there)");
+    ok(has_text(rt, "Hosts") && has_text(rt, "~/.ssh/config"), "its tab says Hosts, and where they come from");
+    {   // the link: what a probe found shows on the row and in the detail
+        const auto& sel = rt.model().ssh.book.hosts[static_cast<std::size_t>(rt.model().ssh.manager.ui.sel)];
+        rt.send(A::Msg{A::LinkProbed{sel.alias, true, 23, ""}});
+        rt.tick();
+        const auto hs = hand::detail::host_rows(rt.model());
+        const auto& row = hs[static_cast<std::size_t>(rt.model().ssh.manager.ui.sel)];
+        ok(row.link == dsl::SshHost::Link::up && row.rtt_ms == 23 && has_text(rt, "23 ms round trip"), "a probed host is reachable, with its round trip");
+        rt.send(A::Msg{A::LinkProbed{sel.alias, false, -1, "key login refused"}});
+        rt.tick();
+        ok(has_text(rt, "unreachable \u00B7 key login refused"), "a refusing host says why");
+    }
+    // a new host: n, fields by typing and tab, a bad tunnel refused
+    const std::size_t n0 = rt.model().ssh.book.hosts.size();
+    rt.press_key(K::n);
+    rt.tick();
+    ok(rt.model().ssh.manager.ui.editing && rt.model().ssh.manager.ui.edit_host < 0, "n starts a new host");
+    rt.type("metrics"); rt.press_key(K::tab);
+    rt.type("10.0.9.7"); rt.press_key(K::tab);
+    rt.type("deploy"); rt.press_key(K::tab);
+    rt.type("2222");
+    for (int i = 0; i < 6; ++i) rt.press_key(K::tab);   // jump, key, folder, env, tags -> tunnels
+    rt.type("L99999");
+    rt.press_key(K::enter);
+    rt.tick();
+    ok(rt.model().ssh.manager.ui.editing && !rt.model().ssh.manager.ui.error.empty() && rt.model().ssh.book.hosts.size() == n0,
+       "a bad tunnel (port 99999) is refused, with why");
+    for (int i = 0; i < 6; ++i) rt.press_key(K::backspace);
+    rt.type("L3000:grafana:3000");
+    rt.press_key(K::enter);
+    rt.tick();
+    {
+        const auto& hb = rt.model().ssh.book.hosts;
+        const auto* made = hb.size() == n0 + 1 ? &hb.back() : nullptr;
+        ok(!rt.model().ssh.manager.ui.editing && made && made->alias == "metrics" && made->hostname == "10.0.9.7" && made->user == "deploy" &&
+               made->port == 2222 && made->forwards.size() == 1 && made->forwards[0] == "L3000:grafana:3000" &&
+               made->source == hand::HostSource::saved,
+           "enter saves the new host, every field and its tunnel");
+        if (made) {
+            std::string j;
+            for (const auto& a : hand::ssh_argv(*made, rt.model().ssh.book, {.multiplex = false, .keepalive = false})) j += a + " ";
+            ok(j.find("-L 3000:grafana:3000") != std::string::npos && j.find("-p 2222") != std::string::npos && j.find("deploy@10.0.9.7") != std::string::npos,
+               "connecting runs ssh -L 3000:grafana:3000 -p 2222 deploy@10.0.9.7");
+        }
+    }
+    rt.press_key(K::p);
+    rt.tick();
+    ok(!rt.model().ssh.book.hosts.empty() && rt.model().ssh.book.hosts.back().pinned, "p pins the selected host");
+    rt.press_key(K::del);
+    rt.tick();
+    ok(rt.model().ssh.manager.ui.confirm_delete && rt.model().ssh.book.hosts.size() == n0 + 1, "delete asks first");
+    rt.press_key(K::del);
+    rt.tick();
+    ok(rt.model().ssh.book.hosts.size() == n0, "...and deletes on the second press");
+    // type a name, enter: connected in a new tab, beside the one you came from
+    const std::size_t t0 = rt.model().tab_count();
+    rt.type("/gpu");
+    rt.press_key(K::enter);
+    for (int i = 0; i < 6; ++i) rt.tick();
+    ok(!rt.model().ssh.manager.open && rt.model().tab_count() == t0 + 1 && rt.model().tab().remote && rt.model().tab().remote->alias == "gpu-box" &&
+           rt.model().tab().link.launched,
+       "/ filters as you type, enter connects in a new tab (the hosts tab left behind it)");
+    ok(!rt.model().tab().link.answered && rt.model().tab().launch.has_value() == false, "a new ssh tab is connecting until the server says something");
+    {
+        const auto ti = hand::view::tab_info(rt.model(), rt.model().active());
+        ok(ti.process == "ssh" && ti.host == "connecting\u2026" && ti.running && ti.title.find("gpu-box") != std::string::npos,
+           "...its tab: the ssh glyph, named for the machine, 'connecting\u2026' turning under it");
+    }
+    rt.send(A::Msg{A::Output{"Welcome\r\n", rt.model().tab().sid}});
+    rt.tick();
+    {
+        const auto ti = hand::view::tab_info(rt.model(), rt.model().active());
+        ok(rt.model().tab().link.answered && ti.host == "gpu-box" && !ti.running, "...its first bytes: connected, the tab says where");
+    }
+    // the far shell says where it is (OSC 7 names its machine): a new tab and a
+    // split from it are on that machine, in that folder (ssh.follow)
+    rt.send(A::Msg{A::Output{"\x1b]7;file://gpu-box/srv/app\x1b\\$ ", rt.model().tab().sid}});
+    rt.tick();
+    ok(hand::detail::remote_cwd(rt.model(), rt.model().tab()) == "/srv/app" &&
+           hand::view::tab_info(rt.model(), rt.model().active()).title.find("app") != std::string::npos,
+       "the far shell's folder titles the tab (tabs.title folder), as a local one would");
+    const SessionId gpu_sid = rt.model().tab().sid;
+    rt.press_key(K::t, cs);
+    for (int i = 0; i < 4; ++i) rt.tick();
+    ok(rt.model().tab().remote && rt.model().tab().remote->alias == "gpu-box" && rt.model().tab().link.launched && rt.model().tab().sid != gpu_sid &&
+           hand::view::tab_info(rt.model(), rt.model().active()).title.find("gpu-box") != std::string::npos,
+       "ctrl+shift+t on an ssh tab: another shell on that machine");
+    rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+    for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+        if (rt.model().at(i).sid == gpu_sid) rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
+    rt.tick();
+    rt.send(A::Msg{A::SplitPane{true}});
+    for (int i = 0; i < 4; ++i) rt.tick();
+    ok(rt.model().split() && rt.model().tab().remote && rt.model().tab().remote->alias == "gpu-box" && rt.model().tab().sid != gpu_sid,
+       "a split of an ssh pane: another shell there, beside it");
+    rt.send(A::Msg{A::ClosePane{rt.model().tab().sid, hand::Confirm::given}});
+    rt.tick();
+    // ssh fails (255): the tab stays, with its scrollback, and reconnects
+    rt.send(A::Msg{A::Exited{255, rt.model().tab().sid}});
+    rt.tick();
+    ok(rt.model().tab().sid == gpu_sid && rt.model().tab().link.dropped && rt.node_rect(dsl::node_id("ssh.reconnect")).has_value(),
+       "a dropped connection keeps the tab and offers to reconnect");
+    {
+        const auto ti = hand::view::tab_info(rt.model(), rt.model().active());
+        ok(ti.host_danger && ti.host == "reconnecting\u2026" && ti.running, "...its tab red, 'reconnecting\u2026' turning");
+    }
+    rt.press_key(K::a);
+    ok(rt.model().tab().input.empty(), "...and no key reaches a pty that is gone");
+    rt.press_key(K::enter);
+    rt.tick();
+    ok(!rt.model().tab().link.dropped && rt.model().tab().sid == gpu_sid, "enter reconnects, in the same tab");
+    {   // ...and by itself: a scheduled try that fails backs off, one that holds resets
+        const auto drop = [&](double up_for) {
+            rt.send(A::Msg{E{[up_for](A::Model& m) { m.tab().link.connected_at = m.time - up_for; }}});
+            rt.send(A::Msg{A::Exited{255, rt.model().tab().sid}});
+        };
+        drop(60.0);
+        const double first = rt.model().tab().link.retry_at - rt.model().time;
+        ok(rt.model().tab().link.dropped && first > 0.5 && first < 1.5, "a drop schedules a reconnect in about a second");
+        rt.send(A::Msg{E{[](A::Model& m) { m.time = m.tab().link.retry_at + 0.01; }}});
+        rt.send(A::Msg{A::RetryTick{}});
+        ok(!rt.model().tab().link.dropped, "when it is due, it reconnects by itself (a live terminal: a password prompt works)");
+        drop(1.0);
+        const double second = rt.model().tab().link.retry_at - rt.model().time;
+        ok(rt.model().tab().link.attempts == 1 && second > 1.5 && second < 2.5, "a try that fails backs off (2 s, then 4, 8 ...)");
+        rt.press_key(K::enter);
+        rt.tick();
+        ok(!rt.model().tab().link.dropped && rt.model().tab().link.attempts == 0, "enter tries now and starts the schedule over");
+    }
+    rt.send(A::Msg{A::Exited{0, rt.model().tab().sid}});
+    for (int i = 0; i < 6; ++i) rt.tick();
+    ok(!rt.model().session(gpu_sid), "a clean logout closes the tab");
+
+    // a production host: red frame and tag, and a paste of several lines asks
+    if (const auto at = hosts_tab(rt.model())) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*at}}});
+    rt.tick();
+    ok(rt.model().tab().hosts && rt.model().ssh.manager.open && rt.model().ssh.manager.ui.filter.text == "gpu",
+       "back on the hosts tab, it is as you left it");
+    rt.send(A::Msg{A::Manager{dsl::SshManagerOp{[](dsl::SshManagerState& st) { st.filtering = false; st.filter.clear(); st.sel = 0; }}}});
+    rt.press_key(K::enter);
+    for (int i = 0; i < 4; ++i) rt.tick();
+    rt.send(A::Msg{A::Output{"$ ", rt.model().tab().sid}});
+    rt.tick();
+    ok(rt.model().tab().remote && rt.model().tab().remote->alias == "prod-db" && hand::view::tab_info(rt.model(), rt.model().active()).host_danger &&
+           has_text(rt, "PROD"),
+       "a production host: its tab red, the terminal framed with a PROD tag");
+    const auto paste_was = rt.model().cfg.paste_confirm;
+    rt.send(A::Msg{E{[](A::Model& mm) { mm.cfg.paste_confirm = hand::PasteConfirm::never; }}});
+    rt.send(A::Msg{A::Pasted{"rm -rf /tmp/x\nreboot\n"}});
+    rt.tick();
+    ok(rt.model().dialog.ask.has_value(), "...and pasting several lines into it asks first, even with paste.confirm never");
+    rt.send(A::Msg{E{[paste_was](A::Model& mm) { mm.dialog.ask.reset(); mm.cfg.paste_confirm = paste_was; }}});
+    rt.send(A::Msg{A::Exited{0, rt.model().tab().sid}});
+    for (int i = 0; i < 4; ++i) rt.tick();
+
+    // "In this tab" (alt+enter): typed at the prompt of the tab you came from
+    if (const auto at = hosts_tab(rt.model())) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*at}}});
+    rt.send(A::Msg{E{[home](A::Model& mm) { mm.ssh.manager.from = home; }}});
+    rt.tick();
+    rt.send(A::Msg{A::Manager{dsl::SshManagerOp{[](dsl::SshManagerState& st) { st.sel = 2; }}}});   // build-01
+    const std::size_t t1 = rt.model().tab_count();
+    const bool home_shell = rt.model().session(home) && rt.model().session(home)->pty;
+    rt.press_key(K::enter, Mods{.alt = true});
+    rt.tick();
+    if (home_shell)
+        ok(rt.model().tab().sid == home && rt.model().tab_count() == t1 && rt.model().tab().input.find("ssh build-01") != std::string::npos,
+           "alt+enter: typed into the tab you came from, at its prompt");
+    else   // the demo's tabs have no shell to type into: a tab of its own
+        ok(rt.model().tab_count() == t1 + 1 && rt.model().tab().remote && rt.model().tab().remote->alias == "build-01",
+           "alt+enter with no shell to type into: a tab of its own");
+    if (!home_shell) {
+        rt.send(A::Msg{A::Exited{0, rt.model().tab().sid}});
+        for (int i = 0; i < 4; ++i) rt.tick();
+    }
+    for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+        if (rt.model().at(i).sid == home) rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
+    rt.send(A::Msg{E{[](A::Model& mm) { mm.tab().input.clear(); }}});
+    // and a typed `ssh` there is noticed: the tab names the machine
+    rt.send(A::Msg{A::Probed{{msg::TabProc{.sid = home, .proc = "ssh", .remote = rt.model().ssh.book.hosts[2]}}}});
+    rt.tick();
+    {
+        const auto ti = hand::view::tab_info(rt.model(), rt.model().active());
+        ok(rt.model().tab().remote && ti.process == "ssh" && ti.title.find("build-01") != std::string::npos && !rt.model().tab().link.launched,
+           "an `ssh build-01` typed at a shell: the tab says where it is");
+    }
+    rt.send(A::Msg{A::Probed{{msg::TabProc{.sid = home, .proc = "fish"}}}});
+    rt.tick();
+    ok(!rt.model().tab().remote, "...and stops saying so when it exits");
+
+    // ctrl+shift+h on the hosts tab closes it; the window's chords pass through it
+    if (const auto at = hosts_tab(rt.model())) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*at}}});
+    rt.tick();
+    rt.press_key(K::t, cs);
+    rt.tick();
+    ok(!rt.model().tab().hosts && !rt.model().ssh.manager.open, "the window's chords still work on it (ctrl+shift+t: a new tab)");
+    rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+    rt.tick();
+    for (std::size_t i = 0; i < rt.model().tab_count(); ++i)   // somewhere else: the tab you started in
+        if (rt.model().at(i).sid == home) rt.send(A::Msg{A::SelectTab{hand::TabIndex{i}}});
+    rt.tick();
+    rt.press_key(K::h, cs);
+    rt.tick();
+    if (!rt.model().tab().hosts)
+        std::printf("    (tab %zu of %zu, hosts tab %d, ask %d)\n", rt.model().active(), rt.model().tab_count(),
+                    hosts_tab(rt.model()) ? static_cast<int>(*hosts_tab(rt.model())) : -1, rt.model().dialog.ask.has_value() ? 1 : 0);
+    ok(rt.model().tab().hosts && rt.model().ssh.manager.open, "ctrl+shift+h from elsewhere brings the hosts tab to the front");
+    rt.press_key(K::h, cs);
+    rt.tick();
+    ok(!hosts_tab(rt.model()) && !rt.model().ssh.manager.open && rt.model().tab_count() == tabs0, "...and on it, closes it");
+    rt.send(A::Msg{E{[demo_was](A::Model& mm) { mm.cfg.demo = demo_was; }}});
+}
+
+}  // namespace hand::cli::checks

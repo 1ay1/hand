@@ -35,11 +35,6 @@
 #include <variant>
 #include <vector>
 
-#if !MAYAG_OS_WINDOWS
-#include <cerrno>
-#include <csignal>
-#endif
-
 namespace hand::cli::checks {
 
 namespace {
@@ -49,9 +44,9 @@ namespace thp = toe::thp;
 /// A test keeper's lock and log stay beside the user's own keeper once it
 /// ends (its address is keep-test-NAME-PID): those of runs that are gone go.
 void sweep_test_files() {
-#if !MAYAG_OS_WINDOWS
     namespace fs = std::filesystem;
     const fs::path dir = fs::path{ipc::keep_address("x")}.parent_path();
+    if (dir.empty()) return;
     std::error_code ec;
     for (const auto& e : fs::directory_iterator{dir, ec}) {
         const std::string n = e.path().filename().string();
@@ -59,9 +54,8 @@ void sweep_test_files() {
         const std::size_t sock = n.find(".sock"), dash = n.rfind('-', sock);
         if (sock == std::string::npos || dash == std::string::npos) continue;
         const long pid = std::strtol(n.c_str() + dash + 1, nullptr, 10);
-        if (pid > 0 && ::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) fs::remove(e.path(), ec);
+        if (pid > 0 && !plat::pid_alive(static_cast<int>(pid))) fs::remove(e.path(), ec);
     }
-#endif
 }
 
 /// One window's end of a link, for the test.
@@ -356,9 +350,10 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             }
             const auto now_rows = kept::list(addr4);
             ok(now_rows.size() == 1 && now_rows.front().shown, "keep: ...and is shown by it now");
-#if MAYAG_OS_LINUX || MAYAG_OS_APPLE
-            {   // its program never said where it is (no OSC 7): the OS does, so a
-                // folder-titled tab says the folder, as one of the window's own would
+            // its program never said where it is (no OSC 7): the OS does, where it
+            // can say (not Windows), so a folder-titled tab says the folder, as
+            // one of the window's own would
+            if (!hand::proc_cwd(self_pid()).empty()) {
                 rt.send(A::Msg{A::Probe{}});
                 const bool where = pump_until(5000, [&] {
                     const hand::Session* se = adopted();
@@ -369,7 +364,14 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 ok(where && std::filesystem::is_directory(se->proc_cwd, ec),
                    "keep: ...its folder is known though the program never said it (tab titles, new tabs there)");
             }
-#endif
+            // the window keeps a tab of its own (closing its last one would
+            // quit it, and every suite after this one with it)
+            rt.send(A::Msg{mayag::Edit<A::Model>{[was](A::Model& mm) {
+                mm.env.keeper = false;
+                mm.env.keep_address.clear();
+                mm.cfg = was;
+            }}});
+            if (rt.model().tab_count() == 1) rt.send(A::Msg{A::NewTab{}});
             for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                 if (rt.model().at(i).kept) {
                     rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});
@@ -383,6 +385,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             mm.cfg = was;
         }}});
         for (int i = 0; i < 10; ++i) rt.tick();
+        ok(rt.model().tab_count() >= 1 && !rt.model().tab().kept, "keep: the window lives on with a tab of its own");
     }
 }
 

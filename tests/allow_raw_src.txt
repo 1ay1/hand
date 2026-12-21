@@ -4,7 +4,7 @@
 # and include/hand/ by ctest `concurrency`. A line that is no longer needed
 # fails `concurrency_allowlist_tight`, so this list cannot rot.
 #
-# Everything else -- the whole app, view, config and cli -- gets NOTHING:
+# Everything else -- the whole app, view, config, ssh and cli -- gets NOTHING:
 # background work is a mayag task or stream (Sendable arguments, a weak Sink
 # back), shared state is a mayag CoOwned<T> of a Sync T. Each grant below is a
 # claim a human checked, with the reason beside it.
@@ -22,9 +22,24 @@ core/pty_win.cpp: mutex
 # longer than one short THP send.
 core/kept.cpp: mutex
 
+# The keeper's SIGUSR2 (upgrade in place): a signal handler may only set a
+# volatile std::sig_atomic_t; the loop reads it after poll wakes (the
+# self-pipe). The C++ standard's one sanctioned use of volatile.
+core/keep.cpp: volatile
+
+# Windows proc::run: stdout and stderr drained on two threads so a child that
+# fills one pipe can't deadlock on the other; both joined before return.
+core/proc_win.cpp: thread
+
 # POSIX exec* takes char* const argv[]; the strings outlive the call and exec
 # never writes them. The C API's signature, not a mutation.
 core/pty.cpp: const_cast
+core/proc_posix.cpp: const_cast
+
+# proc::ChannelPool: idle remote channels shared by every task thread. A leaf
+# lock held only to move a unique_ptr in or out of a map -- never across I/O,
+# never with another lock taken inside; channels are closed after it is let go.
+core/proc_common.cpp: mutex
 
 # The self-test's stand-in session bus (colors.pair's portal client): one
 # thread answers as the D-Bus daemon would while the client runs on the test's

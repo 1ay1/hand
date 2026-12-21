@@ -35,7 +35,12 @@ Started start(Launch l, bool spare = false) {
     }
     PtySpec spec = std::move(l.spec);
     bool reflow_aware = false;
-    if (!l.command_line.empty()) {   // the OS's runner: sh -c / cmd /c
+    if (l.ssh) {
+        // ssh_argv may create ssh's control-socket directory: built here, not in update
+        const auto argv = ssh_argv(l.ssh->host, l.ssh->book, l.ssh->flags);
+        spec.shell = "ssh";
+        spec.args.assign(argv.begin() + 1, argv.end());
+    } else if (!l.command_line.empty()) {   // the OS's runner: sh -c / cmd /c
         auto run = plat::command_runner();
         spec.shell = run.front();
         spec.args.assign(run.begin() + 1, run.end());
@@ -104,8 +109,14 @@ std::optional<App::Msg> probe(std::vector<ProbeTab> tabs) {
                 tp.cwd = proc_cwd((*t.pty)->pid());
                 if (tp.cwd.empty()) tp.cwd = t.was_cwd;
             }
+            // an `ssh host` in the foreground: who it talks to -- and whether
+            // ssh is the tab's program itself (a kept ssh tab, adopted)
+            if (t.watch_ssh && pg > 0 && (tp.proc == "ssh" || tp.proc == "autossh")) {
+                tp.remote = ssh_destination(proc_argv(pg));
+                tp.launched = tp.remote && pg == (*t.pty)->pid();
+            }
         }
-        changed = changed || tp.proc != t.was || tp.cwd != t.was_cwd;
+        changed = changed || tp.proc != t.was || tp.cwd != t.was_cwd || tp.remote.has_value() != t.had_remote || tp.remote.has_value();
         out.tabs.push_back(std::move(tp));
     }
     if (!changed) return std::nullopt;   // the common case: nothing to fold

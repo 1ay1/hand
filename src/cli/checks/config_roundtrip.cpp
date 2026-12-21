@@ -134,16 +134,16 @@ void config_roundtrip([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
     const std::string p3 = hand::config_load(e, bad);
     std::remove(bad.c_str());
     ok(!p3.empty() && e.font_size == hand::Config{}.font_size, "a syntax error keeps the defaults");
-    {   // a hand.vibe from when hand had a file pane, an editor and ssh: those sections are skipped, not reported
+    {   // a hand.vibe from when hand had a file pane and an editor: those sections are skipped, not reported (ssh is back)
         std::FILE* f = std::fopen(bad.c_str(), "w");
-        std::fputs("font { size 14.5 }\nfiles { left yes width 280 }\neditor { wrap yes }\nssh { multiplex yes }\n", f);
+        std::fputs("font { size 14.5 }\nfiles { left yes width 280 }\neditor { wrap yes }\nssh { multiplex false }\n", f);
         std::fclose(f);
     }
     hand::Config o;
     const std::string p4 = hand::config_load(o, bad);
     std::remove(bad.c_str());
     if (!p4.empty()) std::printf("    load problems: %s", p4.c_str());
-    ok(p4.empty() && o.font_size == 14.5f, "an older hand.vibe's files / editor / ssh sections load without complaint");
+    ok(p4.empty() && o.font_size == 14.5f && !o.ssh_multiplex, "an older hand.vibe's files / editor sections load without complaint; its ssh one applies");
 }
 
 }  // namespace hand::cli::checks

@@ -125,11 +125,14 @@ lists can only shrink.
                                         ▼
             ┌──────────── hand_app (src/app/, src/view/) ────────────┐
             │  Model, Msg, update (per domain), input → Msg, view    │
-            └───────────────────────────┬────────────────────────────┘
-                                        ▼
-            ┌──────────── hand_config (src/config/) ─────────────────┐
-            │  settings table, hand.vibe, schemes                    │
-            └───────────────────────────┬────────────────────────────┘
+            └─────────────┬─────────────────────────────┬────────────┘
+                          ▼                             ▼
+   ┌──── hand_config (src/config/) ────┐   ┌──── hand_ssh (src/ssh/) ──────────┐
+   │  settings table, hand.vibe,       │   │  ~/.ssh/config, known_hosts,      │
+   │  schemes                          │   │  hosts.vibe, imports, the shared  │
+   └─────────────────┬─────────────────┘   │  connection (remote::)            │
+                     │                     └─────────────────┬─────────────────┘
+                     └──────────────────┬────────────────────┘
                                         ▼
             ┌──────────── hand_core (src/core/) ─────────────────────┐
             │ Term (toe glue), Pty, procs, shell integration,        │
@@ -149,6 +152,7 @@ graph and fails on an upward one, or on any mention of jaal.
 |--------|-----------------------|------------------------|------------------------|
 | core   | `include/hand/core`   | `src/core`             | core                   |
 | config | `include/hand/config` | `src/config`           | core, config           |
+| ssh    | `include/hand/ssh`    | `src/ssh`              | core, ssh              |
 | app    | `include/hand/app*`   | `src/app`, `src/view`  | everything             |
 
 A lower layer that needs something from a higher one takes it as a parameter.
@@ -304,8 +308,9 @@ declared `MAYAG_HANDLED_AS_GROUP`). Every step it:
    `fx::spawn` or `fx::pty_resize`. A new pty comes back as `Spawned`.
 
 Everything that reaches the world lives in `src/app/fx/` (pty, store, os,
-reader) and is named in a `Cmd`: `Cmd::run(fx::save_config, cfg, path)` runs
-on the loop after the step. What runs in a tab (`se.proc`) is
+ssh, reader) and is named in a `Cmd`: `Cmd::run(fx::save_config, cfg, path)` runs
+on the loop after the step. What runs in a tab (`se.proc`, and the host of an
+`ssh` typed there, `se.remote`) is
 not asked by the view: `Probe` (after output, throttled) runs `fx::probe`, and
 `Probed` reports only changes. The environment (`$HOME`, `$SHELL`,
 the host name, the start directory, hand.vibe's path, a seed) is read once in

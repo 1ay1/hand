@@ -146,6 +146,9 @@ App::Cmd App::update(Model& m, Pasted p) {
             case PasteConfirm::multiline: ask = multi || risky; break;
             case PasteConfirm::unbracketed: ask = (multi || risky) && !se.term->bracketed(); break;
         }
+        // a production host (ssh.prod_guard): several lines or a risky one always ask first
+        if (se.remote && !se.link.dropped && m.cfg.ssh_prod_guard && remote_env(m, *se.remote) == HostEnv::prod && (multi || risky))
+            ask = true;
         if (ask) {
             m.dialog.ask = Ask{.kind = Ask::Kind::paste, .focus = 2, .paste = p.text};
             return {};

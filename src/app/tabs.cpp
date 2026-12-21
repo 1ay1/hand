@@ -22,9 +22,10 @@ using namespace mayag::dsl;
 using namespace hand::detail;
 
 App::Cmd App::update(Model& m, NewTab) {
-    const std::string cwd = cwd_of(m.tab());   // the new tab opens where you are
+    // the new tab opens where you are (on that machine too, from an ssh tab)
+    Session ns = m.tab().page() ? spawn_session(m, "") : spawn_like(m, m.tab());
     const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
-    const std::size_t i = m.tabs.push_back(spawn_session(m, cwd));
+    const std::size_t i = m.tabs.push_back(std::move(ns));
     m.strip.switch_dir = 1;
     activate(m, i);
     m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
@@ -81,6 +82,7 @@ App::Cmd App::update(Model& m, CloseTab c) {
         m.settings.open = m.tab().settings;
         if (!m.cfg.demo) teardown.push_back(Cmd::run(fx::save_config, m.cfg, m.env.config_path));
     }
+    m.ssh.manager.open = m.tab().hosts;
     teardown.push_back(SetTitle{m.tab().title});
     return Cmd::batch(std::move(teardown));
 }

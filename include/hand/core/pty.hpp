@@ -189,6 +189,9 @@ int pty_reap(pid_t pid);
 /// A process's working directory ("/home/u/src"); "" when it is gone or the
 /// OS will not say (Windows).
 [[nodiscard]] std::string proc_cwd(pid_t pid);
+/// A process's argv; empty when it is gone or not ours to read (Windows:
+/// its image name alone).
+[[nodiscard]] std::vector<std::string> proc_argv(pid_t pid);
 
 /// In a fork child, before exec: every signal disposition default, nothing
 /// blocked (ignored signals survive exec; a child must not inherit hand's).

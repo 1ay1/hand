@@ -97,9 +97,11 @@ std::vector<Action> detail::menu_actions(const Model& m) {
             out.push_back(item("Beside this one, stacked", "", App::JoinTab{m.at(i).sid, m.tab().sid, Dir::down}, can));
             out.push_back(rule());
         }
-        Action nt = item("New tab", chord(m, "ctrl+shift+T", "\u2318T"), App::NewTab{});
+        Action nt = item(m.tab().remote && m.cfg.ssh_follow && front ? "New tab on " + m.tab().remote->alias : "New tab",
+                         chord(m, "ctrl+shift+T", "\u2318T"), App::NewTab{});
         if (out.empty()) nt.section = tab_name(m, i);
         out.push_back(std::move(nt));
+        out.push_back(item("Hosts\u2026", chord(m, "ctrl+shift+H", "\u2303\u21e7H"), App::ToggleHosts{}));
         if (front && m.split()) out.push_back(item("Arrange panes\u2026", chord(m, "ctrl+shift+A", "\u2318\u21e7A"), App::ToggleArrange{}));
         out.push_back(rule());
         Action close = item("Close tab", front ? chord(m, "ctrl+shift+W", "\u2318W") : "", App::CloseTab{TabIndex{i}});
@@ -113,10 +115,18 @@ std::vector<Action> detail::menu_actions(const Model& m) {
     // a pane's
     const Session& se = m.tab();
     const bool split = m.split();
-    Action a = item("Split right", chord(m, "ctrl+shift+E", "\u2318D"), App::SplitPane{true});
+    // an ssh pane: a new one beside it is on that machine too (ssh.follow)
+    const std::string on = se.remote && m.cfg.ssh_follow && !se.link.dropped ? " on " + se.remote->alias : std::string{};
+    if (se.link.dropped) {   // its link dropped: getting it back comes first
+        Action r = item("Reconnect to " + se.remote->alias, "\u23CE", App::Reconnect{se.sid});
+        r.section = "SSH";
+        out.push_back(std::move(r));
+        out.push_back(rule());
+    }
+    Action a = item("Split right" + on, chord(m, "ctrl+shift+E", "\u2318D"), App::SplitPane{true});
     a.section = "PANE";
     out.push_back(std::move(a));
-    out.push_back(item("Split down", chord(m, "ctrl+shift+O", "\u2318\u21e7D"), App::SplitPane{false}));
+    out.push_back(item("Split down" + on, chord(m, "ctrl+shift+O", "\u2318\u21e7D"), App::SplitPane{false}));
     if (split) out.push_back(item(se.zoomed ? "Unzoom" : "Zoom", chord(m, "ctrl+shift+Enter", "\u2318\u21e7\u21a9"), App::ZoomPane{}));
     // where it can go
     bool first = true;
@@ -143,6 +153,8 @@ std::vector<Action> detail::menu_actions(const Model& m) {
     out.push_back(rule());
     out.push_back(item("Copy", chord(m, "ctrl+shift+C", "\u2318C"), App::Copy{}, se.term && se.term->has_selection()));
     out.push_back(item("Paste", chord(m, "ctrl+shift+V", "\u2318V"), App::PasteReq{}));
+    out.push_back(rule());
+    out.push_back(item("Hosts\u2026", chord(m, "ctrl+shift+H", "\u2303\u21e7H"), App::ToggleHosts{}));
     out.push_back(rule());
     Action close = split ? item("Close pane", chord(m, "ctrl+shift+W", "\u2318W"), App::ClosePane{se.sid})
                          : item("Close tab", chord(m, "ctrl+shift+W", "\u2318W"), App::CloseTab{TabIndex{m.active()}});

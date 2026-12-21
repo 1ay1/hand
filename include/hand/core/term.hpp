@@ -231,6 +231,9 @@ class Term {
     /// Scroll to the previous (-1) / next (+1) prompt. False when there is none.
     bool jump_prompt(int dir);
     [[nodiscard]] std::string cwd() const;   ///< OSC 7, as a path ("" if unknown)
+    /// ...and the machine OSC 7 named ("file://box/x": "box"; "" when it
+    /// named none, or no OSC 7 came): an ssh tab's shell says it is elsewhere.
+    [[nodiscard]] std::string cwd_host() const;
 
     // ── the scrollback as a whole (minimap) ──────────────────────────────────
     struct ScrollInfo { int total = 0, first = 0, visible = 0; };   ///< in absolute rows

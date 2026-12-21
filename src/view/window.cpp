@@ -4,6 +4,7 @@
 //   ├── tab_strip            one TermTabInfo per session         (view/tabs.cpp)
 //   └── the active tab       a terminal: terminal_view + overlays (view/terminal.cpp)
 //                            the settings: settings_panel      (view/settings_page.cpp)
+//                            the hosts: ssh_manager            (view/hosts_page.cpp)
 //
 // Plus what floats over the whole window -- dialog, toasts, search, resize
 // readout (view/overlays.cpp). Nothing here draws: it turns the model into
@@ -22,7 +23,7 @@ using namespace mayag::dsl;
 Node App::view(const Model& m) {
     const Ctx& c = ctx();
     view::overlays(c, m);
-    Node body = m.tab().settings ? view::settings_page(c, m) : view::panes(c, m);
+    Node body = m.tab().settings ? view::settings_page(c, m) : m.tab().hosts ? view::hosts_page(c, m) : view::panes(c, m);
     const float full = std::clamp(m.cfg.tab_height, 22.0f, 60.0f);
     TabbedWindowProps wp{.size = m.win, .strip_full = full, .strip_t = m.strip.t, .bottom = m.cfg.tab_bottom,
                          .switch_t = m.strip.switch_t, .switch_dir = m.strip.switch_dir};

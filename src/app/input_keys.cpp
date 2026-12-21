@@ -1,13 +1,16 @@
 // hand::App — the keyboard into messages: chords, text, the input method.
 //
-// The order of the checks is the order of who owns the keyboard: the settings
-// tab, the dialog, copy mode, hints, search -- and only then the shell. A key that a layer above takes
+// The order of the checks is the order of who owns the keyboard: the hosts
+// tab, the settings tab, the dialog, copy mode, hints, search -- and only
+// then the shell. A key that a layer above takes
 // never reaches the one below; one it does not want falls through.
 
 #include "detail.hpp"
 
 #include <hand/core/shell.hpp>
 
+#include <mayag/widget/ssh.hpp>
+#include <mayag/widget/ssh_manager.hpp>
 #include <mayag/widget/term_dialog.hpp>
 #include <mayag/widget/toast.hpp>
 
@@ -74,6 +77,27 @@ static std::optional<App::Msg> theme_key(const Model& m, Key key, Mods md) {
 /// The Mac's ⌘ shortcuts, as the chord hand already binds for the same
 /// action -- one implementation each. ⌘ never reaches the shell (it has no
 /// encoding), so a ⌘ key that maps to nothing is simply consumed.
+static std::optional<KeyEvent> mac_chord(const KeyEvent& k);
+
+/// The window's own chords -- tabs (new, close, switch, move), settings, the
+/// hosts, zoom. A page that takes the keyboard (the hosts) lets these
+/// through and keeps the rest.
+static bool window_chord(const App::Model& m, const KeyEvent& k_in) {
+    const auto mac = mac_chord(k_in);
+    const KeyEvent k = mac && mac->key != Key::unknown ? *mac : k_in;
+    const Mods md = k.mods;
+    const bool cs = md.ctrl && md.shift && !md.alt && !md.super;
+    if (cs && (k.key == Key::t || k.key == Key::w || k.key == Key::h || k.key == Key::tab || k.key == Key::left ||
+               k.key == Key::right || k.key == Key::page_up || k.key == Key::page_down))
+        return true;
+    if (md.ctrl && !md.alt && !md.super && (k.key == Key::tab || k.key == Key::page_up || k.key == Key::page_down)) return true;
+    if (md.ctrl && !md.shift && !md.alt && k.key == Key::comma) return true;                                      // settings
+    if (md.ctrl && !md.alt && (k.key == Key::equal || k.key == Key::minus || k.key == Key::n0)) return true;   // zoom
+    if (md.alt && !md.ctrl && !md.shift && !md.super && k.key >= Key::n1 && k.key <= Key::n9 && m.tab_count() > 1) return true;
+    if (k.key == Key::alt && m.tab_count() > 1) return true;   // hold alt: the tab numbers
+    return false;
+}
+
 static std::optional<KeyEvent> mac_chord(const KeyEvent& k) {
     const Mods md = k.mods;
     if (!md.mac() || !md.super || md.ctrl) return std::nullopt;   // the PC's Super is the desktop's, never ours
@@ -170,6 +194,14 @@ static std::optional<App::Msg> arrange_key(const Model& m, const KeyEvent& k) {
 
 std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     const Session& se = m.tab();
+    // the hosts tab: a page that reads keys as pressed (⌘S saves a draft,
+    // ⌥⏎ connects here) -- the window's own chords pass, nothing reaches a shell
+    if (m.ssh.manager.open && !m.dialog.ask && !window_chord(m, k_in)) {
+        const Key kk = k_in.key;
+        if (kk == Key::ctrl || kk == Key::shift || kk == Key::alt || kk == Key::super) return std::nullopt;
+        if (auto op = ssh_manager_key(m.ssh.manager.ui, host_rows(m), unix_now(m), kk, k_in.mods)) return Manager{std::move(*op)};
+        return Swallow{};
+    }
     if (k_in.mods.super && !k_in.mods.ctrl && !k_in.mods.alt && !m.settings.open && !m.dialog.ask) {
         // ⌘K: clear screen and history (Terminal.app, iTerm), and the shell redraws its prompt
         if (k_in.key == Key::k)
@@ -193,6 +225,8 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         if (!md.ctrl && !md.super && !md.alt) return Swallow{};
     }
     const bool cs = md.ctrl && md.shift && !md.alt;
+    // ctrl+shift+h: the hosts, from any tab (on the hosts tab: done with it)
+    if (cs && k.key == Key::h && !m.dialog.ask) return ToggleHosts{};
     if (m.dialog.ask.has_value()) {   // the dialog has the keyboard
         const bool paste = m.dialog.ask->kind == Ask::Kind::paste;
         if (k.key == Key::escape) return Answer::dismiss();
@@ -264,6 +298,14 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     if (md.ctrl && !md.alt && (k.key == Key::equal || k.key == Key::minus || k.key == Key::n0))
         return FontZoom{k.key == Key::equal ? Zoom::in : k.key == Key::minus ? Zoom::out : Zoom::reset, md.shift};
     if (se.page()) return Swallow{};   // the settings tab: the rest are the terminal's (hints, search, prompts)
+    if (se.link.dropped) {   // a dropped ssh tab: enter reconnects, esc / q closes, nothing reaches a pty
+        if (k.key == Key::enter || k.key == Key::r) return Reconnect{};
+        if (k.key == Key::escape || k.key == Key::q) {
+            if (m.split()) return ClosePane{se.sid, Confirm::given};
+            return CloseTab{TabIndex{m.active()}, Confirm::given};
+        }
+        if (!md.ctrl && !md.super && !md.alt) return Swallow{};
+    }
     if (se.hint) {
         if (k.key == Key::escape || (cs && k.key == Key::space))
             return CloseHints{};
@@ -303,7 +345,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
 std::optional<App::Msg> App::on(const Model& m, const ComposeEvent& c) {
     // the input method is composing (こん…, ´ before its e): shown at the
     // cursor, sent to the shell only when committed (a TextEvent)
-    if (m.settings.open || c.text == m.preedit) return std::nullopt;
+    if (m.settings.open || m.ssh.manager.open || c.text == m.preedit) return std::nullopt;
     return Compose{c.text};
 }
 
@@ -336,6 +378,11 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
         if (auto op = settings_panel_text(m.settings.ui, setting_specs(m.cfg), t.text)) return Panel{std::move(*op)};
         return Swallow{};
     }
+    if (m.ssh.manager.open) {   // the hosts tab: its filter, its editor's fields
+        if (auto op = ssh_manager_text(m.ssh.manager.ui, host_rows(m), unix_now(m), t.text)) return Manager{std::move(*op)};
+        return Swallow{};
+    }
+    if (se.link.dropped) return Swallow{};
     if (se.search_open)
         return SearchText{t.text};
     // a key's own text: its KeyEvent already sent it (alt+b as ESC b, or
@@ -348,7 +395,7 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
 /// keyboard protocol), and only while the terminal has the keyboard.
 std::optional<App::Msg> App::on(const Model& m, const KeyUpEvent& k) {
     const Session& se = m.tab();
-    if (!se.term || se.page() || se.copy || se.hint || se.search_open || m.settings.open || m.dialog.ask.has_value() || m.arrange.open)
+    if (!se.term || se.page() || se.copy || se.hint || se.search_open || se.link.dropped || m.settings.open || m.dialog.ask.has_value() || m.arrange.open)
         return std::nullopt;
     return send(se.term->encode_key_up(k));
 }

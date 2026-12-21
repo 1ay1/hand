@@ -1503,6 +1503,38 @@ if (shot == "select" || shot == "copymode" || shot == "paste" || shot == "quit")
 }
 if (shot == "resize")
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.hud_up = true; }}});
+if (shot == "hosts" || shot == "hosts-ssh") {   // the hosts page (a tab), on a fixture book; hosts-ssh: an ssh tab beside it
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
+        m.ssh.book = hand::HostBook{};
+        const auto add = [&](const char* a, const char* host, const char* user, const char* folder, hand::HostEnv env, bool pin, int uses) {
+            hand::Host h; h.alias = a; h.hostname = host; h.user = user; h.folder = folder; h.env = env; h.pinned = pin; h.uses = uses;
+            h.last = m.wall_ms / 1000 - 3600 * uses; h.source = hand::HostSource::saved;
+            m.ssh.book.hosts.push_back(h);
+        };
+        add("prod-db", "10.0.3.4", "deploy", "Work", hand::HostEnv::prod, true, 14);
+        add("bastion", "bastion.example.com", "ops", "Work", hand::HostEnv::none, true, 30);
+        add("api.staging", "api.staging.example.com", "deploy", "Work", hand::HostEnv::staging, false, 5);
+        add("gpu-box", "gpu-box.lan", "root", "Home", hand::HostEnv::dev, false, 2);
+        add("nas", "192.168.1.20", "admin", "Home", hand::HostEnv::none, false, 1);
+        m.ssh.book.hosts[0].jump = "bastion";
+        m.ssh.book.hosts[0].forwards = {"L5432:localhost:5432"};
+        m.ssh.book.hosts[0].tags = {"db", "eu"};
+        m.ssh.book.hosts[0].command = "tmux new -As main";
+    }}});
+    if (shot == "hosts-ssh") {
+        rt.send(hand::App::Msg{hand::App::ConnectHost{rt.model().ssh.book.hosts[0]}});
+        rt.send(hand::App::Msg{hand::App::Output{"Welcome to prod-db\r\n\x1b]7;file://prod-db/srv/app\x1b\\deploy@prod-db:/srv/app$ ", rt.model().tab().sid}});
+        rt.send(hand::App::Msg{hand::App::LinkProbed{"prod-db", true, 23, ""}});
+        rt.send(hand::App::Msg{hand::App::ConnectHost{rt.model().ssh.book.hosts[3]}});
+        rt.send(hand::App::Msg{hand::App::Exited{255, rt.model().tab().sid}});
+        rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{1}}});
+    } else {
+        rt.send(hand::App::Msg{hand::App::ToggleHosts{}});
+        rt.send(hand::App::Msg{hand::App::LinkProbed{"prod-db", true, 23, ""}});
+    }
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.strip.switch_t = 1.0f; m.strip.t = 1.0f; hand::App::fit(m); }}});
+    for (int i = 0; i < 6; ++i) rt.tick();
+}
 if (shot == "settings" || shot == "settings-panel" || shot == "settings-ui-font" || shot == "settings-menu" || shot == "font-menu" ||
     shot == "theme") {   // the settings are a tab
     rt.send(hand::App::Msg{hand::App::ToggleSettings{}});

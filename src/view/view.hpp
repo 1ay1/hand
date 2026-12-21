@@ -4,8 +4,12 @@
 #include "../app/detail.hpp"
 
 #include <mayag/mayag.hpp>
+#include <mayag/widget/tab_strip.hpp>
 
 namespace hand::view {
+
+/// What tab `i` says on the strip: its title, folder or machine, glyph, rings.
+[[nodiscard]] mayag::dsl::TermTabInfo tab_info(const Model& m, std::size_t i);
 
 /// The tab strip: every session as a TermTabInfo, in the configured style.
 [[nodiscard]] mayag::Node tabs(const mayag::Ctx& c, const Model& m, float height);
@@ -19,6 +23,7 @@ void overlays(const mayag::Ctx& c, const Model& m);
 /// The pieces overlays() composes, each in its own file (they are the heavy
 /// widgets, so they compile in parallel).
 mayag::Node settings_page(const mayag::Ctx& c, const Model& m);   ///< settings_page.cpp: the settings tab
+mayag::Node hosts_page(const mayag::Ctx& c, const Model& m);      ///< hosts_page.cpp: the hosts tab (ctrl+shift+h)
 void dialog(const mayag::Ctx& c, const Model& m);             ///< dialog.cpp
 /// settings_page's Theme page (theme_editor.cpp).
 [[nodiscard]] mayag::Node theme_editor(const mayag::Ctx& c, const Model& m);

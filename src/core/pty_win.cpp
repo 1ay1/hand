@@ -919,6 +919,16 @@ std::string proc_name(pid_t pid) {
 // another process's cwd is in its PEB: not worth reading for a tab title
 std::string proc_cwd(pid_t /*pid*/) { return {}; }
 
+std::vector<std::string> proc_argv(pid_t pid) {
+    // A full argv needs the remote PEB (NtQueryInformationProcess +
+    // ReadProcessMemory), which needs rights hand does not want to require.
+    // The image name is what every caller actually uses, so report argv[0].
+    std::vector<std::string> out;
+    std::string n = proc_name(pid);
+    if (!n.empty()) out.push_back(std::move(n));
+    return out;
+}
+
 void spawn_detached(const std::vector<std::string>& argv) {
     if (argv.empty() || argv[0].empty()) return;
     std::string cmd;

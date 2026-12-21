@@ -19,8 +19,9 @@ namespace {
 
 /// The title: your name for it > the running command > the program >
 /// the shell's own title > the folder (cfg.tab_title picks one source).
+/// `nowhere`: what a tab whose folder is unknown is called.
 std::string title_of(const Model& m, const Session& se, const std::string& proc, const std::string& cwd,
-                     const std::string& running) {
+                     const std::string& running, const std::string& nowhere = "shell") {
     if (!se.name.empty()) return se.name;
     const bool shell_proc = proc.empty() || is_shell(proc);
     std::string base = cwd.empty() ? std::string{} : cwd.substr(cwd.find_last_of('/') + 1);
@@ -28,7 +29,7 @@ std::string title_of(const Model& m, const Session& se, const std::string& proc,
     // a shell title that is just the directory ("~/P/hand") says less than the folder
     const bool path_title = se.title.empty() || se.title == "hand" || se.title[0] == '~' || se.title[0] == '/' ||
                             se.title.find(cwd.empty() ? "\x01" : base) != std::string::npos;
-    const std::string folder = !base.empty() ? base : "shell";
+    const std::string folder = !base.empty() ? base : nowhere;
     switch (m.cfg.tab_title) {
         case TabTitle::folder:  return folder;
         case TabTitle::program: return !shell_proc ? proc : proc.empty() ? folder : proc;
@@ -39,6 +40,8 @@ std::string title_of(const Model& m, const Session& se, const std::string& proc,
 }
 
 /// One tab, as the strip shows it.
+}  // namespace
+
 TermTabInfo tab_info(const Model& m, std::size_t i) {
     const Session& se = m.at(i);
     TermTabInfo ti;
@@ -48,8 +51,17 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         ti.process = "settings";
         return ti;
     }
-    const std::string proc = fg_process(se);
-    const std::string cwd = cwd_of(se);
+    if (se.hosts) {   // the hosts page: ⇄, and where the hosts come from
+        ti.title = "Hosts";
+        ti.cwd = m.ssh.book.config_label.empty() ? "~/.ssh/config" : m.ssh.book.config_label;
+        ti.process = "ssh";
+        return ti;
+    }
+    // an ssh tab: what runs there and where are the far machine's; ssh itself
+    // is all this one sees (a typed `ssh` keeps its local shell's folder too)
+    const Host* far = se.remote ? &*se.remote : nullptr;
+    const std::string proc = far ? std::string{} : fg_process(se);
+    const std::string cwd = far ? remote_cwd(m, se) : cwd_of(m, se);
     // the last command that ran: going now, or how it ended
     std::optional<Term::Command> last;
     if (se.term) {
@@ -57,10 +69,17 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         for (auto it = cs.rbegin(); it != cs.rend(); ++it) if (it->ran) { last = *it; break; }
     }
     const std::string running = last && !last->finished ? se.term->command_text(*last) : std::string{};
-    ti.title = title_of(m, se, proc, cwd, running);
+    ti.title = title_of(m, se, proc, cwd, running, far ? far->alias : std::string{"shell"});
     if (!se.place.empty()) ti.title = se.place + " · " + ti.title;   // a tab that runs elsewhere says where
-    ti.cwd = short_path(m, cwd);
-    ti.process = proc;
+    if (far && se.name.empty() && ti.title != far->alias && ti.title.find(far->alias) == std::string::npos &&
+        (far->hostname.empty() || ti.title.find(far->hostname) == std::string::npos))
+        ti.title = far->alias + " · " + ti.title;   // ...and so does an ssh tab, whatever names it
+    ti.cwd = far ? cwd : short_path(m, cwd);
+    ti.process = far ? std::string{"ssh"} : proc;
+    if (far) {   // its second line: the machine, or how the link is doing
+        ti.host = link_line(m, se);
+        ti.host_danger = se.link.dropped || (m.cfg.ssh_prod_guard && remote_env(m, *far) == HostEnv::prod);
+    }
     ti.unread = se.unread && i != m.active();
     ti.bell = se.bell && i != m.active();
     ti.activity = se.activity;
@@ -82,10 +101,11 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
             ti.progress_error = se.progress.state == Progress::State::error;
         }
     }
+    // an ssh tab connecting, or reconnecting by itself: the ring turns
+    if (far && ((se.link.dropped && se.link.retry_at >= 0.0) || (se.link.launched && !se.link.dropped && !se.link.answered)))
+        ti.running = true;
     return ti;
 }
-
-}  // namespace
 
 Node tabs(const Ctx& c, const Model& m, float height) {
     std::vector<TermTabInfo> infos;
@@ -114,7 +134,7 @@ Node tabs(const Ctx& c, const Model& m, float height) {
                       .style = cfg.tab_style,
                       .radius = cfg.tab_radius >= 0.0f ? cfg.tab_radius : 3.0f * cfg.roundness,
                       .icon = cfg.tab_icon, .subtitle = cfg.tab_subtitle && height >= 36.0f,
-                      .activity = cfg.tab_activity, .hue = cfg.tab_colors, .new_button = cfg.tab_new_button, .new_menu = false,
+                      .activity = cfg.tab_activity, .hue = cfg.tab_colors, .new_button = cfg.tab_new_button, .new_menu = cfg.tab_new_button && !m.ssh.book.hosts.empty(),
                       .close = cfg.tab_close, .motion = cfg.tab_anim,
                       .number_prefix = m.arrange.open ? "" : m.env.keymap == mayag::Keymap::mac ? "\u2318" : "alt+",   // ⌘1..9 / alt+1..9: the key that works (arrange: the digit alone)
                       .bottom = cfg.tab_bottom, .window_controls = !cfg.decorations, .paper_alpha = paper_alpha});

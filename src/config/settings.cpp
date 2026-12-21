@@ -317,6 +317,19 @@ const std::vector<Row>& rows() {
          GET(c.visual_bell), SET(c.visual_bell = v > 0.5f)},
         {"bell", "shake", "the window shakes on BEL", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.bell_shake), SET(c.bell_shake = v > 0.5f)},
+
+        {"ssh", "multiplex", "one connection per host: a second tab or pane there opens instantly, one password prompt (off when ~/.ssh/config sets ControlMaster; not available with Windows' OpenSSH)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.ssh_multiplex), SET(c.ssh_multiplex = v > 0.5f)},
+        {"ssh", "keepalive", "probe the link every 15 s, so a dead connection says so within a minute", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.ssh_keepalive), SET(c.ssh_keepalive = v > 0.5f)},
+        {"ssh", "known_hosts", "also list machines from ~/.ssh/known_hosts on the hosts page (ctrl+shift+h)", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.ssh_known_hosts), SET(c.ssh_known_hosts = v > 0.5f)},
+        {"ssh", "prod_guard", "mark production hosts in red on the tab and around the terminal", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.ssh_prod_guard), SET(c.ssh_prod_guard = v > 0.5f)},
+        {"ssh", "reconnect", "when an ssh tab drops, keep it open and reconnect by itself", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.ssh_reconnect), SET(c.ssh_reconnect = v > 0.5f)},
+        {"ssh", "follow", "a new tab or pane from an ssh tab opens on the same host, in its folder", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.ssh_follow), SET(c.ssh_follow = v > 0.5f)},
     };
     return r;
 }
@@ -339,6 +352,7 @@ const char* icon_of(std::string_view section, const Config& c) {
         if (section == "panes") return "\u25EB";
         if (section == "selection") return "[";
         if (section == "confirm") return "?";
+        if (section == "ssh") return "\u21C4";
         return "\u2022";
     }
     if (section == "font") return "\uF031";
@@ -354,6 +368,7 @@ const char* icon_of(std::string_view section, const Config& c) {
     if (section == "panes") return "\uF0DB";
     if (section == "selection") return "\uF246";
     if (section == "confirm") return "\uF071";
+    if (section == "ssh") return "\uF233";
     return "\u2022";
 }
 
@@ -402,6 +417,7 @@ dsl::SettingSpec spec_of(const Row& r, const Config& c, const Config& d, mayag::
     else if (sec == "cursor" || sec == "motion") { s.page = "Cursor & motion"; s.page_icon = I::sparkles; }
     else if (sec == "scrollback" || sec == "shell") { s.page = "Terminal"; s.page_icon = I::terminal; }
     else if (sec == "tabs" || sec == "panes") { s.page = "Tabs & panes"; s.page_icon = I::layout; }
+    else if (sec == "ssh") { s.page = "SSH"; s.page_icon = I::server; }
     else { s.page = "Behaviour"; s.page_icon = I::settings; }
     s.key = r.key;
     // clearer names where a key alone is ambiguous or terse (the file keys stay)
@@ -985,7 +1001,7 @@ std::string config_load(Config& c, const std::string& path) {
             // settings hand no longer has: a hand.vibe written by an older
             // hand still loads without complaint (the next save drops them) --
             // whole sections (the file pane, the editor, ssh) and single keys
-            static constexpr std::string_view kRetired[] = {"files", "editor", "ssh"};
+            static constexpr std::string_view kRetired[] = {"files", "editor"};
             static constexpr std::string_view kRetiredKeys[] = {"colors.black_is_paper", "colors.quiet_panels"};
             if (it == rs.end() && std::ranges::find(kRetired, sec) != std::end(kRetired)) continue;
             if (it == rs.end() && std::ranges::find(kRetiredKeys, sec + "." + key) != std::end(kRetiredKeys)) continue;

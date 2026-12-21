@@ -15,6 +15,8 @@
 //        ├─ ModeMsg      ToggleCopyMode OpenHints CloseHints HintBackspace HintTyped ToggleArrange
 //        ├─ DialogMsg    Answer RememberToggle DialogFocus      the question
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
+//        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
+//        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
 // Each leaf names an intent and carries typed data -- ids are SessionId /
@@ -60,7 +62,9 @@ struct KeptTab { std::uint64_t id = 0; std::string title, cwd, program, place; }
 /// The keeper's free tabs, asked for at start: the last window's tabs, still running.
 struct KeptTabs { std::vector<KeptTab> tabs; };
 /// What runs in each tab now (the probe effect read it off the ptys).
-struct TabProc { SessionId sid = kNoSession; std::string proc, cwd; };
+/// `remote`: the destination of an `ssh ...` in the foreground; `launched`:
+/// ssh is the tab's own program (no shell around it).
+struct TabProc { SessionId sid = kNoSession; std::string proc, cwd; std::optional<Host> remote; bool launched = false; };
 struct Probe {};                                                   ///< ask the ptys what runs in them
 struct Probed { std::vector<TabProc> tabs; };                      ///< ...and they answered (only on a change)
 struct ResizeSettle {};                                            ///< a grid size may have held long enough to reach its pty
@@ -288,13 +292,34 @@ struct ThemeAct {
 struct Desktop { Appearance now = Appearance::unknown; };
 using WindowMsg = std::variant<RequestQuit, WindowAct, Panel, ToggleSettings, FontIn, ThemeAct, Desktop>;
 
+// ── ssh: the hosts page and the tabs on other machines ──────────────────────────────
+/// Where a connection opens: a tab of its own beside you, typed at the prompt
+/// of the tab you came from, or a pane beside the focused one.
+enum class Where : std::uint8_t { new_tab, this_tab, split };
+struct ToggleHosts {};                                             ///< ctrl+shift+h: the hosts page (a tab like the settings)
+struct Manager { mayag::dsl::SshManagerOp op; };                  ///< an interaction in it
+/// ssh to `host`. `cwd`: start in that folder there ("" = the login's own).
+struct ConnectHost { Host host; Where where = Where::new_tab; std::string cwd; };
+/// A dropped ssh tab tries again (kNoSession: the front one, asked for now).
+struct Reconnect { SessionId sid = kNoSession; };
+struct RetryTick {};                                               ///< dropped tabs: is a scheduled try due?
+/// The host book, read fresh; with PuTTY's and MobaXterm's sessions when asked.
+struct HostsLoaded { HostBook book; std::optional<std::vector<ImportSource>> imports; };
+struct TunnelProbe {};                                             ///< who listens on which port now (the page's tunnels)
+struct TunnelScan { std::vector<int> ports; std::vector<std::string> owners; bool known = true; };
+/// A host's link: up and its round trip, or why not.
+struct LinkProbed { std::string alias; bool up = false; int rtt_ms = -1; std::string error; };
+struct TabLinkProbe {};                                            ///< the ssh tab in front: one round trip over its connection
+using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
+                            TabLinkProbe>;
+
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app
 /// itself names every change (tests/layering.cmake rejects E{...} in src/app
 /// and src/view).
 using Edit = mayag::Edit<Model>;
 using AnyBase = std::variant<ShellMsg, TabMsg, PaneMsg, ClockMsg, TextMsg, SearchMsg, ScrollMsg, SelectMsg, PointerMsg, KeyboardMsg,
-                             ModeMsg, DialogMsg, WindowMsg, Edit>;
+                             ModeMsg, DialogMsg, WindowMsg, SshMsg, Edit>;
 /// The message. Derived (not an alias) so it is one nominal type in errors and
 /// forward declarations. A leaf converts straight in -- `Any m = NewTab{}` --
 /// because std::variant's converting constructor finds the one domain that

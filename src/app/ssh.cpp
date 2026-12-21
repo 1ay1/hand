@@ -1,0 +1,507 @@
+// hand::App — ssh: the hosts page (ctrl+shift+h), connecting, reconnecting.
+//
+// The hosts page is a tab like the settings: every host in ~/.ssh/config,
+// known_hosts and hosts.vibe, organised and editable (mayag's ssh_manager).
+// Picking one opens ssh as a tab's program -- a tab of its own, a pane
+// beside the one you came from, or typed at that tab's prompt.
+//
+// An ssh tab is a tab like any other: it lives in the keeper (tabs.keep), so
+// closing the window ends nothing and the next window adopts it; a new tab
+// or a split from it is another shell on the same machine, in the same
+// folder (ssh.follow), over the same shared connection (ssh.multiplex: it
+// opens at once, with no second password). When the link drops (ssh exits
+// 255) the tab stays with its scrollback and reconnects on a schedule.
+
+#include "detail.hpp"
+#include "fx/fx.hpp"
+
+#include <hand/ssh/remote.hpp>
+
+#include <mayag/widget/ssh.hpp>
+#include <mayag/widget/ssh_forward.hpp>
+#include <mayag/widget/ssh_manager.hpp>
+#include <mayag/widget/toast.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace hand {
+
+using namespace mayag;
+using namespace mayag::dsl;
+using namespace hand::detail;
+
+// ── queries ──────────────────────────────────────────────────────────────────
+
+namespace detail {
+
+HostSources host_sources(const Model& m) {
+    // ~/.ssh under the run's home; hosts.vibe beside hand.vibe (paths only: nothing is read here)
+    HostSources s{.read_known = m.cfg.ssh_known_hosts};
+    const std::string& cp = m.env.config_path;
+    if (cp.empty()) {   // a scripted run reads none of the user's files (and writes none: no store)
+        s.ssh_config = s.known_hosts = "\x01none";
+        return s;
+    }
+    const auto slash = cp.find_last_of("/\\");
+    s.store = (slash == std::string::npos ? std::string{} : cp.substr(0, slash + 1)) + "hosts.vibe";
+    if (!m.env.home.empty()) {
+        s.ssh_config = m.env.home + "/.ssh/config";
+        s.known_hosts = m.env.home + "/.ssh/known_hosts";
+    }
+    return s;
+}
+
+HostEnv remote_env(const Model& m, const Host& h) {
+    if (h.env != HostEnv::none) return h.env;
+    if (const Host* b = m.ssh.book.find(h.alias)) return b->env;
+    return guess_env(h.alias, h.hostname);
+}
+
+std::int64_t unix_now(const Model& m) { return m.wall_ms / 1000; }
+
+std::string remote_cwd(const Model& m, const Session& se) {
+    if (!se.remote || !se.term) return {};
+    // the far shell's OSC 7 names its machine; an older one from the local
+    // shell this ssh was typed in names this one, and says nothing about there
+    const std::string host = se.term->cwd_host();
+    if (host.empty() || host == "localhost" || host == m.env.host_name) return {};
+    return se.term->cwd();
+}
+
+std::string link_line(const Model& m, const Session& se) {
+    if (!se.remote) return {};
+    const Host& r = *se.remote;
+    if (se.link.dropped) return se.link.retry_at >= 0.0 ? "reconnecting\u2026" : "disconnected";
+    if (se.link.launched && !se.link.answered) return "connecting\u2026";
+    std::string s = (r.user.empty() ? "" : r.user + "@") + (r.hostname.empty() ? r.alias : r.hostname);
+    if (const auto l = m.ssh.manager.links.find(r.alias); l != m.ssh.manager.links.end() && l->second.state == SshHost::Link::up && l->second.rtt_ms >= 0)
+        s += " \u00B7 " + std::to_string(l->second.rtt_ms) + " ms";   // a slow link says so
+    return s;
+}
+
+std::vector<SshHost> host_rows(const Model& m) {
+    std::vector<SshHost> out;
+    out.reserve(m.ssh.book.hosts.size());
+    for (const auto& h0 : m.ssh.book.hosts) {
+        const Host h = effective_host(h0, m.ssh.book);   // what connecting uses (folder defaults filled in)
+        SshHost s;
+        s.alias = h.alias; s.user = h.user; s.hostname = h.hostname; s.port = h.port;
+        s.jump = h.jump; s.identity = h.identity;
+        s.folder = h.folder;
+        s.inherited = h.inherited;
+        s.env = static_cast<SshHost::Env>(h.env);   // same order: none, dev, staging, prod
+        s.tags = h.tags; s.pinned = h.pinned; s.uses = h.uses; s.last_used = h.last;
+        s.source = h.source == HostSource::known ? "known" : h.source == HostSource::history ? "typed" : "";
+        s.forwards = h.forwards;
+        s.command = h.command;
+        s.editable = h.editable();
+        m.each_session([&](const Session& se) {   // every tab and pane on it, live
+            const auto& r = se.remote;
+            if (!r || se.link.dropped) return;
+            if (r->alias == h.alias || (r->hostname == h.hostname && r->port == h.port && (r->user.empty() || h.user.empty() || r->user == h.user)))
+                ++s.sessions;
+        });
+        s.connected = s.sessions > 0;
+        if (const auto it = m.ssh.manager.links.find(h.alias); it != m.ssh.manager.links.end()) {
+            s.link = it->second.state;
+            s.rtt_ms = it->second.rtt_ms;
+            s.link_error = it->second.error;
+        }
+        // each tunnel, live: who listens on its local port right now
+        for (const auto& fw : h.forwards) {
+            const auto f = ssh_forward_parse(fw);
+            using T = SshHost::Tunnel;
+            T st = T::idle;
+            std::string note;
+            if (!f) { s.tunnel.push_back(T::idle); s.tunnel_note.emplace_back(); continue; }
+            if (f->kind == SshForward::Kind::remote) {
+                st = s.connected ? T::remote : T::idle;
+                note = s.connected ? "listening on the server's port " + std::to_string(f->listen) : "";
+            } else if (m.ssh.manager.ports_known) {
+                std::string owner;
+                bool listening = false;
+                for (std::size_t k = 0; k < m.ssh.manager.ports.size(); ++k)
+                    if (m.ssh.manager.ports[k] == f->listen) { listening = true; if (owner.empty()) owner = m.ssh.manager.port_owners[k]; }
+                const bool ssh_owns = owner.empty() || owner.find("ssh") != std::string::npos;
+                if (listening && !ssh_owns) { st = T::conflict; note = "port " + std::to_string(f->listen) + " is in use by " + owner; }
+                else if (s.connected) { st = listening ? T::up : T::down; note = listening ? "ssh is listening on " + std::to_string(f->listen)
+                                                                              : "connected, but nothing listens on " + std::to_string(f->listen) + " (in use when ssh started?)"; }
+                else if (listening) { st = T::up; note = "another ssh holds port " + std::to_string(f->listen); }
+            }
+            s.tunnel.push_back(st);
+            s.tunnel_note.push_back(std::move(note));
+        }
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+void start_ssh(Model& m, Session& se, const Host& h0, const std::string& cwd) {
+    se.link.connected_at = m.time;
+    se.link.dropped = false;
+    se.link.answered = false;
+    if (m.cfg.demo) return;
+    Host h = h0;
+    // a folder there: cd into it, then the login shell (any login shell reads
+    // this: sh's own words, the folder one quoted word)
+    if (!cwd.empty() && h.command.empty())
+        h.command = "exec sh -c 'cd \"$1\" 2>/dev/null; exec \"${SHELL:-sh}\" -l' sh " + remote::sh_quote(cwd);
+    // the drain after this step runs it (fx::spawn builds ssh's argv); in the
+    // keeper like any tab (tabs.keep): the connection outlives the window
+    se.launch = Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows},
+                       .ssh = SshTarget{h, m.ssh.book, {.multiplex = m.cfg.ssh_multiplex, .keepalive = m.cfg.ssh_keepalive}},
+                       .keep = m.cfg.tabs_keep && m.env.keeper, .keep_address = m.env.keep_address};
+}
+
+}  // namespace detail
+
+App::Session App::spawn_ssh(Model& m, const Host& h, const std::string& cwd) {
+    Session se;
+    se.sid = m.session_ids.next();
+    se.opened_at = m.time;
+    se.term = std::make_shared<Term>(std::max(m.metrics.fit_cols, 2), std::max(m.metrics.fit_rows, 1), m.palette,
+                                     static_cast<int>(m.cfg.scrollback), m.env.entropy ^ se.sid.get());
+    se.term->set_bold_is_bright(m.cfg.bold_is_bright);
+    se.term->set_cell_pixels(static_cast<int>(std::lround(m.metrics.cell_w * m.dpi)), static_cast<int>(std::lround(m.metrics.cell_h * m.dpi)));
+    se.link.launched = true;
+    se.remote = h;
+    // what is about to happen, dimmed, so a slow handshake is not a blank screen
+    (void)se.term->feed("\x1b[2m\u21C4 " + ssh_command(h) + (cwd.empty() ? "" : "  \u00B7  " + cwd) + "\x1b[0m\r\n");
+    start_ssh(m, se, h, cwd);
+    return se;
+}
+
+App::Session App::spawn_like(Model& m, const Session& from) {
+    if (from.remote && m.cfg.ssh_follow && !from.link.dropped) {
+        // another shell on that machine, where this one is; the book's entry
+        // when it has one (its forwards, its command)
+        const Host* b = m.ssh.book.find(from.remote->alias);
+        Host h = b ? *b : *from.remote;
+        h.command.clear();   // its "on connect" (tmux attach) is for the first tab, not every pane
+        h.forwards.clear();  // ...and its tunnels are up already
+        return spawn_ssh(m, h, remote_cwd(m, from));
+    }
+    return spawn_session(m, cwd_of(m, from));
+}
+
+// ── the hosts page ───────────────────────────────────────────────────────────
+
+namespace {
+
+std::optional<std::size_t> hosts_tab(const Model& m) {
+    for (std::size_t i = 0; i < m.tab_count(); ++i) if (m.at(i).hosts) return i;
+    return std::nullopt;
+}
+
+/// The selected host's link, probed once per selection: picking a host (the
+/// keyboard, a click, opening the page on it) shows whether it answers and in
+/// how many ms -- and brings its shared connection up, so Connect after that
+/// is instant. Only the host you look at, never the whole book: a page must
+/// not ssh to forty machines because you opened it.
+App::Cmd probe_selected(Model& m) {
+    auto& mg = m.ssh.manager;
+    if (!mg.open || m.cfg.demo || mg.ui.sel < 0 || mg.ui.sel >= static_cast<int>(m.ssh.book.hosts.size())) return {};
+    const Host& h = m.ssh.book.hosts[static_cast<std::size_t>(mg.ui.sel)];
+    if (h.alias == mg.probed) return {};
+    mg.probed = h.alias;
+    auto& l = mg.links[h.alias];
+    if (l.state != SshHost::Link::up) l.state = SshHost::Link::probing;   // a known-up host keeps its number while re-asked
+    return App::Cmd::task(TaskKey{"ssh.probe"}, fx::probe_link, h, m.ssh.book);
+}
+
+void say(Model& m, std::string title, std::string body, Toast::Kind kind) {
+    m.toast.card = Toast{.title = std::move(title), .body = std::move(body), .kind = kind};
+    ++m.toast.serial;
+}
+
+}  // namespace
+
+/// ctrl+shift+h: the hosts page -- opened beside you, brought to the front if
+/// it is open elsewhere, closed when you are on it. Like the settings.
+App::Cmd App::update(Model& m, ToggleHosts) {
+    if (m.dialog.ask.has_value()) return {};
+    auto& mg = m.ssh.manager;
+    if (const auto at = hosts_tab(m)) {
+        if (*at == m.active()) return update(m, CloseTab{TabIndex{*at}, Confirm::given});   // on it: done
+        mg.from = m.tab().sid;
+        m.strip.switch_dir = *at > m.active() ? 1 : -1;
+        activate(m, *at);
+        m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+        fit(m);
+        mg.probed.clear();
+        return Cmd::batch(SetTitle{"Hosts"}, update(m, TunnelProbe{}), probe_selected(m));
+    }
+    mg.from = m.tab().sid;
+    // the files may have changed since the last look: read them again, with
+    // PuTTY's and MobaXterm's sessions to import; they land a moment later
+    m.ssh.sources = host_sources(m);
+    mg.ui.import_open = mg.ui.close = mg.ui.filtering = mg.ui.editing = mg.ui.confirm_delete = false;
+    mg.ui.tab = 0;
+    mg.ui.out.clear();
+    mg.ui.filter.clear();
+    // start on the host the tab you came from talks to, else the best-ranked one
+    mg.ui.sel = -1;
+    if (const auto& r = m.tab().remote)
+        for (std::size_t i = 0; i < m.ssh.book.hosts.size(); ++i)
+            if (m.ssh.book.hosts[i].alias == r->alias) mg.ui.sel = static_cast<int>(i);
+    if (mg.ui.sel < 0) {
+        const auto r = rank_hosts(host_rows(m), "", unix_now(m));
+        mg.ui.sel = r.empty() ? 0 : r.front();
+    }
+    Session se;
+    se.sid = m.session_ids.next();
+    se.opened_at = m.time;
+    se.term = std::make_shared<Term>(2, 1, m.palette, 0, m.env.entropy ^ se.sid.get());   // a blank screen for every "active tab" query
+    se.title = "Hosts";
+    se.hosts = true;
+    const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
+    const std::size_t idx = m.tabs.insert(m.active() + 1, std::move(se));
+    m.strip.switch_dir = 1;
+    activate(m, idx);
+    m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+    if (first_split && !m.cfg.motion) m.strip.t = 1.0f;
+    fit(m);
+    Cmd load = m.cfg.demo ? Cmd{} : Cmd::run(fx::load_hosts, m.ssh.sources, true);
+    mg.probed.clear();   // each opening asks afresh
+    return Cmd::batch(std::move(load), SetTitle{"Hosts"}, update(m, TunnelProbe{}), probe_selected(m));
+}
+
+App::Cmd App::update(Model& m, Manager p) {
+    using A = SshManagerAction;
+    p.op(m.ssh.manager.ui);
+    std::vector<Cmd> cmds;
+    for (auto& a : std::exchange(m.ssh.manager.ui.out, {})) {
+        const bool known = a.host >= 0 && a.host < static_cast<int>(m.ssh.book.hosts.size());
+        const auto host = [&]() -> const Host& { return m.ssh.book.hosts[static_cast<std::size_t>(a.host)]; };
+        switch (a.kind) {
+            case A::Kind::connect:
+            case A::Kind::connect_here:
+            case A::Kind::connect_split:
+                if (!known) break;
+                cmds.push_back(update(m, ConnectHost{host(), a.kind == A::Kind::connect_here ? Where::this_tab
+                                                             : a.kind == A::Kind::connect_split ? Where::split : Where::new_tab}));
+                break;
+            case A::Kind::pin: {
+                if (!known) break;
+                Host& h = m.ssh.book.hosts[static_cast<std::size_t>(a.host)];
+                h.pinned = !h.pinned;
+                if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::set_pinned, m.ssh.sources, h, h.pinned));
+                break;
+            }
+            case A::Kind::copy_command: {
+                if (!known) break;
+                const std::string cmd = ssh_command(host());
+                say(m, "copied", cmd, Toast::Kind::info);
+                cmds.push_back(WriteClipboard{cmd});
+                break;
+            }
+            case A::Kind::save: {
+                // the draft back into a Host: a new one is hand's own; an
+                // existing one keeps where it came from
+                const SshHost& d = a.draft;
+                Host h = known ? host() : Host{};
+                if (!known) h.source = HostSource::saved;
+                if (h.editable()) {
+                    h.alias = d.alias; h.hostname = d.hostname; h.user = d.user; h.port = d.port;
+                    h.jump = d.jump; h.identity = d.identity;
+                    if (h.source == HostSource::history) h.source = HostSource::saved;
+                }
+                h.env = static_cast<HostEnv>(d.env);
+                h.env_set = d.env != SshHost::Env::none;
+                if (!h.env_set) h.env = guess_env(h.alias, h.hostname);
+                h.tags = d.tags; h.forwards = d.forwards; h.command = d.command; h.folder = d.folder;
+                if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::save_host, m.ssh.sources, h, a.old_alias));
+                if (known) m.ssh.book.hosts[static_cast<std::size_t>(a.host)] = h;
+                else m.ssh.book.hosts.push_back(h);
+                // stay on it (a rename or a new host moves it in the list)
+                for (std::size_t i = 0; i < m.ssh.book.hosts.size(); ++i)
+                    if (m.ssh.book.hosts[i].alias == h.alias) m.ssh.manager.ui.sel = static_cast<int>(i);
+                // the open tabs on it follow: a prod mark set now shows now
+                m.each_session([&](Session& se) {
+                    if (se.remote && se.remote->alias == (a.old_alias.empty() ? h.alias : a.old_alias)) se.remote = h;
+                });
+                say(m, known ? "saved" : "host added", h.alias, Toast::Kind::success);
+                break;
+            }
+            case A::Kind::remove: {
+                if (!known) break;
+                const Host h = host();
+                if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::remove_host, m.ssh.sources, h.alias));
+                if (h.editable()) {
+                    m.ssh.book.hosts.erase(m.ssh.book.hosts.begin() + a.host);
+                    m.ssh.manager.ui.sel = std::min(m.ssh.manager.ui.sel, static_cast<int>(m.ssh.book.hosts.size()) - 1);
+                } else {   // a ~/.ssh/config host stays; only hand's notes on it go
+                    Host& x = m.ssh.book.hosts[static_cast<std::size_t>(a.host)];
+                    x.pinned = false; x.tags.clear(); x.forwards.clear(); x.command.clear();
+                    x.env_set = false; x.env = guess_env(x.alias, x.hostname);
+                }
+                say(m, h.editable() ? "host deleted" : "notes forgotten", h.alias, Toast::Kind::info);
+                break;
+            }
+            case A::Kind::save_folder: {
+                Folder f{a.folder.name, a.folder.user, a.folder.jump, a.folder.identity, a.folder.port};
+                if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::save_folder, m.ssh.sources, f, a.old_alias));
+                std::erase_if(m.ssh.book.folders, [&](const Folder& x) { return x.name == f.name || (!a.old_alias.empty() && x.name == a.old_alias); });
+                m.ssh.book.folders.push_back(f);
+                if (!a.old_alias.empty() && a.old_alias != f.name)   // a rename moves its hosts
+                    for (auto& h : m.ssh.book.hosts) {
+                        if (h.folder == a.old_alias) h.folder = f.name;
+                        else if (h.folder.rfind(a.old_alias + "/", 0) == 0) h.folder = f.name + h.folder.substr(a.old_alias.size());
+                    }
+                say(m, "folder saved", f.name, Toast::Kind::success);
+                break;
+            }
+            case A::Kind::remove_folder:
+                if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::remove_folder, m.ssh.sources, a.old_alias));
+                std::erase_if(m.ssh.book.folders, [&](const Folder& x) { return x.name == a.old_alias; });
+                say(m, "folder settings removed", a.old_alias + ": its hosts keep their own", Toast::Kind::info);
+                break;
+            case A::Kind::import_source: {
+                if (a.host < 0 || a.host >= static_cast<int>(m.ssh.manager.imports.size())) break;
+                const auto& src = m.ssh.manager.imports[static_cast<std::size_t>(a.host)];
+                int added = 0;
+                for (Host h : src.hosts) {
+                    if (m.ssh.book.find(h.alias)) continue;   // already here (same name): theirs wins
+                    h.env = guess_env(h.alias, h.hostname);
+                    if (!m.cfg.demo) cmds.push_back(Cmd::run(fx::save_host, m.ssh.sources, h, std::string{}));
+                    m.ssh.book.hosts.push_back(std::move(h));
+                    ++added;
+                }
+                say(m, added ? "imported" : "nothing new",
+                    added ? std::to_string(added) + (added == 1 ? " host" : " hosts") + " from " + src.name + ", in folder " + src.name
+                          : "every " + src.name + " session is here already",
+                    added ? Toast::Kind::success : Toast::Kind::info);
+                break;
+            }
+            case A::Kind::open_url:
+                cmds.push_back(update(m, OpenUrl{a.path}));
+                break;
+            case A::Kind::files_open: case A::Kind::files_get: case A::Kind::files_put: case A::Kind::files_mkdir:
+            case A::Kind::files_terminal: case A::Kind::files_copy_path:
+                break;   // no Files tab here (props.files off): a host's files are a terminal's there
+        }
+    }
+    cmds.push_back(probe_selected(m));
+    if (std::exchange(m.ssh.manager.ui.close, false))   // esc on the list: done with the page
+        if (const auto at = hosts_tab(m)) cmds.push_back(update(m, CloseTab{TabIndex{*at}, Confirm::given}));
+    return Cmd::batch(std::move(cmds));
+}
+
+// ── connecting ───────────────────────────────────────────────────────────────
+
+App::Cmd App::update(Model& m, ConnectHost c) {
+    Cmd used = m.cfg.demo ? Cmd{} : Cmd::run(fx::record_use, m.ssh.sources, c.host, unix_now(m));
+    for (auto& x : m.ssh.book.hosts)
+        if (x.alias == c.host.alias) { ++x.uses; x.last = unix_now(m); }
+    // from the hosts page, "here" and "beside" mean the tab you opened it from
+    if (m.tab().hosts && c.where != Where::new_tab) {
+        const auto t = m.tab_of(m.ssh.manager.from);
+        if (!t || m.at(*t).page()) c.where = Where::new_tab;   // gone meanwhile: a tab of its own
+        else {
+            m.strip.switch_dir = *t > m.active() ? 1 : -1;
+            activate(m, *t);
+            focus_in_tab(m, *t, m.ssh.manager.from);
+            m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+            fit(m);
+        }
+    }
+    if (c.where == Where::this_tab) {
+        // typed at the prompt (scrollback and cwd stay); only into a quiet
+        // local shell -- never into a running program, nor down another ssh
+        Session& se = m.tab();
+        if (se.pty && !se.page() && !se.link.launched && !se.remote && busy_of(m, se, nullptr).empty()) {
+            se.input += se.term->encode_paste(ssh_command(c.host)) + "\r";
+            return Cmd::batch(std::move(used), SetTitle{c.host.alias});
+        }
+        c.where = Where::new_tab;
+    }
+    if (c.where == Where::split && !m.tab().page()) {
+        const Dir side = auto_side(m, m.tab().sid);
+        const std::size_t before = m.tab().panes.size();
+        Cmd split = split_with(m, spawn_ssh(m, c.host, c.cwd), side == Dir::left || side == Dir::right);
+        if (m.tab().panes.size() > before) return Cmd::batch(std::move(used), std::move(split), SetTitle{c.host.alias});
+        // no room for two: a tab of its own
+    }
+    const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
+    // beside the current tab, not at the end: it belongs to what you were doing
+    const std::size_t at = m.tabs.insert(m.active() + 1, spawn_ssh(m, c.host, c.cwd));
+    m.strip.switch_dir = 1;
+    activate(m, at);
+    m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+    if (first_split && !m.cfg.motion) m.strip.t = 1.0f;
+    fit(m);
+    return Cmd::batch(std::move(used), SetTitle{c.host.alias});
+}
+
+App::Cmd App::update(Model& m, Reconnect r) {
+    Session* se = r.sid == kNoSession ? &m.tab() : m.session(r.sid);
+    if (se == nullptr || !se->link.dropped || !se->remote) return {};
+    if (r.sid == kNoSession) se->link.attempts = 0;   // asked for now: the schedule starts over
+    se->link.retry_at = -1.0;
+    (void)se->term->feed("\r\n\x1b[2m\u21C4 reconnecting to " + se->remote->alias + "\u2026\x1b[0m\r\n");
+    // a live terminal at once: a host that asks for a password (or a 2FA
+    // code) on the way back in gets its keys. A try that fails within
+    // seconds comes back as Exited 255 and backs off (session.cpp). The
+    // same sid: a pane keeps its place in its tab's layout.
+    start_ssh(m, *se, *se->remote, remote_cwd(m, *se));
+    se->grid_key = 0;
+    if (se == &m.tab()) settle_scroll(m);
+    return {};
+}
+
+App::Cmd App::update(Model& m, RetryTick) {
+    std::vector<SessionId> due;
+    m.each_session([&](const Session& se) {
+        if (se.link.dropped && se.link.retry_at >= 0.0 && m.time >= se.link.retry_at && !se.pty && !se.launch && !se.starting)
+            due.push_back(se.sid);
+    });
+    std::vector<Cmd> cmds;
+    for (const SessionId sid : due) cmds.push_back(update(m, Reconnect{sid}));
+    return Cmd::batch(std::move(cmds));
+}
+
+App::Cmd App::update(Model& m, HostsLoaded h) {
+    m.ssh.book = std::move(h.book);
+    if (h.imports) m.ssh.manager.imports = std::move(*h.imports);
+    // keep the page on a sane row of the new book
+    const int n = static_cast<int>(m.ssh.book.hosts.size());
+    m.ssh.manager.ui.sel = std::clamp(m.ssh.manager.ui.sel, 0, std::max(n - 1, 0));
+    // tabs already on a host the book knows take its notes (a prod mark)
+    m.each_session([&](Session& se) {
+        if (se.remote)
+            if (const Host* b = m.ssh.book.find(se.remote->alias)) se.remote = *b;
+    });
+    return probe_selected(m);
+}
+
+App::Cmd App::update(Model& m, TunnelProbe) {
+    if (!m.ssh.manager.open || m.cfg.demo) return {};
+    return Cmd::task(TaskKey{"ssh.ports"}, fx::tunnel_scan);
+}
+
+App::Cmd App::update(Model& m, TunnelScan s) {
+    m.ssh.manager.ports = std::move(s.ports);
+    m.ssh.manager.port_owners = std::move(s.owners);
+    m.ssh.manager.ports_known = s.known;
+    return {};
+}
+
+App::Cmd App::update(Model& m, LinkProbed p) {
+    auto& l = m.ssh.manager.links[p.alias];
+    l.state = p.up ? SshHost::Link::up : SshHost::Link::down;
+    l.rtt_ms = p.up ? p.rtt_ms : -1;
+    l.error = std::move(p.error);
+    return {};
+}
+
+/// The connected ssh tab in front: one round trip over its shared connection
+/// (no new login: an exec of `true`), shown on its tab.
+App::Cmd App::update(Model& m, TabLinkProbe) {
+    const Session& se = m.tab();
+    if (m.cfg.demo || !se.remote || !se.link.launched || se.link.dropped || !se.link.answered) return {};
+    const Host* b = m.ssh.book.find(se.remote->alias);
+    return Cmd::task(TaskKey{"ssh.tabprobe"}, fx::probe_link, b ? *b : *se.remote, m.ssh.book);
+}
+
+}  // namespace hand

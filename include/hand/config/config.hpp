@@ -228,6 +228,13 @@ struct Config {
     bool  visual_bell = true;
     bool  bell_shake = true;        ///< the window shakes on BEL
     bool  links_need_ctrl = true;   ///< ctrl+click opens links (plain click selects)
+    // ssh (ctrl+shift+h): the hosts page and ssh tabs
+    bool  ssh_multiplex = true;     ///< share one connection per host (ControlMaster) unless ~/.ssh/config chooses
+    bool  ssh_keepalive = true;     ///< ServerAliveInterval 15: notice a dead link in a minute, not hours
+    bool  ssh_known_hosts = true;   ///< list machines from ~/.ssh/known_hosts too
+    bool  ssh_prod_guard = true;    ///< a prod host (by name or hosts.vibe) is marked in red on its tab and frame
+    bool  ssh_reconnect = true;     ///< a dropped ssh tab reconnects by itself instead of closing
+    bool  ssh_follow = true;        ///< a new tab / pane from an ssh tab is another shell on that host, in its folder
 
     // not settings: launch options
     std::string shell;          ///< [main] shell (from the file)

@@ -98,9 +98,10 @@ const Session* terminal_of(const Model& m, const Session& se);
 Session* terminal_of(Model& m, Session& se);
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se);
-/// Where a session's shell is: what it said (OSC 7), else what the OS says
-/// (a shell without hand's integration, or a kept tab's screen from before).
-std::string cwd_of(const Session& se);
+/// Where a session's shell is on this machine: what it said (OSC 7), else
+/// what the OS says (a shell without hand's integration, a kept tab's screen
+/// from before, an `ssh` typed in it).
+std::string cwd_of(const Model& m, const Session& se);
 /// The minimap maps the normal screen's history: a full-screen app (the
 /// alternate screen: vim, htop, cmatrix) owns the whole window and gets none.
 /// The command whose output is under the top of the view, when the sticky header applies.
@@ -151,6 +152,28 @@ mayag::dsl::TermCellMetrics cell_metrics(const Model& m, float size);
 // mechanics shared by several update files
 /// Bring tab `i` to the front.
 void activate(Model& m, std::size_t i);
+/// Put `ns` in a new pane beside the front tab's focused one (`across`:
+/// side by side, else stacked) and focus it; empty when there is no room.
+App::Cmd split_with(Model& m, Session ns, bool across);
+
+// ── ssh (src/app/ssh.cpp) ──
+/// Where the host book comes from: ~/.ssh under the run's home, hosts.vibe
+/// beside hand.vibe (a scripted run, with no hand.vibe of its own: nowhere).
+HostSources host_sources(const Model& m);
+/// A remote's environment: what hosts.vibe says, else what its name suggests.
+HostEnv remote_env(const Model& m, const Host& h);
+/// The wall clock, in unix seconds (hosts' "last used").
+std::int64_t unix_now(const Model& m);
+/// The book as the hosts page shows it: every host, with its live tabs,
+/// link and tunnels.
+std::vector<mayag::dsl::SshHost> host_rows(const Model& m);
+/// Run ssh to `h` as `se`'s program, in folder `cwd` there (its terminal
+/// keeps whatever it shows).
+void start_ssh(Model& m, Session& se, const Host& h, const std::string& cwd = {});
+/// Where an ssh tab's shell is, on its machine ("" when it never said).
+std::string remote_cwd(const Model& m, const Session& se);
+/// What a remote tab's second line says: user@host, or how the link is doing.
+std::string link_line(const Model& m, const Session& se);
 
 // ── panes (src/app/panes.cpp) ──
 /// One pane's place, and a divider: the split it belongs to (child indices

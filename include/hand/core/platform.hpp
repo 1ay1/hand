@@ -4,16 +4,17 @@
 //
 // hand is a POSIX program at heart: a pty is an fd, you poll it, you read it.
 // Windows has all of those ideas but none of the same spellings, so rather
-// than scatter `#ifdef _WIN32` through the app this header provides the four
+// than scatter `#ifdef _WIN32` through the app this header provides the five
 // POSIX primitives hand actually leans on, and implements them natively:
 //
-//   1. getuid()           — a per-user runtime directory
-//   2. max RSS            — the benchmark's peak-memory line
-//   3. a wakeable channel  — the reader thread's "stop now" pipe
-//   4. wait-for-readable   — poll() over {wake, pty}
+//   1. fnmatch()          — ssh_config host globs
+//   2. getuid()           — a per-user runtime directory
+//   3. max RSS            — the benchmark's peak-memory line
+//   4. a wakeable channel  — the reader thread's "stop now" pipe
+//   5. wait-for-readable   — poll() over {wake, pty}
 //
 // On POSIX these are one-line passthroughs to the real thing, so the native
-// platform pays nothing for the portability. On Windows (3) and (4) are the
+// platform pays nothing for the portability. On Windows (4) and (5) are the
 // interesting ones: ConPTY's output is read through an overlapped named
 // pipe, so readiness is a real kernel wait on its read's event (see
 // src/core/platform_win.cpp and pty_win.cpp).
@@ -42,13 +43,26 @@
 
 namespace hand::plat {
 
-// ── 1. who we are ───────────────────────────────────────────────────────
+// ── 1. shell-style glob ─────────────────────────────────────────────────
+/// fnmatch(pat, s, 0): `*`, `?` and `[...]`, no leading-dot or slash rules.
+/// hand only ever matches ssh_config Host patterns with it.
+[[nodiscard]] bool glob_match(const std::string& pat, const std::string& s);
+
+/// Expand a filesystem glob to the paths that exist, sorted. The `Include`
+/// directive in ssh_config is the only caller. Wildcards are honoured in the
+/// last component only, which is all ssh itself documents.
+[[nodiscard]] std::vector<std::string> glob_paths(const std::string& pattern);
+
+// ── 2. who we are ───────────────────────────────────────────────────────
 /// A stable per-user token for naming runtime files. The uid on POSIX; a
 /// hash of the username+SID on Windows, where there is no small integer.
 [[nodiscard]] std::string user_token();
 
 /// This process's id. getpid() / GetCurrentProcessId().
 [[nodiscard]] int self_pid();
+/// Is process `pid` running (anyone's)? kill(pid, 0) on POSIX (EPERM: it
+/// is, just not ours), OpenProcess + its exit code on Windows.
+[[nodiscard]] bool pid_alive(int pid);
 
 /// The absolute path of the running executable. Used to re-exec ourselves as
 /// a test fixture (`--cat-v`), so the tests need no external programs.
@@ -70,13 +84,16 @@ namespace hand::plat {
 /// Write all of `n` bytes to stdout, unbuffered. False when the reader is gone.
 bool write_stdout(const char* buf, std::size_t n);
 
-// ── 2. how much memory we used ──────────────────────────────────────────
+// ── 3. how much memory we used ──────────────────────────────────────────
 /// Peak resident set size in bytes, 0 when the OS will not say.
 [[nodiscard]] std::uint64_t peak_rss();
 
-/// The user's home, with '/' separators: what `~` means to hand. $HOME on
-/// POSIX, %USERPROFILE% on Windows (MSYS2 / Git Bash point $HOME at
-/// AppData\Roaming). "" when unknown.
+/// The user's home, with '/' separators: what `~` means to hand AND to ssh.
+/// $HOME on POSIX. %USERPROFILE% on Windows, ALWAYS: Microsoft's OpenSSH
+/// reads %USERPROFILE%\.ssh and ignores $HOME (MSYS2 / Git Bash point it at
+/// AppData\Roaming, a ~/.ssh ssh never reads). The one definition -- env,
+/// ssh config, tilde expansion and the shared-connection directory all ask
+/// here. "" when unknown.
 [[nodiscard]] std::string home_dir();
 
 /// Local broken-down time, thread-safe (localtime_r / localtime_s).
@@ -95,7 +112,19 @@ bool write_stdout(const char* buf, std::size_t n);
 /// up in a few ms, and a spare would only be one more idle process).
 [[nodiscard]] bool shell_start_is_slow();
 
-// ── 3/4. readiness ──────────────────────────────────────────────────────
+/// Can this OS's OpenSSH share a connection (ControlMaster over a Unix
+/// socket)? POSIX yes; Microsoft's OpenSSH for Windows no -- every
+/// connection with the options died with "getsockname failed: Not a socket".
+/// A capability, asked by the one place that decides (remote::control_dir).
+[[nodiscard]] constexpr bool ssh_can_share() noexcept {
+#if MAYAG_OS_WINDOWS
+    return false;
+#else
+    return true;
+#endif
+}
+
+// ── 4/5. readiness ──────────────────────────────────────────────────────
 //
 // A Waker is a self-pipe: one end you signal, one end a waiter watches. The
 // reader thread blocks on {waker, pty} and returns the moment either has

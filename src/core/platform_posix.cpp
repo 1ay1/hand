@@ -6,7 +6,9 @@
 #if !MAYAG_OS_WINDOWS
 
 #include <fcntl.h>
+#include <fnmatch.h>
 #include <poll.h>
+#include <signal.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -23,6 +25,10 @@
 
 namespace hand::plat {
 
+bool glob_match(const std::string& pat, const std::string& s) {
+    return ::fnmatch(pat.c_str(), s.c_str(), 0) == 0;
+}
+
 std::string user_token() { return std::to_string(::getuid()); }
 
 std::string home_dir() {
@@ -33,6 +39,7 @@ std::string home_dir() {
 }
 
 int self_pid() { return static_cast<int>(::getpid()); }
+bool pid_alive(int pid) { return pid > 0 && (::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM); }
 
 std::tm local_time(std::time_t t) {
     std::tm tm{};

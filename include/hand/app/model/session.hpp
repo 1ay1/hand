@@ -6,6 +6,7 @@
 #include <hand/core/pty.hpp>
 #include <hand/core/term.hpp>
 #include <hand/core/types.hpp>
+#include <hand/ssh/hosts.hpp>
 
 #include <mayag/mayag.hpp>
 
@@ -60,12 +61,21 @@ class PtyRef {
     std::optional<mayag::CoOwned<Pty>> p_;
 };
 
+/// ssh to a host as a tab's program (no local shell around it). The effect
+/// builds the argv (ssh_argv may create the control-socket directory).
+struct SshTarget {
+    Host     host;
+    HostBook book;
+    SshFlags flags;
+};
+
 /// The program a session asks for: a shell (with hand's integration if
-/// asked; the effect resolves $SHELL), or a `-e` command line.
+/// asked; the effect resolves $SHELL), a `-e` command line, or ssh.
 struct Launch {
     PtySpec                  spec;
     bool                     integrate = false;
     std::string              command_line;   ///< `-e "a b | c"`: run through the OS's runner (sh -c / cmd /c)
+    std::optional<SshTarget> ssh;            ///< a host: ssh is the program
     /// tabs.keep: the program runs in the keeper (core/kept.hpp) and outlives
     /// this window; the window takes its pty over, as fast as its own.
     bool                     keep = false;
@@ -84,7 +94,9 @@ struct Session {
     /// state): a page of widgets, not a terminal -- its blank term only
     /// answers "the active tab" queries.
     bool                    settings = false;
-    [[nodiscard]] bool page() const noexcept { return settings; }
+    /// This tab is the hosts page (at most one; m.ssh.manager holds its state).
+    bool                    hosts = false;
+    [[nodiscard]] bool page() const noexcept { return settings || hosts; }
     // What this tab wants of its pty. update only SAYS it (append bytes, ask
     // for a program, resize the term); App's root update turns the difference
     // into effects after every step (App::drain, src/app/fx/ performs them),
@@ -159,6 +171,9 @@ struct Session {
     // what runs in it, as the last probe found (Probe / Probed)
     std::string             proc;                 ///< the foreground process ("fish", "nvim")
     std::string             proc_cwd;             ///< the shell's folder by the OS, for when it never said (no OSC 7 yet)
+    // ssh: the destination (launched by hand, or found by watching an `ssh host` typed in it)
+    std::optional<Host>     remote;
+    Remote                  link;
     double                  opened_at = 0.0;      ///< the tab's own entrance animation
     // snapshot cache: a pure function of the term and the decorations, keyed
     mutable std::shared_ptr<const mayag::dsl::TermGrid> grid;   // memo: equals recomputing it

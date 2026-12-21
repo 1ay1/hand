@@ -243,20 +243,25 @@ void detail::ease_panes(Model& m, double dt) {
 App::Cmd App::update(Model& m, SplitPane s) {
     Session& tab = m.tab();
     if (tab.page() || !tab.term) return {};
+    // another shell where you are -- on that machine too, for an ssh pane
+    return split_with(m, spawn_like(m, tab), s.across);
+}
+
+App::Cmd detail::split_with(Model& m, Session ns, bool across) {
+    Session& tab = m.tab();
+    if (tab.page() || !tab.term) return {};
     // room for two: each side at least the smallest pane
-    const float room = s.across ? m.size.x : m.size.y;
-    if (room < 2.0f * (s.across ? kMinPaneW : kMinPaneH)) {
+    const float room = across ? m.size.x : m.size.y;
+    if (room < 2.0f * (across ? kMinPaneW : kMinPaneH)) {
         m.toast.card = Toast{.title = "no room to split", .body = "this pane is too small for two", .kind = Toast::Kind::info};
         ++m.toast.serial;
         return {};
     }
     if (tab.zoomed) tab.zoomed = false;
-    const std::string cwd = cwd_of(tab);   // the new pane opens where you are
-    Session ns = spawn_session(m, cwd);
     const SessionId old = tab.sid, fresh = ns.sid;
     // the focused leaf becomes a split: the old pane first, the new one after it
     PaneTree leaf{.sid = old};
-    PaneTree split{.across = s.across, .ratio = 0.5f, .shown = m.cfg.motion ? 1.0f : 0.5f};
+    PaneTree split{.across = across, .ratio = 0.5f, .shown = m.cfg.motion ? 1.0f : 0.5f};
     split.kids.push_back(std::move(leaf));
     split.kids.push_back(PaneTree{.sid = fresh});
     if (tab.layout.empty()) {
@@ -269,7 +274,7 @@ App::Cmd App::update(Model& m, SplitPane s) {
     ns.focus_t = 0.0f;
     tab.panes.push_back(std::move(ns));
     focus_in_tab(m, m.active(), fresh);
-    fit(m);   // every pane at its final size: the new shell starts there
+    App::fit(m);   // every pane at its final size: the new shell starts there
     if (!m.arrange.open) teach(m, Tip::split);
     return SetTitle{m.tab().title};
 }

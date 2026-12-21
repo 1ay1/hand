@@ -22,6 +22,7 @@
 #include <unistd.h>
 #if MAYAG_OS_APPLE
 #include <libproc.h>
+#include <sys/sysctl.h>
 #endif
 
 #include <fstream>
@@ -345,6 +346,35 @@ std::string proc_cwd(pid_t pid) {
 #else
     return {};
 #endif
+}
+
+std::vector<std::string> proc_argv(pid_t pid) {
+    std::vector<std::string> out;
+    if (pid <= 0) return out;
+#if MAYAG_OS_APPLE
+    // KERN_PROCARGS2: argc, the exec path, padding, then argv[0..argc)
+    int mib[3] = {CTL_KERN, KERN_PROCARGS2, static_cast<int>(pid)};
+    std::size_t size = 0;
+    if (::sysctl(mib, 3, nullptr, &size, nullptr, 0) != 0 || size < sizeof(int)) return out;
+    std::vector<char> buf(size);
+    if (::sysctl(mib, 3, buf.data(), &size, nullptr, 0) != 0 || size < sizeof(int)) return out;
+    int argc = 0;
+    std::memcpy(&argc, buf.data(), sizeof argc);
+    std::size_t p = sizeof argc;
+    while (p < size && buf[p] != '\0') ++p;   // the exec path
+    while (p < size && buf[p] == '\0') ++p;   // padding
+    for (int i = 0; i < argc && p < size; ++i) {
+        const std::size_t s = p;
+        while (p < size && buf[p] != '\0') ++p;
+        out.emplace_back(buf.data() + s, p - s);
+        ++p;
+    }
+#else
+    std::ifstream f{"/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary};
+    std::string a;
+    while (std::getline(f, a, '\0')) out.push_back(a);
+#endif
+    return out;
 }
 
 void spawn_detached(const std::vector<std::string>& argv) {

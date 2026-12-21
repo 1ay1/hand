@@ -136,6 +136,30 @@ new size. You don't need to learn anything first: the window shows you.
   OSC 8 hyperlinks, OSC 52 clipboard, OSC 133 prompts, synchronized output,
   undercurl and coloured underlines.
 
+## SSH
+
+`⌃⇧H` (`ctrl+shift+h`, or the `⌄` beside `+`) opens your hosts in a tab,
+like the settings: everything in `~/.ssh/config` (Include, globs, first value
+wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
+
+- **Organise them.** Pin, tag, sort into folders with shared defaults (user,
+  port, jump host, key), mark production. Import PuTTY and MobaXterm sessions.
+  hand's notes live in `hosts.vibe`; your `~/.ssh/config` is never written.
+- **Connect your way.** `⏎` opens the host in a new tab, `⇧⏎` in a pane
+  beside the one you came from, `⌥⏎` types the ssh at that tab's prompt.
+  Type to filter, then `⏎`.
+- **Tunnels, live.** Each `-L`/`-R`/`-D` forward shows whether it is up, and
+  who holds the port when it is not.
+- **One login per host.** Connections are shared (ControlMaster), so a new tab
+  or split on a host opens at once with no second password. A new tab from an
+  ssh tab is another shell on that machine, in the same folder.
+- **Tabs that say where.** An ssh tab is named for its machine and folder,
+  shows its round trip, and a production host is framed in red; pasting
+  several lines into one always asks first.
+- **Drops don't lose your place.** When a link dies the tab stays with its
+  scrollback and reconnects by itself (1, 2, 4 … 30 s apart); `⏎` tries now.
+  Like every tab, an ssh tab lives on in hand's keeper when the window closes.
+
 ## Keys
 
 On macOS, hand's chords use `⌘`, as in Terminal and iTerm. On Linux and
@@ -160,6 +184,7 @@ you're running.
 | previous / next prompt | `⌘↑` / `⌘↓` | `ctrl+shift+z` / `x` |
 | copy last output | `⌃⇧G` | `ctrl+shift+g` |
 | font size | `⌘=` / `⌘-` / `⌘0` | `ctrl+=` / `-` / `0` |
+| hosts | `⌃⇧H` | `ctrl+shift+h` |
 | settings | `⌘,` | `ctrl+,` |
 
 ## Settings

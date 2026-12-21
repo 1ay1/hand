@@ -20,6 +20,7 @@
 
 #include <windows.h>
 
+#include <shlwapi.h>  // PathMatchSpecA — Win32's fnmatch
 
 #include <algorithm>
 #include <array>
@@ -27,6 +28,47 @@
 #include <ctime>
 
 namespace hand::plat {
+
+bool glob_match(const std::string& pat, const std::string& s) {
+    // PathMatchSpecA implements `*` and `?`. It does NOT implement `[a-z]`
+    // character classes, which ssh_config allows, so fall back to a small
+    // matcher when the pattern uses one. Most patterns are `*` globs.
+    if (pat.find('[') == std::string::npos)
+        return ::PathMatchSpecA(s.c_str(), pat.c_str()) != FALSE;
+
+    // Iterative backtracking glob: `*` `?` and `[...]` with ranges and `!`.
+    std::size_t p = 0, t = 0, star = std::string::npos, mark = 0;
+    while (t < s.size()) {
+        if (p < pat.size() && pat[p] == '[') {
+            std::size_t q = p + 1;
+            const bool neg = q < pat.size() && (pat[q] == '!' || pat[q] == '^');
+            if (neg) ++q;
+            bool hit = false;
+            for (bool first = true; q < pat.size() && (first || pat[q] != ']'); ++q, first = false) {
+                if (q + 2 < pat.size() && pat[q + 1] == '-' && pat[q + 2] != ']') {
+                    if (s[t] >= pat[q] && s[t] <= pat[q + 2]) hit = true;
+                    q += 2;
+                } else if (pat[q] == s[t]) {
+                    hit = true;
+                }
+            }
+            if (q < pat.size() && hit != neg) { p = q + 1; ++t; continue; }
+        } else if (p < pat.size() && (pat[p] == '?' || pat[p] == s[t])) {
+            ++p;
+            ++t;
+            continue;
+        } else if (p < pat.size() && pat[p] == '*') {
+            star = p++;
+            mark = t;
+            continue;
+        }
+        if (star == std::string::npos) return false;
+        p = star + 1;
+        t = ++mark;
+    }
+    while (p < pat.size() && pat[p] == '*') ++p;
+    return p == pat.size();
+}
 
 std::tm local_time(std::time_t t) {
     std::tm tm{};
@@ -58,6 +100,15 @@ std::string user_token() {
 }
 
 int self_pid() { return static_cast<int>(::GetCurrentProcessId()); }
+bool pid_alive(int pid) {
+    if (pid <= 0) return false;
+    const HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (h == nullptr) return ::GetLastError() == ERROR_ACCESS_DENIED;   // there, not ours
+    DWORD code = 0;
+    const BOOL ok = ::GetExitCodeProcess(h, &code);
+    ::CloseHandle(h);
+    return ok != FALSE && code == STILL_ACTIVE;
+}
 
 bool shell_start_is_slow() {
     const char* e = std::getenv("HAND_PREWARM");   // HAND_PREWARM=0: no spare shell (measuring)

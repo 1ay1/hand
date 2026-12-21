@@ -3,6 +3,7 @@
 //   z
 //   ├── terminal_view            the grid (cached snapshot), the cursor + its trail
 //   ├── cursor particles         (cursor_fx)
+//   ├── remote_guard / connection_lost   (an ssh tab)
 //   ├── copy_flash, copy_cursor, selection_chip
 //   ├── live_tail, sticky_command, history_chip   (reading the scrollback)
 //   └── scrollback_bar + scrollback_peek          (the minimap)
@@ -12,6 +13,8 @@
 #include <mayag/widget/scrollback_bar.hpp>
 #include <mayag/widget/terminal/history.hpp>
 #include <mayag/widget/terminal/overlays.hpp>
+#include <mayag/widget/terminal/remote.hpp>
+#include <mayag/widget/ssh.hpp>
 #include <mayag/widget/terminal_view.hpp>
 
 #include <cmath>
@@ -158,6 +161,26 @@ void push_all(std::vector<Node>& to, std::vector<Node>&& from) {
 /// drawn under the cursor).
 void cursor_motion(std::vector<Node>& layers, const Model& m) {
     push_all(layers, motion::draw(m.tab().fx));
+}
+
+/// An ssh tab: a production host's red frame and tag; a dropped link's card
+/// (its scrollback still readable above it).
+void remote(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermBox& b) {
+    const Session& se = m.tab();
+    if (!se.remote) return;
+    const Host& r = *se.remote;
+    if (se.link.dropped) {
+        layers.push_back(connection_lost(c, "ssh", b, {.alias = r.alias, .command = ssh_command(r),
+                                                       .gone = m.time - se.link.dropped_at, .motion = m.cfg.motion,
+                                                       .retry_in = se.link.retry_at >= 0.0 ? se.link.retry_at - m.time : -1.0,
+                                                       .attempt = se.link.attempts}));
+    } else if (m.cfg.ssh_prod_guard && remote_env(m, r) == HostEnv::prod) {
+        std::string who = (r.user.empty() ? "" : r.user + "@") + r.alias;
+        if (const auto l = m.ssh.manager.links.find(r.alias); se.link.answered && l != m.ssh.manager.links.end() &&
+            l->second.state == SshHost::Link::up && l->second.rtt_ms >= 0)
+            who += " \u00B7 " + std::to_string(l->second.rtt_ms) + " ms";
+        push_all(layers, remote_guard(c, "ssh.prod", b, {.who = std::move(who)}));
+    }
 }
 
 void selection(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermBox& b, bool above, float tail_h) {
@@ -379,6 +402,7 @@ Node terminal(const Ctx& c, const Model& m) {
     layers.push_back(shake((node(terminal_view(c, "term", grid, th, ot)) | size(m.size.x, m.size.y) | cursor(shape)).build()));
     pictures(std::move(pics[2]));
     cursor_motion(layers, m);
+    remote(layers, c, m, b);
     std::vector<Node> history_layers;
     const float tail_h = history(history_layers, c, m, b, o);
     selection(layers, c, m, b, above, tail_h);
@@ -413,6 +437,7 @@ namespace {
 /// it, its title, else "shell".
 std::string pane_label(const Session& se) {
     if (!se.name.empty()) return se.name;
+    if (se.remote) return se.remote->alias;   // an ssh pane: the machine it is on
     if (const std::string& p = fg_process(se); !p.empty()) return p;
     if (!se.title.empty()) return se.title.size() > 28 ? se.title.substr(0, 27) + "\u2026" : se.title;
     return "shell";

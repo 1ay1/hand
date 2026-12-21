@@ -12,6 +12,7 @@
 
 #include <hand/app/model/chrome.hpp>
 #include <hand/app/model/modes.hpp>
+#include <hand/app/model/ssh.hpp>
 #include <hand/app/model/tabs.hpp>
 #include <hand/config/config.hpp>
 #include <hand/core/pty.hpp>
@@ -33,7 +34,7 @@ namespace hand {
 /// The world a run starts in, read ONCE by main (src/cli/env.cpp) and handed
 /// in as Flags: update and view never ask the OS for any of it.
 struct Env {
-    std::string   home;            ///< ~ for paths (%USERPROFILE% on Windows)
+    std::string   home;            ///< ~ for paths (%USERPROFILE% on Windows: ssh's home)
     std::string   shell;           ///< the shell an empty shell setting means ($SHELL; Windows: pwsh, ...)
     std::string   host_name;       ///< this machine (is an OSC 7 host here?)
     std::string   cwd;             ///< where hand started (a shell that reports no directory is here)
@@ -167,6 +168,7 @@ struct Model {
     // what floats over the terminal
     SettingsModel           settings;             ///< ctrl+,
     DialogModel             dialog;               ///< the one open question
+    SshModel                ssh;                  ///< the host book; ctrl+shift+h, the hosts page
 
     /// The tab in front: what the keyboard, the mouse and the view act on.
     [[nodiscard]] Session& tab() noexcept { return tabs.active(); }
