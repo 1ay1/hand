@@ -103,6 +103,7 @@ struct Status {
     std::string who;                   ///< "hand 0.5.0": the binary serving now
     std::string refused;               ///< the last upgrade it refused, and why
     bool can_upgrade = false;          ///< it upgrades in place (`x-hand-upgrade`); older keepers do not
+    bool does_places = false;          ///< it reaches other machines (x-hand-place); older keepers do not
     struct Tab {
         std::uint64_t id = 0;
         std::string title, cwd, program;

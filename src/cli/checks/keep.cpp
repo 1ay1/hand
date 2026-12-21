@@ -53,7 +53,9 @@ void sweep_test_files() {
     for (const auto& e : fs::directory_iterator{dir, ec}) {
         const std::string n = e.path().filename().string();
         if (!n.starts_with("keep-test-")) continue;
-        const std::size_t sock = n.find(".sock"), dash = n.rfind('-', sock);
+        std::size_t sock = n.find(".sock");
+        if (sock != std::string::npos && std::string_view{n}.substr(0, sock).ends_with("-next")) sock -= 5;   // kept::beside's
+        const std::size_t dash = n.rfind('-', sock);
         if (sock == std::string::npos || dash == std::string::npos) continue;
         const long pid = std::strtol(n.c_str() + dash + 1, nullptr, 10);
         if (pid <= 0 || plat::pid_alive(static_cast<int>(pid))) continue;
@@ -334,7 +336,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 l.keep_address = addr4;
                 mm.first_launch = l;
             }}});
-            rt.send(A::Msg{A::KeptTabs{.tabs = {{.id = id, .title = "lines"}}}});
+            rt.send(A::Msg{A::KeptTabs{.tabs = {{.id = id, .title = "lines", .address = addr4}}}});
             const auto adopted = [&]() -> const hand::Session* {
                 const auto& m = rt.model();
                 for (std::size_t i = 0; i < m.tab_count(); ++i)

@@ -162,6 +162,10 @@ plus the ring, which recreates the screen exactly.
     is additive. A new hand that finds an older keeper keeps using it. The
     new keeper takes over when the old one has no tabs left, or (POSIX) by
     `exec` with the pty fds kept open.
+  - A keeper from before places (§14) that cannot `exec` either keeps its
+    tabs; tabs on other machines go to a newer keeper beside it
+    (`keep-next.sock`, `kept::places_address`), and a new window lists
+    both, so they come back like any other.
 
 ## 6. Security
 

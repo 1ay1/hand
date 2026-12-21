@@ -69,6 +69,15 @@ struct Row {
 [[nodiscard]] bool reach(const std::string& place, const std::vector<std::string>& argv, const Want& w = {},
                          std::string* why = nullptr, int timeout_ms = 25000);
 
+/// The keeper beside the one at `address` ("" = this user's): where tabs
+/// on other machines go while that one is from a hand older than places --
+/// it cannot be upgraded in place, and its tabs keep it running.
+[[nodiscard]] std::string beside(const std::string& address = {});
+/// The keeper that keeps tabs on other machines for the one at `address`:
+/// that one (started if need be), or, when it is too old for places, the one
+/// beside it. nullopt when neither can be had (`why` says why).
+[[nodiscard]] std::optional<std::string> places_address(const std::string& address = {}, std::string* why = nullptr);
+
 // ── for Pty (by slot) ───────────────────────────────────────────────────────
 [[nodiscard]] std::string prelude(int slot);
 void tee(int slot, std::string_view bytes);

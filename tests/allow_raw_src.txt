@@ -45,3 +45,9 @@ core/proc_common.cpp: mutex
 # thread answers as the D-Bus daemon would while the client runs on the test's
 # own; joined before the check reads what it saw (every wait in it bounded).
 cli/checks/desktop_pair.cpp: thread
+
+# The self-test's stand-in for a keeper from before places (kept::places_address):
+# one thread answers each hello without x-hand-place while the test asks; an
+# atomic flag stops it, and it is joined before the block ends.
+cli/checks/keep_places.cpp: thread atomic
+cli/checks/ssh_live.cpp: thread atomic

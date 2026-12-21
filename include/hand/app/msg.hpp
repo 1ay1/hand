@@ -60,7 +60,9 @@ struct Spawned { SessionId sid = kNoSession; std::optional<mayag::CoOwned<Pty>> 
 /// launch of the same program (empty pty: it did not start).
 struct SpareReady { std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; bool kept = false; };
 /// A tab the keeper holds that no window shows (tabs.keep): this window opens it.
-struct KeptTab { std::uint64_t id = 0; std::string title, cwd, program, place; };
+/// `address`: the keeper holding it ("": this user's; else the one beside
+/// an old keeper, kept::beside, or HAND_KEEP_ADDRESS's).
+struct KeptTab { std::uint64_t id = 0; std::string title, cwd, program, place, address; };
 /// The keeper's free tabs, asked for at start: the last window's, still
 /// running. `place`: the free tabs at that place, asked for when a tab there
 /// opened (they come back with it: the far machine kept them).

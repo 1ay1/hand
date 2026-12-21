@@ -32,6 +32,7 @@
 #include <mayag/core/target.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -433,6 +434,43 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         }, 5000);
         dv.send(thp::Bye{});
         (void)dv.conn.flush();
+    }
+
+    // ── this machine's keeper is too old for places: one beside it keeps them ──
+    {
+        // the old keeper, as one from before places says hello: no x-hand-place
+        const std::string oaddr = address("old");
+        ipc::Listener lis = ipc::Listener::listen(oaddr);
+        std::atomic<bool> stop{false};
+        std::thread old{[&] {
+            std::vector<ipc::Conn> cs;
+            while (!stop.load()) {
+                while (auto c = lis.accept()) {
+                    (void)c->send_all(thp::encode(thp::Hello{.who = "hand (before places)"}) + thp::encode(thp::Tabs{}));
+                    cs.push_back(std::move(*c));
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }};
+        std::string why;
+        const auto at = kept::places_address(oaddr, &why);
+        const std::string next = kept::beside(oaddr);
+        ok(lis.ok() && at && *at == next && next != oaddr,
+           "keep/places: this machine's keeper too old for places: a newer one beside it keeps them (" + (at ? *at : why) + ")");
+        const auto ns = keep::status(next);
+        ok(ns && ns->does_places && ns->pid != 0, "keep/places: ...started at once, and it does places");
+        auto t = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = next});
+        const auto rows = kept::list(next);
+        ok(t && std::ranges::any_of(rows, [&](const kept::Row& r) { return r.id == t->tab; }),
+           "keep/places: ...a tab opened there is listed there (the next window finds it)");
+        if (t) {
+            Pty p{t->pty};
+            p.end();
+        }
+        const auto by = Clock::now() + std::chrono::seconds(5);
+        while (!kept::list(next).empty() && Clock::now() < by) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        stop = true;
+        old.join();
     }
 #endif
 }

@@ -282,6 +282,32 @@ bool reach(const std::string& place, const std::vector<std::string>& argv, const
     return up || fail(err.empty() ? place + " could not be reached" : err);
 }
 
+std::string beside(const std::string& address) {
+    std::string a = address.empty() ? ipc::keep_address() : address;
+    if (a.empty()) return a;
+    if (a.ends_with(".sock")) a.insert(a.size() - 5, "-next");
+    else a += "-next";   // a Windows pipe name
+    return a;
+}
+
+std::optional<std::string> places_address(const std::string& address, std::string* why) {
+    const auto fail = [&](std::string s) -> std::optional<std::string> {
+        if (why != nullptr) *why = std::move(s);
+        return std::nullopt;
+    };
+    if (!keep::ensure(address)) return fail("the keeper did not start");
+    const auto here = keep::status(address);
+    if (!here) return fail("the keeper is not answering");
+    if (here->does_places) return address;
+    // too old for places, and it cannot be upgraded in place: a newer keeper
+    // beside it keeps the tabs on other machines, until it is gone
+    const std::string next = beside(address);
+    if (next.empty() || !keep::ensure(next)) return fail("this machine's keeper is from an older hand, and a newer one did not start");
+    const auto there = keep::status(next);
+    if (!there || !there->does_places) return fail("this machine's keeper is from an older hand, and so is the one beside it");
+    return next;
+}
+
 std::string prelude(int slot) {
     std::lock_guard lk{g_mu};
     Slot* s = slot_of(slot);

@@ -740,6 +740,7 @@ App::Cmd App::update(Model& m, SpareReady s) {
 App::Cmd App::update(Model& m, KeptTabs k) {
     const auto adopt = [&](Session& se, const msg::KeptTab& t, Launch l) {
         l.adopt = t.id;
+        l.keep_address = t.address;
         l.place.clear();
         l.ssh.reset();
         se.launch = std::move(l);
@@ -754,7 +755,9 @@ App::Cmd App::update(Model& m, KeptTabs k) {
         std::size_t n = 0;
         for (const msg::KeptTab& t : k.tabs) {
             bool mine = false;   // taken by this window already (or on its way)
-            m.each_session([&](const Session& se) { mine = mine || (se.launch && se.launch->adopt == t.id); });
+            m.each_session([&](const Session& se) {
+                mine = mine || (se.launch && se.launch->adopt == t.id && se.launch->keep_address == t.address);
+            });
             if (mine) continue;
             Session se = spawn_session(m, "");
             Launch l{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true, .keep_address = m.env.keep_address};

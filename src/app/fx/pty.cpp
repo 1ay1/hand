@@ -45,13 +45,15 @@ Started start(Launch l, bool spare = false) {
         std::vector<std::string> dest;
         ssh_destination(l.ssh->host, l.ssh->book, dest);
         std::string why;
-        if (!dest.empty()) {
+        // this machine's keeper, or the newer one beside it when it is too old
+        const std::optional<std::string> keeper = kept::places_address(l.keep_address, &why);
+        if (!dest.empty() && keeper) {
             const std::string to = dest.back();
             dest.pop_back();
             dest.insert(dest.end(), {"-o", "BatchMode=yes"});
-            if (kept::reach(l.place, keep::ssh_recipe(to, dest), kept::Want{.address = l.keep_address}, &why)) {
+            if (kept::reach(l.place, keep::ssh_recipe(to, dest), kept::Want{.address = *keeper}, &why)) {
                 Started st = take(kept::open(PtySpec{.cols = spec.cols, .rows = spec.rows, .cwd = spec.cwd},
-                                             kept::Want{.address = l.keep_address, .place = l.place}, &why), false);
+                                             kept::Want{.address = *keeper, .place = l.place}, &why), false);
                 if (st.pty) {
                     st.place = l.place;
                     return st;
@@ -116,9 +118,12 @@ void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack)
 
 void kept_tabs(Sink out, std::string address, std::string place) {
     App::KeptTabs k{.place = place};
-    for (const kept::Row& r : kept::list(address))
-        if (!r.shown && (place.empty() || r.place == place))
-            k.tabs.push_back({.id = r.id, .title = r.title, .cwd = r.cwd, .program = r.program, .place = r.place});
+    // this machine's keeper, and the one beside it (an old keeper's: tabs on
+    // other machines, kept::places_address)
+    for (const std::string& a : {address, kept::beside(address)})
+        for (const kept::Row& r : kept::list(a))
+            if (!r.shown && (place.empty() || r.place == place))
+                k.tabs.push_back({.id = r.id, .title = r.title, .cwd = r.cwd, .program = r.program, .place = r.place, .address = a});
     out.send(std::move(k));
 }
 

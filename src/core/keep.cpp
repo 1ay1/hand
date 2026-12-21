@@ -1559,6 +1559,7 @@ std::optional<Status> status(const std::string& address, int timeout_ms) {
                 if (const auto v = h->cap("x-hand-refused")) s.refused = std::string{*v};
                 s.can_upgrade = h->cap("x-hand-upgrade").has_value();
                 wants_places = h->cap(ext::kCap).has_value();   // an older keeper has none to tell
+                s.does_places = wants_places;
                 if (s.pid == 0) s.pid = c.peer_pid();   // an older keeper does not say: the socket does
                 st = std::move(s);
             } else if (const auto* t = std::get_if<Tabs>(&*m); t && st && !listed) {
