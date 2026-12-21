@@ -102,6 +102,7 @@ std::vector<Action> detail::menu_actions(const Model& m) {
         if (out.empty()) nt.section = tab_name(m, i);
         out.push_back(std::move(nt));
         out.push_back(item("Hosts\u2026", chord(m, "ctrl+shift+H", "\u2303\u21e7H"), App::ToggleHosts{}));
+        if (!m.closed.empty()) out.push_back(item("Bring back the tab just closed", chord(m, "ctrl+shift+R", "\u2303\u21e7R"), App::UndoClose{}));
         if (front && m.split()) out.push_back(item("Arrange panes\u2026", chord(m, "ctrl+shift+A", "\u2318\u21e7A"), App::ToggleArrange{}));
         out.push_back(rule());
         Action close = item("Close tab", front ? chord(m, "ctrl+shift+W", "\u2318W") : "", App::CloseTab{TabIndex{i}});
@@ -120,6 +121,11 @@ std::vector<Action> detail::menu_actions(const Model& m) {
     if (se.link.dropped) {   // its link dropped: getting it back comes first
         Action r = item("Reconnect to " + se.remote->alias, "\u23CE", App::Reconnect{se.sid});
         r.section = "SSH";
+        out.push_back(std::move(r));
+        out.push_back(rule());
+    } else if (place_down(m, se) != nullptr) {   // kept there, its link down: try now
+        Action r = item("Reconnect to " + se.place + " now", "\u23CE", App::RetryPlace{se.place});
+        r.section = "KEPT ON " + se.place;
         out.push_back(std::move(r));
         out.push_back(rule());
     }

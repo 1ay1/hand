@@ -74,12 +74,23 @@ std::string remote_cwd(const Model& m, const Session& se) {
 std::string link_line(const Model& m, const Session& se) {
     if (!se.remote) return {};
     const Host& r = *se.remote;
+    if (const auto* pl = place_down(m, se))   // kept there: the work goes on, whatever the link
+        return pl->now.state == kept::PlaceNow::State::failed ? "unreachable \u00B7 still running there" : "reconnecting\u2026 \u00B7 still running there";
     if (se.link.dropped) return se.link.retry_at >= 0.0 ? "reconnecting\u2026" : "disconnected";
     if (se.link.launched && !se.link.answered) return "connecting\u2026";
     std::string s = (r.user.empty() ? "" : r.user + "@") + (r.hostname.empty() ? r.alias : r.hostname);
     if (const auto l = m.ssh.manager.links.find(r.alias); l != m.ssh.manager.links.end() && l->second.state == SshHost::Link::up && l->second.rtt_ms >= 0)
         s += " \u00B7 " + std::to_string(l->second.rtt_ms) + " ms";   // a slow link says so
+    if (!se.place.empty()) s += " \u00B7 kept there";
     return s;
+}
+
+const SshModel::PlaceLink* place_down(const Model& m, const Session& se) {
+    if (se.place.empty()) return nullptr;
+    const auto it = m.ssh.places.find(se.place);
+    // not heard of yet (the watch is starting): as it was when the tab opened, up
+    if (it == m.ssh.places.end() || it->second.now.state == kept::PlaceNow::State::up) return nullptr;
+    return &it->second;
 }
 
 std::vector<SshHost> host_rows(const Model& m) {
@@ -105,6 +116,10 @@ std::vector<SshHost> host_rows(const Model& m) {
                 ++s.sessions;
         });
         s.connected = s.sessions > 0;
+        if (const auto p = m.ssh.places.find(h.alias); p != m.ssh.places.end()) {   // tabs its own keeper keeps
+            s.kept = static_cast<int>(p->second.now.tabs);
+            s.kept_down = p->second.now.state != kept::PlaceNow::State::up;
+        }
         if (const auto it = m.ssh.manager.links.find(h.alias); it != m.ssh.manager.links.end()) {
             s.link = it->second.state;
             s.rtt_ms = it->second.rtt_ms;
@@ -436,6 +451,7 @@ App::Cmd App::update(Model& m, ConnectHost c) {
     const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
     // beside the current tab, not at the end: it belongs to what you were doing
     const std::size_t at = m.tabs.insert(m.active() + 1, spawn_ssh(m, c.host, c.cwd));
+    if (m.at(at).launch && !m.at(at).launch->place.empty()) m.at(at).launch->resume = true;   // its kept tabs first, if it has some
     m.strip.switch_dir = 1;
     activate(m, at);
     m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
@@ -515,6 +531,56 @@ App::Cmd App::update(Model& m, TabLinkProbe) {
     if (m.cfg.demo || !se.remote || !se.link.launched || se.link.dropped || !se.link.answered) return {};
     const Host* b = m.ssh.book.find(se.remote->alias);
     return Cmd::task(TaskKey{"ssh.tabprobe"}, fx::probe_link, b ? *b : *se.remote, m.ssh.book);
+}
+
+/// The keepers' word on their places. A tab kept on a place whose link went
+/// down shows it (its card, its second line); one that comes back, too.
+App::Cmd App::update(Model& m, PlaceNews n) {
+    using S = kept::PlaceNow::State;
+    const double now = link_clock(m);
+    std::map<std::string, SshModel::PlaceLink> next;
+    std::vector<std::string> dropped, back;
+    for (kept::PlaceNow& p : n.list) {
+        const auto was = m.ssh.places.find(p.name);
+        const bool had = was != m.ssh.places.end();
+        SshModel::PlaceLink l;
+        if (p.state != S::up) l.down_at = had && was->second.down_at >= 0.0 ? was->second.down_at : now;
+        // the keeper says when only as it changes: the same word keeps its deadline
+        if (p.state == S::retrying && p.retry_in_ms >= 0)
+            l.retry_at = had && was->second.now == p ? was->second.retry_at : now + p.retry_in_ms / 1000.0;
+        if (had && was->second.now.state == S::up && p.state != S::up) dropped.push_back(p.name);
+        if (had && was->second.now.state != S::up && p.state == S::up) back.push_back(p.name);
+        l.now = std::move(p);
+        const std::string name = l.now.name;
+        next[name] = std::move(l);
+    }
+    m.ssh.places = std::move(next);
+    // a tab of this window there, not in front: a word in the corner
+    const auto tabs_at = [&](const std::string& place) {
+        int k = 0;
+        m.each_session([&](const Session& se) { k += se.place == place ? 1 : 0; });
+        return k;
+    };
+    for (const std::string& p : dropped)
+        if (const int k = tabs_at(p); k > 0 && m.tab().place != p)
+            say(m, "\u21C4 lost " + p, (k == 1 ? "its tab is" : std::to_string(k) + " tabs are") + std::string{" still running there \u00B7 reconnecting by itself"},
+                Toast::Kind::warning);
+    for (const std::string& p : back)
+        if (const int k = tabs_at(p); k > 0)
+            say(m, "\u21C4 " + p + " is back", k == 1 ? "its tab carried on where it was" : std::to_string(k) + " tabs carried on where they were",
+                Toast::Kind::success);
+    return {};
+}
+
+App::Cmd App::update(Model& m, RetryPlace r) {
+    const std::string place = r.place.empty() ? m.tab().place : r.place;
+    const auto it = m.ssh.places.find(place);
+    if (place.empty() || it == m.ssh.places.end() || it->second.now.state == kept::PlaceNow::State::up) return {};
+    // what the keeper will say next anyway: it is trying
+    it->second.now.state = kept::PlaceNow::State::connecting;
+    it->second.retry_at = -1.0;
+    if (m.cfg.demo) return {};
+    return Cmd::task(TaskKey{"place.retry"}, fx::retry_place, m.env.keep_address, place);
 }
 
 }  // namespace hand

@@ -91,6 +91,13 @@ App::LinkProbed probe_link_now(const Host& h, const HostBook& book);
 /// Every listening TCP port and who holds it (the page's live tunnels).
 void tunnel_scan(Sink out);
 
+// ── places: tabs kept on other machines (src/app/fx/places.cpp) ──────────────
+/// How they are doing, as PlaceNews on every change: a stream while this
+/// window has a tab kept elsewhere.
+void watch_places(Sink out, std::stop_token st, std::string address);
+/// A place's link is down: its keeper tries again now. A Cmd::task.
+void retry_place(Sink out, std::string address, std::string place);
+
 // ── the desktop (src/app/fx/os.cpp) ────────────────────────────────────────
 /// A desktop notification (proc::notify), off the UI thread.
 using DesktopNote = proc::DesktopNote;

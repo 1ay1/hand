@@ -505,6 +505,7 @@ struct Keeper::Impl final : Relay::Host {
         for (const Tab& t : tabs) {
             bool shown = false;
             for (const Link& l : links) shown = shown || std::ranges::any_of(l.shown, [&](const Shown& s) { return s.tab == t.id; });
+            if (!shown && !t.place.empty()) shown = relay->elsewhere(t.id);   // a window on another machine has it
             out.list.push_back(TabInfo{.id = static_cast<std::uint64_t>(t.id), .title = t.title, .cwd = t.cwd,
                                        .program = t.program, .cols = t.cols, .rows = t.rows,
                                        .state = t.finished() || !t.alive ? TabInfo::State::ended
@@ -870,8 +871,14 @@ struct Keeper::Impl final : Relay::Host {
             l.send(Error{.tab = a.tab, .code = 3, .text = "the tab is open in another window"});
             return;
         }
-        for (Link& other : links) std::erase_if(other.shown, [&](const Shown& s) { return s.tab == a.tab; });
+        // the window that showed it until now is told (a relay there -- another
+        // machine -- stops sending its keys into a tab it no longer shows)
+        for (Link& other : links) {
+            const auto gone = std::erase_if(other.shown, [&](const Shown& s) { return s.tab == a.tab; });
+            if (gone > 0 && other.id != l.id) other.send(Error{.tab = a.tab, .code = 5, .text = "taken by another window"});
+        }
         t->handed.reset();
+        if (!t->place.empty()) relay->want(t->id);   // dev's tab: our link to dev shows it too
         if (a.cols > 0 && a.rows > 0) resize(*t, a.cols, a.rows);
         const bool packs = std::ranges::find(a.formats, std::string{kPack}) != a.formats.end();
         // §6: resume where the window is, if the ring still holds it

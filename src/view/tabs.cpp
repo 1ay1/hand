@@ -70,7 +70,7 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
     }
     const std::string running = last && !last->finished ? se.term->command_text(*last) : std::string{};
     ti.title = title_of(m, se, proc, cwd, running, far ? far->alias : std::string{"shell"});
-    if (!se.place.empty()) ti.title = se.place + " · " + ti.title;   // a tab that runs elsewhere says where
+    if (!se.place.empty() && ti.title.find(se.place) == std::string::npos) ti.title = se.place + " \u00B7 " + ti.title;   // a tab that runs elsewhere says where
     if (far && se.name.empty() && ti.title != far->alias && ti.title.find(far->alias) == std::string::npos &&
         (far->hostname.empty() || ti.title.find(far->hostname) == std::string::npos))
         ti.title = far->alias + " · " + ti.title;   // ...and so does an ssh tab, whatever names it
@@ -78,7 +78,7 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
     ti.process = far ? std::string{"ssh"} : proc;
     if (far) {   // its second line: the machine, or how the link is doing
         ti.host = link_line(m, se);
-        ti.host_danger = se.link.dropped || (m.cfg.ssh_prod_guard && remote_env(m, *far) == HostEnv::prod);
+        ti.host_danger = se.link.dropped || place_down(m, se) != nullptr || (m.cfg.ssh_prod_guard && remote_env(m, *far) == HostEnv::prod);
     }
     ti.unread = se.unread && i != m.active();
     ti.bell = se.bell && i != m.active();
@@ -102,7 +102,8 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         }
     }
     // an ssh tab connecting, or reconnecting by itself: the ring turns
-    if (far && ((se.link.dropped && se.link.retry_at >= 0.0) || (se.link.launched && !se.link.dropped && !se.link.answered)))
+    if (far && ((se.link.dropped && se.link.retry_at >= 0.0) || (se.link.launched && !se.link.dropped && !se.link.answered) ||
+                place_down(m, se) != nullptr))
         ti.running = true;
     return ti;
 }

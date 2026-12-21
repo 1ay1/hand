@@ -156,6 +156,16 @@ void activate(Model& m, std::size_t i);
 /// side by side, else stacked) and focus it; empty when there is no room.
 App::Cmd split_with(Model& m, Session ns, bool across);
 
+// ── closed tabs, held for an undo (src/app/tabs.cpp) ──
+/// How many closed tabs wait for an undo at once; one more ends the oldest.
+inline constexpr std::size_t kMaxClosed = 5;
+/// Held tabs end now -- `serial`'s, or (0) every one: their programs' ends,
+/// for the world lane (a pty's teardown may wait on its shell).
+std::vector<App::Cmd> end_closed(Model& m, std::uint64_t serial = 0);
+/// A held tab's session by id (a pane of one too), or nullptr: its output
+/// still lands on its screen while it waits.
+Session* closed_session(Model& m, SessionId sid);
+
 // ── ssh (src/app/ssh.cpp) ──
 /// Where the host book comes from: ~/.ssh under the run's home, hosts.vibe
 /// beside hand.vibe (a scripted run, with no hand.vibe of its own: nowhere).
@@ -179,6 +189,9 @@ void start_ssh(Model& m, Session& se, const Host& h, const std::string& cwd = {}
 std::string remote_cwd(const Model& m, const Session& se);
 /// What a remote tab's second line says: user@host, or how the link is doing.
 std::string link_line(const Model& m, const Session& se);
+/// A tab kept on another machine whose link is down (its keeper says so):
+/// that place's link; nullptr when up, unknown, or the tab runs here.
+const SshModel::PlaceLink* place_down(const Model& m, const Session& se);
 
 // ── panes (src/app/panes.cpp) ──
 /// One pane's place, and a divider: the split it belongs to (child indices

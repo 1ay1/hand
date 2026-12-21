@@ -77,6 +77,12 @@ struct RTab {
     std::uint64_t rat = 0;         ///< dev's offset of the next byte we get: `have` on reattach
     std::uint64_t acked = 0;       ///< the last ack sent
     bool attached = false;         ///< on this link
+    /// Ours to show: opened through us, or wanted here (a window showed it,
+    /// typed into it) -- until another machine's window takes it. Only such
+    /// a tab is shown again by itself when the link comes back; one dev
+    /// lists from elsewhere is listed here, not taken.
+    bool mine = false;
+    bool far_shown = false;        ///< another window there shows it (another machine's): not free here either
     bool fresh = true;             ///< nothing written yet: a first snapshot needs no reset
     bool ended = false;            ///< dev said so: close k once kq is out
     bool shut = false;             ///< the keeper closed its end: nothing more to read
@@ -415,6 +421,7 @@ struct Relay::Impl {
     void attach(Place& p, RTab& t) {
         if (t.attached || t.ended || !p.greeted) return;
         t.attached = true;
+        t.mine = true;
         p.send(thp::Attach{.tab = TabId{t.remote}, .cols = t.cols, .rows = t.rows, .have = t.fresh ? thp::kNothing : t.rat,
                            .formats = {std::string{kVt}}});
     }
@@ -452,6 +459,9 @@ struct Relay::Impl {
         for (;;) {
             const ssize_t n = ::recv(t.k, buf, sizeof buf, 0);
             if (n > 0) {
+                // a key here for a tab another machine took meanwhile: whoever
+                // types has it (§7.5) -- take it back, then the key
+                if (!t.attached && !t.ended && p.up()) attach(p, t);
                 if (t.attached && p.up()) p.send(thp::In{.tab = TabId{t.remote}, .data = {std::string{buf, static_cast<std::size_t>(n)}}});
                 // else: dropped -- a late `rm` is worse than a lost one
                 if (static_cast<std::size_t>(n) < sizeof buf) break;
@@ -515,7 +525,14 @@ struct Relay::Impl {
                 t->program = i.program;
                 host.relay_meta(t->local, i);
             }
-            attach(p, *t);
+            // ours (and free there): shown again; another machine's window's, or
+            // never ours: listed, not taken -- a window here asks for it (want)
+            if (t->mine && i.state != thp::TabInfo::State::shown) attach(p, *t);
+            const bool elsewhere = i.state == thp::TabInfo::State::shown && !t->attached;
+            if (elsewhere != t->far_shown) {
+                t->far_shown = elsewhere;
+                changed = true;
+            }
         }
         // a tab dev no longer lists is gone there (it ended unseen)
         for (RTab& t : p.tabs) {
@@ -614,6 +631,12 @@ struct Relay::Impl {
             t->ended = true;
             push(p, *t);
             host.relay_changed();
+        } else if (e.code == 5) {   // another window there took it (another machine): it shows there now
+            t->attached = false;
+            t->mine = false;
+            t->far_shown = true;
+            host.relay_changed();
+            note("place " + p.name + ": tab " + std::to_string(t->remote) + " taken by another window there");
         } else {
             note("place " + p.name + ": tab " + std::to_string(t->remote) + ": " + e.text.substr(0, 200));
         }
@@ -709,6 +732,19 @@ void Relay::open(std::uint64_t link, const toe::thp::Open& o) {
 }
 
 bool Relay::owns(TabId tab) const { return p_->find(tab).second != nullptr; }
+
+void Relay::want(TabId tab) {
+    auto [p, t] = p_->find(tab);
+    if (t != nullptr && !t->attached && !t->ended && p->up()) {
+        p_->attach(*p, *t);
+        t->far_shown = false;
+    }
+}
+
+bool Relay::elsewhere(TabId tab) const {
+    const auto [p, t] = p_->find(tab);
+    return t != nullptr && t->far_shown && !t->attached;
+}
 
 void Relay::resize(TabId tab, std::uint16_t cols, std::uint16_t rows, std::uint16_t px_w, std::uint16_t px_h) {
     auto [p, t] = p_->find(tab);
@@ -948,6 +984,7 @@ bool Relay::restore(std::string_view blob, std::string* why) {
             t.rat = st.rat;
             t.acked = st.acked;
             t.attached = p.greeted && !st.ended;   // still shown on the link that carried over
+            t.mine = t.attached;
             t.fresh = st.fresh != 0;
             t.ended = st.ended != 0;
             t.code = st.code;

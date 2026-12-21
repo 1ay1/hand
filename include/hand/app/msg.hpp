@@ -16,7 +16,7 @@
 //        ├─ DialogMsg    Answer RememberToggle DialogFocus      the question
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
-//        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe   the hosts page, ssh tabs
+//        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
 // Each leaf names an intent and carries typed data -- ids are SessionId /
@@ -55,7 +55,7 @@ struct Spawned { SessionId sid = kNoSession; std::optional<mayag::CoOwned<Pty>> 
                  bool kept = false; std::uint64_t origin = 0;   ///< a keeper tab, and the tab offset its first byte here has
                  std::string pack;   ///< a kept tab taken over: the screen it starts from (a toe pack; "": the prelude has it all)
                  std::string place;  ///< it runs at this place (Launch::place had)
-                 std::string note; };   ///< Launch::place not had: why (ssh runs here instead)
+                 std::string note; bool resumed = false; };   ///< Launch::place not had: why (ssh runs here instead); `resumed`: a tab kept there, taken back (Launch::resume)
 /// The spare shell the warm effect started (Model::spare): for the next
 /// launch of the same program (empty pty: it did not start).
 struct SpareReady { std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; bool kept = false; };
@@ -81,7 +81,8 @@ using ShellMsg = std::variant<Output, Exited, Spawned, SpareReady, KeptTabs, Pro
 
 // ── tabs ───────────────────────────────────────────────────────────────────
 struct NewTab {};
-struct CloseTab { TabIndex tab; Confirm confirm = Confirm::asking; };
+/// `ended`: its program left by itself (nothing to hold for an undo).
+struct CloseTab { TabIndex tab; Confirm confirm = Confirm::asking; bool ended = false; };
 struct SelectTab { TabIndex tab; };
 struct StepTab { Step step; };                                     ///< focus the neighbour
 struct MoveTab { Step step; };                                     ///< reorder the active tab
@@ -89,12 +90,16 @@ struct TabPress { TabIndex tab; };                                 ///< pressed 
 struct TabDrag { mayag::DragTravel travel; };                     ///< the pressed tab, dragged this far since the press
 struct TabDragAt { mayag::Vec2 at; };                              ///< ...the pointer is here now (window): off the strip, it tears
 struct TabRelease {};                                              ///< the drag ends (a torn tab docks where it was dropped)
-using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, TabPress, TabDrag, TabDragAt, TabRelease>;
+/// The tab closed last comes back as it was (Model::closed): ctrl+shift+r, the toast's undo.
+struct UndoClose {};
+/// A closed tab's moment to come back is over: its program ends now.
+struct ClosedDue { std::uint64_t serial = 0; };
+using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, TabPress, TabDrag, TabDragAt, TabRelease, UndoClose, ClosedDue>;
 
 // ── panes: a tab split into several shells ──────────────────────────────────────────────────────
 using Dir = hand::Dir;
 struct SplitPane { bool across = true; };                          ///< a new shell beside the focused pane (across) or below it
-struct ClosePane { SessionId sid; Confirm confirm = Confirm::asking; };   ///< one pane (the last one: its tab)
+struct ClosePane { SessionId sid; Confirm confirm = Confirm::asking; bool ended = false; };   ///< one pane (the last one: its tab); `ended`: its program left by itself
 struct FocusPane { SessionId sid; };                               ///< a click in another pane
 struct FocusDir { Dir dir; };                                      ///< the pane that way
 struct ResizePane { Dir dir; };                                    ///< move the nearest divider that way
@@ -316,8 +321,13 @@ struct TunnelScan { std::vector<int> ports; std::vector<std::string> owners; boo
 /// A host's link: up and its round trip, or why not.
 struct LinkProbed { std::string alias; bool up = false; int rtt_ms = -1; std::string error; };
 struct TabLinkProbe {};                                            ///< the ssh tab in front: one round trip over its connection
+/// How the places this machine's keepers reach are doing (kept::watch_places):
+/// every one, on every change -- tabs kept there show it.
+struct PlaceNews { std::vector<kept::PlaceNow> list; };
+/// A place's link is down: try it again now ("": the front tab's place).
+struct RetryPlace { std::string place; };
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
-                            TabLinkProbe>;
+                            TabLinkProbe, PlaceNews, RetryPlace>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

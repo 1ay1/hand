@@ -167,6 +167,21 @@ void cursor_motion(std::vector<Node>& layers, const Model& m) {
 /// (its scrollback still readable above it).
 void remote(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermBox& b) {
     const Session& se = m.tab();
+    if (const auto* pl = place_down(m, se)) {   // kept there: the link is down, the work is not
+        int k = 0;
+        m.each_session([&](const Session& s) { k += s.place == se.place ? 1 : 0; });
+        k = std::max(k, static_cast<int>(pl->now.tabs));   // the keeper knows them all, this window's or not
+        const double now = link_clock(m);
+        using S = kept::PlaceNow::State;
+        layers.push_back(connection_lost(c, "place", b, {.alias = se.place, .command = "ssh " + se.place,
+                                                         .gone = pl->down_at >= 0.0 ? now - pl->down_at : 0.0, .motion = m.cfg.motion,
+                                                         .retry_in = pl->retry_at >= 0.0 ? std::max(pl->retry_at - now, 0.0) : -1.0,
+                                                         .kept = (k <= 1 ? std::string{"this tab is still running there"}
+                                                                         : "all " + std::to_string(k) + " tabs there are still running") +
+                                                                 " \u00B7 nothing is lost",
+                                                         .why = pl->now.detail, .trying = pl->now.state == S::connecting}));
+        return;
+    }
     if (!se.remote) return;
     const Host& r = *se.remote;
     if (se.link.dropped) {

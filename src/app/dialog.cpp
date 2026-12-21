@@ -23,8 +23,9 @@ enum class PasteAction : std::size_t { cancel = 0, one_line = 1, paste = 2 };
 /// Saving quits the app: hand.vibe first (a demo never writes it). Kept
 /// tabs (tabs.keep) hand the keeper their screens as they leave: the next
 /// window starts from exactly what this one showed.
-App::Cmd save_and_quit(const Model& m) {
-    std::vector<App::Cmd> out;
+App::Cmd save_and_quit(Model& m) {
+    // a tab closed a moment ago was closed: it ends, it does not outlive the window
+    std::vector<App::Cmd> out = end_closed(m);
     m.each_session([&](const Session& se) {
         if (se.pty && se.kept && se.term && se.bytes != se.kept_saved)
             out.push_back(App::Cmd::run(fx::pty_checkpoint, se.pty.share(), se.kept_origin + (se.bytes - se.kept_base), se.term->pack()));

@@ -312,8 +312,20 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
            "keep: ...typing reaches it and its echo the screen, straight through the window's own reader");
         const auto rows = kept::list(addr4);
         ok(rows.size() == 1 && rows.front().shown, "keep: ...the keeper lists it, shown by this window");
+        const std::size_t tabs_open = rt.model().tab_count();
         rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
-        ok(pump_until(5000, [&] { return kept::list(addr4).empty(); }), "keep: closing the tab ends its program (closing is not detaching)");
+        ok(rt.model().tab_count() == tabs_open - 1 && rt.model().closed.size() == 1 && rt.model().toast.card &&
+               rt.model().toast.card->action == "undo" && kept::list(addr4).size() == 1,
+           "keep: closing the tab takes it off the strip, but holds it a moment, still running, with an undo");
+        rt.press_key(mayag::Key::r, mayag::Mods{.shift = true, .ctrl = true});
+        ok(rt.model().tab_count() == tabs_open && rt.model().closed.empty() && rt.model().tab().kept && text().find("kept-in-app") != std::string::npos,
+           "keep: ...ctrl+shift+r brings it back as it was, its screen and all");
+        rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "back-again\r"; }}});
+        ok(pump_until(5000, [&] { return text().find("back-again") != std::string::npos; }), "keep: ...the same program: it still echoes");
+        rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+        rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});   // the moment passes
+        ok(rt.model().closed.empty() && pump_until(5000, [&] { return kept::list(addr4).empty(); }),
+           "keep: ...once its moment passes, its program ends (closing is not detaching)");
         {   // a tab the last window left (it closed, crashed, updated): the next one opens it
             auto t = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--lines", "3"}}, kept::Want{.address = addr4});
             if (t) {
@@ -386,6 +398,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                 if (rt.model().at(i).kept) {
                     rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});
+                    rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});   // held for an undo: its moment passes now
                     break;
                 }
             (void)pump_until(5000, [&] { return kept::list(addr4).empty(); });

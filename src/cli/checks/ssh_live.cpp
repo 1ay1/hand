@@ -356,8 +356,32 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             type("cd /tmp; echo KEPT_$((3*4)) R=$(uname -n)=\r");
             ok(kept_there && pump_until(8000, [&] { return shows("KEPT_12") && shows("R=" + far + "="); }),
                "keep there: ...typing runs there (" + far + ")");
+            if (!shows("KEPT_12")) {
+                std::printf("    (tabs %zu, at %s %zu, input '%s', place news %zu)\n", rt.model().tab_count(), dest.c_str(), at_place().size(),
+                            rt.model().tab().input.c_str(), rt.model().ssh.places.size());
+                dump();
+            }
             const auto rows = kept::list(kaddr);
             ok(std::ranges::any_of(rows, [&](const kept::Row& r) { return r.place == dest && r.shown; }), "keep there: ...this machine's keeper relays it, marked " + dest);
+            // the link under it dies (wifi gone, laptop asleep): the tab says so, and comes back by itself
+            {
+                pid_t relay = 0;
+                if (const auto st0 = keep::status(kaddr); st0 && st0->pid > 0)
+                    for (const ProcRow& p : procs())
+                        if (p.ppid == static_cast<pid_t>(st0->pid) && p.cmd.find("ssh") != std::string::npos && p.cmd.find("--stdio") != std::string::npos)
+                            relay = p.pid;
+                ok(relay > 0, "keep there: ...its link is this machine's keeper's own ssh to " + dest);
+                if (relay > 0) (void)::kill(relay, SIGKILL);
+                const bool down = relay > 0 && pump_until(8000, [&] { return hand::detail::place_down(rt.model(), rt.model().tab()) != nullptr; });
+                ok(down && rt.node_rect(dsl::node_id("place.reconnect")).has_value(),
+                   "keep there: the link killed: the tab shows it, and that it runs on there");
+                const auto t_back = Clock::now();
+                const bool up = down && pump_until(20000, [&] { return hand::detail::place_down(rt.model(), rt.model().tab()) == nullptr; });
+                ok(up && !rt.node_rect(dsl::node_id("place.reconnect")).has_value(), "keep there: ...and back by itself, the card gone");
+                if (up) std::printf("    (back in %lld ms)\n", ms_since(t_back));
+                type("echo AFTER_$((6*7))\r");
+                ok(up && pump_until(8000, [&] { return shows("AFTER_42"); }) && shows("KEPT_12"), "keep there: ...the same shell, its screen as it was, typing works again");
+            }
             // a new tab from it: there too
             rt.press_key(K::t, cs);
             const bool t2 = pump_until(20000, [&] { return at_place().size() == 2 && rt.model().tab().place == dest; });
@@ -377,12 +401,13 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             // ...and connecting again brings it back, its screen as it was
             rt.send(A::Msg{A::ConnectHost{h0}});
             const bool back = pump_until(30000, [&] {
-                if (at_place().size() < 2) return false;
+                if (at_place().empty()) return false;
                 for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
                     if (rt.model().at(i).place == dest && screen_of(rt.model().at(i)).find("KEPT_12") != std::string::npos) return true;
                 return false;
             });
-            ok(back && rt.model().tab_count() == before + 2, "keep there: this machine's keeper killed; connecting again brings the tab back from " + dest + ", screen and all");
+            ok(back && rt.model().tab_count() == before + 1 && at_place().size() == 1,
+               "keep there: this machine's keeper killed; connecting again takes the tab back from " + dest + ", screen and all (no extra shell)");
             if (!back) std::printf("    (tabs at %s here: %zu; tabs %zu, before %zu)\n", dest.c_str(), at_place().size(), rt.model().tab_count(), before);
             // ...and it is still that shell: in /tmp, where it was left
             for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
@@ -619,8 +644,8 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                     const auto kt = Clock::now();
                     p.write(std::string(1, k));
                     while (echo.find(k) == std::string::npos && Clock::now() - kt < std::chrono::seconds(3)) {
-                        std::string got;
-                        if (!pty_read(p.fd(), got, 50)) break;
+                        std::string got;   // a slow far machine: a read that times out is not the end
+                        (void)pty_read(p.fd(), got, 50);
                         p.tee(got);
                         echo += got;
                     }

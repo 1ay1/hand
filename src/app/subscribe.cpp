@@ -27,13 +27,25 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
     m.each_session([&](const Session& se) {
         if (se.pty) s.push_back(Sub::stream("pty." + std::to_string(se.sid.get()), fx::read_pty, se.pty.share(), se.sid));
     });
+    // ...and a tab closed a moment ago, held for an undo: it runs on meanwhile
+    for (const Model::ClosedTab& ct : m.closed) {
+        if (ct.tab.pty) s.push_back(Sub::stream("pty." + std::to_string(ct.tab.sid.get()), fx::read_pty, ct.tab.pty.share(), ct.tab.sid));
+        for (const Session& p : ct.tab.panes)
+            if (p.pty) s.push_back(Sub::stream("pty." + std::to_string(p.sid.get()), fx::read_pty, p.pty.share(), p.sid));
+    }
     if (m.tab_count() > 1) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));   // activity sparklines
     // colors.pair: the desktop's light / dark, watched only while there is a pair to switch to
     if (m.cfg.scheme_pair >= 0 && m.env.watch_desktop) s.push_back(Sub::stream("desktop", fx::watch_desktop));
     // a dropped ssh tab reconnects by itself, on a schedule (the card counts down)
-    bool retrying = false;
-    m.each_session([&](const Session& se) { retrying = retrying || (se.link.dropped && se.link.retry_at >= 0.0); });
+    bool retrying = false, elsewhere = false;
+    m.each_session([&](const Session& se) {
+        retrying = retrying || (se.link.dropped && se.link.retry_at >= 0.0) || place_down(m, se) != nullptr;
+        elsewhere = elsewhere || !se.place.empty();
+    });
     if (retrying) s.push_back(Sub::every(std::chrono::milliseconds(250), Msg{RetryTick{}}));
+    // tabs kept on other machines: how their links are doing (the keepers say);
+    // the hosts page too, which counts the tabs kept on each host
+    if ((elsewhere || m.ssh.manager.open) && m.env.keeper && !m.cfg.demo) s.push_back(Sub::stream("places." + m.env.keep_address, fx::watch_places, m.env.keep_address));
     // the hosts page's live tunnel status: who listens on each -L / -D port
     if (m.ssh.manager.open) s.push_back(Sub::every(std::chrono::milliseconds(900), Msg{TunnelProbe{}}));
     // the connected ssh tab in front: its round trip, every 20 s, over the
@@ -88,6 +100,10 @@ std::string frames_wanted_by(const Model& m) {
         {"recentre", (m.origin_goal >= 0.0f && m.metrics.origin_x != m.origin_goal) || (m.origin_goal_y >= 0.0f && m.metrics.origin_y != m.origin_goal_y)},
         {"sticky header", m.tab().sticky_t != (sticky_of(m) ? 1.0f : 0.0f)},
         {"link dropped", m.tab().link.dropped && detail::link_clock(m) - m.tab().link.dropped_at < 0.3},   // the card's entrance
+        {"place down", [&] {   // a kept tab's card, the same
+            const auto* pl = detail::place_down(m, m.tab());
+            return pl != nullptr && pl->down_at >= 0.0 && detail::link_clock(m) - pl->down_at < 0.3;
+        }()},
     };
     std::string why;
     for (const auto& [name, on] : reasons)

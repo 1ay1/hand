@@ -77,6 +77,7 @@ int selftest(Runtime& rt, Vec2 size) {
         // would.
         rt.send(hand::App::Msg{hand::App::ToastExpired{rt.model().toast.serial}});
         rt.send(hand::App::Msg{hand::App::HudExpired{rt.model().hud_serial}});
+        rt.send(hand::App::Msg{hand::App::ClosedDue{0}});   // tabs closed and held for an undo: their moment is over too
     }
     // jaal times every update (options::fold_budget_time, 8 ms) and names a
     // slow one on stderr. The self-test drives every feature once: none of

@@ -48,7 +48,7 @@ App::Cmd App::update(Model& m, CloseTab c) {
     }
     if (m.tab_count() == 1) {   // the last one: like foot, the window goes with it
         // ...and its programs end, kept or not: closing a tab is not closing the window
-        std::vector<Cmd> out;
+        std::vector<Cmd> out = end_closed(m);
         if (m.at(i).pty) out.push_back(Cmd::run(fx::pty_release, m.at(i).pty.share()));
         for (const Session& p : m.at(i).panes)
             if (p.pty) out.push_back(Cmd::run(fx::pty_release, p.pty.share()));
@@ -65,14 +65,32 @@ App::Cmd App::update(Model& m, CloseTab c) {
     // the closing session's pty dies with its Session (SIGHUP to the shell)
     const bool closing_settings = m.at(i).settings;
     const SessionId gone = m.at(i).sid;
-    // The pty's destructor joins its spawn worker, closes the ConPTY and waits on
-    // the shell (up to 250 ms): never on the UI thread. An extra owner goes to the
-    // world lane, so the drop below is not the last and the teardown happens there.
     std::vector<Cmd> teardown;
-    if (m.at(i).pty) teardown.push_back(Cmd::run(fx::pty_release, m.at(i).pty.share()));
-    for (const Session& p : m.at(i).panes)
-        if (p.pty) teardown.push_back(Cmd::run(fx::pty_release, p.pty.share()));
-    m.tabs.erase(i);   // the active tab stays in front
+    if (!c.ended && !m.at(i).page() && m.at(i).pty) {
+        // a shell: not ended yet. It is held a moment, still running, and
+        // Undo (the toast, ctrl+shift+r) puts it back exactly as it was --
+        // a kept tab's program, a remote shell's, a build half done
+        const std::string where = m.at(i).place.empty() ? std::string{} : " on " + m.at(i).place;
+        const std::uint64_t serial = ++m.closed_serial;
+        m.closed.push_back(Model::ClosedTab{.tab = m.tabs.take(i), .at = i, .serial = serial});
+        if (m.closed.size() > kMaxClosed) {   // a burst of closes: the oldest ends now
+            std::vector<Cmd> old = end_closed(m, m.closed.front().serial);
+            for (Cmd& c : old) teardown.push_back(std::move(c));
+        }
+        m.toast.card = Toast{.title = "tab closed" + where,
+                             .body = "it ends in " + std::to_string(Model::kUndoMs / 1000) + " s \u00B7 ctrl+shift+r brings it back",
+                             .kind = Toast::Kind::info, .action = "undo"};
+        ++m.toast.serial;
+        teardown.push_back(Cmd::after(std::chrono::milliseconds(Model::kUndoMs), Msg{ClosedDue{serial}}));
+    } else {
+        // The pty's destructor joins its spawn worker, closes the ConPTY and waits on
+        // the shell (up to 250 ms): never on the UI thread. An extra owner goes to the
+        // world lane, so the drop below is not the last and the teardown happens there.
+        if (m.at(i).pty) teardown.push_back(Cmd::run(fx::pty_release, m.at(i).pty.share()));
+        for (const Session& p : m.at(i).panes)
+            if (p.pty) teardown.push_back(Cmd::run(fx::pty_release, p.pty.share()));
+        m.tabs.erase(i);   // the active tab stays in front
+    }
     // a question about that tab has nothing left to ask (closing a shown
     // "close tab 3?" by any other way: exit, a dropped link, the mouse)
     if (m.dialog.ask && m.dialog.ask->sid == gone) m.dialog.ask.reset();
@@ -94,6 +112,48 @@ App::Cmd App::update(Model& m, SelectTab st) {
     activate(m, i);
     m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
     return SetTitle{m.tab().title};
+}
+
+App::Cmd App::update(Model& m, UndoClose) {
+    if (m.closed.empty()) {
+        m.toast.card = Toast{.title = "nothing to bring back", .body = "a closed tab can be had back for " + std::to_string(Model::kUndoMs / 1000) + " s",
+                             .kind = Toast::Kind::info};
+        ++m.toast.serial;
+        return {};
+    }
+    Model::ClosedTab ct = std::move(m.closed.back());
+    m.closed.pop_back();
+    const std::size_t at = m.tabs.insert(ct.at, std::move(ct.tab));
+    m.strip.switch_dir = at > m.active() ? 1 : -1;
+    activate(m, at);
+    m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+    m.ssh.manager.open = m.tab().hosts;
+    fit(m);
+    if (m.toast.card && m.toast.card->action == "undo") m.toast.card.reset();   // done: the offer goes
+    return SetTitle{m.tab().title};
+}
+
+App::Cmd App::update(Model& m, ClosedDue d) { return Cmd::batch(end_closed(m, d.serial)); }
+
+std::vector<App::Cmd> detail::end_closed(Model& m, std::uint64_t serial) {
+    std::vector<App::Cmd> out;
+    std::erase_if(m.closed, [&](const Model::ClosedTab& ct) {
+        if (serial != 0 && ct.serial != serial) return false;
+        if (ct.tab.pty) out.push_back(App::Cmd::run(fx::pty_release, ct.tab.pty.share()));
+        for (const Session& p : ct.tab.panes)
+            if (p.pty) out.push_back(App::Cmd::run(fx::pty_release, p.pty.share()));
+        return true;
+    });
+    return out;
+}
+
+Session* detail::closed_session(Model& m, SessionId sid) {
+    for (Model::ClosedTab& ct : m.closed) {
+        if (ct.tab.sid == sid) return &ct.tab;
+        for (Session& p : ct.tab.panes)
+            if (p.sid == sid) return &p;
+    }
+    return nullptr;
 }
 
 App::Cmd App::update(Model& m, StepTab st) {

@@ -282,7 +282,7 @@ App::Cmd detail::split_with(Model& m, Session ns, bool across) {
 App::Cmd App::update(Model& m, ClosePane c) {
     const auto t = m.tab_of(c.sid);
     if (!t) return {};
-    if (m.at(*t).panes.empty()) return update(m, CloseTab{TabIndex{*t}, c.confirm});   // the last pane: the tab goes
+    if (m.at(*t).panes.empty()) return update(m, CloseTab{TabIndex{*t}, c.confirm, c.ended});   // the last pane: the tab goes
     const Session* se = m.session(c.sid);
     if (c.confirm == Confirm::asking && m.cfg.close_confirm != CloseConfirm::never && !m.dialog.ask) {
         if (!busy_of(m, *se, nullptr).empty() || m.cfg.close_confirm == CloseConfirm::always) {

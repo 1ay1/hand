@@ -130,6 +130,11 @@ App::Cmd App::update(Model& m, Copy) {
 App::Cmd App::update(Model& m, Pasted p) {
     Session& se = m.tab();
     if (p.text.empty()) return {};
+    if (place_down(m, se) != nullptr) {   // nothing reaches it now: say so, rather than lose it
+        m.toast.card = Toast{.title = "not pasted", .body = se.place + " is out of reach \u00B7 paste again once it is back", .kind = Toast::Kind::warning};
+        ++m.toast.serial;
+        return {};
+    }
     // Ask first (paste.confirm): risky lines, multi-line, or only into programs
     // that would run each line as it lands.
     if (m.dialog.ask.has_value()) return {};   // one question at a time

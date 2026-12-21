@@ -165,6 +165,17 @@ struct Model {
     std::uint64_t           hud_serial = 0;
     bool                    sized_once = false;
     ToastModel              toast;
+    /// Tabs just closed, still running for a moment (kUndoMs): Undo puts the
+    /// last one back as it was -- its program never stopped, its screen kept
+    /// filling. Each ends at its own deadline (ClosedDue{serial}).
+    struct ClosedTab {
+        Session       tab;
+        std::size_t   at = 0;       ///< where it was on the strip
+        std::uint64_t serial = 0;
+    };
+    std::vector<ClosedTab>  closed;
+    std::uint64_t           closed_serial = 0;
+    static constexpr int    kUndoMs = 8000;
     // what floats over the terminal
     SettingsModel           settings;             ///< ctrl+,
     DialogModel             dialog;               ///< the one open question

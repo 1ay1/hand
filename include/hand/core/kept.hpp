@@ -18,6 +18,7 @@
 #include <hand/core/pty.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -77,6 +78,28 @@ struct Row {
 /// that one (started if need be), or, when it is too old for places, the one
 /// beside it. nullopt when neither can be had (`why` says why).
 [[nodiscard]] std::optional<std::string> places_address(const std::string& address = {}, std::string* why = nullptr);
+
+/// A place this machine's keepers reach, as they last said (x-hand-place).
+struct PlaceNow {
+    enum class State : std::uint8_t { connecting = 0, up = 1, retrying = 2, failed = 3 };
+    std::string name;
+    State state = State::connecting;
+    std::string detail;       ///< why it is not up (ssh's last words), without the schedule
+    int retry_in_ms = -1;     ///< retrying: when the keeper tries next, as it said (-1: not said)
+    std::uint32_t tabs = 0;   ///< its tabs kept there, relayed here
+    std::string who;          ///< the far keeper's software, once up
+    friend bool operator==(const PlaceNow&, const PlaceNow&) = default;
+};
+/// Follow the places of the keeper at `address` and the one beside it: `on`
+/// gets every place whenever any changes (and once, at first word). Starts
+/// no keeper; one that comes later is found (polled every second), one that
+/// goes takes its places with it. Returns once `stop()` says so (checked
+/// every ~100 ms).
+void watch_places(const std::string& address, const std::function<bool()>& stop,
+                  const std::function<void(std::vector<PlaceNow>)>& on);
+/// Ask the keeper that reaches `place` (of `address` and the one beside it)
+/// to try it again now. False: no keeper knows it.
+bool retry_place(const std::string& address, const std::string& place);
 
 // ── for Pty (by slot) ───────────────────────────────────────────────────────
 [[nodiscard]] std::string prelude(int slot);

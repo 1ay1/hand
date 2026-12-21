@@ -2,6 +2,7 @@
 // hand::model — SSH: where hosts come from, and the hosts page (ctrl+shift+h),
 // a tab like the settings. Every ssh tab reads the same HostBook.
 
+#include <hand/core/kept.hpp>
 #include <hand/core/types.hpp>
 #include <hand/ssh/hosts.hpp>
 
@@ -37,6 +38,14 @@ struct SshModel {
     /// Hosts a tab could not be kept on (ssh.keep_there) this run, and why:
     /// their tabs are plain ssh, without trying again each time.
     std::map<std::string, std::string> not_there;
+    /// The places this machine's keepers reach, as they last said
+    /// (PlaceNews): a tab kept there shows its link from this.
+    struct PlaceLink {
+        kept::PlaceNow now;
+        double down_at = -1.0;    ///< link clock when it stopped being up (-1: up)
+        double retry_at = -1.0;   ///< link clock of the keeper's next try (-1: none said)
+    };
+    std::map<std::string, PlaceLink> places;
 };
 
 }  // namespace hand

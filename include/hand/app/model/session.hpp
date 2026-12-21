@@ -87,6 +87,9 @@ struct Launch {
     /// the program runs there, in that machine's keeper, and outlives this
     /// window, this keeper and the network. Not had: `ssh` runs here instead.
     std::string              place;
+    /// ...and a tab kept there that no window shows is taken back instead of
+    /// a new shell (connecting to the host again, from the hosts page).
+    bool                     resume = false;
 };
 
 /// One tab: a shell on a pty, the screen toe keeps for it, and everything

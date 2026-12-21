@@ -73,6 +73,7 @@ std::optional<App::Msg> App::on(const Model& m, const Released&) {
 
 /// The tab strip's buttons, and the search bar's (mayag term_search parts).
 std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
+    if (c.node == part_id("toasts", toast_part_action) && m.toast.card && m.toast.card->action == "undo") return UndoClose{};
     if (c.node == part_id("toasts", 0) && m.toast.card) return ToastExpired{m.toast.serial};
     if (m.menu.open)   // the right-click menu: its entries (a rule or a tip is no entry)
         for (std::size_t i = 0, n = menu_actions(m).size(); i < n; ++i)
@@ -95,6 +96,7 @@ std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
     if (c.node == part_id("tabs", part_menu)) return ToggleHosts{};   // the ⌄ beside +: somewhere else
     // a dropped ssh tab's card
     if (c.node == node_id("ssh.reconnect")) return Reconnect{};
+    if (c.node == node_id("place.reconnect")) return RetryPlace{};
     if (c.node == node_id("ssh.close")) {
         if (m.split()) return ClosePane{m.tab().sid, Confirm::given};
         return CloseTab{TabIndex{m.active()}, Confirm::given};

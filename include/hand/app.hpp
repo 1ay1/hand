@@ -63,7 +63,7 @@ struct App {
     using ToggleCopyMode = msg::ToggleCopyMode; using OpenHints = msg::OpenHints; using CloseHints = msg::CloseHints;
     using HintBackspace = msg::HintBackspace; using HintTyped = msg::HintTyped;
     using TabPress = msg::TabPress;     using TabDrag = msg::TabDrag;       using TabRelease = msg::TabRelease;
-    using TabDragAt = msg::TabDragAt;
+    using TabDragAt = msg::TabDragAt; using UndoClose = msg::UndoClose; using ClosedDue = msg::ClosedDue;
     using DialogFocus = msg::DialogFocus;
     using Answer = msg::Answer;         using RememberToggle = msg::RememberToggle;
     using RequestQuit = msg::RequestQuit; using WindowAct = msg::WindowAct;
@@ -90,6 +90,7 @@ struct App {
     using ConnectHost = msg::ConnectHost; using Reconnect = msg::Reconnect; using RetryTick = msg::RetryTick;
     using HostsLoaded = msg::HostsLoaded; using TunnelProbe = msg::TunnelProbe; using TunnelScan = msg::TunnelScan;
     using LinkProbed = msg::LinkProbed; using TabLinkProbe = msg::TabLinkProbe;
+    using PlaceNews = msg::PlaceNews; using RetryPlace = msg::RetryPlace;
 
     /// What a run starts with (Elm's flags): the configuration main loaded
     /// and the fonts mayag loaded, and the world it started in. Data in,
@@ -154,6 +155,8 @@ struct App {
     static Cmd update(Model& m, TabDrag d);
     static Cmd update(Model& m, TabDragAt d);
     static Cmd update(Model& m, TabRelease);
+    static Cmd update(Model& m, UndoClose);
+    static Cmd update(Model& m, ClosedDue d);
     // PaneMsg (src/app/panes.cpp)
     static Cmd update(Model& m, SplitPane s);
     static Cmd update(Model& m, ClosePane c);
@@ -241,6 +244,8 @@ struct App {
     static Cmd update(Model& m, TunnelScan s);
     static Cmd update(Model& m, LinkProbed p);
     static Cmd update(Model& m, TabLinkProbe);
+    static Cmd update(Model& m, PlaceNews n);
+    static Cmd update(Model& m, RetryPlace r);
     // Edit: a direct model edit (the self-test and scripted shots only)
     static Cmd update(Model& m, msg::Edit e) { e(m); settle_scroll(m); return {}; }
 

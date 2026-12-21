@@ -327,6 +327,53 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
     rt.press_key(K::h, cs);
     rt.tick();
     ok(!hosts_tab(rt.model()) && !rt.model().ssh.manager.open && rt.model().tab_count() == tabs0, "...and on it, closes it");
+
+    // a tab kept on a machine whose link is down: it says so, and that nothing is lost
+    {
+        using S = kept::PlaceNow::State;
+        const auto news = [&](S s, int retry_ms = -1) {
+            rt.send(A::Msg{A::PlaceNews{{kept::PlaceNow{.name = "dev", .state = s, .detail = s == S::up ? "" : "Connection reset by peer",
+                                                        .retry_in_ms = retry_ms, .tabs = 1}}}});
+            rt.tick();
+        };
+        rt.send(A::Msg{A::NewTab{}});
+        rt.tick();
+        const SessionId kt = rt.model().tab().sid;
+        rt.send(A::Msg{E{[](A::Model& mm) {
+            mm.tab().place = "dev";
+            mm.tab().remote = mm.ssh.book.hosts[2];   // as a tab kept on a host is (ssh.keep_there)
+        }}});
+        news(S::up);
+        ok(!hand::detail::place_down(rt.model(), rt.model().tab()) && !rt.node_rect(dsl::node_id("place.reconnect")).has_value(),
+           "a tab kept on dev, its link up: nothing over it");
+        news(S::retrying, 4000);
+        ok(hand::detail::place_down(rt.model(), rt.model().tab()) && rt.node_rect(dsl::node_id("place.reconnect")).has_value() &&
+               has_text(rt, "lost dev") && has_text(rt, "still running there") && has_text(rt, "reconnecting in 4s") &&
+               has_text(rt, "Connection reset by peer"),
+           "its link drops: a card says so, when it tries again, why -- and that the tab runs on there");
+        ok(!rt.node_rect(dsl::node_id("place.close")).has_value(), "...with no close on it (closing from here could not reach it)");
+        const std::string in0 = rt.model().tab().input;
+        rt.type("rm -rf build");
+        rt.press_key(K::backspace);
+        ok(rt.model().tab().input == in0, "...and nothing typed goes into the void meanwhile");
+        rt.press_key(K::enter);
+        ok(rt.model().ssh.places.at("dev").now.state == S::connecting && has_text(rt, "reconnecting now"), "enter: it tries now");
+        news(S::up);
+        ok(!hand::detail::place_down(rt.model(), rt.model().tab()) && rt.model().toast.card && rt.model().toast.card->title.find("dev is back") != std::string::npos,
+           "back: the card goes, and a word says the tab carried on");
+        rt.press_key(K::t, cs);   // another tab in front: a drop there is told in the corner
+        rt.tick();
+        news(S::retrying, 2000);
+        ok(rt.model().toast.card && rt.model().toast.card->title.find("lost dev") != std::string::npos &&
+               hand::view::tab_info(rt.model(), *rt.model().tab_of(kt)).host_danger,
+           "...a drop while another tab is in front: the corner says so, and the tab's own line turns");
+        rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+        if (const auto i = rt.model().tab_of(kt)) rt.send(A::Msg{A::CloseTab{hand::TabIndex{*i}, hand::Confirm::given}});
+        rt.send(A::Msg{A::ClosedDue{0}});
+        rt.send(A::Msg{E{[](A::Model& mm) { mm.ssh.places.clear(); }}});
+        rt.tick();
+        ok(rt.model().tab_count() == tabs0, "...(its tabs closed again)");
+    }
     rt.send(A::Msg{E{[demo_was](A::Model& mm) { mm.cfg.demo = demo_was; }}});
 }
 

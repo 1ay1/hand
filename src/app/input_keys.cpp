@@ -87,7 +87,7 @@ static bool window_chord(const App::Model& m, const KeyEvent& k_in) {
     const KeyEvent k = mac && mac->key != Key::unknown ? *mac : k_in;
     const Mods md = k.mods;
     const bool cs = md.ctrl && md.shift && !md.alt && !md.super;
-    if (cs && (k.key == Key::t || k.key == Key::w || k.key == Key::h || k.key == Key::tab || k.key == Key::left ||
+    if (cs && (k.key == Key::t || k.key == Key::w || k.key == Key::r || k.key == Key::h || k.key == Key::tab || k.key == Key::left ||
                k.key == Key::right || k.key == Key::page_up || k.key == Key::page_down))
         return true;
     if (md.ctrl && !md.alt && !md.super && (k.key == Key::tab || k.key == Key::page_up || k.key == Key::page_down)) return true;
@@ -269,6 +269,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     // ── tabs: kitty/foot-style chords, plus the browser ones ──────────────
     if (k.key == Key::alt && m.tab_count() > 1 && !m.strip.show_numbers) return ModifierDown{Modifier::alt};
     if (cs && k.key == Key::t) return NewTab{};
+    if (cs && k.key == Key::r) return UndoClose{};   // the tab just closed, back as it was
     if (cs && k.key == Key::w) {   // the focused pane of a split tab, else the tab
         if (m.split()) return ClosePane{se.sid};
         return CloseTab{TabIndex{m.active()}};
@@ -298,6 +299,10 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     if (md.ctrl && !md.alt && (k.key == Key::equal || k.key == Key::minus || k.key == Key::n0))
         return FontZoom{k.key == Key::equal ? Zoom::in : k.key == Key::minus ? Zoom::out : Zoom::reset, md.shift};
     if (se.page()) return Swallow{};   // the settings tab: the rest are the terminal's (hints, search, prompts)
+    if (place_down(m, se) != nullptr) {   // kept on a machine out of reach: enter tries now, nothing is typed into the void
+        if (k.key == Key::enter || k.key == Key::r) return RetryPlace{};
+        if (!md.ctrl && !md.super && !md.alt) return Swallow{};
+    }
     if (se.link.dropped) {   // a dropped ssh tab: enter reconnects, esc / q closes, nothing reaches a pty
         if (k.key == Key::enter || k.key == Key::r) return Reconnect{};
         if (k.key == Key::escape || k.key == Key::q) {
@@ -382,7 +387,7 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
         if (auto op = ssh_manager_text(m.ssh.manager.ui, host_rows(m), unix_now(m), t.text)) return Manager{std::move(*op)};
         return Swallow{};
     }
-    if (se.link.dropped) return Swallow{};
+    if (se.link.dropped || place_down(m, se) != nullptr) return Swallow{};
     if (se.search_open)
         return SearchText{t.text};
     // a key's own text: its KeyEvent already sent it (alt+b as ESC b, or
@@ -395,7 +400,8 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
 /// keyboard protocol), and only while the terminal has the keyboard.
 std::optional<App::Msg> App::on(const Model& m, const KeyUpEvent& k) {
     const Session& se = m.tab();
-    if (!se.term || se.page() || se.copy || se.hint || se.search_open || se.link.dropped || m.settings.open || m.dialog.ask.has_value() || m.arrange.open)
+    if (!se.term || se.page() || se.copy || se.hint || se.search_open || se.link.dropped || place_down(m, se) != nullptr || m.settings.open ||
+        m.dialog.ask.has_value() || m.arrange.open)
         return std::nullopt;
     return send(se.term->encode_key_up(k));
 }

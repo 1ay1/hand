@@ -14,7 +14,7 @@ namespace hand::fx {
 
 namespace {
 
-struct Started { PtyRef pty; bool reflow_aware = false; std::string pack; std::string place, note; };
+struct Started { PtyRef pty; bool reflow_aware = false; std::string pack; std::string place, note; bool resumed = false; };
 
 /// A keeper tab, taken over: empty when it could not be had (the caller
 /// then starts its own -- a tab that does not outlive the window beats none).
@@ -52,6 +52,17 @@ Started start(Launch l, bool spare = false) {
             dest.pop_back();
             dest.insert(dest.end(), {"-o", "BatchMode=yes"});
             if (kept::reach(l.place, keep::ssh_recipe(to, dest), kept::Want{.address = *keeper}, &why)) {
+                // going back to a host that kept tabs no window shows: the first of
+                // them, instead of yet another shell (the rest follow, KeptTabs)
+                if (l.resume)
+                    for (const kept::Row& r : kept::list(*keeper))
+                        if (r.place == l.place && !r.shown)
+                            if (Started st = take(kept::attach(r.id, spec.cols, spec.rows, kept::kNothing, kept::Want{.address = *keeper}), false);
+                                st.pty) {
+                                st.place = l.place;
+                                st.resumed = true;
+                                return st;
+                            }
                 Started st = take(kept::open(PtySpec{.cols = spec.cols, .rows = spec.rows, .cwd = spec.cwd},
                                              kept::Want{.address = *keeper, .place = l.place}, &why), false);
                 if (st.pty) {
@@ -92,7 +103,8 @@ Started start(Launch l, bool spare = false) {
 
 void spawn(Sink out, SessionId sid, Launch l) {
     Started st = start(std::move(l));
-    App::Spawned s{.sid = sid, .reflow_aware = st.reflow_aware, .pack = std::move(st.pack), .place = std::move(st.place), .note = std::move(st.note)};
+    App::Spawned s{.sid = sid, .reflow_aware = st.reflow_aware, .pack = std::move(st.pack), .place = std::move(st.place), .note = std::move(st.note),
+                   .resumed = st.resumed};
     if (st.pty) {
         s.kept = st.pty->is_kept();
         s.origin = st.pty->origin();

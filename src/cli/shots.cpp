@@ -1503,7 +1503,7 @@ if (shot == "select" || shot == "copymode" || shot == "paste" || shot == "quit")
 }
 if (shot == "resize")
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.hud_up = true; }}});
-if (shot == "hosts" || shot == "hosts-ssh") {   // the hosts page (a tab), on a fixture book; hosts-ssh: an ssh tab beside it
+if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept") {   // the hosts page (a tab), on a fixture book; hosts-ssh: an ssh tab beside it; hosts-kept: a tab kept on a host whose link is down
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
         m.ssh.book = hand::HostBook{};
         const auto add = [&](const char* a, const char* host, const char* user, const char* folder, hand::HostEnv env, bool pin, int uses) {
@@ -1528,6 +1528,23 @@ if (shot == "hosts" || shot == "hosts-ssh") {   // the hosts page (a tab), on a 
         rt.send(hand::App::Msg{hand::App::ConnectHost{rt.model().ssh.book.hosts[3]}});
         rt.send(hand::App::Msg{hand::App::Exited{255, rt.model().tab().sid}});
         rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{1}}});
+    } else if (shot == "hosts-kept") {
+        rt.send(hand::App::Msg{hand::App::ToggleHosts{}});
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
+            hand::Session& se = m.at(0);   // the tab the window started with, as if kept on gpu-box
+            if (se.page()) return;
+            se.place = "gpu-box";
+            se.remote = m.ssh.book.hosts[3];
+            (void)se.term->feed("\x1b[2m\u21C4 kept on gpu-box: it lives on if hand closes, this machine restarts or the network drops\x1b[0m\r\n"
+                                "root@gpu-box:~/train$ python train.py --epochs 40\r\nepoch 17/40  loss 0.4183  acc 0.861\r\nepoch 18/40  loss 0.4011  acc 0.868\r\n");
+        }}});
+        using S = hand::kept::PlaceNow::State;
+        rt.send(hand::App::Msg{hand::App::PlaceNews{{hand::kept::PlaceNow{.name = "gpu-box", .state = S::retrying,
+                                                                          .detail = "Connection timed out during banner exchange",
+                                                                          .retry_in_ms = 8000, .tabs = 3},
+                                                    hand::kept::PlaceNow{.name = "prod-db", .state = S::up, .tabs = 2}}}});
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.motion = false; }}});   // the card, landed
+        if (!std::getenv("HAND_SHOT_PAGE")) rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{0}}});
     } else {
         rt.send(hand::App::Msg{hand::App::ToggleHosts{}});
         rt.send(hand::App::Msg{hand::App::LinkProbed{"prod-db", true, 23, ""}});

@@ -386,6 +386,10 @@ App::Cmd App::update(Model& m, Output o) {
             const std::uint64_t opened = bg.term->frames_opened();
             notes = feed_background(m, *i, bg, o.bytes);
             due = frame_due(bg, opened);
+        } else if (Session* held = closed_session(m, o.sid)) {   // closed a moment ago: its screen keeps up, for an undo
+            (void)held->term->feed(o.bytes, m.wall_ms);
+            held->bytes += o.bytes.size();
+            held->grid_key = 0;
         }
         return Cmd::batch(std::move(due), std::move(notes), probe_soon(m));
     }
@@ -523,9 +527,12 @@ App::Cmd App::update(Model& m, Exited e) {
         return {};
     }
     // whose program ended (kNoSession: the front tab's, from a scripted run)
-    if (e.sid == kNoSession) return update(m, CloseTab{TabIndex{m.active()}, Confirm::given});
+    if (e.sid == kNoSession) return update(m, CloseTab{TabIndex{m.active()}, Confirm::given, true});
     // the shell left: nothing to ask. A pane of a split tab closes alone.
-    if (m.tab_of(e.sid)) return update(m, ClosePane{e.sid, Confirm::given});
+    if (m.tab_of(e.sid)) return update(m, ClosePane{e.sid, Confirm::given, true});
+    // a tab closed a moment ago, held for an undo, ended by itself: nothing to bring back
+    for (const Model::ClosedTab& ct : m.closed)
+        if (ct.tab.sid == e.sid) return Cmd::batch(end_closed(m, ct.serial));
     return {};
 }
 
@@ -584,7 +591,7 @@ App::Cmd App::update(Model& m, Msg msg, Time now) {
     // A new toast (any handler bumped the serial) leaves on a timer of its own:
     // one message in 3 s, instead of a frame subscription running until then.
     if (m.toast.serial != toast_before && m.toast.card)
-        cmd = Cmd::batch(std::move(cmd), Cmd::after(std::chrono::milliseconds(ToastModel::kShowMs),
+        cmd = Cmd::batch(std::move(cmd), Cmd::after(std::chrono::milliseconds(m.toast.card->action.empty() ? ToastModel::kShowMs : Model::kUndoMs),
                                                     Msg{ToastExpired{m.toast.serial}}));
     return cmd;
 }
@@ -711,8 +718,14 @@ App::Cmd App::update(Model& m, Spawned s) {
         se.place = s.place;
         se.link.launched = false;
         se.link.answered = true;
-        (void)se.term->feed("\x1b[2m\u21C4 kept on " + s.place + ": it lives on if hand closes, this machine restarts or the network drops\x1b[0m\r\n");
-        se.grid_key = 0;
+        if (s.resumed) {   // one it kept: its own screen says the rest
+            m.toast.card = Toast{.title = "\u21C4 back on " + s.place, .body = "your tab kept running there; it is as you left it",
+                                 .kind = Toast::Kind::success};
+            ++m.toast.serial;
+        } else {
+            (void)se.term->feed("\x1b[2m\u21C4 kept on " + s.place + ": it lives on if hand closes, this machine restarts or the network drops\x1b[0m\r\n");
+            se.grid_key = 0;
+        }
         // the host kept tabs of yours that no window shows (hand closed, a
         // reboot here): they come back beside this one
         more = Cmd::task(fx::kept_tabs, m.env.keep_address, s.place);

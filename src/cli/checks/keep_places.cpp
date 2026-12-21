@@ -436,6 +436,56 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)dv.conn.flush();
     }
 
+    // ── two machines on one far keeper: neither takes the other's tab unasked ──
+    {
+        const std::string raddr = address("dev5"), aaddr = address("laptop"), baddr = address("desk");
+        Keeper dev{Options{.address = raddr, .place = "dev5", .ring = 64u << 10, .linger_ms = -1}};
+        Keeper ka{Options{.address = aaddr, .ring = 64u << 10, .linger_ms = -1}};
+        Keeper kb{Options{.address = baddr, .ring = 64u << 10, .linger_ms = -1}};
+        const Step step = [&] {
+            (void)dev.step(1);
+            (void)ka.step(1);
+            (void)kb.step(1);
+        };
+        Win a = hello(aaddr), b = hello(baddr);
+        (void)until(step, {&a, &b}, [&] { return a.last<thp::Tabs>() && b.last<thp::Tabs>(); }, 3000);
+        a.send(ext::Reach{.name = "dev5", .argv = stdio_to(raddr)});
+        b.send(ext::Reach{.name = "dev5", .argv = stdio_to(raddr)});
+        const bool up = until(step, {&a, &b}, [&] {
+            return a.place("dev5") && a.place("dev5")->state == S::up && b.place("dev5") && b.place("dev5")->state == S::up;
+        }, 10000);
+        a.send(thp::Open{.req = 1, .cols = 80, .rows = 24, .argv = cat(), .place = "dev5"});
+        (void)until(step, {&a, &b}, [&] { return has_opened(a, 1); }, 5000);
+        const thp::TabId ta = opened(a, 1);
+        a.send(thp::Attach{.tab = ta, .cols = 80, .rows = 24, .formats = {"vt"}});
+        const bool listed = until(step, {&a, &b}, [&] { return !b.tabs_at("dev5").empty(); }, 5000);
+        ok(up && ta != thp::TabId::none && listed && b.tabs_at("dev5").front().state == thp::TabInfo::State::shown,
+           "keep/places: two machines reach dev: the other lists a tab opened on one, as shown (not free to take)");
+        bool all = up && ta != thp::TabId::none;
+        for (int i = 0; i < 6 && all; ++i) {   // the other machine's relay is up all along: the keys and echoes go on
+            const std::string k = "key-" + std::to_string(i);
+            a.send(thp::In{.tab = ta, .data = {k + "\r"}});
+            all = until(step, {&a, &b}, [&] { return a.seen(ta).find(k) != std::string::npos; }, 3000);
+        }
+        ok(all, "keep/places: ...and does not take it: every key typed on the first echoes back there");
+        // a window on the other machine asks for it: it is had there now
+        const thp::TabId tb = listed ? thp::TabId{b.tabs_at("dev5").front().id} : thp::TabId::none;
+        b.send(thp::Attach{.tab = tb, .cols = 80, .rows = 24, .formats = {"vt"}});
+        b.send(thp::In{.tab = tb, .data = {"from-desk\r"}});
+        const bool there = until(step, {&a, &b}, [&] { return text_of(b.seen(tb)).find("from-desk") != std::string::npos; }, 5000);
+        ok(there && text_of(b.seen(tb)).find("key-5") != std::string::npos,
+           "keep/places: a window on the other machine attaching takes it there, screen and all, and its keys go");
+        // typing on the first takes it back (the window you last typed in)
+        a.send(thp::In{.tab = ta, .data = {"back-on-laptop\r"}});
+        ok(until(step, {&a, &b}, [&] { return a.seen(ta).find("back-on-laptop") != std::string::npos; }, 5000),
+           "keep/places: ...and typing on the first takes it back, its keys not lost");
+        a.send(thp::End{.tab = ta});
+        (void)until(step, {&a, &b}, [&] { return a.ended.contains(static_cast<std::uint64_t>(ta)); }, 5000);
+        a.send(ext::Leave{.name = "dev5"});
+        b.send(ext::Leave{.name = "dev5"});
+        (void)until(step, {&a, &b}, [] { return false; }, 100);
+    }
+
     // ── this machine's keeper is too old for places: one beside it keeps them ──
     {
         // the old keeper, as one from before places says hello: no x-hand-place

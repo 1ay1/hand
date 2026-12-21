@@ -68,6 +68,13 @@ class Tabs {
         list_.erase(list_.begin() + static_cast<std::ptrdiff_t>(i));
         if (index_ > i || index_ == size()) --index_;
     }
+    /// erase(i), handing the session over instead of dropping it.
+    Session take(std::size_t i) {
+        assert(i < size() && size() > 1);
+        Session s = std::move(list_[i]);
+        erase(i);
+        return s;
+    }
     /// Move the active tab one step; it stays active. False at either end.
     bool move_active(Step s) noexcept {
         const auto to = static_cast<long long>(index_) + delta(s);

@@ -81,6 +81,12 @@ class Relay {
     void open(std::uint64_t link, const toe::thp::Open& o);
 
     [[nodiscard]] bool owns(TabId tab) const;
+    /// A window here shows it: show it on our link to its place too -- taken
+    /// from another machine's window there, if one had it.
+    void want(TabId tab);
+    /// Another machine's window shows it at its place now: listed here as
+    /// shown, so a window here does not take it unasked.
+    [[nodiscard]] bool elsewhere(TabId tab) const;
     void resize(TabId tab, std::uint16_t cols, std::uint16_t rows, std::uint16_t px_w, std::uint16_t px_h);
     /// The user closed it: end the program at its place.
     void end(TabId tab);

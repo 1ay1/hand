@@ -1,0 +1,158 @@
+// hand::kept — how the places this machine's keepers reach are doing, for a
+// window (include/hand/core/kept.hpp: watch_places, retry_place).
+//
+// A window shows tabs kept on other machines. When the link to one drops,
+// the tab must say so -- and that the work goes on there -- instead of just
+// going quiet. The keeper already tells every link that lists x-hand-place
+// (keep_wire.hpp `places`, on every change); this follows that news on its
+// own link, beside the tabs' (which are handed-off ptys, deaf to it).
+
+#include <hand/core/kept.hpp>
+
+#include <hand/core/ipc.hpp>
+#include <hand/core/keep_wire.hpp>
+
+#include <toe/thp/thp.hpp>
+
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <utility>
+
+namespace hand::kept {
+
+namespace {
+
+namespace thp = toe::thp;
+namespace ext = keep::ext;
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+/// The keeper's word for a place, with its schedule ("... · again in 4 s")
+/// taken out of the words.
+PlaceNow now_of(const ext::PlaceInfo& i) {
+    PlaceNow p{.name = i.name, .state = static_cast<PlaceNow::State>(i.state), .detail = i.detail, .tabs = i.tabs, .who = i.who};
+    constexpr std::string_view kAgain = " \u00B7 again in ";
+    if (const auto at = p.detail.rfind(kAgain); at != std::string::npos) {
+        p.retry_in_ms = std::atoi(p.detail.c_str() + at + kAgain.size()) * 1000;
+        p.detail.erase(at);
+    }
+    return p;
+}
+
+/// One keeper's link, as the watch keeps it.
+struct Watch {
+    std::string address;
+    ipc::Conn conn;
+    thp::Decoder<ext::Down> in;
+    bool records = true;
+    Clock::time_point next_try{};
+    std::vector<PlaceNow> list;
+
+    /// Gone (or never there): its places go with it. True if that changed them.
+    bool lost(Clock::duration again) {
+        conn = {};
+        next_try = Clock::now() + again;
+        return !std::exchange(list, {}).empty();
+    }
+};
+
+}  // namespace
+
+void watch_places(const std::string& address, const std::function<bool()>& stop,
+                  const std::function<void(std::vector<PlaceNow>)>& on) {
+    std::array<Watch, 2> ws{};
+    ws[0].address = address.empty() ? ipc::keep_address() : address;
+    ws[1].address = beside(address);
+    std::vector<PlaceNow> last;
+    bool said = false;
+    std::string buf;
+    while (!stop()) {
+        bool changed = false;
+        for (Watch& w : ws) {
+            if (w.address.empty()) continue;
+            if (!w.conn.ok()) {
+                if (Clock::now() < w.next_try) continue;
+                w.conn = ipc::Conn::connect(w.address);
+                w.in = {};
+                w.records = true;
+                if (!w.conn.ok() || !w.conn.send_all(thp::encode(thp::Hello{.who = "hand watch", .caps = {std::string{ext::kCap}}}), 1000)) {
+                    changed = w.lost(1s) || changed;
+                    continue;
+                }
+            }
+            buf.clear();
+            if (w.conn.read_wait(buf, 50) < 0) {
+                changed = w.lost(1s) || changed;
+                continue;
+            }
+            w.in.feed(buf);
+            while (auto m = ext::next(w.in, w.records)) {
+                if (const auto* h = std::get_if<thp::Hello>(&*m)) {
+                    w.records = ext::writes_records(*h);
+                    // a keeper from before places has none to tell: ask again
+                    // now and then (it is replaced once its tabs are closed)
+                    if (!h->cap(ext::kCap)) {
+                        changed = w.lost(10s) || changed;
+                        break;
+                    }
+                } else if (const auto* p = std::get_if<ext::Places>(&*m)) {
+                    std::vector<PlaceNow> l;
+                    for (const ext::PlaceInfo& i : p->list) l.push_back(now_of(i));
+                    if (l != w.list) {
+                        w.list = std::move(l);
+                        changed = true;
+                    }
+                }
+            }
+            if (w.conn.ok() && w.in.bad()) changed = w.lost(1s) || changed;
+        }
+        if (changed || !said) {
+            std::vector<PlaceNow> all = ws[0].list;
+            all.insert(all.end(), ws[1].list.begin(), ws[1].list.end());
+            if (!said || all != last) {
+                last = all;
+                said = true;
+                on(std::move(all));
+            }
+        }
+    }
+    for (Watch& w : ws)
+        if (w.conn.ok()) (void)w.conn.send_all(thp::encode(thp::Bye{}), 200);
+}
+
+bool retry_place(const std::string& address, const std::string& place) {
+    for (const std::string& a : {address.empty() ? ipc::keep_address() : address, beside(address)}) {
+        ipc::Conn c = ipc::Conn::connect(a);
+        if (!c.ok() || !c.send_all(thp::encode(thp::Hello{.who = "hand retry", .caps = {std::string{ext::kCap}}}))) continue;
+        thp::Decoder<ext::Down> in;
+        bool records = true, knows = false, heard = false;
+        const auto by = Clock::now() + 2s;
+        std::string buf;
+        while (!heard && Clock::now() < by) {
+            while (auto m = ext::next(in, records)) {
+                if (const auto* h = std::get_if<thp::Hello>(&*m)) {
+                    records = ext::writes_records(*h);
+                    if (!h->cap(ext::kCap)) heard = true;   // too old: it knows no place
+                } else if (const auto* p = std::get_if<ext::Places>(&*m)) {
+                    for (const ext::PlaceInfo& i : p->list) knows = knows || i.name == place;
+                    heard = true;
+                }
+                if (heard) break;
+            }
+            if (heard || in.bad()) break;
+            buf.clear();
+            if (c.read_wait(buf, 100) < 0) break;
+            in.feed(buf);
+        }
+        if (!knows) continue;
+        // a reach without a recipe: the one it has, now (keep_wire.hpp)
+        const bool sent = c.send_all(thp::encode(ext::Reach{.name = place}));
+        (void)c.send_all(thp::encode(thp::Bye{}), 200);
+        return sent;
+    }
+    return false;
+}
+
+}  // namespace hand::kept

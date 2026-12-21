@@ -235,6 +235,15 @@ appear right after the current tab, in the remote host's colour.
 - After the laptop sleeps, the reconnect starts the moment the OS says the
   network is back.
 
+*Built:* a window follows its keepers' `places` news (`kept::watch_places`,
+its own link, while it has a tab kept elsewhere or the hosts page is open).
+A tab whose place is down shows a card -- **lost dev · reconnecting in 4s ·
+why** and **this tab is still running there · nothing is lost** -- with one
+button, **try now** (enter; a `reach` with no recipe). Keys and pastes are
+held back while it is down (a paste says *not pasted*); a drop on a tab not
+in front, and the return, are said in the corner. Measured on a LAN: the
+link's ssh killed, the card up at once, back by itself in ~1.4 s.
+
 **The connection is kept, not only the tabs.** Coming back must restore
 everything that made the remote tabs work, exactly as it was:
 
@@ -275,9 +284,27 @@ everything that made the remote tabs work, exactly as it was:
 The tab has one size. The window you last typed in sets it. Other windows
 show the tab cropped, with a chip **sized for laptop · Fit here**.
 
+*Built:* one window shows a tab at a time, and the keeper tells the one
+that lost it (`error` code 5, *taken by another window*). A keeper
+relaying a place shows only the tabs that are its own there -- opened
+through it, or asked for by a window here (`Relay::want`) -- and lists the
+rest; a tab another machine's window shows is listed **shown** here, so
+opening a tab on dev does not pull the desktop's tabs over unasked. A key
+typed here into a tab the other machine took takes it back (the window you
+last typed in), key included. Before this, two machines' keepers on one
+host took each other's tabs on sight: output went to whichever attached
+last, and the other's keys were dropped.
+
 ### 7.6 Ending things
 
-- Closing a remote tab ends the program on dev.
+- Closing a remote tab ends the program on dev -- after a moment: a closed
+  tab (any shell, here or there) is held for 8 s, still running, its screen
+  still filling, with **undo** on the toast and ctrl+shift+r. Undo puts it
+  back exactly as it was. Quitting ends what is held; a tab whose program
+  exits by itself is not held.
+- Connecting to a host that kept tabs no window shows takes the first of
+  them back instead of starting another shell; the rest come back beside it.
+  The hosts page shows **◆ N kept there** on each such host.
 - Closing the window, or quitting hand, leaves dev's tabs running on dev. The
   next time hand opens, it reconnects to them.
 - *Disconnect dev* (on the strip menu) closes dev's tabs **here** and leaves
