@@ -1507,8 +1507,15 @@ if (shot == "tabs") {
         for (int i = 0; i < 40; ++i) rt.tick();
         rt.window().drive_frames(false);
     }
-    if (const char* hv = std::getenv("HAND_TABHOVER")) {   // hover tab N (screenshots of hover states)
-        rt.window().move_to(rt.host().center_of(dsl::part_id("tabs", static_cast<std::size_t>(std::atoi(hv)))));
+    if (const char* hv = std::getenv("HAND_TABHOVER")) {   // hover tab N, its × ("xN"), or the window's close ("w")
+        const std::size_t part = hv[0] == 'w' ? dsl::tab_part_window + 2
+                               : hv[0] == 'x' ? dsl::tab_part_close + static_cast<std::size_t>(std::atoi(hv + 1))
+                                              : static_cast<std::size_t>(std::atoi(hv));
+        if (hv[0] == 'x') {   // the × is in the tree once its tab is hovered
+            rt.window().move_to(rt.host().center_of(dsl::part_id("tabs", static_cast<std::size_t>(std::atoi(hv + 1)))));
+            for (int i = 0; i < 5; ++i) rt.tick();
+        }
+        rt.window().move_to(rt.host().center_of(dsl::part_id("tabs", part)));
         for (int i = 0; i < 30; ++i) rt.tick();
     }
 }

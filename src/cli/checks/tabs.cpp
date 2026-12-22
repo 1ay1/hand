@@ -215,6 +215,19 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             for (const int s : {2, 3, 4, 5, 6}) found = found || (pal.ansi[s] & 0xFFFFFFu) == prog.hue;
             ok(scheme && found, "a tab's colour is one of the scheme's own (its blue, magenta, cyan, green or yellow)");
         }
+        {   // the window's close button lights in each scheme's red, its \u00d7 in an ink that reads on it
+            std::string worst;
+            for (std::size_t s = 0; s < hand::preset_count(); ++s) {
+                const hand::Palette pal = hand::preset_palette(s);
+                mayag::Theme th0;
+                th0.background = dsl::rgb_hex(pal.bg & 0xFFFFFFu);
+                const auto red = dsl::rgb_hex(pal.ansi[1] & 0xFFFFFFu);
+                if (mayag::contrast_ratio(dsl::ink_on_danger(th0, red), red) < 4.5f)
+                    worst += (worst.empty() ? "" : ", ") + std::string{hand::preset_name(s)};
+            }
+            if (!worst.empty()) std::printf("    under 4.5:1: %s\n", worst.c_str());
+            ok(worst.empty(), "the window's close lights in every scheme's own red, its \u00d7 legible on it");
+        }
         ok(dsl::cut_cells("hand", 3) == "ha\u2026" && dsl::cut_cells("\u65E5\u672C\u8A9E\u30D5\u30A9", 5) == "\u65E5\u672C\u2026" &&
                dsl::cut_cells("notes", 9) == "notes",
            "a mono tab's words cut by cells, between graphemes (wide ones count two)");

@@ -256,7 +256,7 @@ const std::vector<Row>& rows() {
          GET(c.tabs_always), SET(c.tabs_always = v > 0.5f)},
         {"tabs", "keep", "tabs outlive the window: closing hand, a crash or an update keeps every shell running, and the next hand opens them where they were", Kind::toggle, 0, 1, 1, 0, "", 1, none,
          GET(c.tabs_keep), SET(c.tabs_keep = v > 0.5f)},
-        {"tabs", "style", "how tabs look: line (tmux-like mono cells), powerline, tmux (its green bar), pill (a lifted card), underline, flat, browser (a tab that opens into the terminal), slant (angled tabs), segment (a thumb in a track), capsule (a chip in each tab's colour), minimal (words), neon (a glowing bar)", Kind::cycle, 0, 11, 1, 0, "", 1,
+        {"tabs", "style", "how tabs look: line (tmux-like mono cells), powerline, tmux (its green bar), pill (a lifted card), underline, flat, browser (a tab that opens into the terminal), slant (angled tabs that overlap like cards in a stack), segment (a thumb in a track), capsule (a chip in each tab's colour), minimal (words), neon (a glowing bar)", Kind::cycle, 0, 11, 1, 0, "", 1,
          [](const Config&) { return std::vector<std::string>{"pill", "underline", "flat", "line", "browser", "segment", "minimal", "powerline", "slant", "capsule", "neon", "tmux"}; },
          GET(static_cast<int>(c.tab_style)), SET(c.tab_style = static_cast<TabStyle>(std::clamp(static_cast<int>(v), 0, 11)))},
         {"tabs", "animation", "how the active marker moves: stretch (elastic), slide, instant", Kind::choice, 0, 2, 1, 0, "", 1,

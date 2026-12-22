@@ -75,9 +75,11 @@ new size. You don't need to learn anything first: the window shows you.
 - **Twelve tab styles,** picked from a list in Settings → Tabs (`tabs { style }`),
   top or bottom. Mono cells: `line` (the default, tmux-like), `powerline`,
   `tmux` (its green bar of `1:zsh*`). Cards: `pill`, `browser` (the active
-  tab opens into the terminal), `slant` (angled tabs), `segment`, `capsule`
+  tab opens into the terminal), `slant` (angled tabs that overlap like a
+  stack of cards), `segment`, `capsule`
   (each tab a chip in its own colour). Bars: `underline`, `flat`, `minimal`,
-  `neon` (a glowing bar). With
+  `neon` (a glowing bar). Every style takes its colours from the colour
+  scheme, down to the close buttons, which light in the scheme's red. With
   `tabs { title folder_program }` (the default) a tab says its folder and
   what runs there: `hand · nvim`.
 - **Tabs that fit.** However many tabs and however narrow the window, every
