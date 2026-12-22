@@ -168,19 +168,25 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
 - **One login per host.** Connections are shared (ControlMaster), so a new tab
   or split on a host opens at once with no second password. A new tab from an
   ssh tab is another shell on that machine, in the same folder.
+- **Keys go out the moment you press them.** OpenSSH 9.5+ holds every key
+  for up to 20 ms and sends decoys (`ObscureKeystrokeTiming`); measured on a
+  LAN that is 12 ms median from key to echo, against under 2 ms in hand,
+  which turns it off and marks the connection interactive (`IPQoS ef`, the
+  fast lane on Wi-Fi). Your `~/.ssh/config` wins wherever it sets either.
 - **Tabs that say where.** An ssh tab is named for its machine and folder,
   shows its round trip, and a production host is framed in red; pasting
   several lines into one always asks first.
 - **Drops don't lose your place.** When a link dies the tab stays with its
-  scrollback and reconnects by itself (1, 2, 4 … 30 s apart); `⏎` tries now.
+  scrollback and reconnects by itself (at once, then 1, 2, 4 … 30 s apart); `⏎` tries now.
   Like every tab, an ssh tab lives on in hand's keeper when the window closes.
 - **Tabs that live on the host.** When hand is installed there too (on its
   PATH or in `~/.local/bin`), an ssh tab's shell runs in *that* machine's
   keeper instead (`ssh.keep_there`, on with `tabs.keep`): closing hand, a
   reboot here or a dead network cost nothing there, and connecting to the
   host again brings its tabs back, screens and all. A host without hand, or
-  with its own command or tunnels, is a plain ssh tab. Key login only for
-  now; reach a password host once with `hand keep --reach <host>`.
+  with its own command or tunnels, is a plain ssh tab. A password, a
+  passphrase, a one-time code or a new host key is asked in a sheet in the
+  window (dots, never the text).
 - **Even a reboot.** The keeper keeps every tab on disk (owner-only, in
   `~/.local/state/hand/keep`; `HAND_KEEP_DISK=0` turns it off). After a
   reboot each tab comes back with its whole screen and history, a dim line
