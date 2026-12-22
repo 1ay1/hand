@@ -13,6 +13,9 @@
 
 #include <hand/app.hpp>
 
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <utility>
 
@@ -114,6 +117,70 @@ void caches_exact([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
             "): the frames above crossed a repack (" + std::to_string(rt.model().fonts->atlas().glyph_count()) + " glyphs, " +
             std::to_string(static_cast<int>(rt.model().fonts->atlas().occupancy() * 100.0f)) + "% full)").c_str());
         for (int z = 0; z < zooms; ++z) rt.press_key(Key::minus, Mods{.ctrl = true});
+    }
+    {   // random escape-heavy output -- an inline TUI redrawing its bottom
+        // rows, regions, erases, wide text, the alternate screen -- with the
+        // window dragged and the history scrolled between chunks: every
+        // frame drawn through the caches is the frame drawn from scratch
+        static const char* kOps[] = {
+            "\r\n", "\x1bM", "\x1b[2S", "\x1b[3T", "\x1b[3;8r", "\x1b[r", "\x1b[2J", "\x1b[J", "\x1b[K", "\x1b[1K", "\x1b[2K",
+            "\x1b[3X", "\x1b[2P", "\x1b[2@", "\x1b[2L", "\x1b[2M", "\x1b[?1049h", "\x1b[?1049l", "\x1b[H", "\x1b[5;3H", "\x1b[31m",
+            "\x1b[0m", "\x1b[44m", "\x1b[1;3m", "\x1b[48;2;40;30;50m", "\xe4\xb8\xad", "\xe2\x9a\xa1", "\xe2\x8b\xae", "\x1b[3A\r\x1b[J",
+            "\x1b[2A\r\x1b[2K", "\x1b[?2026h", "\x1b[?2026l", "\x1b[1;20r", "\x1b[999;1H", "\x1b[60G", "\x1b[?7l", "\x1b[?7h", "\x1b[3J",
+        };
+        std::uint32_t seed = std::getenv("HAND_FUZZ_SEED") ? static_cast<std::uint32_t>(std::atol(std::getenv("HAND_FUZZ_SEED"))) : 12345;
+        const int nsteps = std::getenv("HAND_FUZZ_STEPS") ? std::atoi(std::getenv("HAND_FUZZ_STEPS")) : 160;
+        const auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+        out("\x1b" "c");
+        const Vec2 size0 = rt.window().size();
+        int bad = 0, steps = 0, changed = 0;
+        std::vector<std::uint8_t> last;
+        for (int step = 0; step < nsteps && bad < 3; ++step, ++steps) {
+            std::string s;
+            const int n = 2 + static_cast<int>(rnd() % 8);
+            for (int i = 0; i < n; ++i) {
+                if (rnd() % 3 == 0) s += kOps[rnd() % (sizeof kOps / sizeof *kOps)];
+                else s.append(1 + rnd() % 40, static_cast<char>('a' + rnd() % 26));
+            }
+            out(s);
+            if (step % 9 == 4)   // a drag step: the grid reflows
+                rt.window().resize(Vec2{size0.x * (0.55f + 0.45f * static_cast<float>(rnd() % 100) / 100.0f), size0.y}, rt.window().dpi_scale());
+            if (step % 13 == 7)   // a wheel notch into history and back out later
+                rt.window().scroll(Vec2{size0.x * 0.4f, size0.y * 0.5f}, Vec2{0.0f, (rnd() % 2 ? 1.0f : -1.0f) * 3.0f * rt.model().metrics.cell_h});
+            // settle: animations (a glide, the size HUD's fade) finish first
+            std::vector<std::uint8_t> cached;
+            for (int t = 0; t < 40; ++t) {
+                rt.tick();
+                auto px = rt.window().read_pixels();
+                const bool still = px == cached;
+                cached = std::move(px);
+                if (still && t >= 2) break;
+            }
+            changed += cached != last ? 1 : 0;
+            last = cached;
+            if (rt.model().tab().term->frame_open()) continue;   // held on purpose: the last whole frame shows
+            rt.host().set_memo(false);
+            rt.tick();
+            const auto fresh = rt.window().read_pixels();
+            rt.host().set_memo(true);
+            rt.tick();
+            if (cached != fresh) {
+                ++bad;
+                std::printf("    random stream step %d: the cached frame differs from a fresh one\n", step);
+                if (bad == 1) {
+                    const int W = static_cast<int>(rt.window().size().x * rt.window().dpi_scale());
+                    const int H = static_cast<int>(cached.size() / 4 / static_cast<std::size_t>(W));
+                    (void)imageio::write_png("/tmp/fuzz_cached.png", cached, W, H);
+                    (void)imageio::write_png("/tmp/fuzz_fresh.png", fresh, W, H);
+                }
+            }
+        }
+        rt.window().resize(size0, rt.window().dpi_scale());
+        out("\x1b[?2026l\x1b[?1049l\x1b[r\x1b" "c");   // later suites start from a clean screen
+        rt.send(App::Msg{mayag::Edit<App::Model>{[](App::Model& mm) { mm.tab().term->set_scroll_offset(0); }}});
+        for (int t = 0; t < 4; ++t) rt.tick();
+        ok(bad == 0 && changed > steps / 3, ("random output, drags and scrolls: every cached frame == a fresh frame (" + std::to_string(steps) + " steps, " +
+                                       std::to_string(changed) + " frames changed)").c_str());
     }
 }
 
