@@ -1522,6 +1522,27 @@ if (shot == "tabs") {
         rt.window().move_to(rt.host().center_of(dsl::part_id("tabs", part)));
         for (int i = 0; i < 30; ++i) rt.tick();
     }
+    if (const char* rz = std::getenv("HAND_TABRESIZE")) {   // "W[:W2:...][,frames]": resized to each width a frame apart (a drag), shot `frames` after the last
+        std::string spec{rz};
+        int frames = 1;
+        if (const auto comma = spec.find(','); comma != std::string::npos) {
+            frames = std::atoi(spec.c_str() + comma + 1);
+            spec.resize(comma);
+        }
+        std::vector<float> widths;
+        for (std::size_t at = 0; at <= spec.size();) {
+            const auto colon = std::min(spec.find(':', at), spec.size());
+            if (colon > at) widths.push_back(static_cast<float>(std::atof(spec.substr(at, colon - at).c_str())));
+            at = colon + 1;
+        }
+        rt.window().drive_frames(true);
+        for (std::size_t k = 0; k < widths.size(); ++k) {
+            rt.window().resize(mayag::Vec2{widths[k], size.y});
+            if (k + 1 < widths.size()) rt.tick();
+        }
+        for (int i = 0; i < std::max(frames, 1); ++i) rt.tick();
+        rt.window().drive_frames(false);
+    }
 }
 if (shot == "select" || shot == "copymode" || shot == "paste" || shot == "quit") {
     rt.send(hand::App::Msg{hand::App::Output{std::string{
@@ -1679,7 +1700,7 @@ if (shot == "font-menu") {   // a typeface menu open and browsed: rows in their 
 }
 rt.tick();
 const auto px = rt.window().read_pixels();
-const int W = static_cast<int>(std::lround(size.x * rt.window().dpi_scale()));
+const int W = static_cast<int>(std::lround(rt.window().size().x * rt.window().dpi_scale()));   // (a shot may resize the window)
 const int H = static_cast<int>(px.size() / 4 / static_cast<std::size_t>(W));
 if (!imageio::write_png(out, px, W, H)) return 1;
 std::printf("hand: wrote %s (%dx%d)\n", out.c_str(), W, H);

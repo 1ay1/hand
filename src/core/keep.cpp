@@ -130,6 +130,7 @@ struct Tab {
     std::optional<Clock::time_point> dying_since;
     std::int32_t code = -1;
     std::uint16_t cols = 80, rows = 24;
+    std::uint16_t px_w = 0, px_h = 0;   ///< the grid's pixels, as the window last said (0: not said)
     std::string program, title, cwd;
     // output: the shared ring holds [ring.first(), ring.end()); the keeper
     // vouches for [base, end) -- `base` moves only once what leaves is covered
@@ -1293,12 +1294,17 @@ struct Keeper::Impl final : Relay::Host {
     void resize(Tab& t, std::uint16_t cols, std::uint16_t rows, std::uint16_t px_w = 0, std::uint16_t px_h = 0) {
         cols = clamp_cols(cols);
         rows = clamp_rows(rows);
-        if (cols == t.cols && rows == t.rows) return;
+        // a zoom can keep the grid and change the cells' pixels: programs that
+        // draw pictures (kitty, sixel) size them by pixels, so that is news too
+        if (cols == t.cols && rows == t.rows && (px_w == 0 || px_w == t.px_w) && (px_h == 0 || px_h == t.px_h)) return;
+        const bool grid = cols != t.cols || rows != t.rows;
         t.cols = cols;
         t.rows = rows;
-        if (!t.place.empty()) relay->resize(t.id, cols, rows, px_w, px_h);
-        else if (t.pty && t.alive) t.pty->resize(cols, rows, px_w, px_h);
-        if (t.model) toe::term::resize(*t.model, toe::Extent{cols, rows});
+        if (px_w > 0) t.px_w = px_w;
+        if (px_h > 0) t.px_h = px_h;
+        if (!t.place.empty()) relay->resize(t.id, cols, rows, t.px_w, t.px_h);
+        else if (t.pty && t.alive) t.pty->resize(cols, rows, t.px_w, t.px_h);
+        if (t.model && grid) toe::term::resize(*t.model, toe::Extent{cols, rows});
     }
 
     void on(Link& l, const In& i) {

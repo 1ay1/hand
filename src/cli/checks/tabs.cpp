@@ -199,6 +199,30 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             }
         }
         ok(off.empty(), "browser, segment, minimal, slant, capsule, neon, pill: the marker lands on its tab" + (off.empty() ? std::string{} : " (off:" + off + ")"));
+        {   // a window edge dragged: on every frame of it the marker is ON its tab, not a frame behind
+            const Vec2 w0 = rt.window().size();
+            std::string drift;
+            for (const auto st : {hand::TabStyle::pill, hand::TabStyle::underline, hand::TabStyle::browser, hand::TabStyle::slant, hand::TabStyle::capsule}) {
+                rt.send(A::Msg{E7{[st](A::Model& mm) { mm.cfg.tab_style = st; mm.cfg.tab_height = 36.0f; A::fit(mm); }}});
+                settle();
+                int frame = 0;
+                for (const float k : {0.95f, 0.9f, 0.82f, 0.74f, 0.66f, 0.74f, 0.86f, 1.0f}) {
+                    rt.window().resize(Vec2{std::round(w0.x * k), w0.y});
+                    rt.tick();
+                    ++frame;
+                    const auto tab = rt.node_rect(dsl::part_id("tabs", 2)), mk = rt.node_rect(dsl::node_id("tabs.marker"));
+                    if (!tab || !mk || std::fabs(mk->center().x - tab->center().x) > 1.0f) {
+                        drift += " " + std::to_string(static_cast<int>(st));
+                        if (tab && mk) std::printf("    drag, style %d, frame %d: tab centre %.1f, marker centre %.1f\n", static_cast<int>(st), frame,
+                                                   tab->center().x, mk->center().x);
+                        break;
+                    }
+                }
+            }
+            rt.window().resize(w0);
+            settle();
+            ok(drift.empty(), "a window edge dragged: the active tab's marker stays on its tab, every frame" + (drift.empty() ? std::string{} : " (off:" + drift + ")"));
+        }
         // the folder, then the program in it; an idle shell: the folder alone
         rt.send(A::Msg{A::Output{std::string{"\x1b]7;file:///tmp/fp-check\a"}}});
         rt.tick();
