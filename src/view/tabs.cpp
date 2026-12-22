@@ -50,6 +50,20 @@ std::string detail_of(const Model& m, const std::string& proc, const std::string
 /// One tab, as the strip shows it.
 }  // namespace
 
+namespace {
+/// A tab's colour from the colour scheme itself -- its blue, magenta, cyan,
+/// green or yellow (red is kept for a production host and failures) --
+/// picked by what the tab is about (its machine, else its folder), so the
+/// same project is always the same colour and every colour is the theme's.
+std::uint32_t scheme_hue(const Model& m, std::string_view key) {
+    constexpr int kSlots[] = {4, 5, 6, 2, 3};
+    std::uint32_t h = 2166136261u;   // FNV-1a
+    for (const char ch : key) h = (h ^ static_cast<unsigned char>(ch)) * 16777619u;
+    const std::uint32_t v = m.palette.ansi[static_cast<std::size_t>(kSlots[h % std::size(kSlots)])] & 0xFFFFFFu;
+    return v == 0 ? 0x010101u : v;   // 0 means "derive it": pure black is asked for this way
+}
+}  // namespace
+
 TermTabInfo tab_info(const Model& m, std::size_t i) {
     const Session& se = m.at(i);
     TermTabInfo ti;
@@ -57,12 +71,14 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         ti.title = "Settings";
         ti.cwd = short_path(m, m.env.config_path);
         ti.process = "settings";
+        ti.hue = scheme_hue(m, "settings");
         return ti;
     }
     if (se.hosts) {   // the hosts page: ⇄, and where the hosts come from
         ti.title = "Hosts";
         ti.cwd = m.ssh.book.config_label.empty() ? "~/.ssh/config" : m.ssh.book.config_label;
         ti.process = "ssh";
+        ti.hue = scheme_hue(m, "hosts");
         return ti;
     }
     // an ssh tab: what runs there and where are the far machine's; ssh itself
@@ -91,6 +107,7 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         ti.host_danger = se.link.dropped || place_down(m, se) != nullptr || (m.cfg.ssh_prod_guard && remote_env(m, *far) == HostEnv::prod);
     }
     ti.unread = se.unread && i != m.active();
+    ti.hue = scheme_hue(m, far ? far->alias : !cwd.empty() ? cwd : ti.title);
     ti.bell = se.bell && i != m.active();
     ti.activity = se.activity;
     if (last) {

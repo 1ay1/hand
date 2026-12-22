@@ -207,6 +207,8 @@ struct Config {
     TabClose tab_close = TabClose::hover;
     TabAnim  tab_anim = TabAnim::slide;    ///< how the active marker moves between tabs
     float tab_height = 22.0f;
+    static constexpr float kTabHeightMin = 14.0f;   ///< the shortest strip (its words shrink to fit), every style
+    static constexpr float kTabHeightMax = 60.0f;
     float tab_width = 220.0f;       ///< the widest a tab grows
     float tab_radius = -1.0f;       ///< tab corners, px; -1 = follow window.roundness
     bool  tab_bottom = false;       ///< the strip under the terminal instead of above

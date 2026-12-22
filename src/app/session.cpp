@@ -39,7 +39,7 @@ void ease_on_grid(float& v, float goal, float k, float px) {
 
 float App::Model::strip_h() const noexcept {
     // the strip shows from the second tab on (or always, by setting), easing in
-    return std::round(std::clamp(cfg.tab_height, 22.0f, 60.0f) * strip.t);
+    return std::round(std::clamp(cfg.tab_height, Config::kTabHeightMin, Config::kTabHeightMax) * strip.t);
 }
 
 void App::fit(Model& m) {

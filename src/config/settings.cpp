@@ -268,7 +268,7 @@ const std::vector<Row>& rows() {
         {"tabs", "title", "what a tab is named after (smart: the running command, else the program, else the folder; folder_program: the folder, then what runs in it, which a narrow tab drops first)", Kind::cycle, 0, 4, 1, 0, "", 1,
          [](const Config&) { return std::vector<std::string>{"smart", "folder", "program", "shell", "folder_program"}; },
          GET(static_cast<int>(c.tab_title)), SET(c.tab_title = static_cast<TabTitle>(std::clamp(static_cast<int>(v), 0, 4)))},
-        {"tabs", "height", "the strip's height (line: ~26, pill: ~40)", Kind::number, 22, 60, 1, 0, "px", 1, none,
+        {"tabs", "height", "the strip's height, 14 to 60 (line: ~22, pill: ~36); below the words' size they shrink to fit", Kind::number, 14, 60, 1, 0, "px", 1, none,
          GET(c.tab_height), SET(c.tab_height = v)},
         {"tabs", "width", "the widest a tab grows", Kind::number, 110, 400, 2, 0, "px", 1, none,
          GET(c.tab_width), SET(c.tab_width = v)},

@@ -208,6 +208,13 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             mm.tab().proc = "zsh";  idle = hand::view::tab_info(mm, mm.active()); }}});
         ok(prog.title == "fp-check" && prog.detail == "nvim" && idle.title == "fp-check" && idle.detail.empty(),
            "tabs.title folder_program: the folder, then the program in it (an idle shell: the folder alone)");
+        {
+            const auto& pal = rt.model().palette;
+            bool scheme = prog.hue != 0;
+            bool found = false;
+            for (const int s : {2, 3, 4, 5, 6}) found = found || (pal.ansi[s] & 0xFFFFFFu) == prog.hue;
+            ok(scheme && found, "a tab's colour is one of the scheme's own (its blue, magenta, cyan, green or yellow)");
+        }
         ok(dsl::cut_cells("hand", 3) == "ha\u2026" && dsl::cut_cells("\u65E5\u672C\u8A9E\u30D5\u30A9", 5) == "\u65E5\u672C\u2026" &&
                dsl::cut_cells("notes", 9) == "notes",
            "a mono tab's words cut by cells, between graphemes (wide ones count two)");
