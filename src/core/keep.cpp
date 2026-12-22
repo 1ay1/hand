@@ -2,6 +2,7 @@
 
 #include <hand/core/keep.hpp>
 
+#include "keep_disk.hpp"
 #include "keep_relay.hpp"
 
 #include <hand/core/ipc.hpp>
@@ -28,6 +29,7 @@
 #include <cstring>
 #include <ctime>
 #include <exception>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <random>
@@ -40,6 +42,8 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -80,14 +84,20 @@ constexpr auto kVerify = 10s;                    ///< the new binary's dry run, 
 constexpr std::uint32_t kStateMagic = 0x504b4e48u;   // "HNKP"
 constexpr std::uint32_t kStateFormat = 2;            ///< 2: records length-prefixed (THP `rec`), places
 constexpr std::size_t kMaxQuestions = 16;            ///< ssh's questions waiting for a window at once
+constexpr auto kDiskSoon = 2s;                       ///< THP §6.1: a tab opened, moved or renamed is on disk this soon...
+constexpr auto kDiskOutput = 30s;                    ///< ...one that only printed, this often
 
 using LinkId = std::uint64_t;
 
 /// SIGUSR2: `hand keep --upgrade` asks. A flag the loop reads (poll wakes
 /// with EINTR; at worst the next probe, a second later, sees it).
 volatile std::sig_atomic_t g_upgrade_asked = 0;
+/// SIGTERM / SIGINT: the session ends, the machine shuts down. Every tab is
+/// written to disk (THP §6.1), then the keeper goes.
+volatile std::sig_atomic_t g_stop_asked = 0;
 #if !MAYAG_OS_WINDOWS
 void on_usr2(int) { g_upgrade_asked = 1; }
+void on_term(int) { g_stop_asked = 1; }
 #endif
 
 /// hand's version, as `hand keep` was started (an upgraded image says its own).
@@ -142,6 +152,18 @@ struct Tab {
     CommandWatch watch;
     bool watching = false;
     bool was_shown = false;
+    // what started it, to start it again after a restart (THP §6.1)
+    std::vector<std::string> argv;
+    Env env;
+    std::uint64_t took = 0;   ///< THP took: input queued for the program since it started (§5.2)
+    int mode = -1;            ///< THP mode flags as last told (-1: not known)
+    /// §6.1: back from disk after a restart -- its screen, not its program,
+    /// which starts again when a window attaches it
+    bool restored = false;
+    // on disk: what the last write had
+    std::uint64_t disk_end = 0;
+    std::string disk_sig;     ///< its size, title and folder then: a change is written soon
+    std::optional<Clock::time_point> disk_when;
 
     [[nodiscard]] std::uint64_t end() const noexcept { return ring.end(); }
     /// The ring from `from`, at most n bytes ("" if it is gone).
@@ -233,10 +255,14 @@ struct SavedTab {
     std::uint64_t base = 0, handed = 0, at = 0, ephemeral_of = 0;
     std::string pack, inq;
     std::string place;
+    std::vector<std::string> argv;
+    Env env;
+    std::uint64_t took = 0;
+    std::uint8_t restored = 0;
     auto fields(this auto& s) {
         return std::tie(s.id, s.pty_fd, s.pid, s.alive, s.reaped, s.hung_up, s.killed, s.gave_up, s.dying_ms, s.code,
                         s.cols, s.rows, s.program, s.title, s.cwd, s.ring_fd, s.base, s.handed, s.at, s.ephemeral_of,
-                        s.pack, s.inq, s.place);
+                        s.pack, s.inq, s.place, s.argv, s.env, s.took, s.restored);
     }
 };
 struct SavedLayout {
@@ -258,10 +284,11 @@ struct Saved {
     std::vector<std::int32_t> graves;
     std::string relay;   ///< the places (Relay::save)
     std::string instance;
+    std::string disk;    ///< Options::disk
     auto fields(this auto& s) {
         return std::tie(s.magic, s.format, s.address, s.place, s.who, s.exe, s.log, s.ring, s.linger_ms, s.auto_upgrade,
                         s.listen_fd, s.lock_fd, s.listen_path, s.next_tab, s.next_link, s.generation, s.since, s.tabs,
-                        s.links, s.layouts, s.graves, s.relay, s.instance);
+                        s.links, s.layouts, s.graves, s.relay, s.instance, s.disk);
     }
 };
 
@@ -369,11 +396,19 @@ struct Keeper::Impl final : Relay::Host {
     Stamp exe_seen;        ///< ...what it was at the last look, while it changes
     std::optional<Clock::time_point> exe_changed;
 #endif
+    // THP §6.1: what is on disk (keep_disk.hpp)
+    std::string disk_index;                       ///< what it said last (written again only when it changes)
+    std::optional<Clock::time_point> disk_index_when;
+    Clock::time_point disk_at = Clock::now();     ///< the next look
 
     explicit Impl(Options o) : opt(std::move(o)) {
         if (opt.address.empty()) opt.address = ipc::keep_address();
         listener = ipc::Listener::listen(opt.address);
         start();
+        // the folder is this keeper's only once it holds the address: a
+        // second keeper that stands down must not read (or clear) it
+        if (listener.ok()) bring_back();
+        else opt.disk.clear();
     }
 
     /// From an upgrade's state: everything the last image had, in this one.
@@ -387,6 +422,11 @@ struct Keeper::Impl final : Relay::Host {
         opt.linger_ms = s.linger_ms;
         opt.auto_upgrade = s.auto_upgrade != 0;
         opt.notify = notify_wanted();   // (a keeper that upgrades is `hand keep`'s)
+        // "-": kept nowhere; "": an image from before disks -- this user's keeper keeps them now
+        if (s.disk == "-") opt.disk.clear();
+        else if (!s.disk.empty()) opt.disk = std::move(s.disk);
+        else if (const char* v = std::getenv("HAND_KEEP_DISK"); v == nullptr || std::string_view{v} != "0")
+            opt.disk = disk::folder_for(opt.address, ipc::keep_address());
         listener = ipc::Listener::resume(s.listen_fd, s.lock_fd, std::move(s.listen_path));
         next_tab = s.next_tab;
         next_link = s.next_link;
@@ -423,6 +463,10 @@ struct Keeper::Impl final : Relay::Host {
             if (st.ephemeral_of != 0) t.ephemeral_of = st.ephemeral_of;
             t.inq = std::move(st.inq);
             t.place = std::move(st.place);
+            t.argv = std::move(st.argv);
+            t.env = std::move(st.env);
+            t.took = st.took;
+            t.restored = st.restored != 0;   // (written to disk again soon: disk_meta)
             tabs.push_back(std::move(t));
         }
         for (SavedLink& sl : s.links) {
@@ -453,6 +497,11 @@ struct Keeper::Impl final : Relay::Host {
     }
 
     ~Impl() override {
+        try {
+            disk_tick(true);   // THP §6.1: what is here now comes back next time
+        } catch (const std::exception& e) {
+            note("the tabs could not be kept on disk: %s", e.what());
+        }
         relay.reset();   // its commands go first (it calls back into this)
         if (log != nullptr) std::fclose(log);
     }
@@ -535,7 +584,8 @@ struct Keeper::Impl final : Relay::Host {
                                    "snap=" + std::string{kPack} + "," + std::string{kVt}, "max=" + std::to_string(kMaxFrame),
                                    "x-hand-pid=" + std::to_string(self_pid()), "x-hand-gen=" + std::to_string(generation),
                                    "x-hand-since=" + std::to_string(since),
-                                   "instance=" + instance};
+                                   "instance=" + instance, "ping"};
+        if (!opt.disk.empty()) c.emplace_back("restore");
 #if !MAYAG_OS_WINDOWS
         c.emplace_back("x-hand-upgrade");
         c.emplace_back("relay");
@@ -553,7 +603,8 @@ struct Keeper::Impl final : Relay::Host {
             if (!shown && !t.place.empty()) shown = relay->elsewhere(t.id);   // a window on another machine has it
             out.list.push_back(TabInfo{.id = static_cast<std::uint64_t>(t.id), .title = t.title, .cwd = t.cwd,
                                        .program = t.program, .cols = t.cols, .rows = t.rows,
-                                       .state = t.finished() || !t.alive ? TabInfo::State::ended
+                                       .state = t.restored                 ? TabInfo::State::restored
+                                                : t.finished() || !t.alive ? TabInfo::State::ended
                                                 : shown                  ? TabInfo::State::shown
                                                                          : TabInfo::State::free,
                                        .at = t.end(), .place = t.place});
@@ -628,6 +679,9 @@ struct Keeper::Impl final : Relay::Host {
         announce_places();
         announce();
     }
+    void relay_mode(TabId id, std::uint8_t flags) override {
+        if (Tab* t = tab(id)) tell_mode(*t, flags);
+    }
     void relay_note(const std::string& line) override { note("%s", line.c_str()); }
 
     // ── ssh's questions ────────────────────────────────────────────────────────────
@@ -645,6 +699,242 @@ struct Keeper::Impl final : Relay::Host {
     }
 
     // ── a tab's output ─────────────────────────────────────────────────────
+
+    /// THP §5.3: how its tty treats keys, to every link that shows it and
+    /// reads frames (a window it was handed to asks its pty itself).
+    void tell_mode(Tab& t, int m) {
+        if (m == t.mode) return;
+        t.mode = m;
+        if (m < 0) return;
+        for (Link& l : links)
+            if (const Shown* s = l.showing(t.id); s != nullptr && !s->handed && !l.quiet)
+                l.send(Mode{.tab = t.id, .flags = static_cast<std::uint8_t>(m)});
+    }
+    void check_mode(Tab& t) {
+        if (t.alive && t.pty && t.place.empty()) tell_mode(t, pty_mode(t.pty->fd()));
+    }
+
+    // ── THP §6.1: across this keeper's restart (a reboot) ─────────────────────────
+
+    /// Worth bringing back: running (or back from disk, not yet revived) --
+    /// not ending, not ephemeral, not another machine's tab we only list.
+    [[nodiscard]] bool keeps(const Tab& t) const {
+        if (t.restored) return true;
+        if (!t.alive || t.hung_up || t.ephemeral_of) return false;
+        return t.place.empty() || relay->keeps(t.id);
+    }
+    [[nodiscard]] static std::string sig(const Tab& t) {
+        return std::to_string(t.cols) + 'x' + std::to_string(t.rows) + '\0' + t.title + '\0' + t.cwd + '\0' + t.program;
+    }
+    /// Where its program is now (a shell that cd'd), else where it started.
+    [[nodiscard]] std::string folder_of(const Tab& t) const {
+        if (const pid_t p = t.pid(); p > 0)
+            if (std::string c = proc_cwd(p); !c.empty()) return c;
+        return t.cwd;
+    }
+
+    void disk_write(Tab& t) {
+        // a long tail since the checkpoint: fold it in (as the ring would)
+        if (t.at < t.held()) cover(t, t.held());
+        if (t.end() - t.at > (1u << 20)) cover(t, t.end());
+        disk::Tab d;
+        d.id = static_cast<std::uint64_t>(t.id);
+        d.cols = t.cols;
+        d.rows = t.rows;
+        d.title = t.title;
+        d.cwd = folder_of(t);
+        d.program = t.program;
+        d.place = t.place;
+        d.pack = t.model ? toe::term::pack(*t.model) : t.pack;
+        d.tail = t.since(t.at, static_cast<std::size_t>(t.end() - t.at));
+        d.saved = unix_now();
+        d.argv = t.argv;
+        d.env = t.env;
+#if !MAYAG_OS_WINDOWS
+        if (!t.place.empty() && t.pty) {
+            int unread = 0;   // dev's bytes in the socket the screen does not have yet
+            if (::ioctl(t.pty->fd(), FIONREAD, &unread) != 0) unread = 0;
+            d.upstream = relay->upstream_at(t.id, static_cast<std::size_t>(std::max(unread, 0)));
+        }
+#endif
+        if (!disk::write(opt.disk, d)) note("tab %llu: could not be kept on disk", static_cast<unsigned long long>(t.id));
+        t.disk_end = t.end();
+        t.disk_sig = sig(t);
+        t.disk_when = Clock::now();
+    }
+
+    /// What changed goes to disk: a tab that opened, moved, resized or was
+    /// renamed soon, one that only printed now and then, the index as the
+    /// set of tabs, layouts or places changes. `all`: everything now (the
+    /// keeper is going).
+    void disk_tick(bool all) {
+        if (opt.disk.empty()) return;
+        const auto now = Clock::now();
+        if (!all && now < disk_at) return;
+        disk_at = now + 500ms;
+        disk::Index idx;
+        idx.instance = instance;
+        idx.next_tab = next_tab;
+        for (Tab& t : tabs) {
+            if (!keeps(t)) continue;
+            idx.tabs.push_back(static_cast<std::uint64_t>(t.id));
+            if (t.restored && t.disk_when) continue;   // as it came back: on disk already
+            const bool moved = t.disk_sig != sig(t);
+            const bool printed = t.end() != t.disk_end;
+            if (!t.disk_when || ((moved || printed) && (all || now - *t.disk_when >= (moved ? kDiskSoon : kDiskOutput)))) disk_write(t);
+        }
+        for (const auto& [who, data] : layouts) idx.layouts.push_back(disk::Layout{who, data});
+        idx.relay = relay->save_cold();
+        // the index without its stamp: written only when it says something new
+        const std::string said = disk::encode(idx);
+        if (said == disk_index) return;
+        if (!all && disk_index_when && now - *disk_index_when < kDiskSoon) return;
+        idx.saved = unix_now();
+        if (!disk::write(opt.disk, idx)) {
+            note("could not keep the tabs on disk (%s)", opt.disk.c_str());
+            return;
+        }
+        disk::prune(opt.disk, idx.tabs);
+        disk_index = said;
+        disk_index_when = now;
+    }
+
+    /// At start: the tabs the last run kept (THP §6.1). Our own come back
+    /// `restored` (a window that attaches one starts its program again);
+    /// tabs at places come back running -- their programs never stopped --
+    /// and the relay reaches the places again to resume them.
+    void bring_back() {
+        if (opt.disk.empty()) return;
+        const auto idx = disk::read_index(opt.disk);
+        if (!idx) return;
+        next_tab = std::max(next_tab, idx->next_tab);
+        for (const disk::Layout& l : idx->layouts)
+            if (layouts.size() < kMaxLayouts && l.data.size() <= kMaxLayout) layouts[l.who.substr(0, 256)] = l.data;
+        const std::uint64_t today = unix_now();
+        std::vector<disk::Tab> back;
+        for (const std::uint64_t id : idx->tabs) {
+            if (back.size() >= kMaxTabs) break;
+            auto d = disk::read_tab(opt.disk, id);
+            if (!d) continue;
+            if (d->saved + 30ull * 24 * 3600 < today) continue;   // a month untouched: let it go
+            back.push_back(std::move(*d));
+        }
+        // a place's tabs: a socket each, as the relay makes them; the relay
+        // takes those whose place it knows
+        std::map<std::uint64_t, Relay::Cold> cold;
+        std::map<std::uint64_t, int> ours;
+#if !MAYAG_OS_WINDOWS
+        for (const disk::Tab& d : back) {
+            if (d.place.empty()) continue;
+            int sv[2] = {-1, -1};
+            if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, sv) != 0) continue;
+            cold[d.id] = Relay::Cold{.fd = sv[0], .upstream = d.upstream};
+            ours[d.id] = sv[1];
+        }
+#endif
+        const std::vector<std::uint64_t> took = cold.empty() ? std::vector<std::uint64_t>{} : relay->restore_cold(idx->relay, cold);
+        for (auto& [id, c] : cold)
+            if (std::ranges::find(took, id) == took.end()) {
+                ipc::close_handle(c.fd);
+                ipc::close_handle(ours[id]);
+                ours.erase(id);
+            }
+        std::size_t local = 0, far = 0;
+        for (disk::Tab& d : back) {
+            if (!d.place.empty() && !ours.contains(d.id)) continue;
+            Ring ring = Ring::make(opt.ring);
+            if (!ring.ok()) continue;
+            Tab t;
+            t.id = TabId{d.id};
+            t.ring = std::move(ring);
+            t.cols = clamp_cols(d.cols);
+            t.rows = clamp_rows(d.rows);
+            t.title = std::move(d.title);
+            t.cwd = std::move(d.cwd);
+            t.program = std::move(d.program);
+            t.place = std::move(d.place);
+            t.argv = std::move(d.argv);
+            t.env = std::move(d.env);
+            // the screen as it was: the checkpoint, then what came after
+            try {
+                toe::term::Model m{toe::term::Config{}, toe::Extent{t.cols, t.rows}};
+                if (!d.pack.empty()) (void)toe::term::unpack(m, d.pack);
+                (void)toe::term::feed_output(m, d.tail);
+                if (t.place.empty()) (void)toe::term::feed_output(m, restart_note());
+                t.pack = toe::term::pack(m);
+            } catch (const std::exception& e) {
+                note("tab %llu: its screen did not come back (%s)", static_cast<unsigned long long>(d.id), e.what());
+            }
+            if (t.place.empty()) {
+                t.restored = true;   // alive, with no program until a window attaches it
+                ++local;
+            } else {
+                t.pty = std::make_unique<Pty>(PtyAdopt{.handles = {static_cast<std::intptr_t>(ours[d.id])}, .pid = -1, .kept = -1});
+                if (!t.pty->ok()) continue;
+                ++far;
+            }
+            t.disk_when = Clock::now();   // on disk as it is
+            t.disk_sig = sig(t);
+            tabs.push_back(std::move(t));
+        }
+        if (local + far > 0) note("back from disk: %zu tabs here (their programs start again when shown), %zu at places", local, far);
+    }
+
+    /// What a restored tab's screen ends with: the old program's modes let
+    /// go (the alternate screen, mouse, paste, keyboard), then a line that says so.
+    [[nodiscard]] static std::string restart_note() {
+        char when[32] = "";
+        const std::time_t now = std::time(nullptr);
+        std::tm tm{};
+#if MAYAG_OS_WINDOWS
+        (void)localtime_s(&tm, &now);
+#else
+        (void)localtime_r(&now, &tm);
+#endif
+        (void)std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
+        return std::string{"\x1b[?1049l\x1b[!p\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1004l\x1b[<99u\x1b]8;;\x1b\\"} +
+               "\r\n\x1b[2m── restarted " + when + ": the program before this ended with the computer ──\x1b[0m\r\n";
+    }
+
+    /// A restored tab's program starts again, in its folder (THP §6.1): its
+    /// own shell or login if that is what it ran, else the default shell.
+    bool revive(Tab& t, std::uint16_t cols, std::uint16_t rows) {
+        PtySpec spec;
+        spec.cols = clamp_cols(cols > 0 ? cols : t.cols);
+        spec.rows = clamp_rows(rows > 0 ? rows : t.rows);
+        spec.cwd = t.cwd;
+        spec.env = t.env;
+        if (!t.argv.empty() && runs_again(t.argv.front())) {
+            spec.shell = t.argv.front();
+            spec.args.assign(t.argv.begin() + 1, t.argv.end());
+        }
+        auto pty = std::make_unique<Pty>(spec);
+        if (!pty->ok() && !spec.cwd.empty()) {   // its folder is gone: home
+            spec.cwd.clear();
+            pty = std::make_unique<Pty>(spec);
+        }
+        if (!pty->ok()) return false;
+        t.pty = std::move(pty);
+        t.restored = false;
+        t.alive = true;
+        t.reaped = false;
+        t.cols = static_cast<std::uint16_t>(spec.cols);
+        t.rows = static_cast<std::uint16_t>(spec.rows);
+        t.disk_sig.clear();   // written again soon, as a live tab
+        note("tab %llu: started again in %s", static_cast<unsigned long long>(t.id), t.cwd.empty() ? "~" : t.cwd.c_str());
+        return true;
+    }
+    /// A program that is safe to run again unasked: a shell, or a login to
+    /// another machine. Not `make deploy`.
+    [[nodiscard]] static bool runs_again(std::string_view exe) {
+        const auto slash = exe.find_last_of("/\\");
+        std::string_view base = slash == std::string_view::npos ? exe : exe.substr(slash + 1);
+        if (base.ends_with(".exe")) base.remove_suffix(4);
+        if (base.starts_with('-')) base.remove_prefix(1);
+        static constexpr std::string_view kSafe[] = {"sh",  "bash", "zsh", "fish", "nu",   "elvish", "xonsh", "ksh",        "mksh", "dash",
+                                                     "tcsh", "csh", "ion", "oil", "osh", "pwsh",   "cmd",   "powershell", "ssh",  "mosh", "et"};
+        return std::ranges::find(kSafe, base) != std::end(kSafe);
+    }
 
     /// Fold [t.at, upto) into the keeper's own model: the checkpoint moves
     /// to `upto`. Only for output nobody else covered.
@@ -763,6 +1053,8 @@ struct Keeper::Impl final : Relay::Host {
             t.watch.feed(t.since(before, static_cast<std::size_t>(t.end() - before)), Clock::now());
             if (const auto f = t.watch.take(kTellAfterMs)) tell_finished(t, *f);
         }
+        // a program that prints a prompt has just set its tty how it wants it
+        if (t.end() > before) check_mode(t);
         if (!alive) {   // the tty closed: the program is leaving (reaped in bury)
             t.alive = false;
             t.dying_since = Clock::now();
@@ -910,6 +1202,8 @@ struct Keeper::Impl final : Relay::Host {
         t.cols = static_cast<std::uint16_t>(spec.cols);
         t.rows = static_cast<std::uint16_t>(spec.rows);
         t.cwd = o.cwd;
+        t.argv = o.argv;
+        t.env = o.env;
         if (o.flags & Open::kEphemeral) t.ephemeral_of = l.id;
         const TabId id = t.id;
         tabs.push_back(std::move(t));
@@ -938,8 +1232,15 @@ struct Keeper::Impl final : Relay::Host {
         }
         t->handed.reset();
         if (!t->place.empty()) relay->want(t->id);   // dev's tab: our link to dev shows it too
+        // §6.1: back from disk -- its program starts again, below its old screen
+        if (t->restored && !revive(*t, a.cols, a.rows)) {
+            l.send(Error{.tab = a.tab, .code = 6, .text = "its program could not be started again"});
+            return;
+        }
         if (a.cols > 0 && a.rows > 0) resize(*t, a.cols, a.rows);
         const bool packs = std::ranges::find(a.formats, std::string{kPack}) != a.formats.end();
+        // §5.2: how much input it took, before anything else of the tab's
+        l.send(Took{.tab = a.tab, .upto = t->took});
         // §6: resume where the window is, if the ring still holds it
         std::uint64_t from = 0;
         if (a.have != kNothing && a.have >= t->held() && a.have <= t->end()) {
@@ -956,6 +1257,7 @@ struct Keeper::Impl final : Relay::Host {
             l.quiet = true;
         } else {
             l.shown.push_back(Shown{.tab = a.tab, .sent = from, .acked = from, .packs = packs});
+            if (t->mode >= 0) l.send(Mode{.tab = a.tab, .flags = static_cast<std::uint8_t>(t->mode)});   // §5.3
         }
         announce();
     }
@@ -1008,6 +1310,7 @@ struct Keeper::Impl final : Relay::Host {
             return;
         }
         t->inq += i.data.data;
+        t->took += i.data.data.size();
         feed_input(*t);
     }
     void on(Link& l, const Size& s) {
@@ -1044,6 +1347,10 @@ struct Keeper::Impl final : Relay::Host {
     }
     void on(Link& l, const Bye&) { l.close(nullptr); }
     void on(Link&, const Error&) {}
+    // §7.1: answered at once; this keeper never pings its own windows (a
+    // local socket does not stall), only its places (keep_relay.cpp)
+    void on(Link& l, const Ping& p) { l.send(Pong{.id = p.id}); }
+    void on(Link&, const Pong&) {}
 
     // x-hand-place (keep_wire.hpp)
     void on(Link& l, const ext::Reach& r) {
@@ -1198,6 +1505,7 @@ struct Keeper::Impl final : Relay::Host {
                     continue;
                 }
             }
+            check_mode(t);   // a mode set with nothing printed (a password read after its prompt)
             const pid_t pg = pty_foreground(t.pty->fd());
             std::string name = pg > 0 ? proc_name(pg) : std::string{};
             if (name == t.program) continue;
@@ -1256,6 +1564,7 @@ struct Keeper::Impl final : Relay::Host {
         s.generation = generation;
         s.since = since;
         s.instance = instance;
+        s.disk = opt.disk.empty() ? std::string{"-"} : opt.disk;
         const auto now = Clock::now();
         for (const Tab& t : tabs) {
             SavedTab st;
@@ -1282,6 +1591,10 @@ struct Keeper::Impl final : Relay::Host {
             st.pack = t.model ? toe::term::pack(*t.model) : t.pack;
             st.inq = t.inq;
             st.place = t.place;
+            st.argv = t.argv;
+            st.env = t.env;
+            st.took = t.took;
+            st.restored = t.restored ? 1 : 0;
             s.tabs.push_back(std::move(st));
         }
         for (const Link& l : links) {
@@ -1550,6 +1863,15 @@ struct Keeper::Impl final : Relay::Host {
             g_upgrade_asked = 0;
             note("an upgrade was asked for");
             (void)upgrade(nullptr);
+        }
+        try {
+            disk_tick(false);
+        } catch (const std::exception& e) {
+            note("disk: %s", e.what());
+        }
+        if (g_stop_asked != 0) {   // the session ends: the destructor keeps the tabs on disk
+            note("asked to stop: %zu tabs kept on disk", static_cast<std::size_t>(std::ranges::count_if(tabs, [&](const Tab& t) { return keeps(t); })));
+            return false;
         }
         if (!tabs.empty() || !links.empty() || relay->live() > 0) idle_since = Clock::now();
         return opt.linger_ms < 0 ||
@@ -1914,6 +2236,10 @@ int main(int argc, char** argv, std::string_view version) {
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = 0;   // no SA_RESTART: the wait returns, the loop sees the flag
     (void)::sigaction(SIGUSR2, &sa, nullptr);
+    // the session ends, the machine shuts down: keep the tabs on disk, then go
+    sa.sa_handler = on_term;
+    (void)::sigaction(SIGTERM, &sa, nullptr);
+    (void)::sigaction(SIGINT, &sa, nullptr);
 #endif
     if (resume_fd >= 0) {
         std::string why;
@@ -1933,6 +2259,11 @@ int main(int argc, char** argv, std::string_view version) {
         const std::string addr = o.address.empty() ? ipc::keep_address() : o.address;
         if (!addr.empty()) o.log = addr + ".log";
     }
+    // THP §6.1: HAND_KEEP_DISK=<folder> keeps them there, =0 nowhere
+    if (const char* v = std::getenv("HAND_KEEP_DISK"); v != nullptr && *v != '\0')
+        o.disk = std::string_view{v} == "0" ? std::string{} : std::string{v};
+    else
+        o.disk = disk::folder_for(o.address.empty() ? ipc::keep_address() : o.address, ipc::keep_address());
     Keeper k{std::move(o)};
     if (!k.ok()) return 0;   // another keeper serves this user: nothing to do
     return k.run();

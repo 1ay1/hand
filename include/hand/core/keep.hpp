@@ -59,6 +59,11 @@ struct Options {
     bool auto_upgrade = false;
     std::string exe;                   ///< what to upgrade to; "" = this binary
     std::string log;                   ///< append a line per event here ("" = nowhere)
+    /// THP §6.1: keep every live tab here (its screen, folder, size; the
+    /// layouts; the places) so a restart -- a reboot -- brings them back.
+    /// "" = not kept (keepers inside another program); `hand keep` sets it
+    /// (keep_disk.hpp folder_for), HAND_KEEP_DISK=0 turns it off.
+    std::string disk;
     /// A command that ends in a tab no window shows (put away, or left
     /// running when the window closed) is told on the desktop (keep_watch.hpp).
     /// Off for keepers inside another program; `hand keep` turns it on

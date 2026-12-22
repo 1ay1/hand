@@ -184,6 +184,9 @@ int pty_reap(pid_t pid);
 /// Windows has no process groups on a pty: the newest child of the shell is
 /// reported instead, which answers the same question in practice.
 [[nodiscard]] pid_t pty_foreground(int fd);
+/// How the tty treats keys now, as THP `mode` flags (1 echo, 2 lines,
+/// 4 secret: a line read with echo off); -1 when the OS will not say.
+[[nodiscard]] int pty_mode(int fd);
 /// A process's short name ("fish", "nvim"); "" when it is gone.
 [[nodiscard]] std::string proc_name(pid_t pid);
 /// A process's working directory ("/home/u/src"); "" when it is gone or the

@@ -317,6 +317,18 @@ pid_t pty_foreground(int fd) {
     return pg > 0 ? pg : -1;
 }
 
+int pty_mode(int fd) {
+    // through the master: the slave's termios (Linux hands a master's TCGETS
+    // to its slave; the BSDs and macOS share one termios per pair)
+    termios t{};
+    if (fd < 0 || ::tcgetattr(fd, &t) != 0) return -1;
+    const bool echo = (t.c_lflag & ECHO) != 0;
+    const bool lines = (t.c_lflag & ICANON) != 0;
+    int m = (echo ? 1 : 0) | (lines ? 2 : 0);
+    if (lines && !echo) m |= 4;   // a line read unseen: a password
+    return m;
+}
+
 std::string proc_name(pid_t pid) {
     if (pid <= 0) return {};
 #if MAYAG_OS_APPLE

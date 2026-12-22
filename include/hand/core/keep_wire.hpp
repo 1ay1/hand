@@ -67,7 +67,9 @@ struct PlaceInfo {
     /// This keeper's tabs there that a window on another machine shows now
     /// (THP Error 5 came, "taken by another window"): no longer followed here.
     std::vector<std::uint64_t> elsewhere;
-    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who, s.elsewhere); }
+    std::uint32_t rtt_ms = 0;   ///< the link's round trip (THP ping), once up; 0: not known
+    std::uint32_t lost = 0;     ///< key bytes that never arrived across drops, so far (THP took): a window says each rise
+    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who, s.elsewhere, s.rtt_ms, s.lost); }
     friend bool operator==(const PlaceInfo&, const PlaceInfo&) = default;
 };
 struct Places {

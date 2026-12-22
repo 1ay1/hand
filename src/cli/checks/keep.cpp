@@ -219,6 +219,133 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         ok(until(small, v, [&] { return v.ended; }, 5000), "keep: ending a tab while it prints is clean");
     }
 
+    // ── THP §5.2, §5.3, §7.1: what it took, its tty, is it there ──────────────
+    {
+        const std::string addr2 = address("t");
+        keep::Keeper kk{keep::Options{.address = addr2, .linger_ms = -1}};
+        Window w = connect(kk, addr2);
+        const auto* h = w.last<thp::Hello>();
+        ok(h != nullptr && h->cap("ping").has_value(), "keep: it answers ping (caps)");
+        w.send(thp::Ping{.id = 77});
+        ok(until(kk, w, [&] { const auto* p = w.last<thp::Pong>(); return p != nullptr && p->id == 77; }, 2000),
+           "keep: ping is answered with pong, same id");
+        w.send(thp::Open{.req = 1, .cols = 80, .rows = 24, .argv = cat()});
+        (void)until(kk, w, [&] { return w.last<thp::Opened>() != nullptr; }, 5000);
+        const thp::TabId tt = w.last<thp::Opened>() ? w.last<thp::Opened>()->tab : thp::TabId::none;
+        w.send(thp::Attach{.tab = tt, .cols = 80, .rows = 24, .formats = {"vt"}});
+        w.send(thp::In{.tab = tt, .data = {"twelve-bytes"}});
+        (void)until(kk, w, [&] { return w.out.find("twelve-bytes") != std::string::npos; }, 8000);
+        // --cat reads a line at a time, the tty echoing (the probe sees it within a second)
+        const bool cooked = until(kk, w, [&] {
+            const auto* md = w.last<thp::Mode>();
+            return md != nullptr && md->tab == tt && md->flags == (thp::Mode::kEcho | thp::Mode::kLines);
+        }, 4000);
+        ok(cooked, "keep: mode says how the tty takes keys (a line at a time, echoed)");
+        w.conn = ipc::Conn{};
+        Window x = connect(kk, addr2);
+        x.send(thp::Attach{.tab = tt, .cols = 80, .rows = 24, .have = 0, .formats = {"vt"}});
+        (void)until(kk, x, [&] { return !x.out.empty(); }, 5000);
+        // took comes first: before any of the tab's output
+        bool first = false;
+        std::uint64_t upto = 0;
+        for (const auto& m : x.got) {
+            if (const auto* t = std::get_if<thp::Took>(&m); t && t->tab == tt) {
+                first = true;
+                upto = t->upto;
+                break;
+            }
+            if (std::holds_alternative<thp::Out>(m) || std::holds_alternative<thp::Snapshot>(m)) break;
+        }
+        ok(first && upto == 12, "keep: a reattach is told how much input the tab took, before its output (THP took)");
+        x.send(thp::End{.tab = tt});
+        (void)until(kk, x, [&] { return x.ended; }, 5000);
+        // a password read: a line, echo off (a POSIX tty says so; ConPTY does not)
+        if (std::string_view{pty_kind()} == "posix") {
+            x.send(thp::Open{.req = 2, .cols = 80, .rows = 24,
+                             .argv = {"/bin/sh", "-c", "stty -echo; printf 'Secret: '; read s; stty echo; echo; echo got-$s; sleep 5"}});
+            (void)until(kk, x, [&] { return x.last<thp::Opened>() != nullptr; }, 5000);
+            const thp::TabId ts = x.last<thp::Opened>() ? x.last<thp::Opened>()->tab : thp::TabId::none;
+            x.send(thp::Attach{.tab = ts, .cols = 80, .rows = 24, .formats = {"vt"}});
+            const bool secret = until(kk, x, [&] {
+                const auto* md = x.last<thp::Mode>();
+                return md != nullptr && md->tab == ts && (md->flags & thp::Mode::kSecret) != 0;
+            }, 5000);
+            x.send(thp::In{.tab = ts, .data = {"hunter2\r"}});
+            const bool read = until(kk, x, [&] { return x.out.find("got-hunter2") != std::string::npos; }, 5000);
+            const bool open_again = until(kk, x, [&] {
+                const auto* md = x.last<thp::Mode>();
+                return md != nullptr && md->tab == ts && (md->flags & thp::Mode::kSecret) == 0;
+            }, 4000);
+            ok(secret && read && open_again, "keep: a password read shows as secret in mode, and stops being secret after");
+            x.send(thp::End{.tab = ts});
+            (void)until(kk, x, [] { return false; }, 200);
+        }
+    }
+
+    // ── THP §6.1: the keeper restarts (a reboot): its tabs come back ─────────
+    {
+        namespace fs = std::filesystem;
+        const std::string addr2 = address("d");
+        const fs::path disk = fs::temp_directory_path() / ("hand-keep-disk-" + std::to_string(self_pid()));
+        const fs::path folder = fs::temp_directory_path() / ("hand-keep-cwd-" + std::to_string(self_pid()));
+        std::error_code ec;
+        fs::remove_all(disk, ec);
+        fs::create_directories(folder, ec);
+        const std::string where = fs::canonical(folder, ec).string();
+        const bool posix = std::string_view{pty_kind()} == "posix";
+        thp::TabId kept_id = thp::TabId::none;
+        {
+            keep::Keeper k1{keep::Options{.address = addr2, .linger_ms = -1, .disk = disk.string()}};
+            Window w = connect(k1, addr2);
+            ok(w.last<thp::Hello>() && w.last<thp::Hello>()->cap("restore").has_value(), "keep/disk: a keeper with a folder says it restores (caps)");
+            // its own shell (a shell is run again; another command would not be)
+            w.send(thp::Open{.req = 1, .cols = 90, .rows = 20, .cwd = where, .argv = posix ? std::vector<std::string>{"/bin/sh"} : cat()});
+            w.send(thp::Open{.req = 2, .cols = 80, .rows = 24, .argv = cat()});
+            (void)until(k1, w, [&] { return std::ranges::count_if(w.got, [](const auto& m) { return std::holds_alternative<thp::Opened>(m); }) == 2; }, 5000);
+            thp::TabId t1 = thp::TabId::none, t2 = thp::TabId::none;
+            for (const auto& m : w.got)
+                if (const auto* o = std::get_if<thp::Opened>(&m)) (o->req == 1 ? t1 : t2) = o->tab;
+            kept_id = t1;
+            w.send(thp::Attach{.tab = t1, .cols = 90, .rows = 20, .formats = {"vt"}});
+            w.send(thp::In{.tab = t1, .data = {"before-the-reboot\r"}});
+            (void)until(k1, w, [&] { return w.out.find("before-the-reboot") != std::string::npos; }, 8000);
+            w.send(thp::End{.tab = t2});   // closed: never comes back
+            (void)until(k1, w, [&] { return k1.tabs() == 1; }, 5000);
+        }   // the keeper goes (its programs with it), as at a shutdown
+        ok(fs::exists(disk / "index", ec), "keep/disk: a keeper that goes leaves its tabs on disk");
+        {
+            keep::Keeper k2{keep::Options{.address = addr2, .linger_ms = -1, .disk = disk.string()}};
+            Window w = connect(k2, addr2);
+            const auto* ts = w.last<thp::Tabs>();
+            ok(ts && ts->list.size() == 1 && ts->list[0].id == static_cast<std::uint64_t>(kept_id) &&
+                   ts->list[0].state == thp::TabInfo::State::restored && ts->list[0].cols == 90,
+               "keep/disk: the next keeper lists it, restored, same id and size (and not the closed one)");
+            w.send(thp::Attach{.tab = kept_id, .cols = 90, .rows = 20, .formats = {"vt"}});
+            const bool screen = until(k2, w, [&] { return w.snapshot; }, 5000);
+            const std::string txt = screen ? w.snap.data.data : std::string{};
+            ok(screen && txt.find("before-the-reboot") != std::string::npos && txt.find("restarted") != std::string::npos,
+               "keep/disk: attaching it brings its screen back, with a line that says it restarted");
+            // the same shell starts again, in the folder the tab was in
+            if (posix) {
+                w.send(thp::In{.tab = kept_id, .data = {"echo rev\"\"ived; pwd\r"}});
+                const bool revived = until(k2, w, [&] {
+                    return w.out.find("revived") != std::string::npos && w.out.find(where) != std::string::npos;
+                }, 10000);
+                ok(revived, "keep/disk: ...and a shell runs in it again, in its folder");
+                if (!revived) std::printf("    (out: %s)\n", w.out.substr(0, 300).c_str());
+            }
+            w.send(thp::End{.tab = kept_id});
+            (void)until(k2, w, [&] { return k2.tabs() == 0; }, 5000);
+        }
+        {
+            keep::Keeper k3{keep::Options{.address = addr2, .linger_ms = -1, .disk = disk.string()}};
+            Window w = connect(k3, addr2);
+            ok(w.last<thp::Tabs>() && w.last<thp::Tabs>()->list.empty(), "keep/disk: a tab ended after it came back stays gone");
+        }
+        fs::remove_all(disk, ec);
+        fs::remove_all(folder, ec);
+    }
+
     // ── handoff (THP §2.3): a real keeper process hands the window its pty ──
     {
         const std::string addr3 = address("h");

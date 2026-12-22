@@ -562,6 +562,14 @@ App::Cmd App::update(Model& m, PlaceNews n) {
     for (kept::PlaceNow& p : n.list) {
         const auto was = m.ssh.places.find(p.name);
         const bool had = was != m.ssh.places.end();
+        // THP took: keys typed as the link died that never got there -- said,
+        // never typed late (a late `rm` is worse than a lost one)
+        if (had && p.lost > was->second.now.lost && p.address == was->second.now.address) {
+            const std::uint32_t k = p.lost - was->second.now.lost;
+            say(m, "\u21C4 " + p.name + " missed what you typed",
+                std::to_string(k) + (k == 1 ? " key" : " keys") + " typed as the link dropped never arrived \u00B7 type again if needed",
+                Toast::Kind::warning);
+        }
         SshModel::PlaceLink l;
         if (p.state != S::up) l.down_at = had && was->second.down_at >= 0.0 ? was->second.down_at : now;
         // the keeper says when only as it changes: the same word keeps its deadline

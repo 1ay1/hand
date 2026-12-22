@@ -95,6 +95,8 @@ struct PlaceNow {
     std::string who;          ///< the far keeper's software, once up
     std::string address;      ///< the keeper that said so (as a tab's Session::kept_address has it)
     std::vector<std::uint64_t> elsewhere;   ///< its tabs there a window on another machine took (not followed here)
+    std::uint32_t rtt_ms = 0;               ///< the link's round trip (THP ping); 0: not known
+    std::uint32_t lost = 0;                 ///< key bytes typed as its link dropped that never arrived, so far (THP took)
     friend bool operator==(const PlaceNow&, const PlaceNow&) = default;
 };
 /// ssh asking something on a place's behalf (its askpass, through the

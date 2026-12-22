@@ -860,6 +860,8 @@ int pty_reap(pid_t pid) {
     return code == STILL_ACTIVE ? -1 : static_cast<int>(code);
 }
 
+int pty_mode(int) { return -1; }   // ConPTY does not say
+
 pid_t pty_foreground(int fd) {
     // ConPTY has no notion of a foreground process group, so hand reports the
     // most recently started descendant of the shell instead: for "is a

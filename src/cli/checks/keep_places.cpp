@@ -246,6 +246,94 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         ok(left && dev->tabs() == 1, "keep/places: leaving dev ends its tabs here; at dev they live on");
     }
 
+    // ── restarts with disks (THP §6.1, §11): nothing a reboot can take ─────
+    {
+        namespace fs = std::filesystem;
+        const std::string raddr = address("devd"), laddr = address("hered");
+        const fs::path ddisk = fs::temp_directory_path() / ("hand-places-dev-" + std::to_string(self_pid()));
+        const fs::path hdisk = fs::temp_directory_path() / ("hand-places-here-" + std::to_string(self_pid()));
+        std::error_code ec;
+        fs::remove_all(ddisk, ec);
+        fs::remove_all(hdisk, ec);
+        const auto dev_opts = [&] { return Options{.address = raddr, .place = "devd", .ring = 64u << 10, .linger_ms = -1, .disk = ddisk.string()}; };
+        const auto here_opts = [&] { return Options{.address = laddr, .ring = 64u << 10, .linger_ms = -1, .disk = hdisk.string()}; };
+        auto dev = std::make_unique<Keeper>(dev_opts());
+        auto here = std::make_unique<Keeper>(here_opts());
+        const Step step = [&] {
+            if (dev) (void)dev->step(1);
+            if (here) (void)here->step(1);
+        };
+        auto w = std::make_unique<Win>(hello(laddr));
+        (void)until(step, {w.get()}, [&] { return w->last<thp::Tabs>() != nullptr; }, 3000);
+        w->send(ext::Reach{.name = "devd", .argv = stdio_to(raddr)});
+        (void)until(step, {w.get()}, [&] { const auto p = w->place("devd"); return p && p->state == S::up; }, 10000);
+        w->send(thp::Open{.req = 1, .cols = 80, .rows = 24, .argv = {"/bin/sh"}, .place = "devd"});
+        (void)until(step, {w.get()}, [&] { return has_opened(*w, 1); }, 5000);
+        const thp::TabId lt = opened(*w, 1);
+        w->send(thp::Attach{.tab = lt, .cols = 80, .rows = 24, .formats = {"vt"}});
+        w->send(thp::In{.tab = lt, .data = {"first-life\r"}});
+        const bool talks = until(step, {w.get()}, [&] { return w->seen(lt).find("first-life") != std::string::npos; }, 8000);
+        const bool rtt = until(step, {w.get()}, [&] { const auto p = w->place("devd"); return p && p->rtt_ms > 0; }, 3000);
+        ok(talks && rtt, "keep/places: a place's round trip is known (THP ping), once it is up");
+
+        // dev reboots: its keeper goes, its tab is on its disk
+        dev.reset();
+        (void)until(step, {w.get()}, [&] { const auto p = w->place("devd"); return p && p->state != S::up; }, 5000);
+        dev = std::make_unique<Keeper>(dev_opts());
+        const std::size_t before = w->seen(lt).size();
+        const bool reborn = until(step, {w.get()}, [&] {
+            const auto p = w->place("devd");
+            return p && p->state == S::up && w->seen(lt).find("restarted", before) != std::string::npos;
+        }, 20000);
+        ok(reborn && !w->ended.contains(static_cast<std::uint64_t>(lt)),
+           "keep/places: dev rebooted with its tabs on disk: the tab here goes on, its old screen and a note, not an end");
+        w->send(thp::In{.tab = lt, .data = {"echo second-\"\"life\r"}});
+        const bool second = until(step, {w.get()}, [&] { return w->seen(lt).find("second-life", before) != std::string::npos; }, 15000);
+        ok(second, "keep/places: ...and a shell at dev answers in it again");
+
+        // here reboots: its window and keeper go; dev's program never stopped
+        w.reset();
+        here.reset();
+        {
+            Win d = hello(raddr, {});
+            (void)until(step, {&d}, [&] { return d.last<thp::Tabs>() != nullptr; }, 3000);
+            const auto* ts = d.last<thp::Tabs>();
+            const thp::TabId rt = ts && !ts->list.empty() ? thp::TabId{ts->list.front().id} : thp::TabId::none;
+            d.send(thp::Attach{.tab = rt, .cols = 80, .rows = 24, .formats = {"vt"}});
+            d.send(thp::In{.tab = rt, .data = {"echo while-here-was-\"\"down\r"}});
+            (void)until(step, {&d}, [&] { return d.seen(rt).find("while-here-was-down") != std::string::npos; }, 8000);
+            d.send(thp::Detach{.tab = rt});
+            for (int i = 0; i < 20; ++i) step(), d.take();
+        }
+        here = std::make_unique<Keeper>(here_opts());
+        w = std::make_unique<Win>(hello(laddr));
+        const bool listed = until(step, {w.get()}, [&] {
+            const auto ts = w->tabs_at("devd");
+            return ts.size() == 1 && ts.front().id == static_cast<std::uint64_t>(lt);
+        }, 5000);
+        ok(listed, "keep/places: this machine rebooted: its keeper lists dev's tab again at once, same id");
+        w->send(thp::Attach{.tab = lt, .cols = 80, .rows = 24, .formats = {"vt"}});
+        const bool resumed = until(step, {w.get()}, [&] {
+            const std::string s = w->seen(lt);
+            return s.find("second-life") != std::string::npos && s.find("while-here-was-down") != std::string::npos;
+        }, 20000);
+        ok(resumed, "keep/places: ...reaches dev by itself, and the tab goes on: its screen from disk, then what dev printed meanwhile");
+        if (!resumed) {
+            const auto p = w->place("devd");
+            std::printf("    (devd %d '%s'; seen: %s)\n", p ? static_cast<int>(p->state) : -1, p ? p->detail.c_str() : "",
+                        text_of(w->seen(lt)).c_str());
+        }
+        w->send(thp::End{.tab = lt});
+        (void)until(step, {w.get()}, [&] { return dev->tabs() == 0; }, 8000);
+        w->send(ext::Leave{.name = "devd"});
+        for (int i = 0; i < 50; ++i) step();
+        w.reset();
+        here.reset();
+        dev.reset();
+        fs::remove_all(ddisk, ec);
+        fs::remove_all(hdisk, ec);
+    }
+
     // ── ssh's questions: askpass, through the keeper, to a window ──────────
     {
         const std::string raddr = address("dev2"), laddr = address("here2");

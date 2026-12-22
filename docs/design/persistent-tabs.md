@@ -51,6 +51,10 @@ test, not claimed.
 | A job that finishes while detached tells nobody | the keeper notifies the desktop | keep suite |
 | Panes and windows are the multiplexer's; your terminal's own tabs and splits are lost on restart | the window's tabs and splits are kept by the keeper (THP `layout`, once a second when they change) and come back as they were -- order, names, 30/70 splits, the focused pane | keep suite "as it had them" |
 | Closing a pane is final | 8 s undo; **put away** keeps it running off-screen | keep suite |
+| A reboot loses every session (tmux-resurrect brings back folders and at most the visible text) | every tab comes back after a reboot: its whole screen and history, a note, and a fresh shell in the folder it was in; the window's layout with it; tabs on other machines come back *running* (THP §6.1, §11) | keep "keep/disk", keep_places "restarts with disks" |
+| A link that hangs without breaking (laptop asleep, NAT forgot it) looks alive for minutes | the keeper pings its places end to end and calls a link dead after 15 s of silence, then reconnects; the round trip is known (THP §7.1) | keep_places "round trip" |
+| Keys typed as the link died: lost silently, or typed late | the far keeper says how much input it took (THP `took`); keys just typed are sent again, older ones are never typed late and the window says how many did not arrive | keep "THP took" |
+| A password prompt over ssh looks like any other text | the keeper reads the tty's modes and says when input is secret (THP `mode`) | keep "mode" |
 
 Fast, measured (Release, toe `reattach_test`): a busy tab -- 10k lines of
 history, 50 commands, a 1024x1024 picture -- packs in 9 ms and unpacks in
@@ -110,7 +114,8 @@ is the **Tab Hosting Protocol**, an open standard written so that any host
 built on toe speaks it from the same header (`toe/thp/thp.hpp`, plus
 `toe/thp/inband.hpp` for the tty carrier), and toe's `thp` test holds the
 code to the spec. hand is a THP terminal, and
-`hand keep` is a THP host at conformance levels 1 to 4. The two speak the
+`hand keep` is a THP host at conformance levels 1 to 5 (5: `ping`, `took`,
+`restore`). The two speak the
 direct transport locally and the in-band transport across `ssh` with no
 setup. hand's own parts are what touch the OS: the local transport
 (`core/ipc*.cpp`) and the keeper (`core/keep.cpp`). In the types, each message is a type, each
@@ -172,17 +177,37 @@ plus the ring, which recreates the screen exactly.
   A lock file ensures one keeper per user per computer. The keeper is up in
   under 10 ms.
 - **Exit:** the keeper exits 10 s after it has no tabs and no windows.
-- **Disk:** the keeper writes `state` (owner-only) into its directory:
+- **Disk** (THP §6.1, `core/keep_disk.*`): this user's keeper keeps its
+  tabs in an owner-only folder that outlives a reboot:
   - Windows: `%LOCALAPPDATA%\hand\keep\`
   - Linux: `$XDG_STATE_HOME/hand/keep/`
   - macOS: `~/Library/Application Support/hand/keep/`
 
-  It saves the layout, each tab's place, cwd, title and last command, and the
-  checkpoints, appended as they arrive and compacted in the background.
-- **Reboot:** the programs are gone and the screens are not. Each tab comes
-  back with its output, ending in a dim line `— restarted · same folder —`
-  and a fresh shell in the same cwd. If a command was running (from the OSC
-  133 log), a chip offers `↻ npm run dev`.
+  An `index` (the tabs in order, the windows' layouts, the places and how
+  they were reached) and a file per tab (its checkpoint pack, the output
+  after it, size, title, the folder its program is in *now*, what started
+  it). Each write is a new file, fsync'd, renamed over the old: a power cut
+  leaves the last whole state. A tab that opened, moved or was renamed is
+  written within 2 s; one that only prints, every 30 s; everything on
+  `SIGTERM` (logout, shutdown). `HAND_KEEP_DISK=<folder>` moves it, `=0`
+  turns it off; keepers at other addresses (tests) keep nothing.
+- **Reboot:** the programs are gone and the screens are not. The next keeper
+  lists each tab `restored`, same id; a window attaching one starts it
+  again: its screen and history as they were, the old program's modes let
+  go (alternate screen, mouse, keyboard), a dim line `── restarted <when>:
+  the program before this ended with the computer ──`, and a fresh shell in
+  the folder it was in -- the tab's own shell or `ssh` login if that is what
+  it ran, never another command. Ending a restored tab discards it; one
+  nobody opens for a month is dropped.
+- **Reboot of this machine, tabs on another:** the relay's places and each
+  relayed tab's upstream offset are on disk too. After the reboot the tabs
+  are listed at once (screen from disk), the places are reached again, and
+  each tab resumes by offset: what dev printed meanwhile arrives, nothing is
+  redrawn if dev still holds it.
+- **Reboot of the other machine:** dev's keeper restores its tabs; the relay
+  sees dev's new `instance`, keeps the tabs dev lists `restored` and
+  attaches them afresh. Here the tab simply goes on: its old screen, the
+  note, a new shell at dev. Tabs dev did not restore end, as before.
 - **Upgrades:**
   - *hand* upgrades freely: the new window attaches to the same keeper.
   - *keeper* upgrades are rare, because the keeper is small and its protocol

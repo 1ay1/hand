@@ -34,6 +34,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -62,6 +63,8 @@ class Relay {
         virtual void relay_opened(std::uint64_t link, std::uint32_t req, TabId tab, const std::string& error) = 0;
         /// A place changed (its state, its tabs): tell the windows.
         virtual void relay_changed() = 0;
+        /// How its tty treats keys changed upstream (THP `mode`).
+        virtual void relay_mode(TabId tab, std::uint8_t flags) = 0;
         virtual void relay_note(const std::string& line) = 0;
     };
 
@@ -112,6 +115,26 @@ class Relay {
     bool restore(std::string_view blob, std::string* why);
     /// Could a relay be restored from `blob`? (the dry run: reads only)
     [[nodiscard]] static bool verify(std::string_view blob, std::string* why);
+
+    // ── a restart (THP §11: a relay that restarts) ─────────────────────────
+    /// For disk: the places that were up, how they are reached, and the tabs
+    /// a window here had there. No descriptors: nothing outlives a reboot.
+    [[nodiscard]] std::string save_cold() const;
+    /// Where the place's stream stands for a tab, less `unread` bytes the
+    /// keeper has not read off its socket yet: what its screen here covers.
+    [[nodiscard]] std::uint64_t upstream_at(TabId tab, std::size_t unread) const;
+    /// Worth keeping on disk: a window here had it, and it has not ended.
+    [[nodiscard]] bool keeps(TabId tab) const;
+    /// A kept tab, back: its socket's relay end, and the place's offset its
+    /// screen covers.
+    struct Cold {
+        int fd = -1;
+        std::uint64_t upstream = 0;
+    };
+    /// After a restart: the places from save_cold, reached again at once,
+    /// their tabs resumed by offset. The ids of the tabs it took (their fds
+    /// are its own now; the caller closes the rest).
+    std::vector<std::uint64_t> restore_cold(std::string_view blob, const std::map<std::uint64_t, Cold>& tabs);
 
     struct Impl;
   private:

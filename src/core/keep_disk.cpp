@@ -1,0 +1,172 @@
+// hand::keep::disk -- src/core/keep_disk.hpp says what and why.
+
+#include "keep_disk.hpp"
+
+#include <toe/thp/thp.hpp>
+
+#include <mayag/core/target.hpp>
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <system_error>
+
+#if !MAYAG_OS_WINDOWS
+#  include <cerrno>
+#  include <fcntl.h>
+#  include <sys/stat.h>
+#  include <unistd.h>
+#endif
+
+namespace hand::keep::disk {
+
+namespace fs = std::filesystem;
+namespace wire = toe::thp::wire;
+
+namespace {
+
+fs::path state_home() {
+    const auto env = [](const char* k) -> std::string {
+        const char* v = std::getenv(k);
+        return v != nullptr ? std::string{v} : std::string{};
+    };
+#if MAYAG_OS_WINDOWS
+    if (const std::string l = env("LOCALAPPDATA"); !l.empty()) return fs::path{l};
+    return {};
+#elif MAYAG_OS_APPLE
+    if (const std::string h = env("HOME"); !h.empty()) return fs::path{h} / "Library" / "Application Support";
+    return {};
+#else
+    if (const std::string x = env("XDG_STATE_HOME"); !x.empty() && x.front() == '/') return fs::path{x};
+    if (const std::string h = env("HOME"); !h.empty()) return fs::path{h} / ".local" / "state";
+    return {};
+#endif
+}
+
+std::string tab_name(std::uint64_t id) { return std::to_string(id) + ".tab"; }
+
+/// A whole file, or nothing: a new file renamed over the old one.
+bool put(const std::string& folder, const std::string& name, const std::string& bytes) {
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    const fs::path dst = fs::path{folder} / name;
+    const fs::path tmp = fs::path{folder} / ("." + name + ".new");
+#if MAYAG_OS_WINDOWS
+    {
+        std::ofstream o{tmp, std::ios::binary | std::ios::trunc};
+        if (!o) return false;
+        o.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        o.flush();
+        if (!o) return false;
+    }
+#else
+    (void)::chmod(folder.c_str(), 0700);
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    std::size_t at = 0;
+    while (at < bytes.size()) {
+        const ssize_t n = ::write(fd, bytes.data() + at, bytes.size() - at);
+        if (n > 0) {
+            at += static_cast<std::size_t>(n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        ::close(fd);
+        (void)::unlink(tmp.c_str());
+        return false;
+    }
+    // on disk before it replaces the old one: a power cut keeps one whole state
+    (void)::fsync(fd);
+    ::close(fd);
+#endif
+    fs::rename(tmp, dst, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+std::optional<std::string> get(const std::string& folder, const std::string& name) {
+    std::ifstream in{fs::path{folder} / name, std::ios::binary};
+    if (!in) return std::nullopt;
+    std::string s{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+    return s;
+}
+
+template <class R>
+std::optional<R> decode(const std::optional<std::string>& blob) {
+    if (!blob) return std::nullopt;
+    R r;
+    wire::Reader in{*blob};
+    in.get_fields(r);
+    // a newer keeper's folder is not this one's to guess at
+    if (r.magic != kMagic || r.format == 0 || r.format > kFormat) return std::nullopt;
+    return r;
+}
+
+}  // namespace
+
+std::string folder_for(const std::string& address, const std::string& default_address) {
+    if (address.empty() || default_address.empty()) return {};
+    // only this user's keepers (`keep`, and `keep-next` beside an old one):
+    // a keeper at another address (a test's) keeps nothing unless told where
+    const fs::path a{address}, d{default_address};
+    if (a.parent_path() != d.parent_path()) return {};
+    if (a.stem() != d.stem() && a.stem().string() != d.stem().string() + "-next") return {};
+    const fs::path home = state_home();
+    return home.empty() ? std::string{} : (home / "hand" / "keep" / a.stem()).string();
+}
+
+std::string encode(const Index& i) {
+    std::string o;
+    wire::put_fields(o, i);
+    return o;
+}
+std::string encode(const Tab& t) {
+    std::string o;
+    wire::put_fields(o, t);
+    return o;
+}
+
+bool write(const std::string& folder, const Index& i) { return !folder.empty() && put(folder, "index", encode(i)); }
+bool write(const std::string& folder, const Tab& t) { return !folder.empty() && put(folder, tab_name(t.id), encode(t)); }
+
+void erase(const std::string& folder, std::uint64_t id) {
+    if (folder.empty()) return;
+    std::error_code ec;
+    fs::remove(fs::path{folder} / tab_name(id), ec);
+}
+
+void clear(const std::string& folder) {
+    if (folder.empty()) return;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator{folder, ec}) {
+        const std::string n = e.path().filename().string();
+        if (n == "index" || n.ends_with(".tab") || n.ends_with(".new")) fs::remove(e.path(), ec);
+    }
+}
+
+void prune(const std::string& folder, const std::vector<std::uint64_t>& keep) {
+    if (folder.empty()) return;
+    std::error_code ec;
+    std::vector<fs::path> gone;
+    for (const auto& e : fs::directory_iterator{folder, ec}) {
+        const std::string n = e.path().filename().string();
+        if (!n.ends_with(".tab")) continue;
+        const std::uint64_t id = std::strtoull(n.c_str(), nullptr, 10);
+        if (std::ranges::find(keep, id) == keep.end()) gone.push_back(e.path());
+    }
+    for (const fs::path& p : gone) fs::remove(p, ec);
+}
+
+std::optional<Index> read_index(const std::string& folder) { return folder.empty() ? std::nullopt : decode<Index>(get(folder, "index")); }
+std::optional<Tab> read_tab(const std::string& folder, std::uint64_t id) {
+    auto t = folder.empty() ? std::nullopt : decode<Tab>(get(folder, tab_name(id)));
+    if (t && t->id != id) return std::nullopt;
+    return t;
+}
+
+}  // namespace hand::keep::disk

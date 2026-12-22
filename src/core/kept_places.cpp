@@ -34,7 +34,7 @@ using namespace std::chrono_literals;
 /// taken out of the words.
 PlaceNow now_of(const ext::PlaceInfo& i, const std::string& address) {
     PlaceNow p{.name = i.name, .state = static_cast<PlaceNow::State>(i.state), .detail = i.detail, .tabs = i.tabs, .who = i.who,
-               .address = address, .elsewhere = i.elsewhere};
+               .address = address, .elsewhere = i.elsewhere, .rtt_ms = i.rtt_ms, .lost = i.lost};
     constexpr std::string_view kAgain = " \u00B7 again in ";
     if (const auto at = p.detail.rfind(kAgain); at != std::string::npos) {
         p.retry_in_ms = std::atoi(p.detail.c_str() + at + kAgain.size()) * 1000;

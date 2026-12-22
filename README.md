@@ -181,6 +181,15 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
   host again brings its tabs back, screens and all. A host without hand, or
   with its own command or tunnels, is a plain ssh tab. Key login only for
   now; reach a password host once with `hand keep --reach <host>`.
+- **Even a reboot.** The keeper keeps every tab on disk (owner-only, in
+  `~/.local/state/hand/keep`; `HAND_KEEP_DISK=0` turns it off). After a
+  reboot each tab comes back with its whole screen and history, a dim line
+  saying it restarted, and a fresh shell in the folder it was in. Tabs on
+  another machine come back still running, and pick up what they printed
+  meanwhile; when *that* machine reboots, its tabs go on here with a new
+  shell there. A link that hangs without breaking is noticed in 15 s, and
+  keys typed as a link died are never typed late: hand says how many did
+  not arrive. All of it is the open [Tab Hosting Protocol](external/toe/docs/THP.md).
 - **Your clipboard, over ssh.** A program on the far side reads what you
   copied here, images included: xibe's `ctrl+v` pastes your screenshot,
   vim's `"+p` your text. hand answers OSC 52 and kitty's OSC 5522 (every

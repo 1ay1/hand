@@ -45,6 +45,9 @@ constexpr std::size_t kInputChunk = 64u << 10;
 constexpr auto kBackoffMin = 1s;
 constexpr auto kBackoffMax = 30s;
 constexpr auto kKillGrace = 3s;
+constexpr auto kQuiet = 5s;       ///< THP §7.1: a link quiet this long is pinged...
+constexpr auto kDead = 15s;       ///< ...and one that brings nothing this long is dead
+constexpr auto kFreshKeys = 1s;   ///< THP §5.2: keys lost in flight younger than this are sent again
 constexpr std::string_view kVt = "vt";
 constexpr std::string_view kReset = "\x1b" "c" "\x1b[3J";   ///< before a mid-stream snapshot: RIS, then the history too
 
@@ -107,6 +110,17 @@ struct RTab {
     bool fresh = true;             ///< nothing written yet: a first snapshot needs no reset
     bool ended = false;            ///< dev said so: close k once kq is out
     bool shut = false;             ///< the keeper closed its end: nothing more to read
+    bool anew = false;             ///< attach with no `have`: dev restarted and restored it (THP §6.1)
+    // THP §5.2: our keys in dev's count (from its `took`), and the ones sent lately
+    bool counted = false;          ///< `sent` is in dev's count
+    std::uint64_t sent = 0;
+    std::uint64_t at_attach = 0;   ///< `sent` as we last attached: what dev's `took` answers
+    struct Key {
+        std::uint64_t at = 0;
+        std::string bytes;
+        Clock::time_point when{};
+    };
+    std::vector<Key> recent;
     std::int32_t code = -1;
     std::uint16_t cols = 80, rows = 24;
     std::string title, cwd, program;
@@ -127,6 +141,14 @@ struct Place {
     thp::Decoder<thp::Down> in;
     bool greeted = false;
     bool ever_up = false;
+    bool reborn = false;           ///< its hello named a new instance: its `tabs` say which of ours it restored
+    // THP §7.1
+    bool pings = false;            ///< it answers ping
+    bool ping_out = false;
+    std::uint64_t ping_id = 0;
+    Clock::time_point heard{}, ping_sent{};
+    std::uint32_t rtt_ms = 0;
+    std::uint32_t lost = 0;        ///< key bytes that never arrived at the last reconnect
     int tries = 0;
     Clock::time_point retry_at{};
     std::vector<RTab> tabs;
@@ -169,8 +191,11 @@ struct SavedRTab {
     std::int32_t code = -1;
     std::uint16_t cols = 80, rows = 24;
     std::string title, cwd, program;
+    std::uint8_t counted = 0, mine = 0;
+    std::uint64_t sent = 0;
     auto fields(this auto& s) {
-        return std::tie(s.local, s.remote, s.k, s.kq, s.rat, s.acked, s.fresh, s.ended, s.code, s.cols, s.rows, s.title, s.cwd, s.program);
+        return std::tie(s.local, s.remote, s.k, s.kq, s.rat, s.acked, s.fresh, s.ended, s.code, s.cols, s.rows, s.title, s.cwd, s.program,
+                        s.counted, s.mine, s.sent);
     }
 };
 struct SavedPlace {
@@ -188,9 +213,11 @@ struct SavedPlace {
     std::vector<std::pair<std::uint64_t, std::uint64_t>> opens;   ///< req -> (link << 32 | their req)
     std::uint32_t next_req = 1;
     std::vector<std::uint64_t> ends;
+    std::uint8_t pings = 0;
+    std::uint32_t rtt_ms = 0, lost = 0;
     auto fields(this auto& s) {
         return std::tie(s.name, s.argv, s.state, s.detail, s.who, s.instance, s.pid, s.fd, s.err, s.unsent, s.pending, s.errtail,
-                        s.greeted, s.ever_up, s.tries, s.retry_ms, s.tabs, s.opens, s.next_req, s.ends);
+                        s.greeted, s.ever_up, s.tries, s.retry_ms, s.tabs, s.opens, s.next_req, s.ends, s.pings, s.rtt_ms, s.lost);
     }
 };
 struct SavedRelay {
@@ -262,6 +289,10 @@ struct Relay::Impl {
         stop(p);
         p.in = {};
         p.greeted = false;
+        p.reborn = false;
+        p.pings = false;
+        p.ping_out = false;
+        p.heard = Clock::now();
         p.errtail.clear();
         p.state = ext::PlaceInfo::State::connecting;
         p.detail = "connecting";
@@ -337,7 +368,7 @@ struct Relay::Impl {
         p.pid = pid;
         p.conn = ipc::Conn::resume(sv[0], {});
         p.err = ep[0];
-        p.send(thp::Hello{.who = "hand", .caps = {"window=" + std::to_string(kWindow), "snap=vt"}});
+        p.send(thp::Hello{.who = "hand", .caps = {"window=" + std::to_string(kWindow), "snap=vt", "ping"}});
         note("place " + p.name + ": reaching it (" + p.argv.front() + ", pid " + std::to_string(pid) + ")");
         return true;
 #endif
@@ -443,7 +474,8 @@ struct Relay::Impl {
         if (t.attached || t.ended || !p.greeted) return;
         t.attached = true;
         t.mine = true;
-        p.send(thp::Attach{.tab = TabId{t.remote}, .cols = t.cols, .rows = t.rows, .have = t.fresh ? thp::kNothing : t.rat,
+        t.at_attach = t.sent;
+        p.send(thp::Attach{.tab = TabId{t.remote}, .cols = t.cols, .rows = t.rows, .have = t.fresh || t.anew ? thp::kNothing : t.rat,
                            .formats = {std::string{kVt}}});
     }
 
@@ -483,7 +515,16 @@ struct Relay::Impl {
                 // a key here for a tab another machine took meanwhile: whoever
                 // types has it (§7.5) -- take it back, then the key
                 if (!t.attached && !t.ended && p.up()) attach(p, t);
-                if (t.attached && p.up()) p.send(thp::In{.tab = TabId{t.remote}, .data = {std::string{buf, static_cast<std::size_t>(n)}}});
+                if (t.attached && p.up()) {
+                    std::string keys{buf, static_cast<std::size_t>(n)};
+                    if (t.counted) {   // THP §5.2: kept a moment, in case the link dies under them
+                        const auto now = Clock::now();
+                        std::erase_if(t.recent, [&](const RTab::Key& k) { return now - k.when > 2 * kFreshKeys; });
+                        if (t.recent.size() < 256) t.recent.push_back(RTab::Key{.at = t.sent, .bytes = keys, .when = now});
+                        t.sent += keys.size();
+                    }
+                    p.send(thp::In{.tab = TabId{t.remote}, .data = {std::move(keys)}});
+                }
                 // else: dropped -- a late `rm` is worse than a lost one
                 if (static_cast<std::size_t>(n) < sizeof buf) break;
                 continue;
@@ -507,22 +548,18 @@ struct Relay::Impl {
         const std::string inst{h.cap("instance").value_or("")};
         if (!p.instance.empty() && !inst.empty() && inst != p.instance) {
             // dev's keeper is a new one (dev rebooted): the old tabs are gone,
-            // and their ids mean nothing now (the new one may reuse them)
-            for (RTab& t : p.tabs) {
-                if (t.k >= 0) {
-                    t.kq.clear();
-                    close_fd(t.k);
-                    host.relay_ended(t.local, -1);
-                }
-            }
-            p.tabs.clear();
+            // and their ids mean nothing now -- except those it lists as
+            // restored (THP §6.1): its `tabs`, next, says which
+            p.reborn = true;
             p.ends.clear();
-            note("place " + p.name + ": it restarted; its old tabs are gone");
+            for (RTab& t : p.tabs) t.counted = false;   // its count of our keys starts over
         }
         p.instance = inst;
         p.state = ext::PlaceInfo::State::up;
         p.detail.clear();
         p.tries = 0;
+        p.pings = h.cap("ping").has_value();
+        if (p.pings) ping(p);   // the round trip, at once
         if (!p.ever_up) note("place " + p.name + ": up (" + p.who + ")");
         else note("place " + p.name + ": back");
         p.ever_up = true;
@@ -531,7 +568,40 @@ struct Relay::Impl {
         host.relay_changed();
     }
 
+    void ping(Place& p) {
+        p.send(thp::Ping{.id = ++p.ping_id});
+        p.ping_out = true;
+        p.ping_sent = Clock::now();
+    }
+
+    /// dev restarted: of our tabs there, those it restored go on (afresh: a
+    /// snapshot of the old screen, a new shell below it); the rest are gone.
+    void reborn(Place& p, const thp::Tabs& ts) {
+        p.reborn = false;
+        std::size_t kept = 0, gone = 0;
+        std::erase_if(p.tabs, [&](RTab& t) {
+            const auto i = std::ranges::find_if(ts.list, [&](const thp::TabInfo& x) { return x.id == t.remote; });
+            if (i != ts.list.end() && i->state == thp::TabInfo::State::restored && !t.ended) {
+                t.anew = true;
+                t.attached = false;
+                t.rat = 0;
+                t.acked = 0;
+                ++kept;
+                return false;
+            }
+            if (t.k >= 0) {
+                t.kq.clear();
+                close_fd(t.k);
+                host.relay_ended(t.local, -1);
+            }
+            ++gone;
+            return true;
+        });
+        note("place " + p.name + ": it restarted; " + std::to_string(kept) + " tabs come back, " + std::to_string(gone) + " are gone");
+    }
+
     void on(Place& p, const thp::Tabs& ts) {
+        if (p.reborn) reborn(p, ts);
         bool changed = false;
         for (const thp::TabInfo& i : ts.list) {
             RTab* t = p.remote(i.id);
@@ -596,6 +666,7 @@ struct Relay::Impl {
         if (!t->fresh) t->kq += kReset;   // mid-stream: what came before is replaced
         t->kq += s.data.data;
         t->fresh = false;
+        t->anew = false;
         t->rat = s.at;
         t->acked = s.at;   // dev counts its window from here
         push(p, *t);
@@ -663,6 +734,63 @@ struct Relay::Impl {
         }
     }
     void on(Place& p, const thp::Bye&) { drop(p, "it said goodbye"); }
+    void on(Place& p, const thp::Ping& g) { p.send(thp::Pong{.id = g.id}); }
+    void on(Place& p, const thp::Pong& g) {
+        if (!p.ping_out || g.id != p.ping_id) return;
+        p.ping_out = false;
+        const auto ms = static_cast<std::uint32_t>(std::max<std::int64_t>(
+            1, std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - p.ping_sent).count()));
+        // told when it changes enough to read differently
+        const bool news = p.rtt_ms == 0 || ms * 4 < p.rtt_ms * 3 || ms * 3 > p.rtt_ms * 4;
+        p.rtt_ms = ms;
+        if (news) host.relay_changed();
+    }
+    /// THP §5.2: on each attach, how much of our typing dev took. Keys past
+    /// it died with the last link: sent again only if just typed, else told.
+    void on(Place& p, const thp::Took& k) {
+        RTab* t = p.remote(static_cast<std::uint64_t>(k.tab));
+        if (t == nullptr) return;
+        // keys sent since the attach went on the new link, after it: they arrive
+        const std::uint64_t since = t->counted ? t->sent - t->at_attach : 0;
+        if (!t->counted || k.upto >= t->at_attach) {   // all of it arrived (or another window typed too)
+            t->counted = true;
+            t->sent = k.upto + since;
+            std::erase_if(t->recent, [&](const RTab::Key& key) { return key.at < t->at_attach; });
+            for (RTab::Key& key : t->recent) key.at = key.at - t->at_attach + k.upto;
+            return;
+        }
+        const std::uint64_t lost = t->at_attach - k.upto;
+        // again only if every lost byte is here and was typed a moment ago --
+        // and nothing typed since went ahead of them (they would land after it)
+        std::string again;
+        bool fresh = since == 0;
+        const auto now = Clock::now();
+        std::uint64_t at = k.upto;
+        for (const RTab::Key& key : t->recent) {
+            if (!fresh) break;
+            const std::uint64_t end = key.at + key.bytes.size();
+            if (end <= at) continue;
+            if (key.at > at || now - key.when > kFreshKeys) {
+                fresh = false;
+                break;
+            }
+            again += key.bytes.substr(static_cast<std::size_t>(at - key.at));
+            at = end;
+        }
+        t->recent.clear();
+        if (fresh && at == t->at_attach && !again.empty()) {
+            p.send(thp::In{.tab = k.tab, .data = {std::move(again)}});
+            note("place " + p.name + ": " + std::to_string(lost) + " key bytes lost in the drop, sent again");
+            return;
+        }
+        t->sent = k.upto + since;
+        p.lost = static_cast<std::uint32_t>(std::min<std::uint64_t>(std::uint64_t{p.lost} + lost, 1u << 30));   // a running total: a window says each rise
+        note("place " + p.name + ": " + std::to_string(lost) + " key bytes typed as the link dropped never arrived");
+        host.relay_changed();
+    }
+    void on(Place& p, const thp::Mode& m) {
+        if (const RTab* t = p.remote(static_cast<std::uint64_t>(m.tab)); t != nullptr) host.relay_mode(t->local, m.flags);
+    }
     template <class M>
     void on(Place&, const M&) {}   // sized, layout, channels, ports: not relayed (yet)
 
@@ -673,6 +801,7 @@ struct Relay::Impl {
             drop(p, "the link closed");
             return;
         }
+        if (!scratch.empty()) p.heard = Clock::now();
         p.in.feed(scratch);
         while (p.conn.ok()) {
             auto m = p.in.next();
@@ -799,7 +928,7 @@ std::vector<ext::PlaceInfo> Relay::places() const {
     for (const Place& p : p_->places) {
         ext::PlaceInfo i{.name = p.name, .state = p.state, .detail = p.detail,
                          .tabs = static_cast<std::uint32_t>(std::ranges::count_if(p.tabs, [](const RTab& t) { return !t.ended; })),
-                         .who = p.who};
+                         .who = p.who, .rtt_ms = p.up() ? p.rtt_ms : 0, .lost = p.lost};
         for (const RTab& t : p.tabs)
             if (t.far_shown && !t.attached && !t.ended) i.elsewhere.push_back(static_cast<std::uint64_t>(t.local));
         out.push_back(std::move(i));
@@ -864,8 +993,10 @@ void Relay::ready(std::uint64_t tg) {
 }
 
 Relay::Clock::time_point Relay::due(Clock::time_point d) const {
-    for (const Place& p : p_->places)
+    for (const Place& p : p_->places) {
         if (p.state == ext::PlaceInfo::State::retrying && !p.conn.ok()) d = std::min(d, p.retry_at);
+        if (p.up() && p.pings) d = std::min(d, p.heard + (p.ping_out ? kDead : kQuiet));
+    }
     if (!p_->leaving.empty()) d = std::min(d, Clock::now() + 50ms);
     return d;
 }
@@ -901,6 +1032,13 @@ void Relay::tick(Clock::time_point now) {
             }
         }
 #endif
+    // THP §7.1: a quiet link is asked; one that brings nothing at all is dead
+    // (a hung keeper there, a link ssh still thinks is fine)
+    for (Place& p : p_->places) {
+        if (!p.up() || !p.pings || !p.conn.ok()) continue;
+        if (now - p.heard >= kDead) p_->drop(p, "it stopped answering");
+        else if (now - p.heard >= kQuiet && !p.ping_out) p_->ping(p);
+    }
     for (Place& p : p_->places)
         if (p.state == ext::PlaceInfo::State::retrying && !p.conn.ok() && now >= p.retry_at) {
             (void)p_->start(p);
@@ -936,12 +1074,16 @@ std::string Relay::save(std::vector<std::intptr_t>& carry) const {
         for (const RTab& t : p.tabs) {
             sp.tabs.push_back(SavedRTab{.local = static_cast<std::uint64_t>(t.local), .remote = t.remote, .k = t.k, .kq = t.kq,
                                         .rat = t.rat, .acked = t.acked, .fresh = t.fresh, .ended = t.ended, .code = t.code,
-                                        .cols = t.cols, .rows = t.rows, .title = t.title, .cwd = t.cwd, .program = t.program});
+                                        .cols = t.cols, .rows = t.rows, .title = t.title, .cwd = t.cwd, .program = t.program,
+                                        .counted = t.counted, .mine = t.mine, .sent = t.sent});
             if (t.k >= 0) carry.push_back(t.k);
         }
         for (const auto& [req, w] : p.opens) sp.opens.emplace_back(req, (w.link << 32) | w.req);
         sp.next_req = p.next_req;
         sp.ends = p.ends;
+        sp.pings = p.pings;
+        sp.rtt_ms = p.rtt_ms;
+        sp.lost = p.lost;
         if (sp.fd >= 0) carry.push_back(sp.fd);
         if (sp.err >= 0) carry.push_back(sp.err);
         s.places.push_back(std::move(sp));
@@ -1001,6 +1143,10 @@ bool Relay::restore(std::string_view blob, std::string* why) {
         p.ever_up = sp.ever_up != 0;
         p.tries = sp.tries;
         p.retry_at = now + std::chrono::milliseconds(sp.retry_ms);
+        p.pings = sp.pings != 0;
+        p.rtt_ms = sp.rtt_ms;
+        p.lost = sp.lost;
+        p.heard = now;
         for (SavedRTab& st : sp.tabs) {
             RTab t;
             t.local = TabId{st.local};
@@ -1011,7 +1157,9 @@ bool Relay::restore(std::string_view blob, std::string* why) {
             t.rat = st.rat;
             t.acked = st.acked;
             t.attached = p.greeted && !st.ended;   // still shown on the link that carried over
-            t.mine = t.attached;
+            t.mine = t.attached || st.mine != 0;
+            t.counted = st.counted != 0;
+            t.sent = st.sent;
             t.fresh = st.fresh != 0;
             t.ended = st.ended != 0;
             t.code = st.code;
@@ -1032,6 +1180,84 @@ bool Relay::restore(std::string_view blob, std::string* why) {
     for (const std::int32_t pid : s->leaving) p_->leaving.push_back(Leaving{.pid = pid, .since = now});
 #endif
     return true;
+}
+
+// ── a restart (THP §11): places and their tabs, on disk ─────────────────────────────────────
+
+std::string Relay::save_cold() const {
+    SavedRelay s;
+    for (const Place& p : p_->places) {
+        if (!p.ever_up || p.argv.empty()) continue;   // never reached: nothing to come back to
+        SavedPlace sp;
+        sp.name = p.name;
+        sp.argv = p.argv;
+        sp.who = p.who;
+        sp.instance = p.instance;
+        sp.ever_up = 1;
+        for (const RTab& t : p.tabs) {
+            if (t.ended || !t.mine) continue;   // only what a window here had: the rest is listed again when dev is back
+            sp.tabs.push_back(SavedRTab{.local = static_cast<std::uint64_t>(t.local), .remote = t.remote, .rat = t.written(),
+                                        .fresh = 0, .cols = t.cols, .rows = t.rows, .title = t.title, .cwd = t.cwd,
+                                        .program = t.program, .mine = 1});
+        }
+        s.places.push_back(std::move(sp));
+    }
+    std::string blob;
+    toe::thp::wire::put_fields(blob, s);
+    return blob;
+}
+
+std::uint64_t Relay::upstream_at(TabId tab, std::size_t unread) const {
+    const auto [p, t] = p_->find(tab);
+    if (t == nullptr) return 0;
+    const std::uint64_t w = t->written();
+    return w >= unread ? w - unread : 0;
+}
+
+std::vector<std::uint64_t> Relay::restore_cold(std::string_view blob, const std::map<std::uint64_t, Cold>& tabs) {
+    std::vector<std::uint64_t> took;
+    auto s = read_saved(blob, nullptr);
+    if (!s) return took;
+    const auto now = Clock::now();
+    for (SavedPlace& sp : s->places) {
+        if (sp.argv.empty() || p_->place(sp.name) != nullptr || p_->places.size() >= kMaxPlaces) continue;
+        Place p;
+        p.name = std::move(sp.name);
+        p.argv = std::move(sp.argv);
+        p.who = std::move(sp.who);
+        p.instance = std::move(sp.instance);
+        p.ever_up = true;   // it was: dropped, and retried at once (then with backoff)
+        p.state = ext::PlaceInfo::State::retrying;
+        p.detail = "reconnecting";
+        p.retry_at = now;
+        for (const SavedRTab& st : sp.tabs) {
+            const auto c = tabs.find(st.local);
+            if (c == tabs.end()) continue;
+            RTab t;
+            t.local = TabId{st.local};
+            t.remote = st.remote;
+            t.k = c->second.fd;
+            t.rat = c->second.upstream;   // what the screen kept here covers: dev resumes from there
+            t.acked = t.rat;
+            t.fresh = false;              // a snapshot from dev replaces the screen kept here
+            t.mine = true;
+            t.cols = st.cols;
+            t.rows = st.rows;
+            t.title = st.title;
+            t.cwd = st.cwd;
+            t.program = st.program;
+            took.push_back(st.local);
+            p.tabs.push_back(std::move(t));
+        }
+        p_->note("place " + p.name + ": reaching it again, " + std::to_string(p.tabs.size()) + " tabs to resume");
+        p_->places.push_back(std::move(p));
+    }
+    return took;
+}
+
+bool Relay::keeps(TabId tab) const {
+    const auto [p, t] = p_->find(tab);
+    return t != nullptr && t->mine && !t->ended;
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
