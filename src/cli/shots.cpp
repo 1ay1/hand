@@ -48,6 +48,10 @@ using namespace mayag;
 int shoot(Runtime& rt, Vec2 size, const std::string& shot, const std::string& out) {
 const float shot_dpi = std::getenv("HAND_SHOT_DPI") ? static_cast<float>(std::atof(std::getenv("HAND_SHOT_DPI"))) : 2.0f;
 rt.window().resize(size, shot_dpi > 0.0f ? shot_dpi : 2.0f);
+// HAND_BENCH_RASTER=0: no software raster -- the CPU cost a GPU window pays
+// (the live app draws on Vulkan/Metal/D3D; this raster is the headless
+// stand-in, and dominates any profile it is not part of)
+if (const char* r = std::getenv("HAND_BENCH_RASTER"); r != nullptr && *r == '0') rt.window().set_raster(false);
 if (shot == "demo") return demo(rt, size);
 if (shot == "bench") {
     // a realistic frame: a screen of colour output, history, the minimap, two tabs

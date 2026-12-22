@@ -223,6 +223,20 @@ bool block_valid(const toe::term::CommandBlock& b) {
 
 struct Term::Impl {
     toe::term::Model m;
+    /// Names this model's row tokens: toe's are unique within one Screen's
+    /// life, and a Term swaps models (the pty-sized rewind) or replaces one
+    /// wholesale (unpack) -- a token from the other must never match.
+    /// Within one Term it only rises: a copy or a replacement takes one past
+    /// the model on screen, so no model shown before shares it (a copy that
+    /// is dropped unseen may lend its number to the next).
+    std::uint64_t gen = 0;
+    // the minimap while history GROWS (not yet at its cap): the total moves
+    // every line, and every bucket's lines with it -- under a bucket's worth
+    // of growth the history bins stand (the shift is under a pixel), so a
+    // stream re-bins only the live tail, not the whole history, each line
+    std::uint64_t mm_grow_key = 0;     ///< history's shape at the last full bin, but for its size
+    std::int64_t mm_full_total = 0;    ///< total rows at the last full bin
+    std::uint64_t mm_full_pushed = 0;  ///< toe's pushed_rows() then
     Impl(int cols, int rows, const Palette& pal, int scrollback, std::uint64_t entropy)
         : m(toe::term::Config{.default_fg = rgb_of(pal.fg), .default_bg = rgb_of(pal.bg), .word_separators = {},
                               .scrollback_lines = scrollback,
@@ -279,6 +293,7 @@ Term& Term::operator=(Term&&) noexcept = default;
 
 void Term::mark_pty_sized() {
     pty_sized_ = std::make_unique<Impl>(*p_);
+    pty_sized_->gen = p_->gen + 1;   // a copy diverges from here: its tokens are its own
     out_since_mark_.clear();
 }
 
@@ -361,6 +376,7 @@ bool Term::unpack(std::string_view packed) {
     const int c = cols(), r = rows();
     drop_pty_sized();   // the screen is replaced wholesale: nothing to rewind to
     const bool ok = toe::term::unpack(p_->m, packed);
+    ++p_->gen;   // a new name for its tokens
     ++epoch_; ++content_epoch_;
     const auto& s = p_->m.screen;
     shown_cursor_ = {s.cursor().col.get(), s.cursor().row.get(), s.cursor_shown() && s.cursor_visible()};
@@ -833,11 +849,33 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
         from = mm_live_bucket_;
         old_tail.assign(mm_.begin() + static_cast<std::ptrdiff_t>(mm_hist_runs_), mm_.end());
         mm_.resize(mm_hist_runs_);
+    } else if (const std::uint64_t grow_key = (palette_epoch_ << 48) ^ (s.palette_epoch() << 32) ^ static_cast<std::uint64_t>(buckets) ^
+                                              (static_cast<std::uint64_t>(s.size().cols) << 40) ^ (s.history_rewrites() * 0xD6E8FEB86659FD93ull);
+               grow_key == p_->mm_grow_key && total > p_->mm_full_total && (total - p_->mm_full_total) * buckets < total &&
+               static_cast<std::uint64_t>(total - p_->mm_full_total) == s.pushed_rows() - p_->mm_full_pushed && mm_live_bucket_ <= buckets) {
+        // history only grew (every pushed row kept), by under a bucket's
+        // worth since the last full bin: its bins stand; the live tail, and
+        // the buckets the new history rows fell into, are binned afresh
+        from = mm_live_bucket_;
+        mm_.resize(mm_hist_runs_);
+        mm_hist_key_ = hist_key;
+        mm_shape_key_ = shape_key;
+        mm_pushed_ = s.pushed_rows();   // growth shifted nothing: a later slide counts evictions only
+        int live = buckets;
+        for (int b = from; b < buckets; ++b) {
+            const std::int64_t l0 = total * b / buckets, l1 = std::max(total * (b + 1) / buckets, l0 + 1);
+            if (std::min(l1, l0 + 3) > hist) { live = b; break; }
+        }
+        mm_live_bucket_ = live;
     } else {
         mm_.clear();
         mm_hist_key_ = hist_key;
         mm_shape_key_ = shape_key;
         mm_pushed_ = s.pushed_rows();
+        p_->mm_grow_key = (palette_epoch_ << 48) ^ (s.palette_epoch() << 32) ^ static_cast<std::uint64_t>(buckets) ^
+                          (static_cast<std::uint64_t>(s.size().cols) << 40) ^ (s.history_rewrites() * 0xD6E8FEB86659FD93ull);
+        p_->mm_full_total = total;
+        p_->mm_full_pushed = s.pushed_rows();
         // the first bucket whose sampled lines (up to three from its start) reach a live row
         mm_live_bucket_ = buckets;
         for (int b = 0; b < buckets; ++b) {
@@ -1065,20 +1103,27 @@ dsl::TermGrid Term::snapshot(bool above) const {
         }
         if (sel_start >= 0) g.selection.push_back({r, sel_start, g.cols - sel_start});
         if (hit_start >= 0) g.matches.push_back({r, hit_start, g.cols - hit_start});
-        // toe's row_version changes whenever the row's cells do (toe's
-        // damage_test proves it), so the view keys this row on it instead of
-        // hashing every cell; cells also depend on the palette, and versions
-        // only mean something within one Term. It is per ROW (a full-screen
-        // stamp gives every row the same one), and the view promises equal
-        // versions draw equal cells: the row is mixed in. Scrolled back, a
-        // history row is named by where it is and history_epoch (which moves
-        // with any change to history), so a glide through it hashes nothing;
-        // a live row seen from history has no version (0): hashed.
-        std::uint64_t v = s.row_version(vrow), at = static_cast<std::uint64_t>(vrow);
-        if (v == 0 && abs >= 0 && abs < s.history_rows()) { v = s.history_epoch() | (1ull << 63); at = static_cast<std::uint64_t>(abs); }
+        // toe's row_version names a live row's CONTENT (equal tokens, equal
+        // cells; a row that scrolls carries its token up -- toe's
+        // damage_test proves both), so the view keys this row on it instead
+        // of hashing every cell, and a line of output under a full screen
+        // rebuilds one row, not all of them. Cells also depend on the
+        // palette, and tokens only mean something within one Term.
+        // Scrolled back, a history row is named by where it is and
+        // history_epoch (which moves with any change to history), so a glide
+        // through it hashes nothing; a live row seen from history has no
+        // version (0): hashed.
+        std::uint64_t v = s.row_version(vrow), at = 0;
+        if (v == 0 && abs >= 0 && abs < s.history_rows()) { v = s.history_epoch() | (1ull << 63); at = static_cast<std::uint64_t>(abs) + 1; }
         if (v != 0) {
+            // each input folded in on its own: XORed together, two different
+            // (token, palette) pairs could name one row (a reset moves both)
             const auto mix = [](std::uint64_t z) { z = (z ^ (z >> 31)) * 0x7FB5D329728EA185ull; return z ^ (z >> 27); };
-            const std::uint64_t z = mix(mix(v ^ id_ ^ (palette_epoch_ << 40) ^ (s.palette_epoch() << 20)) + at * 0x9E3779B97F4A7C15ull);
+            std::uint64_t z = mix(v ^ id_);
+            z = mix(z + palette_epoch_ * 0x9E3779B97F4A7C15ull);
+            z = mix(z + s.palette_epoch() * 0xBF58476D1CE4E5B9ull);
+            z = mix(z + at * 0x94D049BB133111EBull);
+            z = mix(z + p_->gen * 0xC2B2AE3D27D4EB4Full);
             g.lines[static_cast<std::size_t>(r)].version = z | 1u;
         }
     };
