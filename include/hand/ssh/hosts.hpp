@@ -73,6 +73,8 @@ struct HostBook {
     std::vector<Host> hosts;      ///< config (file order), then history, then known_hosts
     bool sets_control = false;    ///< the user's config chose ControlMaster/ControlPath: leave it alone
     bool sets_alive = false;      ///< ... ServerAliveInterval
+    bool sets_qos = false;        ///< ... IPQoS
+    bool sets_obscure = false;    ///< ... ObscureKeystrokeTiming
     std::string config_label;     ///< "~/.ssh/config"
     std::vector<Folder> folders;  ///< defaults per folder (folders with none are implied by their hosts)
     [[nodiscard]] const Host* find(std::string_view alias) const;

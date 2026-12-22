@@ -75,6 +75,12 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
        s && s->hostname == "box.lan" && s->user == "me" && s->port == 2022, "destinations: typed user@host:port, and a running ssh's argv");
     if (gpu) {
         const auto argv = hand::ssh_argv(*gpu, book, {});
+        const auto has = [](const std::vector<std::string>& a, std::string_view w) { return std::find(a.begin(), a.end(), w) != a.end(); };
+        auto own = book;   // a config that sets them itself is left alone
+        own.sets_qos = own.sets_obscure = true;
+        const auto theirs = hand::ssh_argv(*gpu, own, {});
+        ok(has(argv, "IPQoS=ef") && !has(theirs, "IPQoS=ef") && !has(theirs, "ObscureKeystrokeTiming=no"),
+           "keys go out marked interactive and undelayed, unless ~/.ssh/config says otherwise");
         const bool muxed = std::find(argv.begin(), argv.end(), "ControlMaster=auto") != argv.end();
         ok(argv.back() == "gpu-box" && muxed == hand::plat::ssh_can_share(),
            "a config host runs as `ssh <alias>`, its connection shared where this OS's ssh can share one");
@@ -233,7 +239,7 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         };
         drop(60.0);
         const double first = rt.model().tab().link.retry_at - hand::detail::link_clock(rt.model());
-        ok(rt.model().tab().link.dropped && first > 0.5 && first < 1.5, "a drop schedules a reconnect in about a second");
+        ok(rt.model().tab().link.dropped && first > 0.1 && first < 0.5, "a drop tries again in a quarter of a second");
         // no frames meanwhile (an idle or hidden window draws none): it comes due by the clock anyway
         const bool frames_were = rt.host().frames_on();
         rt.send(A::Msg{E{[](A::Model& m) { m.tab().link.retry_at = hand::detail::link_clock(m) + 0.05; }}});
@@ -242,7 +248,7 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         if (rt.model().tab().link.dropped) std::printf("    (frames were %d)\n", frames_were ? 1 : 0);
         drop(1.0);
         const double second = rt.model().tab().link.retry_at - hand::detail::link_clock(rt.model());
-        ok(rt.model().tab().link.attempts == 1 && second > 1.5 && second < 2.5, "a try that fails backs off (2 s, then 4, 8 ...)");
+        ok(rt.model().tab().link.attempts == 1 && second > 0.5 && second < 1.5, "a try that fails backs off (1 s, then 2, 4 ...)");
         rt.press_key(K::enter);
         rt.tick();
         ok(!rt.model().tab().link.dropped && rt.model().tab().link.attempts == 0, "enter tries now and starts the schedule over");

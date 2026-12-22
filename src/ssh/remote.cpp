@@ -45,10 +45,25 @@ std::vector<std::string> control_opts(const HostBook& book) {
     return o;
 }
 
+std::vector<std::string> latency_opts(const HostBook& book) {
+    std::vector<std::string> o;
+    if (!book.sets_qos) o.insert(o.end(), {"-o", "IPQoS=ef"});
+    // OpenSSH before 9.5 stops at an option it does not know: ask it once,
+    // without the user's config (a Match exec there must not run for this)
+    static const bool knows = [] {
+        const auto r = proc::run({"ssh", "-F", plat::null_file(), "-G", "-o", "ObscureKeystrokeTiming=no", "hand-probe"}, {}, 3000);
+        return r.started && r.code == 0;
+    }();
+    if (!book.sets_obscure && knows) o.insert(o.end(), {"-o", "ObscureKeystrokeTiming=no"});
+    return o;
+}
+
 std::vector<std::string> ssh_args(const Host& h, const HostBook& book) {
     std::vector<std::string> a{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"};
     const auto c = control_opts(book);
     a.insert(a.end(), c.begin(), c.end());
+    const auto fast = latency_opts(book);   // this one may be what starts the shared connection
+    a.insert(a.end(), fast.begin(), fast.end());
     ssh_destination(h, book, a, false);
     return a;
 }

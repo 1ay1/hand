@@ -283,6 +283,8 @@ HostBook hosts_load(const HostSources& s) {
         for (const auto& [k, v] : b.opts) {
             if (k == "controlmaster" || k == "controlpath" || k == "controlpersist") book.sets_control = true;
             if (k == "serveraliveinterval") book.sets_alive = true;
+            if (k == "ipqos") book.sets_qos = true;
+            if (k == "obscurekeystroketiming") book.sets_obscure = true;
         }
 
     // ── hosts.vibe: notes on those, plus ad-hoc hosts you connected to ──
@@ -765,6 +767,9 @@ std::vector<std::string> ssh_argv(const Host& host, const HostBook& book, SshFla
     }
     if (f.keepalive && !book.sets_alive && (!f.multiplex || remote::control_opts(book).empty()))   // shared: control_opts carries it
         a.insert(a.end(), {"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"});
+    // keys go out at once, marked as interactive (remote::latency_opts)
+    const auto fast = remote::latency_opts(book);
+    a.insert(a.end(), fast.begin(), fast.end());
     // the host manager's forwards: -L / -R / -D, each checked on save and again here
     for (const auto& fw : h.forwards)
         if (auto p = parse_forward(fw)) a.insert(a.end(), {p->first, p->second});

@@ -19,7 +19,7 @@
 // (a slow link) its snapshot arrives as output: reset, then the `vt` bytes.
 //
 // The link drops: tabs stay, keys are dropped (a late `rm` is worse than a
-// lost one), and the relay retries with backoff (1 s .. 30 s) once a link
+// lost one), and the relay retries with backoff (0.25 s, then 1 s .. 30 s) once a link
 // that WAS up drops. One that never came up (a wrong password, no hand on
 // dev) is `failed` until reached again. ssh asks its questions through
 // askpass -- `hand` itself, as SSH_ASKPASS -- which asks the keeper, which

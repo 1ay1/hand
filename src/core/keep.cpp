@@ -828,7 +828,11 @@ struct Keeper::Impl final : Relay::Host {
         for (const disk::Tab& d : back) {
             if (d.place.empty()) continue;
             int sv[2] = {-1, -1};
-            if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, sv) != 0) continue;
+            if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) continue;
+            for (const int fd : sv) {   // SOCK_CLOEXEC | SOCK_NONBLOCK are Linux's: the Mac's way
+                (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
+                (void)::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+            }
             cold[d.id] = Relay::Cold{.fd = sv[0], .upstream = d.upstream};
             ours[d.id] = sv[1];
         }

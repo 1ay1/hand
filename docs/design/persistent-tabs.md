@@ -606,7 +606,7 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   the tab's socket has taken: a window that reads slowly slows dev's sends,
   never the keeper. A peer that sends past its window is dropped.
 - **The link drops.** Tabs stay. Keys typed meanwhile are dropped. A link
-  that was up retries with backoff (1, 2, 4 … 30 s); one that never came up
+  that was up retries with backoff (¼ s, then 1, 2, 4 … 30 s); one that never came up
   is `failed` until reached again (a wrong password must not loop). The
   command gets EOF first, SIGTERM after 1 s, SIGKILL after 3 more.
 - **A new instance** (dev rebooted, or its keeper was restarted) ends the

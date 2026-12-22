@@ -133,6 +133,9 @@ if(MSVC AND HAND_UNITY_CLI)
     set_target_properties(hand PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 8)
     set_property(SOURCE src/main.cpp PROPERTY SKIP_UNITY_BUILD_INCLUSION ON)   # its own define
     set_property(SOURCE src/cli/runtime.cpp PROPERTY SKIP_UNITY_BUILD_INCLUSION ON)   # the one heavy file: alone, in parallel
+    # the keeper checks share helper names (address, cat, lines, until) in their anonymous namespaces
+    set_property(SOURCE src/cli/checks/keep.cpp src/cli/checks/keep_places.cpp src/cli/checks/keep_robust.cpp
+                 PROPERTY SKIP_UNITY_BUILD_INCLUSION ON)
 endif()
 
 # ── build speed: one precompiled header ──────────────────────────────────────────────────────────

@@ -42,6 +42,7 @@ constexpr std::uint64_t kAckEvery = kWindow / 4;     ///< acks only keep dev's w
 constexpr std::size_t kQueueCap = kWindow + (1u << 20);   ///< a tab's output not yet in its socket (dev respects the window)
 constexpr std::size_t kErrTail = 2048;               ///< what we keep of the command's stderr
 constexpr std::size_t kInputChunk = 64u << 10;
+constexpr auto kFirstRetry = 250ms;
 constexpr auto kBackoffMin = 1s;
 constexpr auto kBackoffMax = 30s;
 constexpr auto kKillGrace = 3s;
@@ -401,10 +402,13 @@ struct Relay::Impl {
         p.opens.clear();
         if (p.ever_up) {
             p.state = ext::PlaceInfo::State::retrying;
-            const auto wait = std::min<std::chrono::milliseconds>(kBackoffMax, kBackoffMin * (1 << std::min(p.tries, 5)));
+            // the first try comes at once (a killed ssh, a blip: back in well
+            // under a second), then 1, 2, 4 ... 30 s apart
+            const auto wait = p.tries == 0 ? std::chrono::milliseconds{kFirstRetry}
+                                           : std::min<std::chrono::milliseconds>(kBackoffMax, kBackoffMin * (1 << std::min(p.tries - 1, 5)));
             ++p.tries;
             p.retry_at = Clock::now() + wait;
-            p.detail = (said.empty() ? why : said) + " · again in " + std::to_string(wait.count() / 1000) + " s";
+            p.detail = (said.empty() ? why : said) + (wait < 1s ? std::string{" · trying again"} : " · again in " + std::to_string(wait.count() / 1000) + " s");
             if (was_up) note("place " + p.name + ": dropped (" + (said.empty() ? why : said) + ")");
         } else {
             p.state = ext::PlaceInfo::State::failed;

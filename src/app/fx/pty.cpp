@@ -7,6 +7,7 @@
 #include <hand/core/keep.hpp>
 #include <hand/core/kept.hpp>
 #include <hand/core/shell.hpp>
+#include <hand/ssh/remote.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -58,6 +59,9 @@ Started start(Launch l, bool spare = false) {
             const std::string to = dest.back();
             dest.pop_back();
             if (!l.asks) dest.insert(dest.end(), {"-o", "BatchMode=yes"});
+            // the relay is ssh -T, which marks its packets bulk: it carries keys
+            const auto fast = remote::latency_opts(l.ssh->book);
+            dest.insert(dest.end(), fast.begin(), fast.end());
             if (kept::reach(l.place, keep::ssh_recipe(to, dest), kept::Want{.address = *keeper}, &why)) {
                 // going back to a host that kept tabs no window shows: the first of
                 // them, instead of yet another shell (the rest follow, KeptTabs)

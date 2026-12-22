@@ -127,6 +127,15 @@ bool write_stdout(const char* buf, std::size_t n);
 #endif
 }
 
+/// The empty file a program reads as "nothing" (`ssh -F` with no config).
+[[nodiscard]] constexpr const char* null_file() noexcept {
+#if MAYAG_OS_WINDOWS
+    return "NUL";
+#else
+    return "/dev/null";
+#endif
+}
+
 // ── 4/5. readiness ──────────────────────────────────────────────────────
 //
 // A Waker is a self-pipe: one end you signal, one end a waiter watches. The

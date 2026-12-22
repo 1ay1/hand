@@ -760,6 +760,37 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 if (!us.empty()) std::printf("    (key to echo: median %lld us, worst %lld us, over 20 keys)\n", us[us.size() / 2], us.back());
                 p.end();
             }
+
+            // the same round trip in a plain ssh tab, run the way hand runs one
+            // (its own connection here): no keystroke-timing decoys holding keys
+            {
+                hand::Host h;
+                h.alias = h.hostname = dest;
+                h.command = "stty raw -echo; echo READY_$((40+2)); exec cat";
+                const auto argv = hand::ssh_argv(h, hand::HostBook{}, {.multiplex = false, .keepalive = false});
+                Pty p{PtySpec{.cols = 80, .rows = 24, .shell = "ssh", .args = {argv.begin() + 1, argv.end()}}};
+                std::string seen;
+                const auto up_by = Clock::now() + std::chrono::seconds(15);
+                while (seen.find("READY_42") == std::string::npos && Clock::now() < up_by)
+                    if (!pty_read(p.fd(), seen, 100)) break;
+                std::vector<long long> us;
+                for (int i = 0; i < 20 && seen.find("READY_42") != std::string::npos; ++i) {
+                    const char k = static_cast<char>('a' + i);
+                    std::string echo;
+                    const auto kt = Clock::now();
+                    p.write(std::string(1, k));
+                    while (echo.find(k) == std::string::npos && Clock::now() - kt < std::chrono::seconds(3))
+                        if (!pty_read(p.fd(), echo, 50)) break;
+                    if (echo.find(k) != std::string::npos)
+                        us.push_back(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - kt).count());
+                    // typing pace: ssh's decoys, when on, hold a key that follows another closely
+                    (void)pty_read(p.fd(), echo, 30);
+                }
+                std::ranges::sort(us);
+                ok(us.size() == 20 && us[us.size() / 2] < 8000, "ssh tab: keys echo back without ssh's 20 ms keystroke hold");
+                if (!us.empty()) std::printf("    (plain ssh tab, key to echo: median %lld us, worst %lld us)\n", us[us.size() / 2], us.back());
+                p.end();
+            }
         }
 
         // ssh's password prompt, in a window (askpass), and a wrong answer

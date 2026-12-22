@@ -35,6 +35,19 @@ namespace hand::remote {
 /// platform or the user's own config says otherwise).
 [[nodiscard]] std::vector<std::string> control_opts(const HostBook& book);
 
+/// The options that make a connection answer keys as fast as the link
+/// allows, unless the user's config sets them itself:
+///   IPQoS=ef                     every packet marked interactive (Wi-Fi's
+///                                voice queue), whichever ssh started the shared
+///                                connection (a background -N master and a -T
+///                                relay are otherwise marked bulk)
+///   ObscureKeystrokeTiming=no    OpenSSH 9.5+ holds each key for up to 20 ms
+///                                and sends decoys; measured on a LAN: 12 ms
+///                                median key-to-echo against 2 ms without
+/// Asks the local ssh once whether it knows the second (an older one would
+/// refuse to connect); blocking the first time (a few ms).
+[[nodiscard]] std::vector<std::string> latency_opts(const HostBook& book);
+
 /// `ssh [options] destination` for `h` (append the remote command).
 [[nodiscard]] std::vector<std::string> ssh_args(const Host& h, const HostBook& book);
 
