@@ -48,6 +48,27 @@ constexpr auto kKillGrace = 3s;
 constexpr std::string_view kVt = "vt";
 constexpr std::string_view kReset = "\x1b" "c" "\x1b[3J";   ///< before a mid-stream snapshot: RIS, then the history too
 
+#if !MAYAG_OS_WINDOWS
+/// socketpair / pipe, close-on-exec (and non-blocking if asked), the portable
+/// way: SOCK_CLOEXEC, SOCK_NONBLOCK and pipe2 are Linux's, not the Mac's.
+void seal(const int (&fds)[2], bool nonblock) {
+    for (int fd : fds) {
+        (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
+        if (nonblock) (void)::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+    }
+}
+int socket_pair(int (&sv)[2], bool nonblock) {
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
+    seal(sv, nonblock);
+    return 0;
+}
+int pipe_cloexec(int (&fds)[2]) {
+    if (::pipe(fds) != 0) return -1;
+    seal(fds, false);
+    return 0;
+}
+#endif
+
 enum class Tag : std::uint8_t { link_in, link_out, err_in, tab_in, tab_out };
 std::uint64_t tag(Tag t, std::size_t place, std::size_t tab = 0) {
     return (static_cast<std::uint64_t>(t) << 56) | (static_cast<std::uint64_t>(place & 0xffffff) << 32) | (tab & 0xffffffffu);
@@ -262,12 +283,12 @@ struct Relay::Impl {
             return false;
         }
         int sv[2] = {-1, -1}, ep[2] = {-1, -1};
-        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
+        if (socket_pair(sv, false) != 0) {
             p.state = ext::PlaceInfo::State::failed;
             p.detail = std::string{"no socket: "} + std::strerror(errno);
             return false;
         }
-        if (::pipe2(ep, O_CLOEXEC) != 0) {
+        if (pipe_cloexec(ep) != 0) {
             ::close(sv[0]);
             ::close(sv[1]);
             p.state = ext::PlaceInfo::State::failed;
@@ -394,7 +415,7 @@ struct Relay::Impl {
         return nullptr;
 #else
         int sv[2] = {-1, -1};
-        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, sv) != 0) {
+        if (socket_pair(sv, true) != 0) {
             note("place " + p.name + ": no socket for a tab: " + std::strerror(errno));
             return nullptr;
         }
