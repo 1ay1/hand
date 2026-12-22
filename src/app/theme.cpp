@@ -93,24 +93,27 @@ App::Cmd App::update(Model& m, ThemeAct a) {
             return {};
         }
         case D::randomize: case D::from_colour: {
-            // a new scheme, live: a catalogue scheme in use makes a theme of its own (named by the
-            // generator); one's own theme takes the new colours (one undo step), and its name too
-            // while it is still the last one generated
+            // a new scheme, live, a theme of its own (named by the generator); rolling again
+            // recolours that one theme rather than piling up new ones
             const bool light = a.slot == 0 ? false : a.slot == 1 ? true : m.palette.light;
             const std::uint64_t seed = (m.env.entropy ^ 0x5EEDu) + (++ed.rolls) * 0x9E3779B97F4A7C15ull;
             std::optional<float> tint;
             if (a.what == D::from_colour) tint = th::lch_of(th::slot_get(m.palette, ed.slot)).h;
-            th::Generated g = th::generate(seed, light, tint);
-            if (UserTheme* t = theme_in_use(m.cfg)) {
+            // each roll the next mood (neon, pastel, duotone ...): two in a row never look alike
+            const int mood = static_cast<int>((m.env.entropy % 64 + ed.rolls) % th::mood_count(light));
+            th::Generated g = th::generate(seed, light, tint, mood);
+            // the theme Randomize made last takes the new colours (one undo step), and the new
+            // name; any other theme of one's own (an edited scheme, a paste) is never written over
+            UserTheme* t = theme_in_use(m.cfg);
+            if (t != nullptr && (ed.generated.empty() || t->name != ed.generated)) t = nullptr;
+            if (t != nullptr) {
                 if (const std::size_t now = scheme_in_use(m.cfg); ed.undo_of != now) { ed.undo.clear(); ed.redo.clear(); ed.undo_of = now; }
                 ed.undo.push_back(t->pal);
                 if (ed.undo.size() > kUndoDepth) ed.undo.erase(ed.undo.begin());
                 ed.redo.clear();
                 t->pal = g.pal;
-                if (!ed.generated.empty() && t->name == ed.generated) {
-                    t->name.clear();   // its own name never counts as taken
-                    t->name = ed.generated = theme_name_free(m.cfg, g.name);
-                }
+                t->name.clear();   // its own name never counts as taken
+                t->name = ed.generated = theme_name_free(m.cfg, g.name);
             } else {
                 ed.generated = theme_name_free(m.cfg, g.name);
                 m.cfg.themes.push_back(UserTheme{.name = ed.generated, .base = {}, .pal = g.pal});

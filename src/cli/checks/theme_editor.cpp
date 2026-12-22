@@ -416,14 +416,48 @@ themes {
                 const float paper_h = th::lch_of(rt.model().palette.bg).h;
                 const float dh = std::abs(std::fmod(paper_h - blue_h + 540.0f, 360.0f) - 180.0f);
                 ok(dh < 25.0f && readable(rt.model().palette), "from this colour: the paper takes its hue");
-                int bad = 0;
-                for (std::uint64_t seed = 1; seed <= 300; ++seed)
-                    for (const bool lit : {false, true}) {
-                        const auto g = th::generate(seed * 0x9E3779B97F4A7C15ull, lit);
-                        const float k0 = th::wcag(g.pal.ansi[0], g.pal.bg), k8 = th::wcag(g.pal.ansi[8], g.pal.bg);
-                        if (!readable(g.pal) || g.pal.light != lit || g.name.empty() || (!lit && (k0 > 1.5f || k8 < 2.4f || k8 > 3.3f))) ++bad;
+                int bad = 0, named = 0, total = 0;
+                for (const bool lit : {false, true})
+                    for (int mood = 0; mood < static_cast<int>(th::mood_count(lit)); ++mood)
+                        for (std::uint64_t seed = 1; seed <= 60; ++seed, ++total) {
+                            const auto g = th::generate(seed * 0x9E3779B97F4A7C15ull, lit, std::nullopt, mood);
+                            const float k0 = th::wcag(g.pal.ansi[0], g.pal.bg), k8 = th::wcag(g.pal.ansi[8], g.pal.bg);
+                            if (!readable(g.pal) || g.pal.light != lit || g.name.empty() || (!lit && (k0 > 1.5f || k8 < 2.4f || k8 > 3.3f))) {
+                                if (++bad <= 3) std::printf("    (%s, %s, seed %llu: fg %.2f, black %.2f, bright black %.2f)\n", g.name.c_str(), lit ? "light" : "dark",
+                                                            static_cast<unsigned long long>(seed), th::wcag(g.pal.fg, g.pal.bg), k0, k8);
+                            }
+                            if (hand::preset_find(g.name) >= 0) ++named;
+                        }
+                ok(bad == 0, std::to_string(total) + " generated schemes, every mood, every one readable, on its side; dark: black a step off the paper, bright black dim text");
+                ok(named == 0, "...and none named like a catalogue scheme");
+                {   // the moods differ: papers from near-black to coloured, the six from pastel to neon
+                    float paper_lo = 1.0f, wash_hi = 0.0f, chroma_lo = 1.0f, chroma_hi = 0.0f;
+                    for (int mood = 0; mood < static_cast<int>(th::mood_count(false)); ++mood) {
+                        const auto g = th::generate(7, false, std::nullopt, mood);
+                        paper_lo = std::min(paper_lo, th::lch_of(g.pal.bg).l);
+                        wash_hi = std::max(wash_hi, th::lch_of(g.pal.bg).c);
+                        float c = 0.0f;
+                        for (int i = 1; i <= 6; ++i) c += th::lch_of(g.pal.ansi[i]).c / 6.0f;
+                        chroma_lo = std::min(chroma_lo, c);
+                        chroma_hi = std::max(chroma_hi, c);
                     }
-                ok(bad == 0, "600 generated schemes, every one readable, on its side; dark: black a step off the paper, bright black dim text");
+                    ok(paper_lo < 0.08f && wash_hi > 0.05f && chroma_lo < 0.08f && chroma_hi > 2.0f * chroma_lo,
+                       "moods: a near-black paper and a coloured one, pastel colours and neon ones");
+                    std::printf("    (darkest paper L %.3f, most tinted C %.3f, six's chroma %.3f .. %.3f)\n", paper_lo, wash_hi, chroma_lo, chroma_hi);
+                }
+                {   // one's own theme (a paste, an edited scheme) is never written over: a roll makes another
+                    const auto themes0 = rt.model().cfg.themes;
+                    const int scheme0 = rt.model().cfg.scheme;
+                    rt.send(hand::App::Msg{A{.what = D::import, .text = th::to_vibe("Mine", "", nord)}});
+                    const std::size_t n1 = rt.model().cfg.themes.size();
+                    rt.send(hand::App::Msg{A{.what = D::randomize, .slot = 0}});
+                    const auto& ts = rt.model().cfg.themes;
+                    const auto mine = std::ranges::find_if(ts, [](const hand::UserTheme& u) { return u.name == "Mine"; });
+                    const hand::UserTheme* now = hand::theme_in_use(rt.model().cfg);
+                    ok(mine != ts.end() && mine->pal == nord && ts.size() == n1 + 1 && now && now->name != "Mine",
+                       "Randomize on a theme of your own leaves it as it was, and makes a new one");
+                    rt.send(hand::App::Msg{Edit<hand::App::Model>{[themes0, scheme0](hand::App::Model& m) { m.cfg.themes = themes0; m.cfg.scheme = scheme0; }}});
+                }
                 rt.send(hand::App::Msg{A{.what = D::remove}});
             }
             // (no base: the default scheme came back) the suite's scheme again, through apply

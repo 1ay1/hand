@@ -65,13 +65,18 @@ struct Hsv { float h = 0.0f, s = 0.0f, v = 0.0f; };
 [[nodiscard]] Hsv hsv_of(std::uint32_t rgb, float keep_h = 0.0f);
 [[nodiscard]] std::uint32_t rgb_of(Hsv v);
 
-/// A whole scheme from a seed: a tinted paper and text, black and white a
-/// step off them, the six colours where each reads as itself at one
-/// lightness and chroma, brights a step on, a cursor and selection in an
-/// accent, every colour readable (fix_contrast). `hue`: the paper's tint
-/// ("from this colour"); else the seed's. Light or dark as asked.
+/// A whole scheme from a seed, in one of several moods the seed picks (or
+/// `mood`, 0..mood_count-1): soft, neon, pastel, deep (a coloured paper),
+/// duotone (the six drawn toward the paper's hue), wild (the wheel turned
+/// far), stark (black or white paper), umber or sepia, vivid. A tinted
+/// paper and text, black and white a step off them, the six colours, brights
+/// a step on, a cursor and selection in an accent, every colour readable
+/// (fix_contrast). `hue`: the paper's tint ("from this colour"); else the
+/// mood's or the seed's. Light or dark as asked. Named for the mood and the
+/// paper's hue ("Neon Lagoon"), never like a catalogue scheme.
 struct Generated { Palette pal; std::string name; };
-[[nodiscard]] Generated generate(std::uint64_t seed, bool light, std::optional<float> hue = std::nullopt);
+[[nodiscard]] Generated generate(std::uint64_t seed, bool light, std::optional<float> hue = std::nullopt, int mood = -1);
+[[nodiscard]] std::size_t mood_count(bool light);
 
 /// A scheme pasted from anywhere: hand.vibe's themes block, kitty, Ghostty,
 /// Alacritty (TOML or YAML), Windows Terminal (JSON), Xresources, base16

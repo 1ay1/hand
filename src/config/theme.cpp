@@ -158,47 +158,96 @@ std::uint32_t blend(std::uint32_t a, std::uint32_t b, float t) {
 }
 }  // namespace
 
-Generated generate(std::uint64_t seed, bool light, std::optional<float> hue) {
+namespace {
+/// A family of schemes the roller picks from: how dark (or light) and how
+/// tinted the paper, how much colour the six have, and how far they wander
+/// from where each reads as itself.
+struct Mood {
+    std::string_view word;      ///< the name's first word
+    float paper_lo, paper_hi;   ///< the paper's Oklch lightness
+    float wash_lo, wash_hi;     ///< ...and its chroma: its tint
+    float vivid_lo, vivid_hi;   ///< the six's chroma
+    float body_lo, body_hi;     ///< ...and their lightness
+    float turn;                 ///< the whole wheel turned up to this many degrees
+    float jitter;               ///< each colour on its own, up to this
+    float pull;                 ///< 0..1: each colour drawn toward the paper's hue
+    float text_lo, text_hi;     ///< the text's lightness
+    float hue = -1.0f;          ///< >= 0: the paper's hue (± 12), not the seed's
+};
+
+// word         paper           wash             vivid           body            turn  jitter pull   text
+constexpr Mood kDark[] = {
+    {"Soft",     0.15f, 0.23f,   0.006f, 0.035f,  0.10f, 0.17f,   0.70f, 0.78f,   10.f, 7.f,  0.00f, 0.89f, 0.94f},
+    {"Neon",     0.08f, 0.15f,   0.020f, 0.060f,  0.22f, 0.32f,   0.66f, 0.76f,   20.f, 10.f, 0.00f, 0.92f, 0.97f},
+    {"Pastel",   0.20f, 0.27f,   0.015f, 0.040f,  0.06f, 0.095f,  0.82f, 0.88f,   15.f, 8.f,  0.00f, 0.90f, 0.95f},
+    {"Deep",     0.20f, 0.30f,   0.060f, 0.100f,  0.11f, 0.17f,   0.75f, 0.83f,   12.f, 8.f,  0.15f, 0.90f, 0.95f},
+    {"Duotone",  0.13f, 0.21f,   0.030f, 0.060f,  0.13f, 0.20f,   0.72f, 0.80f,   0.f,  6.f,  0.45f, 0.89f, 0.94f},
+    {"Wild",     0.12f, 0.22f,   0.020f, 0.070f,  0.15f, 0.24f,   0.70f, 0.80f,   45.f, 18.f, 0.00f, 0.89f, 0.95f},
+    {"Stark",    0.00f, 0.06f,   0.000f, 0.015f,  0.17f, 0.23f,   0.76f, 0.84f,   8.f,  6.f,  0.00f, 0.96f, 1.00f},
+    {"Umber",    0.15f, 0.22f,   0.030f, 0.050f,  0.11f, 0.17f,   0.72f, 0.80f,   10.f, 8.f,  0.20f, 0.88f, 0.93f, 60.f},
+};
+constexpr Mood kLight[] = {
+    {"Soft",     0.965f, 0.99f,  0.004f, 0.021f,  0.10f, 0.17f,   0.52f, 0.60f,   10.f, 7.f,  0.00f, 0.24f, 0.32f},
+    {"Pastel",   0.93f, 0.965f,  0.030f, 0.060f,  0.10f, 0.15f,   0.52f, 0.60f,   15.f, 8.f,  0.00f, 0.22f, 0.30f},
+    {"Vivid",    0.97f, 0.995f,  0.004f, 0.020f,  0.19f, 0.27f,   0.50f, 0.58f,   15.f, 8.f,  0.00f, 0.18f, 0.26f},
+    {"Sepia",    0.92f, 0.96f,   0.030f, 0.050f,  0.09f, 0.14f,   0.48f, 0.56f,   10.f, 6.f,  0.20f, 0.26f, 0.34f, 78.f},
+    {"Duotone",  0.95f, 0.985f,  0.020f, 0.045f,  0.12f, 0.19f,   0.50f, 0.58f,   0.f,  6.f,  0.45f, 0.22f, 0.30f},
+    {"Wild",     0.94f, 0.985f,  0.015f, 0.050f,  0.14f, 0.22f,   0.50f, 0.58f,   45.f, 18.f, 0.00f, 0.20f, 0.30f},
+    {"Stark",    0.99f, 1.00f,   0.000f, 0.008f,  0.16f, 0.22f,   0.44f, 0.52f,   8.f,  6.f,  0.00f, 0.08f, 0.16f},
+};
+
+/// `from` turned toward `to` by `t` of the shorter way round
+float toward(float from, float to, float t) {
+    const float d = std::fmod(to - from + 540.0f, 360.0f) - 180.0f;
+    return from + d * t;
+}
+}  // namespace
+
+std::size_t mood_count(bool light) { return light ? std::size(kLight) : std::size(kDark); }
+
+Generated generate(std::uint64_t seed, bool light, std::optional<float> hue, int mood) {
     Rng r{seed};
-    const float tint = hue ? std::fmod(*hue + 360.0f, 360.0f) : r.uniform(0.0f, 360.0f);
-    const float vivid = r.uniform(0.10f, 0.17f);      // how much colour the six have
-    const float turn = r.uniform(-10.0f, 10.0f);       // the whole wheel turned a little: no two alike
-    const float wash = hue ? r.uniform(0.02f, 0.04f) : r.uniform(0.006f, 0.035f);   // the paper's tint
+    const std::size_t n = mood_count(light);
+    const std::size_t mi = mood >= 0 ? static_cast<std::size_t>(mood) % n : static_cast<std::size_t>(r.next() % n);
+    const Mood& md = light ? kLight[mi] : kDark[mi];
+    const float tint = hue ? std::fmod(*hue + 360.0f, 360.0f)
+                     : md.hue >= 0.0f ? md.hue + r.uniform(-12.0f, 12.0f)
+                                      : r.uniform(0.0f, 360.0f);
+    const float vivid = r.uniform(md.vivid_lo, md.vivid_hi);   // how much colour the six have
+    const float turn = r.uniform(-md.turn, md.turn);            // the whole wheel turned: no two alike
+    const float wash = r.uniform(md.wash_lo, md.wash_hi) + (hue ? 0.015f : 0.0f);   // the paper's tint ("from this colour": more of it)
+    const float pull = std::min(md.pull * r.uniform(0.8f, 1.25f), 0.6f);
     const auto lch = [](float l, float c, float h) { return rgb_of(Lch{std::clamp(l, 0.0f, 1.0f), std::max(c, 0.0f), std::fmod(h + 720.0f, 360.0f)}); };
     Palette p;
-    float body = 0.0f, lift_to = 0.0f;   // the six's lightness, and the brights' step
     // a tone of the paper's tint at `target`:1 on it: measured, not guessed
     const auto at = [&](float from, float chroma, float target, bool up) {
         for (float l = from; l >= 0.0f && l <= 1.0f; l += up ? 0.004f : -0.004f)
             if (const std::uint32_t c = lch(l, chroma, tint); wcag(c, p.bg) >= target) return c;
         return lch(up ? 1.0f : 0.0f, chroma, tint);
     };
+    const float paper = r.uniform(md.paper_lo, md.paper_hi);
+    const float body = r.uniform(md.body_lo, md.body_hi);   // the six's lightness
+    const float lift_to = light ? 0.05f : 0.07f;            // the brights' step
+    p.bg = lch(paper, wash, tint);
     if (!light) {
-        const float paper = r.uniform(0.15f, 0.23f);
-        p.bg = lch(paper, wash, tint);
-        p.fg = lch(r.uniform(0.89f, 0.94f), wash * 0.7f, tint);
+        p.fg = lch(r.uniform(md.text_lo, md.text_hi), wash * 0.7f, tint);
         p.ansi[0] = at(paper, wash * 1.3f, r.uniform(1.25f, 1.4f), true);   // black: a step off the paper (programs' dark surfaces)
         p.ansi[8] = at(paper, wash * 1.3f, r.uniform(2.5f, 3.1f), true);    // bright black: comments, suggestions, dim text
         p.ansi[7] = lch(0.80f, wash, tint);
         p.ansi[15] = lch(0.96f, wash * 0.5f, tint);
-        body = r.uniform(0.70f, 0.78f);
-        lift_to = 0.07f;
     } else {
-        const float paper = r.uniform(0.965f, 0.99f);
-        p.bg = lch(paper, wash * 0.6f, tint);
-        p.fg = lch(r.uniform(0.24f, 0.32f), wash * 1.4f, tint);
-        p.ansi[0] = lch(0.30f, wash * 1.4f, tint);
+        p.fg = lch(r.uniform(md.text_lo, md.text_hi), wash * 1.4f + 0.01f, tint);
+        p.ansi[0] = lch(0.30f, wash * 1.4f + 0.01f, tint);
         p.ansi[8] = at(paper, wash * 1.3f, r.uniform(2.6f, 3.0f), false);
         p.ansi[7] = at(paper, wash, r.uniform(1.2f, 1.35f), false);          // white: a surface just off a light paper
-        p.ansi[15] = lch(0.94f, wash * 0.6f, tint);
-        body = r.uniform(0.52f, 0.60f);
-        lift_to = 0.05f;
+        p.ansi[15] = lch(std::min(paper, 0.94f), wash * 0.6f, tint);
     }
-    // red, green, yellow, blue, magenta, cyan: where each reads as itself
+    // red, green, yellow, blue, magenta, cyan: where each reads as itself,
+    // then turned, shaken and drawn toward the paper as the mood says
     static constexpr float kHues[6] = {27.0f, 145.0f, 92.0f, 258.0f, 330.0f, 200.0f};
     float hues[6];
     for (int i = 0; i < 6; ++i) {
-        hues[i] = kHues[i] + turn + r.uniform(-7.0f, 7.0f);
+        hues[i] = toward(kHues[i] + turn + r.uniform(-md.jitter, md.jitter), tint, pull);
         const float l = body + r.uniform(-0.025f, 0.025f) + (i == 2 ? 0.06f : 0.0f);   // yellow sits lighter or it browns
         p.ansi[i + 1] = lch(l, vivid, hues[i]);
         p.ansi[i + 9] = lch(l + lift_to, vivid + 0.02f, hues[i]);
@@ -212,13 +261,10 @@ Generated generate(std::uint64_t seed, bool light, std::optional<float> hue) {
     p.selection_fg = kNoColor;
     p = fix_contrast(p);
     settle(p);
-    // a name from the paper's hue and its side
+    // a name: the mood, then the paper's hue -- never a catalogue scheme's
     static constexpr std::string_view kTints[] = {"Rose", "Ember", "Amber", "Citrine", "Moss", "Jade", "Lagoon", "Harbor", "Indigo", "Orchid", "Berry", "Rose"};
-    static constexpr std::string_view kDark[] = {"Night", "Dusk", "Midnight", "Shade", "Deep", "Ink"};
-    static constexpr std::string_view kLight[] = {"Day", "Dawn", "Morning", "Paper", "Mist", "Noon"};
-    const auto tint_word = kTints[static_cast<std::size_t>(std::clamp(tint / 30.0f, 0.0f, 11.0f))];
-    const auto side_word = light ? kLight[r.next() % 6] : kDark[r.next() % 6];
-    return {p, std::string{tint_word} + " " + std::string{side_word}};
+    const auto tint_word = kTints[static_cast<std::size_t>(std::clamp(std::fmod(tint + 360.0f, 360.0f) / 30.0f, 0.0f, 11.0f))];
+    return {p, std::string{md.word} + " " + std::string{tint_word}};
 }
 
 }  // namespace hand::theme
