@@ -72,9 +72,12 @@ Every shell can go anywhere in the window and keeps running while it moves:
 the program, its screen and its scrollback come along. It only notices the
 new size. You don't need to learn anything first: the window shows you.
 
-- **Eight tab styles.** `line` (tmux-like mono cells, the default),
-  `powerline`, `pill`, `underline`, `flat`, `browser`, `segment` and
-  `minimal`, top or bottom (Settings → Tabs, `tabs { style }`). With
+- **Twelve tab styles,** picked from a list in Settings → Tabs (`tabs { style }`),
+  top or bottom. Mono cells: `line` (the default, tmux-like), `powerline`,
+  `tmux` (its green bar of `1:zsh*`). Cards: `pill`, `browser` (the active
+  tab opens into the terminal), `slant` (angled tabs), `segment`, `capsule`
+  (each tab a chip in its own colour). Bars: `underline`, `flat`, `minimal`,
+  `neon` (a glowing bar). With
   `tabs { title folder_program }` (the default) a tab says its folder and
   what runs there: `hand · nvim`.
 - **Tabs that fit.** However many tabs and however narrow the window, every

@@ -84,10 +84,11 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.tick(); rt.tick();
         const auto mid = rt.node_rect(dsl::node_id("tabs.marker"));
         const auto tab2 = rt.node_rect(dsl::part_id("tabs", 2));
-        ok(mid && tab2 && mid->width() > tab2->width(), "on the way to the next tab it stretches");
         settle();
         const auto end = rt.node_rect(dsl::node_id("tabs.marker"));
-        ok(end && tab2 && std::fabs(end->width() - tab2->width()) < 1.0f && std::fabs(end->left() - tab2->left()) < 1.0f, "...and lands, its own width again");
+        ok(mid && end && mid->width() > end->width() + 1.0f, "on the way to the next tab it stretches");
+        ok(end && tab2 && std::fabs(end->center().x - tab2->center().x) < 1.0f && end->width() <= tab2->width() && end->width() >= tab2->width() - 20.5f,
+           "...and lands centred on it, its own width again (a little in from its sides)");
         rt.click(dsl::part_id("tabs", 0));
         settle();
     }
@@ -96,7 +97,7 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         using E9 = mayag::Edit<hand::App::Model>;
         int flicker = 0;
         std::string which;
-        for (int style = 0; style < 8; ++style) {
+        for (int style = 0; style < 12; ++style) {
             rt.send(hand::App::Msg{E9{[style](hand::App::Model& mm) {
                 mm.cfg.tab_style = static_cast<hand::TabStyle>(style);
                 mm.cfg.tab_height = dsl::tab_style_mono(mm.cfg.tab_style) ? 26.0f : 36.0f;
@@ -154,7 +155,7 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             for (std::size_t i = 0; i < mm.tab_count(); ++i) mm.at(i).proc = procs[i % 6];
             mm.cfg.tab_title = hand::TabTitle::folder_program; }}});
         std::string bad;
-        for (int style = 0; style < 8; ++style) {
+        for (int style = 0; style < 12; ++style) {
             for (const float w : {1400.0f, 640.0f, 400.0f}) {
                 rt.window().resize(Vec2{w, size.y});
                 rt.send(A::Msg{E7{[style](A::Model& mm) {
@@ -181,13 +182,15 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.window().resize(win0);
         // the marker of each new style on its tab
         std::string off;
-        for (const auto st : {hand::TabStyle::browser, hand::TabStyle::segment, hand::TabStyle::minimal}) {
+        for (const auto st : {hand::TabStyle::browser, hand::TabStyle::segment, hand::TabStyle::minimal, hand::TabStyle::slant,
+                              hand::TabStyle::capsule, hand::TabStyle::neon, hand::TabStyle::pill}) {
             rt.send(A::Msg{E7{[st](A::Model& mm) { mm.cfg.tab_style = st; mm.cfg.tab_height = 36.0f; mm.cfg.tab_anim = hand::TabAnim::slide; A::fit(mm); }}});
             rt.click(dsl::part_id("tabs", 2));
             settle();
             const auto tab = rt.node_rect(dsl::part_id("tabs", 2)), mk = rt.node_rect(dsl::node_id("tabs.marker"));
+            const bool inset = st == hand::TabStyle::minimal || st == hand::TabStyle::neon;   // a bar under the words, not the tab's width
             const bool good = tab && mk && std::fabs(mk->center().x - tab->center().x) < 1.0f &&
-                              (st == hand::TabStyle::minimal ? mk->width() < tab->width() : std::fabs(mk->width() - tab->width()) < 1.0f) &&
+                              (inset ? mk->width() < tab->width() : std::fabs(mk->width() - tab->width()) < 1.0f) &&
                               (st != hand::TabStyle::segment || std::fabs(mk->top() - tab->top()) < 1.0f);
             if (!good) {
                 off += " " + std::to_string(static_cast<int>(st));
@@ -195,7 +198,7 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
                                            tab->width(), tab->height(), mk->left(), mk->top(), mk->width(), mk->height());
             }
         }
-        ok(off.empty(), "browser, segment, minimal: the marker lands on its tab" + (off.empty() ? std::string{} : " (off:" + off + ")"));
+        ok(off.empty(), "browser, segment, minimal, slant, capsule, neon, pill: the marker lands on its tab" + (off.empty() ? std::string{} : " (off:" + off + ")"));
         // the folder, then the program in it; an idle shell: the folder alone
         rt.send(A::Msg{A::Output{std::string{"\x1b]7;file:///tmp/fp-check\a"}}});
         rt.tick();

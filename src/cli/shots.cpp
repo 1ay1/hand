@@ -1501,6 +1501,12 @@ if (shot == "tabs") {
         hand::App::fit(m);
         for (int i = 0; i < 12; ++i) m.tabs[0].activity.push_back(0.2f + 0.06f * static_cast<float>(i % 5)); }}});
     for (int i = 0; i < 5; ++i) rt.tick();
+    if (!std::getenv("HAND_TABHOVER")) {   // the pointer off the strip: resting tabs, as they look
+        rt.window().move_to(mayag::Vec2{-50.0f, -50.0f});
+        rt.window().drive_frames(true);   // the sliding markers measure their tabs over a few frames
+        for (int i = 0; i < 40; ++i) rt.tick();
+        rt.window().drive_frames(false);
+    }
     if (const char* hv = std::getenv("HAND_TABHOVER")) {   // hover tab N (screenshots of hover states)
         rt.window().move_to(rt.host().center_of(dsl::part_id("tabs", static_cast<std::size_t>(std::atoi(hv)))));
         for (int i = 0; i < 30; ++i) rt.tick();
@@ -1646,10 +1652,13 @@ if (shot == "settings-menu") {
 if (shot == "font-menu") {   // a typeface menu open and browsed: rows in their faces, the terminal in the hot one
     if (!rt.model().cfg.demo) rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[2J\x1b[HThe quick brown fox 0123456789 {}[]()=>!= -> ~/src/main.cpp\r\n"}}});
     rt.tick();
-    const char* row = std::getenv("HAND_MENU_ROW");   // "family" (default) or "ui"
+    const char* row = std::getenv("HAND_MENU_ROW");   // "family" (default), "ui", or any "section.key" ("tabs.style")
+    const std::string want = row ? row : "family";
+    const auto dot = want.find('.');
+    const std::string sec = dot == std::string::npos ? "font" : want.substr(0, dot), key = dot == std::string::npos ? want : want.substr(dot + 1);
     const auto specs = hand::setting_specs(rt.model().cfg);
     std::size_t at = 0;
-    while (at < specs.size() && !(specs[at].section == "font" && specs[at].key == (row ? row : "family"))) ++at;
+    while (at < specs.size() && !(specs[at].section == sec && specs[at].key == key)) ++at;
     rt.send(hand::App::Msg{hand::App::Panel{mayag::dsl::SettingsOp{[at, sp = std::make_shared<std::vector<mayag::dsl::SettingSpec>>(specs)](mayag::dsl::SettingsPanelState& s) {
         mayag::dsl::settings_ops::open_menu(s, *sp, at);
     }}}});
