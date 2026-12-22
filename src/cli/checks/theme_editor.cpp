@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <set>
 #include <string>
 
 namespace hand::cli::checks {
@@ -416,11 +417,24 @@ themes {
                 const float paper_h = th::lch_of(rt.model().palette.bg).h;
                 const float dh = std::abs(std::fmod(paper_h - blue_h + 540.0f, 360.0f) - 180.0f);
                 ok(dh < 25.0f && readable(rt.model().palette), "from this colour: the paper takes its hue");
-                int bad = 0, named = 0, total = 0;
+                int bad = 0, named = 0, total = 0, close = 0;
+                std::set<std::string> names;
                 for (const bool lit : {false, true})
                     for (int mood = 0; mood < static_cast<int>(th::mood_count(lit)); ++mood)
                         for (std::uint64_t seed = 1; seed <= 60; ++seed, ++total) {
                             const auto g = th::generate(seed * 0x9E3779B97F4A7C15ull, lit, std::nullopt, mood);
+                            names.insert(g.name);
+                            {   // the six stay apart: no two read as one colour
+                                float gap = 9.0f;
+                                for (int i = 1; i <= 6; ++i)
+                                    for (int j = i + 1; j <= 6; ++j) {
+                                        const th::Lch a = th::lch_of(g.pal.ansi[i]), b = th::lch_of(g.pal.ansi[j]);
+                                        const float ax = a.c * std::cos(a.h * 0.0174533f), ay = a.c * std::sin(a.h * 0.0174533f);
+                                        const float bx = b.c * std::cos(b.h * 0.0174533f), by = b.c * std::sin(b.h * 0.0174533f);
+                                        gap = std::min(gap, std::hypot(a.l - b.l, ax - bx, ay - by));
+                                    }
+                                if (gap < 0.035f && ++close <= 3) std::printf("    (%s: two of the six %.3f apart)\n", g.name.c_str(), gap);
+                            }
                             const float k0 = th::wcag(g.pal.ansi[0], g.pal.bg), k8 = th::wcag(g.pal.ansi[8], g.pal.bg);
                             if (!readable(g.pal) || g.pal.light != lit || g.name.empty() || (!lit && (k0 > 1.5f || k8 < 2.4f || k8 > 3.3f))) {
                                 if (++bad <= 3) std::printf("    (%s, %s, seed %llu: fg %.2f, black %.2f, bright black %.2f)\n", g.name.c_str(), lit ? "light" : "dark",
@@ -430,6 +444,15 @@ themes {
                         }
                 ok(bad == 0, std::to_string(total) + " generated schemes, every mood, every one readable, on its side; dark: black a step off the paper, bright black dim text");
                 ok(named == 0, "...and none named like a catalogue scheme");
+                ok(close == 0, "...the six never two of a colour");
+                ok(names.size() * 2 > static_cast<std::size_t>(total), "...and named " + std::to_string(names.size()) + " ways");
+                {
+                    std::string some;
+                    for (const bool lit : {false, true})
+                        for (int mood = 0; mood < static_cast<int>(th::mood_count(lit)); ++mood)
+                            some += (some.empty() ? "" : ", ") + th::generate(11, lit, std::nullopt, mood).name;
+                    std::printf("    (%s)\n", some.c_str());
+                }
                 {   // the moods differ: papers from near-black to coloured, the six from pastel to neon
                     float paper_lo = 1.0f, wash_hi = 0.0f, chroma_lo = 1.0f, chroma_hi = 0.0f;
                     for (int mood = 0; mood < static_cast<int>(th::mood_count(false)); ++mood) {

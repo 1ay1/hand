@@ -68,12 +68,15 @@ struct Hsv { float h = 0.0f, s = 0.0f, v = 0.0f; };
 /// A whole scheme from a seed, in one of several moods the seed picks (or
 /// `mood`, 0..mood_count-1): soft, neon, pastel, deep (a coloured paper),
 /// duotone (the six drawn toward the paper's hue), wild (the wheel turned
-/// far), stark (black or white paper), umber or sepia, vivid. A tinted
+/// far), stark (black or white paper), espresso, synthwave, cyberpunk,
+/// phosphor (a CRT), aurora, volcanic, forest; light: linen, candy, pop,
+/// parchment, sakura, seaside, desert. A tinted
 /// paper and text, black and white a step off them, the six colours, brights
 /// a step on, a cursor and selection in an accent, every colour readable
 /// (fix_contrast). `hue`: the paper's tint ("from this colour"); else the
-/// mood's or the seed's. Light or dark as asked. Named for the mood and the
-/// paper's hue ("Neon Lagoon"), never like a catalogue scheme.
+/// mood's or the seed's. Light or dark as asked. Named from the mood's words
+/// and the hue one sees most ("Outrun Sunset", "Electric Jade", "Cobalt
+/// Nocturne"), never like a catalogue scheme.
 struct Generated { Palette pal; std::string name; };
 [[nodiscard]] Generated generate(std::uint64_t seed, bool light, std::optional<float> hue = std::nullopt, int mood = -1);
 [[nodiscard]] std::size_t mood_count(bool light);
