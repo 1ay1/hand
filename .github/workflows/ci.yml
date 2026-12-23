@@ -46,6 +46,36 @@ jobs:
             # is not ours (they still run, they just do not gate)
             test: ctest --test-dir build --output-on-failure -LE "perf"
 
+          # the tsan / asan presets (CMakePresets.json): the self-test with every
+          # thread, allocation and conversion watched
+          - name: linux-tsan
+            os: ubuntu-24.04
+            cxx: clang++-22
+            cc: clang-22
+            install: >-
+              sh external/mayag/.github/ci/install-linux.sh clang &&
+              sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends
+              ccache fonts-noto-cjk fonts-noto-core libclang-rt-22-dev
+            cmake_extra: >-
+              -DCMAKE_BUILD_TYPE=Dev "-DCMAKE_CXX_FLAGS=-fsanitize=thread -fno-omit-frame-pointer"
+              -DCMAKE_C_FLAGS=-fsanitize=thread -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread
+            target: hand
+            test: TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 ctest --test-dir build --output-on-failure -R '^app_headless$'
+
+          - name: linux-asan
+            os: ubuntu-24.04
+            cxx: clang++-22
+            cc: clang-22
+            install: >-
+              sh external/mayag/.github/ci/install-linux.sh clang &&
+              sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends
+              ccache fonts-noto-cjk fonts-noto-core libclang-rt-22-dev
+            cmake_extra: >-
+              -DCMAKE_BUILD_TYPE=Dev "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+              "-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=undefined" -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined
+            target: hand
+            test: LSAN_OPTIONS=suppressions=$PWD/external/mayag/tests/lsan.supp ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ctest --test-dir build --output-on-failure -R '^app_headless$'
+
           - name: macos-clang
             os: macos-15
             # the runner's Apple clang predates P1061; Homebrew's LLVM has it.
@@ -109,7 +139,7 @@ jobs:
         shell: bash
 
       - name: Build
-        run: cmake --build build -j
+        run: cmake --build build -j --target ${{ matrix.target || 'all' }}
         shell: bash
         # fail the step before the job times out, so the ccache save runs
         timeout-minutes: 165
