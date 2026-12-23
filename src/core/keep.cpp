@@ -165,6 +165,7 @@ struct Tab {
     std::uint64_t disk_end = 0;
     std::string disk_sig;     ///< its size, title and folder then: a change is written soon
     std::optional<Clock::time_point> disk_when;
+    bool disk_failed = false;   ///< the last write did not take
 
     [[nodiscard]] std::uint64_t end() const noexcept { return ring.end(); }
     /// The ring from `from`, at most n bytes ("" if it is gone).
@@ -758,10 +759,14 @@ struct Keeper::Impl final : Relay::Host {
             d.upstream = relay->upstream_at(t.id, static_cast<std::size_t>(std::max(unread, 0)));
         }
 #endif
-        if (!disk::write(opt.disk, d)) note("tab %llu: could not be kept on disk", static_cast<unsigned long long>(t.id));
+        t.disk_when = Clock::now();
+        const bool failed = std::exchange(t.disk_failed, !disk::write(opt.disk, d));
+        if (t.disk_failed) {   // still owed: tried again as a change is, said once
+            if (!failed) note("tab %llu: could not be kept on disk", static_cast<unsigned long long>(t.id));
+            return;
+        }
         t.disk_end = t.end();
         t.disk_sig = sig(t);
-        t.disk_when = Clock::now();
     }
 
     /// What changed goes to disk: a tab that opened, moved, resized or was
@@ -1387,7 +1392,12 @@ struct Keeper::Impl final : Relay::Host {
     void on(Link&, const Error&) {}
     // §7.1: answered at once; this keeper never pings its own windows (a
     // local socket does not stall), only its places (keep_relay.cpp)
-    void on(Link& l, const Ping& p) { l.send(Pong{.id = p.id}); }
+    void on(Link& l, const Ping& p) {
+        // a window whose pty just closed asks how its program ended
+        for (const Shown& s : l.shown)
+            if (Tab* t = tab(s.tab); t != nullptr && t->handed == l.id) (void)handed_ended(*t);
+        l.send(Pong{.id = p.id});
+    }
     void on(Link&, const Pong&) {}
 
     // x-hand-place (keep_wire.hpp)
@@ -1531,18 +1541,22 @@ struct Keeper::Impl final : Relay::Host {
         if (changed || tabs.size() != before) announce();
     }
 
+    /// A handed-off tab's program: nobody here reads its EOF, so ask.
+    bool handed_ended(Tab& t) {
+        if (!t.alive || !t.pty) return false;
+        const int c = t.pty->reap();
+        if (c < 0) return false;
+        t.alive = false;
+        t.reaped = true;
+        t.code = c;
+        t.dying_since = Clock::now();
+        return true;
+    }
+
     void probe() {
         for (Tab& t : tabs) {
             if (!t.alive || !t.pty || !t.place.empty()) continue;   // a place's tab: its place says (relay_meta)
-            if (t.handed) {   // nobody here reads its EOF: ask whether it is still there
-                if (const int c = t.pty->reap(); c >= 0) {
-                    t.alive = false;
-                    t.reaped = true;
-                    t.code = c;
-                    t.dying_since = Clock::now();
-                    continue;
-                }
-            }
+            if (t.handed && handed_ended(t)) continue;
             check_mode(t);   // a mode set with nothing printed (a password read after its prompt)
             const pid_t pg = pty_foreground(t.pty->fd());
             std::string name = pg > 0 ? proc_name(pg) : std::string{};

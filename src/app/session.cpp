@@ -394,7 +394,9 @@ App::Cmd App::update(Model& m, Output o) {
             notes = feed_background(m, *i, bg, o.bytes);
             due = frame_due(bg, opened);
         } else if (Session* held = closed_session(m, o.sid)) {   // closed a moment ago: its screen keeps up, for an undo
-            (void)held->term->feed(o.bytes, m.wall_ms);
+            const Effects fx = held->term->feed(o.bytes, m.wall_ms);
+            if (fx.title_set) held->title = fx.title.empty() ? "hand" : fx.title;
+            if (!fx.reply.empty() && held->pty) notes = Cmd::run(fx::pty_write, held->pty.share(), fx.reply, held->sid);   // its program asked: it may be waiting
             held->bytes += o.bytes.size();
             held->grid_key = 0;
         }
@@ -509,6 +511,18 @@ App::Cmd App::update(Model& m, FrameDue d) {
     return {};
 }
 
+App::Cmd App::update(Model& m, PtyWaits w) {
+    Session* se = m.session(w.sid);
+    if (se == nullptr) se = closed_session(m, w.sid);
+    if (se == nullptr) return {};
+    if (w.due) {
+        se->flush_due = false;
+        return se->pty ? Cmd::run(fx::pty_flush, se->pty.share(), w.sid) : Cmd{};
+    }
+    if (std::exchange(se->flush_due, true)) return {};
+    return Cmd::after(std::chrono::milliseconds(20), Msg{PtyWaits{w.sid, true}});
+}
+
 App::Cmd App::update(Model& m, Exited e) {
     // ssh's own failure (255: refused, timed out, the link died) on a tab hand
     // connected: keep it and its scrollback, reconnect on a schedule. A
@@ -538,10 +552,19 @@ App::Cmd App::update(Model& m, Exited e) {
     if (e.sid == kNoSession) return update(m, CloseTab{TabIndex{m.active()}, Confirm::given, true});
     // the shell left: nothing to ask. A pane of a split tab closes alone.
     if (m.tab_of(e.sid)) return update(m, ClosePane{e.sid, Confirm::given, true});
-    // a tab closed a moment ago, held for an undo, ended by itself: nothing to bring back
-    for (const Model::ClosedTab& ct : m.closed)
-        if (ct.tab.sid == e.sid) return Cmd::batch(end_closed(m, ct.serial));
-    return {};
+    // a tab closed a moment ago, held for an undo, ended by itself: nothing to
+    // bring back -- of a split one, the panes whose programs still run
+    Session* held = closed_session(m, e.sid);
+    if (held == nullptr) return {};
+    Cmd teardown;
+    if (held->pty) teardown = Cmd::run(fx::pty_release, std::exchange(held->pty, PtyRef{}).share());
+    for (Model::ClosedTab& ct : m.closed) {
+        if (ct.tab.sid != e.sid && std::ranges::none_of(ct.tab.panes, [&](const Session& p) { return p.sid == e.sid; })) continue;
+        ct.ended.push_back(e.sid);
+        if (ct.ended.size() > ct.tab.panes.size()) (void)end_closed(m, ct.serial);   // every one: no pty left to end
+        break;
+    }
+    return teardown;
 }
 
 // ── the seam ──────────────────────────────────────────────────────────────────
@@ -655,7 +678,7 @@ App::Cmd App::drain(Model& m) {
                 // it started at the size of the pane before
                 cmds.push_back(Cmd::run(fx::pty_resize, se.pty.share(), se.pty_cols, se.pty_rows,
                                         static_cast<int>(static_cast<float>(se.pty_cols) * m.metrics.cell_w),
-                                        static_cast<int>(static_cast<float>(se.pty_rows) * m.metrics.cell_h)));
+                                        static_cast<int>(static_cast<float>(se.pty_rows) * m.metrics.cell_h), se.sid));
                 cmds.push_back(probe_soon(m));
             } else {
                 cmds.push_back(Cmd::task(fx::spawn, se.sid, *l));
@@ -696,21 +719,22 @@ App::Cmd App::drain(Model& m) {
                 se.pty_rows = se.term->rows();
                 cmds.push_back(Cmd::run(fx::pty_resize, se.pty.share(), se.pty_cols, se.pty_rows,
                                         static_cast<int>(static_cast<float>(se.pty_cols) * m.metrics.cell_w),
-                                        static_cast<int>(static_cast<float>(se.pty_rows) * m.metrics.cell_h)));
+                                        static_cast<int>(static_cast<float>(se.pty_rows) * m.metrics.cell_h), se.sid));
             } else if (!m.resize_due) {
                 m.resize_due = true;
                 cmds.push_back(Cmd::after(std::chrono::duration_cast<std::chrono::milliseconds>(settle - held) + std::chrono::milliseconds(1),
                                           Msg{ResizeSettle{}}));
             }
         }
-        if (!se.input.empty()) cmds.push_back(Cmd::run(fx::pty_write, se.pty.share(), std::exchange(se.input, {})));
+        if (!se.input.empty()) cmds.push_back(Cmd::run(fx::pty_write, se.pty.share(), std::exchange(se.input, {}), se.sid));
     });
     return Cmd::batch(std::move(cmds));
 }
 
 App::Cmd App::update(Model& m, Spawned s) {
     Session* found = m.session(s.sid);
-    if (!found) return {};   // closed while it started (its pty dies with this message)
+    if (!found) found = closed_session(m, s.sid);   // closed while it started, held for an undo
+    if (!found) return s.pty ? Cmd::run(fx::pty_release, std::move(*s.pty)) : Cmd{};   // ...or gone: ended, not left in the keeper
     Session& se = *found;
     se.starting = false;
     if (!s.pty) {
@@ -935,10 +959,15 @@ App::Cmd App::update(Model& m, Second) {
         std::string blob = window_layout(m);
         if (blob != m.layout_saved && blob.find("k:") != std::string::npos) {
             m.layout_saved = blob;
-            cmds.push_back(Cmd::run(fx::save_layout, m.env.keep_address, std::move(blob)));
+            cmds.push_back(Cmd::task(fx::save_layout_live, m.env.keep_address, std::move(blob)));
         }
     }
     return Cmd::batch(std::move(cmds));
+}
+
+App::Cmd App::update(Model& m, LayoutUnsaved) {
+    m.layout_saved.clear();   // sent again with the next Second
+    return {};
 }
 
 bool detail::blink_resting(const Model& m) {

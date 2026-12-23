@@ -7,6 +7,7 @@
 #include <hand/core/shell.hpp>
 
 #include <mayag/widget/term_dialog.hpp>
+#include <mayag/widget/terminal/overlays.hpp>
 #include <mayag/widget/toast.hpp>
 
 #include <algorithm>
@@ -33,7 +34,12 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
         for (const Session& p : ct.tab.panes)
             if (p.pty) s.push_back(Sub::stream("pty." + std::to_string(p.sid.get()), fx::read_pty, p.pty.share(), p.sid));
     }
-    if (m.tab_count() > 1 || !m.tab().panes.empty()) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));   // activity sparklines; the layout kept
+    // activity sparklines; the layout kept; a sticky command's clock; and a
+    // kept tab's screen, until the keeper has it (one resting tab: no timer)
+    bool second = m.tab_count() > 1 || !m.tab().panes.empty();
+    if (const auto st = sticky_of(m); st && st->ran && !st->finished) second = true;
+    m.each_session([&](const Session& se) { second = second || (se.pty && se.kept && se.bytes != se.kept_saved); });
+    if (second) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));
     // colors.pair: the desktop's light / dark, watched only while there is a pair to switch to
     if (m.cfg.scheme_pair >= 0 && m.env.watch_desktop) s.push_back(Sub::stream("desktop", fx::watch_desktop));
     // a dropped ssh tab reconnects by itself, on a schedule (the card counts down)
@@ -94,7 +100,7 @@ std::string frames_wanted_by(const Model& m) {
         {"tab numbers", m.strip.show_numbers},
         {"scroll glide", m.tab().scroll_d != m.tab().scroll_goal},
         {"output glide", m.tab().out_shift != 0.0f},
-        {"bell", m.tab().bell_at >= 0.0 && m.time - m.tab().bell_at < (m.cfg.bell_shake ? 0.4 : m.cfg.visual_bell ? 0.2 : 0.0)},
+        {"bell", m.tab().bell_at >= 0.0 && m.time - m.tab().bell_at < (m.cfg.bell_shake ? static_cast<double>(kBellShake) : m.cfg.visual_bell ? 0.2 : 0.0)},
         {"blink fade", m.cfg.blink_style == BlinkStyle::fade && m.tab().cur_a != (cursor_lit(m) ? 1.0f : 0.0f)},
         {"edge scroll", m.tab().selecting && m.tab().sel_edge != 0.0f},
         {"minimap", m.minimap.width != mm_goal(m)},
@@ -117,8 +123,6 @@ std::string frames_wanted_by(const Model& m) {
 App::Sub App::subscribe(const Model& m) {
     std::vector<Sub> s;
     subscribe_rest(m, s);
-    if (const auto st = sticky_of(m); st && st->ran && !st->finished)
-        s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));
     // A blink alone needs no frame per refresh: one cell's slow fade is as
     // smooth in 33 ms steps, and at 100 Hz that is a third of the wakeups for
     // as long as the cursor blinks. Anything else moving runs on the display's clock.

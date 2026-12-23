@@ -194,9 +194,10 @@ struct SavedRTab {
     std::string title, cwd, program;
     std::uint8_t counted = 0, mine = 0;
     std::uint64_t sent = 0;
+    std::uint8_t attached = 2, far_shown = 0;   ///< 2: from a keeper that did not say
     auto fields(this auto& s) {
         return std::tie(s.local, s.remote, s.k, s.kq, s.rat, s.acked, s.fresh, s.ended, s.code, s.cols, s.rows, s.title, s.cwd, s.program,
-                        s.counted, s.mine, s.sent);
+                        s.counted, s.mine, s.sent, s.attached, s.far_shown);
     }
 };
 struct SavedPlace {
@@ -1079,7 +1080,7 @@ std::string Relay::save(std::vector<std::intptr_t>& carry) const {
             sp.tabs.push_back(SavedRTab{.local = static_cast<std::uint64_t>(t.local), .remote = t.remote, .k = t.k, .kq = t.kq,
                                         .rat = t.rat, .acked = t.acked, .fresh = t.fresh, .ended = t.ended, .code = t.code,
                                         .cols = t.cols, .rows = t.rows, .title = t.title, .cwd = t.cwd, .program = t.program,
-                                        .counted = t.counted, .mine = t.mine, .sent = t.sent});
+                                        .counted = t.counted, .mine = t.mine, .sent = t.sent, .attached = t.attached, .far_shown = t.far_shown});
             if (t.k >= 0) carry.push_back(t.k);
         }
         for (const auto& [req, w] : p.opens) sp.opens.emplace_back(req, (w.link << 32) | w.req);
@@ -1160,8 +1161,9 @@ bool Relay::restore(std::string_view blob, std::string* why) {
             t.kq = std::move(st.kq);
             t.rat = st.rat;
             t.acked = st.acked;
-            t.attached = p.greeted && !st.ended;   // still shown on the link that carried over
-            t.mine = t.attached || st.mine != 0;
+            t.attached = p.greeted && !st.ended && st.attached != 0;   // still shown on the link that carried over
+            t.mine = st.mine != 0 || (st.attached == 2 && t.attached);
+            t.far_shown = st.far_shown != 0;
             t.counted = st.counted != 0;
             t.sent = st.sent;
             t.fresh = st.fresh != 0;

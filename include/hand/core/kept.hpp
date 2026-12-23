@@ -136,7 +136,10 @@ bool take_back(const std::string& address, std::uint64_t tab);
 void tee(int slot, std::string_view bytes);
 [[nodiscard]] std::uint64_t origin(int slot);
 void checkpoint(int slot, std::uint64_t at, std::string pack);
-void resize(int slot, int cols, int rows, int px_w, int px_h);
+/// False: the keeper is gone, nobody was told.
+[[nodiscard]] bool resize(int slot, int cols, int rows, int px_w, int px_h);
+/// What is queued for the keeper, as far as its socket takes it now. False: some still waits.
+bool flush(int slot);
 /// Wait until the keeper has taken all that is queued for it. A checkpoint is
 /// megabytes, a socket holds a fraction of one: the rest, left for the next
 /// post, held up every size behind it (a tab stayed at its old width for

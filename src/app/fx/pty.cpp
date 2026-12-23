@@ -3,6 +3,7 @@
 
 #include "fx.hpp"
 
+#include <hand/core/ipc.hpp>
 #include <hand/core/platform.hpp>
 #include <hand/core/keep.hpp>
 #include <hand/core/kept.hpp>
@@ -134,12 +135,20 @@ void warm(Sink out, Launch l) {
     out.send(std::move(s));
 }
 
-void pty_write(mayag::CoOwned<Pty> pty, std::string bytes) { pty->write(bytes); }
+std::optional<App::Msg> pty_flush(mayag::CoOwned<Pty> pty, SessionId sid) {
+    if (pty->flush()) return std::nullopt;
+    return App::Msg{App::PtyWaits{sid}};
+}
+std::optional<App::Msg> pty_write(mayag::CoOwned<Pty> pty, std::string bytes, SessionId sid) {
+    pty->write(bytes);
+    return pty_flush(std::move(pty), sid);
+}
 void pty_release(mayag::CoOwned<Pty> pty) { pty->end(); }   // closed, not detached; the parameter's destructor is the work
 void pty_let_go(mayag::CoOwned<Pty>) {}   // put away, not closed: the destructor detaches and the program stays in the keeper
 void pty_claim(mayag::CoOwned<Pty> pty) { pty->claim(); }
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) { pty->checkpoint(at, std::move(pack)); }
 void pty_checkpoint_live(Sink, mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) {
+    pty->drain();   // the one before it: behind a backlog this would be skipped (kept::checkpoint)
     pty->checkpoint(at, std::move(pack));
     pty->drain();
 }
@@ -159,11 +168,14 @@ void kept_tabs(Sink out, std::string address, std::string place) {
 }
 
 void save_layout(std::string address, std::string blob) { (void)kept::save_layout(address, std::string{kLayoutWho}, blob); }
+void save_layout_live(Sink out, std::string address, std::string blob) {
+    if (!kept::save_layout(address, std::string{kLayoutWho}, blob)) out.send(App::LayoutUnsaved{});
+}
 
 void away_check(Sink out, msg::KeptTab t) {
     // just put away, it may still be ours a moment (the pty's detach is on its
     // way on the world lane): an undo pressed at once waits for it, ~1 s at most
-    bool alive = false;
+    bool alive = false, silent = false;
     for (int tries = 0; tries < 50 && !alive; ++tries) {
         bool there = false;
         for (const kept::Row& r : kept::list(t.address))
@@ -172,14 +184,19 @@ void away_check(Sink out, msg::KeptTab t) {
                 alive = !r.shown;
                 if (!r.title.empty()) t.title = r.title;
             }
-        if (!there) break;   // ended
+        if (!there) {   // ended -- or the keeper is too busy to say
+            const std::string at = t.address.empty() ? ipc::keep_address() : t.address;
+            silent = ipc::Conn::connect(at).ok() && !keep::status(at);
+            break;
+        }
         if (!alive) std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    out.send(App::AwayBack{.tab = std::move(t), .alive = alive});
+    out.send(App::AwayBack{.tab = std::move(t), .alive = alive, .silent = silent});
 }
 
-void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h) {
+std::optional<App::Msg> pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h, SessionId sid) {
     pty->resize(cols, rows, px_w, px_h);
+    return pty_flush(std::move(pty), sid);
 }
 
 std::optional<App::Msg> probe(std::vector<ProbeTab> tabs) {

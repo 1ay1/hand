@@ -725,9 +725,13 @@ void Pty::write(std::string_view bytes) const {
     }
 }
 
+bool Pty::flush() const {
+    return kept < 0 || kept::flush(kept);   // (input: conhost reads its pipe whatever the program does)
+}
+
 void Pty::resize(int cols, int rows, int /*px_w*/, int /*px_h*/) const {
     if (kept >= 0) {   // the keeper owns the pseudoconsole (and keeps its own record of the size)
-        kept::resize(kept, cols, rows, 0, 0);
+        (void)kept::resize(kept, cols, rows, 0, 0);
         return;
     }
     std::lock_guard lk{g_mu};   // the table is shared with tasks starting other tabs

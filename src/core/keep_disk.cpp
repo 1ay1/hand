@@ -77,9 +77,13 @@ bool put(const std::string& folder, const std::string& name, const std::string& 
         (void)::unlink(tmp.c_str());
         return false;
     }
-    // on disk before it replaces the old one: a power cut keeps one whole state
-    (void)::fsync(fd);
-    ::close(fd);
+    // on disk before it replaces the old one: a power cut keeps one whole
+    // state, and a write that failed late (no space, a bad disk) the old one
+    const bool synced = ::fsync(fd) == 0 || errno == EINVAL || errno == ENOTSUP;   // (a filesystem without it)
+    if (::close(fd) != 0 || !synced) {
+        (void)::unlink(tmp.c_str());
+        return false;
+    }
 #endif
     fs::rename(tmp, dst, ec);
     if (ec) {

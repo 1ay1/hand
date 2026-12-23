@@ -57,11 +57,11 @@ bool send(ipc::Conn& c, const M& m) { return c.send_all(thp::encode(m)); }
 /// From the world lane (resize, checkpoint, claim): queue it and push what
 /// the socket takes NOW. Never a wait -- a keeper that is busy (or mid
 /// upgrade, or gone) must not freeze the window; what is queued goes with
-/// drain() (a checkpoint's task), the next post, or release().
+/// drain() (a checkpoint's task), flush() (asked again until it is out), or release().
+/// False: the keeper is gone.
 template <class M>
-void post(ipc::Conn& c, const M& m) {
-    (void)c.flush();
-    (void)c.send(thp::encode(m));
+bool post(ipc::Conn& c, const M& m) {
+    return c.flush() && c.send(thp::encode(m));
 }
 
 /// A checkpoint is a whole screen: while one is still queued, a newer one
@@ -358,14 +358,21 @@ void checkpoint(int slot, std::uint64_t at, std::string pack) {
     if (s == nullptr) return;
     (void)s->conn.flush();
     if (s->conn.queued() > kCheckpointBacklog) return;
-    post(s->conn, thp::Checkpoint{.tab = s->tab, .at = at, .format = std::string{kPack}, .data = {std::move(pack)}});
+    (void)post(s->conn, thp::Checkpoint{.tab = s->tab, .at = at, .format = std::string{kPack}, .data = {std::move(pack)}});
 }
 
-void resize(int slot, int cols, int rows, int px_w, int px_h) {
+bool resize(int slot, int cols, int rows, int px_w, int px_h) {
     std::lock_guard lk{g_mu};
-    if (Slot* s = slot_of(slot))
-        post(s->conn, thp::Size{.tab = s->tab, .cols = static_cast<std::uint16_t>(cols), .rows = static_cast<std::uint16_t>(rows),
-                                .px_w = static_cast<std::uint16_t>(px_w), .px_h = static_cast<std::uint16_t>(px_h)});
+    Slot* s = slot_of(slot);
+    return s != nullptr &&
+           post(s->conn, thp::Size{.tab = s->tab, .cols = static_cast<std::uint16_t>(cols), .rows = static_cast<std::uint16_t>(rows),
+                                   .px_w = static_cast<std::uint16_t>(px_w), .px_h = static_cast<std::uint16_t>(px_h)});
+}
+
+bool flush(int slot) {
+    std::lock_guard lk{g_mu};
+    Slot* s = slot_of(slot);
+    return s == nullptr || s->conn.queued() == 0 || !s->conn.flush() || s->conn.queued() == 0;   // (gone: nothing will ever go)
 }
 
 void drain(int slot) {
@@ -397,7 +404,7 @@ void end(int slot) {
 
 void claim(int slot) {
     std::lock_guard lk{g_mu};
-    if (Slot* s = slot_of(slot)) post(s->conn, thp::Claim{.tab = s->tab});
+    if (Slot* s = slot_of(slot)) (void)post(s->conn, thp::Claim{.tab = s->tab});
 }
 
 int code(int slot) {
@@ -405,11 +412,14 @@ int code(int slot) {
     Slot* s = slot_of(slot);
     if (s == nullptr) return 0;
     if (s->code >= 0) return s->code;
-    (void)s->conn.flush();
+    // it looks at its children once a second: a ping has it look now (keep.cpp)
+    if (s->conn.queued() == 0) (void)post(s->conn, thp::Ping{});
     std::string buf;
-    if (s->conn.read(buf) > 0) s->in.feed(buf);
+    const int got = s->conn.read(buf);
+    if (got > 0) s->in.feed(buf);
     while (auto m = s->in.next())
         if (const auto* e = std::get_if<thp::Ended>(&*m); e && e->tab == s->tab) s->code = std::max(e->code, 0);
+    if (got < 0 && s->code < 0) s->code = 0;   // the keeper is gone: nobody will ever say
     return s->code;
 }
 

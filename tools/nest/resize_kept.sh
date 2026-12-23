@@ -26,11 +26,11 @@ n=0; while [ ! -e "$T/ready" ] && [ $n -lt 100 ]; do n=$((n+1)); nap 0.1; done
 # goes to this session's compositor by name, never to the user's.
 case "$XDG_RUNTIME_DIR" in /tmp/hand-nest/*) ;; *) echo "not in the nested session"; exit 1 ;; esac
 tabs() { "$bin" keep --status 2>/dev/null | sed -n 's/^tabs *//p' | grep . || echo 0; }
-n=0; while [ "$(tabs)" -lt 2 ] && [ $n -lt 50 ]; do   # again: a key before the window has the focus goes nowhere
-  [ $((n % 10)) = 0 ] && wtype -M ctrl -M shift -k t -m shift -m ctrl
-  n=$((n+1)); nap 0.1
-done
-[ $n -lt 50 ] || { echo "  FAIL  the second tab did not open"; bad=1; }
+# one wtype, and it waits: headless sway passes on only the first one's keys,
+# and the window needs a moment to bind a keyboard that has just appeared
+wtype -s 700 -M ctrl -M shift -k t -m shift -m ctrl
+n=0; while [ "$(tabs)" -lt 2 ] && [ $n -lt 100 ]; do n=$((n+1)); nap 0.1; done
+[ $n -lt 100 ] || { echo "  FAIL  the second tab did not open"; bad=1; }
 for w in 3400 1700 2600; do
   nap 2.5   # output rests: the checkpoint goes
   was=$(cat "$T/size"); swaymsg -q output HEADLESS-1 resolution ${w}x1366

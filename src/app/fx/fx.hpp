@@ -35,7 +35,10 @@ void spawn(Sink out, SessionId sid, Launch l);
 /// Start a spare shell for the next launch of `l` (Model::spare) and say so
 /// (SpareReady). A Cmd::task, as spawn.
 void warm(Sink out, Launch l);
-void pty_write(mayag::CoOwned<Pty> pty, std::string bytes);
+/// PtyWaits when it has not all gone yet (a busy program, a busy keeper):
+/// flushed again until it has.
+std::optional<App::Msg> pty_write(mayag::CoOwned<Pty> pty, std::string bytes, SessionId sid);
+std::optional<App::Msg> pty_flush(mayag::CoOwned<Pty> pty, SessionId sid);
 /// Let go of a closing tab's pty here, on the world lane: its teardown
 /// (closing the ConPTY, waiting on the shell) may take 250 ms.
 void pty_release(mayag::CoOwned<Pty> pty);
@@ -53,9 +56,11 @@ void pty_checkpoint_live(Sink out, mayag::CoOwned<Pty> pty, std::uint64_t at, st
 void kept_tabs(Sink out, std::string address, std::string place);
 /// The window's layout to the keeper (THP layout). A Cmd::run.
 void save_layout(std::string address, std::string blob);
+/// ...while the window goes on: LayoutUnsaved if it could not be had. A Cmd::task.
+void save_layout_live(Sink out, std::string address, std::string blob);
 /// A put-away tab, still running and free? As AwayBack (its title now). A Cmd::task.
 void away_check(Sink out, msg::KeptTab t);
-void pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h);
+std::optional<App::Msg> pty_resize(mayag::CoOwned<Pty> pty, int cols, int rows, int px_w, int px_h, SessionId sid);
 /// What runs in each tab now: the foreground process, (want_cwd: the shell
 /// never sent OSC 7) the shell's folder, and (watch_ssh) the destination of
 /// an `ssh ...` running there -- `launched` when ssh IS the tab's program

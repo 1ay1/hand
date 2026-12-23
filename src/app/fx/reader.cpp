@@ -98,7 +98,9 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
                 continue;
             }
             int code = -1;
-            for (int i = 0; i < 20 && code < 0; ++i) {   // bounded: ≤ ~200 ms
+            // bounded: ~200 ms, and on a kept tab ~1.5 s: the keeper reaped it,
+            // and an older one looks only once a second
+            for (int i = 0; i < (kept ? 150 : 20) && code < 0 && !st.stop_requested(); ++i) {
                 code = pty->reap();
                 if (code < 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
@@ -124,6 +126,7 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
         quiet = false;
         if (r.error) { alive = false; continue; }
         if (r.woke) credit->settle();
+        (void)pty->flush();   // (what is left goes by itself, fx::pty_write: a quiet reader sleeps)
         if (room && r.data) {
             compact();
             const std::size_t was = buf.size();

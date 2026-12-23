@@ -81,7 +81,10 @@ struct ResizeSettle {};                                            ///< a grid s
 /// A tab's program opened a synchronized frame (DEC 2026) a while ago and has
 /// not closed it: stop holding the last whole frame, draw what is there.
 struct FrameDue { SessionId sid = kNoSession; std::uint64_t serial = 0; };
-using ShellMsg = std::variant<Output, Exited, Spawned, SpareReady, KeptTabs, Probe, Probed, ResizeSettle, FrameDue>;
+/// Input (or a size for the keeper) is still waiting to go: the pty is flushed
+/// again in a moment (`due`: now). One such timer a session.
+struct PtyWaits { SessionId sid = kNoSession; bool due = false; };
+using ShellMsg = std::variant<Output, Exited, Spawned, SpareReady, KeptTabs, Probe, Probed, ResizeSettle, FrameDue, PtyWaits>;
 
 // ── tabs ───────────────────────────────────────────────────────────────────
 struct NewTab {};
@@ -104,9 +107,12 @@ struct PutAway { SessionId sid = kNoSession; };
 /// A put-away tab back into the window (Model::away): the menu, ctrl+shift+r.
 struct BringBack { std::uint64_t serial = 0; };
 /// ...the keeper said whether it still runs, free (fx::away_check).
-struct AwayBack { KeptTab tab; bool alive = false; };
+/// `silent`: the keeper is there but did not answer.
+struct AwayBack { KeptTab tab; bool alive = false; bool silent = false; };
+/// The window's layout did not reach the keeper (fx::save_layout_live).
+struct LayoutUnsaved {};
 using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, TabPress, TabDrag, TabDragAt, TabRelease, UndoClose, ClosedDue,
-                            PutAway, BringBack, AwayBack>;
+                            PutAway, BringBack, AwayBack, LayoutUnsaved>;
 
 // ── panes: a tab split into several shells ──────────────────────────────────────────────────────
 using Dir = hand::Dir;

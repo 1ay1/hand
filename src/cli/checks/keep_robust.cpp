@@ -45,6 +45,7 @@
 #if !MAYAG_OS_WINDOWS
 #include <cerrno>
 #include <csignal>
+#include <sys/ioctl.h>
 #include <sys/types.h>
 #endif
 
@@ -461,6 +462,60 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         w.send(thp::End{.tab = t});
         (void)until(w, [&] { return w.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);
         fs::remove_all(dir, ec);
+    }
+    // ── a window's own pty: how the program ended, input it is slow to take, no keeper ──
+    {
+        const std::string addr = address("end");
+        std::string why;
+        auto h = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "/bin/sh", .args = {"-c", "exit 7"}}, kept::Want{.address = addr}, &why);
+        int code = -1;
+        double ms = 0;
+        if (h) {
+            Pty p{h->pty};
+            std::string out = p.prelude();
+            (void)read_until(p, out, "(it never prints this)");   // until its EOF
+            const auto t0 = Clock::now();
+            while (code < 0 && ms < 3000) {
+                code = p.reap();
+                if (code < 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+            }
+        }
+        ok(code == 7 && ms < 500, "keep: a kept program's exit status reaches the window, at once");
+        if (code != 7 || ms >= 500) std::printf("    (code %d after %.0f ms; %s)\n", code, ms, why.c_str());
+    }
+    {   // a paste into a program that is busy: it waits, whole and in order, and holds nobody up
+        Pty p{PtySpec{.cols = 80, .rows = 24, .shell = "/bin/sh", .args = {"-c", "stty raw -echo; echo ready; sleep 1; head -c 300005 | tail -c 5; echo; echo over"}}};
+        std::string out;
+        (void)read_until(p, out, "ready");
+        const auto t0 = Clock::now();
+        p.write(std::string(300000, 'x'));
+        p.write("12345");
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        while (out.find("over") == std::string::npos && Clock::now() - t0 < std::chrono::seconds(8)) {   // (as fx/reader.cpp)
+            (void)p.flush();
+            if (!pty_read(p.fd(), out, 20)) break;
+        }
+        const bool whole = out.find("12345") != std::string::npos;
+        ok(whole && ms < 500, "pty: a big paste into a busy program waits for it, whole, and the window does not");
+        if (!whole || ms >= 500) std::printf("    (%.0f ms; \"%s\")\n", ms, out.substr(0, 200).c_str());
+    }
+    {   // the keeper killed under a window: its program runs on, and still hears a resize
+        const std::string addr = address("gone");
+        std::string why;
+        auto h = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = addr}, &why);
+        const auto st = keep::status(addr);
+        winsize ws{};
+        if (h && st && st->pid > 1) {
+            Pty p{h->pty};
+            (void)::kill(static_cast<::pid_t>(st->pid), SIGKILL);
+            for (int i = 0; i < 200 && ws.ws_col != 132; ++i) {
+                p.resize(132, 43);
+                (void)::ioctl(p.fd(), TIOCGWINSZ, &ws);
+                if (ws.ws_col != 132) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        ok(ws.ws_col == 132 && ws.ws_row == 43, "keep: with the keeper gone, the window sizes the program's pty itself");
     }
 #endif
 }

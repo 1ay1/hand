@@ -151,7 +151,9 @@ void caches_exact([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
                 rt.window().resize(Vec2{size0.x * (0.55f + 0.45f * static_cast<float>(rnd() % 100) / 100.0f), size0.y}, rt.window().dpi_scale());
             if (step % 13 == 7)   // a wheel notch into history and back out later
                 rt.window().scroll(Vec2{size0.x * 0.4f, size0.y * 0.5f}, Vec2{0.0f, (rnd() % 2 ? 1.0f : -1.0f) * 3.0f * rt.model().metrics.cell_h});
-            // settle: animations (a glide, the size HUD's fade) finish first
+            // settle: animations (a glide, the size HUD's fade) finish first; its
+            // 0.8 s is the wall clock's, and could end between the two frames
+            rt.send(App::Msg{App::HudExpired{rt.model().hud_serial}});
             std::vector<std::uint8_t> cached;
             for (int t = 0; t < 40; ++t) {
                 rt.tick();

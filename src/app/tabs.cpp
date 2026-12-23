@@ -66,7 +66,8 @@ App::Cmd App::update(Model& m, CloseTab c) {
     const bool closing_settings = m.at(i).settings;
     const SessionId gone = m.at(i).sid;
     std::vector<Cmd> teardown;
-    if (!c.ended && !m.at(i).page() && m.at(i).pty) {
+    const bool runs = m.at(i).pty || std::ranges::any_of(m.at(i).panes, [](const Session& p) { return static_cast<bool>(p.pty); });
+    if (!c.ended && !m.at(i).page() && runs) {
         // a shell: not ended yet. It is held a moment, still running, and
         // Undo (the toast, ctrl+shift+r) puts it back exactly as it was --
         // a kept tab's program, a remote shell's, a build half done
@@ -131,9 +132,12 @@ App::Cmd App::update(Model& m, UndoClose) {
     activate(m, at);
     m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
     m.ssh.manager.open = m.tab().hosts;
-    fit(m);
     if (m.toast.card && m.toast.card->action == "undo") m.toast.card.reset();   // done: the offer goes
-    return SetTitle{m.tab().title};
+    std::vector<Cmd> out;
+    for (const SessionId sid : ct.ended) out.push_back(update(m, ClosePane{sid, Confirm::given, true}));   // its program left meanwhile
+    fit(m);
+    out.push_back(SetTitle{m.tab().title});
+    return Cmd::batch(std::move(out));
 }
 
 App::Cmd App::update(Model& m, ClosedDue d) { return Cmd::batch(end_closed(m, d.serial)); }
@@ -202,6 +206,13 @@ App::Cmd App::update(Model& m, BringBack b) {
 }
 
 App::Cmd App::update(Model& m, AwayBack a) {
+    if (a.silent) {   // it may well run on: the offer stays
+        m.away.push_back(Model::AwayTab{.id = a.tab.id, .address = a.tab.address, .title = a.tab.title, .place = a.tab.place, .serial = ++m.closed_serial});
+        m.toast.card = Toast{.title = "the keeper is not answering", .body = "the tab is still put away: try again in a moment",
+                             .kind = Toast::Kind::warning, .action = "bring back"};
+        ++m.toast.serial;
+        return {};
+    }
     if (!a.alive) {   // it ended while away (exit, the host rebooted), or another window took it
         m.toast.card = Toast{.title = (a.tab.title.empty() ? std::string{"the tab"} : a.tab.title) + " is not there any more",
                              .body = "it ended while put away, or another window has it", .kind = Toast::Kind::info};

@@ -580,6 +580,51 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});   // the moment passes
         ok(rt.model().closed.empty() && pump_until(5000, [&] { return kept::list(addr4).empty(); }),
            "keep: ...once its moment passes, its program ends (closing is not detaching)");
+        {   // a split tab, closed and brought back: every pane counts, not only the focused one
+            const auto split = [&] {
+                rt.send(A::Msg{A::NewTab{}});
+                (void)pump_until(10000, [&] { return static_cast<bool>(rt.model().tab().pty); });
+                rt.send(A::Msg{A::SplitPane{}});
+            };
+            const auto close = [&] { rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}}); };
+            const auto both = [&] { const auto& t = rt.model().tab(); return t.pty && t.panes.size() == 1 && t.panes.front().pty; };
+            split();
+            close();   // the new pane's shell may still be starting
+            (void)pump_until(10000, [&] {
+                const auto& c = rt.model().closed;
+                return c.empty() || (c.back().tab.pty && c.back().tab.panes.front().pty);
+            });
+            rt.send(A::Msg{A::UndoClose{}});
+            ok(pump_until(10000, both), "panes: a split tab closed while a pane was starting comes back with a shell in each");
+            const hand::SessionId other = rt.model().tab().panes.empty() ? hand::kNoSession : rt.model().tab().panes.front().sid;
+            close();
+            rt.send(A::Msg{A::Exited{0, other}});
+            const bool held = rt.model().closed.size() == 1;
+            rt.send(A::Msg{A::UndoClose{}});
+            ok(held && rt.model().closed.empty() && rt.model().tab().panes.empty() && rt.model().tab().pty,
+               "panes: ...one whose program left meanwhile does not come back, the other does");
+            rt.send(A::Msg{A::SplitPane{}});
+            (void)pump_until(10000, both);
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().pty->end(); mm.tab().pty.reset(); }}});   // (a dropped ssh pane, in front)
+            close();
+            ok(rt.model().closed.size() == 1, "panes: ...a pane without a program in front does not end the others with no undo");
+            rt.send(A::Msg{A::ClosedDue{0}});
+            (void)pump_until(5000, [&] { return kept::list(addr4).empty(); });
+        }
+        if (std::filesystem::exists("/bin/sh")) {   // a big paste while the program is busy and silent (its reader asleep)
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) {
+                mm.cfg.shell_cli = "/bin/sh";
+                mm.cfg.shell_args = {"-c", "stty raw -echo; echo ready; sleep 1; head -c 300005 | tail -c 5; echo; echo over; sleep 600"};
+            }}});
+            rt.send(A::Msg{A::NewTab{}});
+            (void)pump_until(10000, [&] { return text().find("ready") != std::string::npos; });
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += std::string(300000, 'x') + "12345"; }}});
+            ok(pump_until(10000, [&] { return text().find("over") != std::string::npos; }) && text().find("12345") != std::string::npos,
+               "keep: a big paste into a busy, silent program reaches it whole once it reads");
+            rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+            rt.send(A::Msg{A::ClosedDue{0}});
+            (void)pump_until(5000, [&] { return kept::list(addr4).empty(); });
+        }
         if (std::filesystem::exists("/bin/sh")) {   // what tmux drops on attach comes back here: marks, colours, keyboard mode, pictures
             const std::string script =
                 "printf '\\033]133;A\\007$ \\033]133;B\\007make\\r\\n\\033]133;C\\007built\\r\\n\\033]133;D;2\\007"

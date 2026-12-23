@@ -59,8 +59,17 @@ void resize_fish([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check
         }
         t.resize(80, 24);
         pty.resize(80, 24);
+        const auto alike = [&](const std::vector<std::string>& v) {
+            int same = 0;
+            for (std::size_t i = 0; i < std::min(before.size(), v.size()); ++i) same += before[i] == v[i] ? 1 : 0;
+            return same >= static_cast<int>(before.size()) - 3;
+        };
         pump(700);
-        const auto after = text();
+        auto after = text();
+        for (int i = 0; i < 40 && !alike(after); ++i) {   // a busy machine: fish repaints when it gets to it
+            pump(100);
+            after = text();
+        }
         // what counts: the 12 numbers once each, ONE prompt, and no blank gap
         // between content (empty screen below the prompt is just screen)
         const auto audit = [](const std::vector<std::string>& v, int& nums, int& prompts, int& gap) {
@@ -92,12 +101,10 @@ void resize_fish([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check
         if (nseq != 12 || nprompt != 1 || ngap > 2)
             for (std::size_t i = 0; i < narrow.size(); ++i) std::printf("    %2zu|%s\n", i, narrow[i].c_str());
         ok(nseq == 12 && nprompt == 1 && ngap <= 2, "squeezed narrower than the prompt and back: output intact");
-        int same = 0;
-        for (std::size_t i = 0; i < std::min(before.size(), after.size()); ++i) same += before[i] == after[i] ? 1 : 0;
-        if (same < static_cast<int>(before.size()) - 3)
+        if (!alike(after))
             for (std::size_t i = 0; i < std::min(before.size(), after.size()); ++i)
                 if (before[i] != after[i]) std::printf("    %2zu before|%s\n       after |%s\n", i, before[i].c_str(), after[i].c_str());
-        ok(same >= static_cast<int>(before.size()) - 3, "back at the same size, the screen reads the same");
+        ok(alike(after), "back at the same size, the screen reads the same");
         int marks = 0;
         for (const auto& c : t.commands()) marks += c.ran && c.prompt_row >= 0 ? 1 : 0;
         ok(marks >= 1, "command marks follow the rewrap");

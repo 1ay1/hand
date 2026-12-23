@@ -55,11 +55,17 @@ struct PtyAdopt {
 
 /// A program on a pseudo-terminal, started when constructed.
 ///
+/// Input waiting for a program to read it: bytes from `at` on.
+struct PtyUnsent {
+    std::string bytes;
+    std::size_t at = 0;
+};
+
 /// Shared by the tab (writes, resizes) and its reader thread (reads, reaps)
 /// as a mayag::CoOwned<Pty>, which needs mayag::Sync -- and jaal PROVES it
 /// here, field by field, rather than taking anyone's word: the fd and pid are
-/// `const` (fixed at construction, so no thread can write them), and the one
-/// thing that changes, "the child was reaped", is a Cell. Every member
+/// `const` (fixed at construction, so no thread can write them), and what
+/// changes, "the child was reaped" and the input still waiting, is a Cell each. Every member
 /// function is a syscall the kernel makes thread-safe. (static_assert below.)
 class Pty {
     struct Started { int fd = -1; pid_t pid = -1; int kept = -1; };
@@ -88,8 +94,14 @@ class Pty {
     /// have given that number to another process.
     int reap();
 
-    /// Write all of `bytes` (retries on EINTR/EAGAIN, bounded).
+    /// Write `bytes`, in order, as fast as the program takes them. What it
+    /// does not take within ~50 ms (it is busy; a big paste) waits here and
+    /// goes with flush() -- never dropped, never a longer wait.
     void write(std::string_view bytes) const;
+    /// The input still waiting (write), and on a kept tab what is queued for
+    /// the keeper, as far as they go now; ~2 ms at most once it stalls.
+    /// False: some still waits -- whoever wrote it flushes again (fx::pty_write).
+    bool flush() const;
     /// Tell the child the new grid size (TIOCSWINSZ -> SIGWINCH;
     /// ResizePseudoConsole on Windows, where px_w/px_h are ignored).
     void resize(int cols, int rows, int px_w = 0, int px_h = 0) const;
@@ -122,6 +134,7 @@ class Pty {
     const pid_t       child = -1;
     const int         kept = -1;     ///< the keeper link's slot (core/kept.hpp); -1: our own child
     mayag::Cell<bool> reaped;        ///< the reader reaped the child
+    mutable mayag::Cell<PtyUnsent> unsent;   ///< input the program has not taken yet (write, flush)
 };
 static_assert(mayag::Sync<Pty>, "Pty must be safe to share between the tab and its reader");
 

@@ -144,27 +144,64 @@ Pty::Started Pty::start(const PtySpec& spec) {
     return {fd, pid};
 }
 
-void Pty::write(std::string_view bytes) const {
-    if (master < 0) return;
-    int stalls = 0;
-    while (!bytes.empty()) {
-        const ssize_t n = ::write(master, bytes.data(), bytes.size());
-        if (n > 0) { bytes.remove_prefix(static_cast<std::size_t>(n)); stalls = 0; continue; }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && errno == EAGAIN && ++stalls < 200) {
-            pollfd p{master, POLLOUT, 0};
-            (void)::poll(&p, 1, 10);   // bounded: at most ~2 s total
-            continue;
+namespace {
+enum class Put { all, some, none, gone };
+/// As much of the waiting input as the pty takes now. The lock is held for
+/// the (nonblocking) writes only: two writers' bytes never interleave.
+Put put_now(int pty, mayag::Cell<PtyUnsent>& cell) {
+    return cell.with([](PtyUnsent& u, int fd) {
+        bool moved = false;
+        while (u.at < u.bytes.size()) {
+            const ssize_t n = ::write(fd, u.bytes.data() + u.at, u.bytes.size() - u.at);
+            if (n > 0) { u.at += static_cast<std::size_t>(n); moved = true; continue; }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && errno == EAGAIN) {
+                if (u.at * 2 >= u.bytes.size()) { u.bytes.erase(0, u.at); u.at = 0; }
+                return moved ? Put::some : Put::none;
+            }
+            u = {};
+            return Put::gone;
         }
-        return;   // child gone or hopelessly stuck: drop, never hang the UI
+        u = {};
+        return Put::all;
+    }, pty);
+}
+constexpr std::size_t kMaxUnsent = 64u << 20;   ///< a program that never reads must not take the memory too
+}  // namespace
+
+void Pty::write(std::string_view bytes) const {
+    if (master < 0 || bytes.empty()) return;
+    unsent.with([](PtyUnsent& u, int fd, std::string more) {
+        // ctrl-C at a program that is not reading: what waits for it goes, as
+        // the tty's own queue does -- else the interrupt waits behind a paste
+        termios t{};
+        if (more == "\x03" && !u.bytes.empty() && ::tcgetattr(fd, &t) == 0 && (t.c_lflag & ISIG) != 0) u = {};
+        if (u.bytes.size() - u.at + more.size() <= kMaxUnsent) u.bytes += more;
+    }, master, std::string{bytes});
+    for (int stalls = 0; stalls < 5;) {
+        const Put p = put_now(master, unsent);
+        if (p == Put::all || p == Put::gone) return;
+        stalls = p == Put::some ? 0 : stalls + 1;
+        pollfd w{master, POLLOUT, 0};
+        (void)::poll(&w, 1, 10);
+    }
+}
+
+bool Pty::flush() const {
+    const bool told = kept < 0 || kept::flush(kept);
+    if (master < 0) return told;
+    for (;;) {
+        const Put p = put_now(master, unsent);
+        if (p == Put::all || p == Put::gone) return told;
+        pollfd w{master, POLLOUT, 0};   // it reads again: keep up with it
+        if (p == Put::none || ::poll(&w, 1, 2) <= 0) return false;
     }
 }
 
 void Pty::resize(int cols, int rows, int px_w, int px_h) const {
-    if (kept >= 0) {   // the keeper sizes it (and keeps its own record of the size)
-        kept::resize(kept, cols, rows, px_w, px_h);
-        return;
-    }
+    // the keeper sizes it (and keeps its own record of the size) -- unless it
+    // is gone: the program runs on, and the pty is ours to size
+    if (kept >= 0 && kept::resize(kept, cols, rows, px_w, px_h)) return;
     if (master < 0) return;
     winsize ws{};
     ws.ws_col = static_cast<unsigned short>(cols);

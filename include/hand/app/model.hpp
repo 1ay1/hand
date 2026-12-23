@@ -180,6 +180,7 @@ struct Model {
         Session       tab;
         std::size_t   at = 0;       ///< where it was on the strip
         std::uint64_t serial = 0;
+        std::vector<SessionId> ended{};   ///< its panes whose programs left meanwhile: they do not come back
     };
     std::vector<ClosedTab>  closed;
     std::uint64_t           closed_serial = 0;
