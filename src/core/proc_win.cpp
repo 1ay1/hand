@@ -1,6 +1,7 @@
 // hand::proc — Windows.
 
 #include <mayag/core/target.hpp>
+#include <mayag/core/scope.hpp>
 #include <hand/core/proc.hpp>
 
 #if MAYAG_OS_WINDOWS
@@ -14,7 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <thread>
+#include <utility>
 
 namespace hand::proc {
 
@@ -50,10 +51,13 @@ std::wstring quote(const std::wstring& a) {
     return q + L"\"";
 }
 
-void drain(HANDLE h, std::string* out) {
+/// All a pipe says until it ends. A helper's body: the handle as a number.
+std::string drain(std::intptr_t pipe) {
+    std::string out;
     char buf[8192];
     DWORD got = 0;
-    while (::ReadFile(h, buf, sizeof buf, &got, nullptr) && got > 0) out->append(buf, got);
+    while (::ReadFile(reinterpret_cast<HANDLE>(pipe), buf, sizeof buf, &got, nullptr) && got > 0) out.append(buf, got);
+    return out;
 }
 
 std::string exe_name_of(DWORD pid) {
@@ -95,19 +99,22 @@ Result run(const std::vector<std::string>& argv, std::string_view in, int timeou
     if (!ok) { ::CloseHandle(in_w); ::CloseHandle(out_r); ::CloseHandle(err_r); return r; }
     r.started = true;
     // both pipes drained at once, or a chatty stderr would wedge the child
-    std::thread to([&] { drain(out_r, &r.out); });
-    std::thread te([&] { drain(err_r, &r.err); });
-    if (!in.empty()) { DWORD put = 0; ::WriteFile(in_w, in.data(), static_cast<DWORD>(in.size()), &put, nullptr); }
-    ::CloseHandle(in_w);
-    if (::WaitForSingleObject(pi.hProcess, timeout_ms < 0 ? INFINITE : static_cast<DWORD>(timeout_ms)) == WAIT_TIMEOUT) {
-        r.timed_out = true;
-        ::TerminateProcess(pi.hProcess, 124);
-        ::WaitForSingleObject(pi.hProcess, 2000);
-    }
-    DWORD code = 0;
-    ::GetExitCodeProcess(pi.hProcess, &code);
-    r.code = static_cast<int>(code);
-    to.join(); te.join();
+    mayag::scope([&](mayag::Nursery& n) {
+        auto to = n.spawn([](std::intptr_t h) { return drain(h); }, reinterpret_cast<std::intptr_t>(out_r));
+        auto te = n.spawn([](std::intptr_t h) { return drain(h); }, reinterpret_cast<std::intptr_t>(err_r));
+        if (!in.empty()) { DWORD put = 0; ::WriteFile(in_w, in.data(), static_cast<DWORD>(in.size()), &put, nullptr); }
+        ::CloseHandle(in_w);
+        if (::WaitForSingleObject(pi.hProcess, timeout_ms < 0 ? INFINITE : static_cast<DWORD>(timeout_ms)) == WAIT_TIMEOUT) {
+            r.timed_out = true;
+            ::TerminateProcess(pi.hProcess, 124);
+            ::WaitForSingleObject(pi.hProcess, 2000);
+        }
+        DWORD code = 0;
+        ::GetExitCodeProcess(pi.hProcess, &code);
+        r.code = static_cast<int>(code);
+        r.out = to.join();
+        r.err = te.join();
+    });
     ::CloseHandle(out_r); ::CloseHandle(err_r);
     ::CloseHandle(pi.hThread); ::CloseHandle(pi.hProcess);
     return r;

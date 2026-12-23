@@ -8,6 +8,7 @@
 #include <hand/core/appearance.hpp>
 #include <hand/core/platform.hpp>
 
+#include <mayag/core/scope.hpp>
 #include <mayag/core/target.hpp>
 
 #include <cstdio>
@@ -24,7 +25,6 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#include <thread>
 
 namespace hand::cli::checks {
 namespace {
@@ -85,12 +85,14 @@ void portal_check(Check& ok) {
     sa.sun_family = AF_UNIX;
     std::snprintf(sa.sun_path, sizeof sa.sun_path, "%s", path.c_str());
     const bool listening = lfd >= 0 && ::bind(lfd, reinterpret_cast<const sockaddr*>(&sa), sizeof sa) == 0 && ::listen(lfd, 1) == 0;
-    std::string asked;   // what the client sent: read once the bus thread is joined
-    std::jthread bus{[&asked, lfd, listening] {
+    std::vector<Appearance> seen;
+    // `asked`: what the client sent
+    const std::string asked = mayag::scope([&](mayag::Nursery& n) {
+    auto bus = n.spawn([](int lfd, bool listening) -> std::string {
         pollfd p{lfd, POLLIN, 0};
-        if (!listening || ::poll(&p, 1, 3000) <= 0) return;
+        if (!listening || ::poll(&p, 1, 3000) <= 0) return {};
         const int fd = ::accept(lfd, nullptr, nullptr);
-        if (fd < 0) return;
+        if (fd < 0) return {};
         std::string got;
         const auto read_until = [&](std::string_view what) {
             char buf[4096];
@@ -105,7 +107,6 @@ void portal_check(Check& ok) {
         const std::string okline = "OK 0123456789abcdef0123456789abcdef\r\n";
         (void)!::write(fd, okline.data(), okline.size());
         read_until("ReadOne");
-        asked = got;
         std::string out;
         out += message(false, 2, 10, 3, "v", [](Wire& w) { w.sig("u"); w.u32(2); });   // ReadOne: prefer light
         out += changed(true, 11, "org.freedesktop.appearance", "color-scheme", 1);       // big-endian: dark
@@ -116,14 +117,15 @@ void portal_check(Check& ok) {
         pollfd q{fd, POLLIN, 0};
         (void)::poll(&q, 1, 3000);   // until the client hangs up (bounded: then the client sees the bus go)
         ::close(fd);
-    }};
-    std::vector<Appearance> seen;
+        return got;
+    }, lfd, listening);
     std::stop_source enough;
     hand::detail::watch_portal(enough.get_token(), "unix:path=" + path + ",guid=0123", [&](Appearance a) {
         seen.push_back(a);
         if (seen.size() >= 3) enough.request_stop();
     });
-    bus.join();
+    return bus.join();
+    });
     if (lfd >= 0) ::close(lfd);
     std::filesystem::remove(path);
     ok(listening && asked.find("BEGIN\r\n") != std::string::npos && asked.find("AddMatch") != std::string::npos &&

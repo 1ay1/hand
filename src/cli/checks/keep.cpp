@@ -38,7 +38,6 @@
 #include <iterator>
 #include <map>
 #include <string>
-#include <thread>
 #include <variant>
 #include <vector>
 
@@ -437,14 +436,15 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 (void)toe::term::feed_output(long_one, lines, 0);
                 std::string pack = toe::term::pack(long_one);
                 const std::size_t bytes = pack.size();
-                p.checkpoint(p.origin() + seen2.size(), std::move(pack));
+                const bool sent = p.checkpoint(p.origin() + seen2.size(), std::move(pack));
+                ok(sent, "keep: a checkpoint with nothing ahead of it is sent");
                 p.resize(131, 41, 1310, 820);
                 p.drain();   // the checkpoint's task (fx::pty_checkpoint_live)
                 bool told = false;
                 const auto by = std::chrono::steady_clock::now() + std::chrono::seconds(3);
                 while (!told && std::chrono::steady_clock::now() < by) {
                     for (const kept::Row& r : kept::list(addr3)) told = told || (r.id == id && r.cols == 131 && r.rows == 41);
-                    if (!told) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    if (!told) mayag::pause_for(std::chrono::milliseconds(5));
                 }
                 ok(told && bytes > 600'000, "keep: a resize right behind a big checkpoint reaches the program once that is drained");
                 if (!told || bytes <= 600'000) std::printf("    (told: %d; a checkpoint of %zu bytes)\n", told, bytes);
@@ -455,7 +455,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         for (int i = 0; i < 100 && !gone; ++i) {
             const auto r = kept::list(addr3);
             gone = std::ranges::none_of(r, [&](const kept::Row& x) { return x.id == id; });
-            if (!gone) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (!gone) mayag::pause_for(std::chrono::milliseconds(20));
         }
         ok(gone, "keep: closing the tab ends its program in the keeper");
         if (std::filesystem::exists("/bin/sh")) {   // a command left running when the window let go: when it ends, the keeper says so
@@ -475,7 +475,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(8);
             while (said.find("failed (3)") == std::string::npos && std::chrono::steady_clock::now() < end) {
                 said = read_file(addr3 + ".log");
-                if (said.find("failed (3)") == std::string::npos) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                if (said.find("failed (3)") == std::string::npos) mayag::pause_for(std::chrono::milliseconds(20));
             }
             ok(w.has_value() && seen2.find("started") != std::string::npos && said.find("failed (3)") != std::string::npos &&
                    said.find("build-it") != std::string::npos,

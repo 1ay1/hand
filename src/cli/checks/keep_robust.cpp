@@ -38,7 +38,6 @@
 #include <functional>
 #include <map>
 #include <string>
-#include <thread>
 #include <variant>
 #include <vector>
 
@@ -217,7 +216,7 @@ bool read_until(const Pty& p, std::string& seen, std::string_view what) {
 bool keeper_up(const std::string& addr) {
     for (int i = 0; i < 150; ++i) {
         if (ipc::Conn::connect(addr).ok()) return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        mayag::pause_for(std::chrono::milliseconds(20));
     }
     return false;
 }
@@ -396,7 +395,7 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             for (int i = 0; i < 150 && !gone; ++i) {
                 const auto rows = kept::list(addr);
                 gone = std::ranges::none_of(rows, [&](const kept::Row& r) { return r.id == h->tab; });
-                if (!gone) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                if (!gone) mayag::pause_for(std::chrono::milliseconds(20));
             }
             ok(gone, "keep/upgrade: ...and the new image ends it when its window closes it (the handoff carried over)");
         }
@@ -449,7 +448,7 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         while (Clock::now() - t0 < std::chrono::seconds(15)) {
             s1 = keep::status(addr, 500);
             if (s1 && s0 && s1->generation > s0->generation) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            mayag::pause_for(std::chrono::milliseconds(100));
         }
         w.send(thp::In{.tab = t, .data = {"rebuilt-under-it\r"}});
         ok(upd && s0 && s1 && s1->generation == s0->generation + 1 && s1->pid == s0->pid &&
@@ -477,7 +476,7 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             const auto t0 = Clock::now();
             while (code < 0 && ms < 3000) {
                 code = p.reap();
-                if (code < 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                if (code < 0) mayag::pause_for(std::chrono::milliseconds(5));
                 ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
             }
         }
@@ -512,10 +511,33 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             for (int i = 0; i < 200 && ws.ws_col != 132; ++i) {
                 p.resize(132, 43);
                 (void)::ioctl(p.fd(), TIOCGWINSZ, &ws);
-                if (ws.ws_col != 132) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                if (ws.ws_col != 132) mayag::pause_for(std::chrono::milliseconds(5));
             }
         }
         ok(ws.ws_col == 132 && ws.ws_row == 43, "keep: with the keeper gone, the window sizes the program's pty itself");
+    }
+    {   // the keeper stuck (stopped) under a window: a screen it can't take is not called saved
+        const std::string addr = address("stuck");
+        std::string why;
+        auto h = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = addr}, &why);
+        const auto st = keep::status(addr);
+        bool first = false, second = true, third = false;
+        double ms = 0;
+        if (h && st && st->pid > 1) {
+            Pty p{h->pty};
+            (void)::kill(static_cast<::pid_t>(st->pid), SIGSTOP);
+            first = p.checkpoint(p.origin(), std::string(4u << 20, 'x'));
+            const auto t0 = Clock::now();
+            p.drain(std::chrono::milliseconds(200));   // (as on quit: bounded)
+            ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+            second = p.checkpoint(p.origin(), "newer");
+            (void)::kill(static_cast<::pid_t>(st->pid), SIGCONT);
+            p.drain();
+            third = p.checkpoint(p.origin(), "newer");
+            p.end();
+        }
+        ok(first && !second && third && ms < 3000, "keep: behind a stuck keeper a screen is skipped and says so, and goes once it runs again");
+        if (!first || second || !third || ms >= 3000) std::printf("    (%d %d %d, gave up after %.0f ms; %s)\n", first, second, third, ms, why.c_str());
     }
 #endif
 }

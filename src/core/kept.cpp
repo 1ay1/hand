@@ -7,14 +7,14 @@
 #include <hand/core/keep_wire.hpp>
 #include <hand/core/ring.hpp>
 
+#include <mayag/core/sync.hpp>
+
 #include <toe/thp/thp.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <map>
 #include <memory>
-#include <mutex>
-#include <thread>
 #include <utility>
 
 namespace hand::kept {
@@ -39,17 +39,28 @@ struct Slot {
     int code = -1;
 };
 
+}  // namespace
+}  // namespace hand::kept
+
+// It owns its connection, its ring mapping and its buffers; the one unique_ptr
+// to it moves into the table on open and out of it on release.
+MAYAG_SENDABLE(hand::kept::Slot);
+
+namespace hand::kept {
+namespace {
+
 // The links by slot number. Taken on open (a spawn task), by the reader's
 // tee, and on resize / checkpoint / release (the world lane): never held
 // across a wait except the short sends below.
-std::mutex g_mu;
-std::map<int, std::unique_ptr<Slot>> g_slots;
-int g_next = 0;
-
-Slot* slot_of(int s) {
-    const auto it = g_slots.find(s);
-    return it != g_slots.end() ? it->second.get() : nullptr;
-}
+struct Links {
+    std::map<int, std::unique_ptr<Slot>> by;
+    int next = 0;
+    [[nodiscard]] Slot* of(int s) const {
+        const auto it = by.find(s);
+        return it != by.end() ? it->second.get() : nullptr;
+    }
+};
+mayag::Cell<Links> g_links;
 
 template <class M>
 bool send(ipc::Conn& c, const M& m) { return c.send_all(thp::encode(m)); }
@@ -166,9 +177,10 @@ std::optional<Taken> take(Link l, thp::TabId tab, int cols, int rows, std::uint6
     s->in = std::move(l.in);
     t.pty.handles = std::move(hs);
     t.pty.pid = static_cast<pid_t>(h->pid);
-    std::lock_guard lk{g_mu};
-    t.pty.kept = g_next++;
-    g_slots.emplace(t.pty.kept, std::move(s));
+    t.pty.kept = g_links.with([](Links& l, std::unique_ptr<Slot> made) {
+        l.by.emplace(l.next, std::move(made));
+        return l.next++;
+    }, std::move(s));
     return t;
 }
 
@@ -336,59 +348,60 @@ std::optional<std::string> places_address(const std::string& address, std::strin
 }
 
 std::string prelude(int slot) {
-    std::lock_guard lk{g_mu};
-    Slot* s = slot_of(slot);
-    return s != nullptr ? std::exchange(s->prelude, std::string{}) : std::string{};
+    return g_links.with([](Links& l, int n) {
+        Slot* s = l.of(n);
+        return s != nullptr ? std::exchange(s->prelude, std::string{}) : std::string{};
+    }, slot);
 }
 
 void tee(int slot, std::string_view bytes) {
-    std::lock_guard lk{g_mu};
-    if (Slot* s = slot_of(slot)) s->ring.append(bytes);
+    g_links.with([](Links& l, int n, std::string b) { if (Slot* s = l.of(n)) s->ring.append(b); }, slot, std::string{bytes});
 }
 
 std::uint64_t origin(int slot) {
-    std::lock_guard lk{g_mu};
-    const Slot* s = slot_of(slot);
-    return s != nullptr ? s->origin : 0;
+    return g_links.read([](const Links& l, int n) {
+        const Slot* s = l.of(n);
+        return s != nullptr ? s->origin : std::uint64_t{0};
+    }, slot);
 }
 
-void checkpoint(int slot, std::uint64_t at, std::string pack) {
-    std::lock_guard lk{g_mu};
-    Slot* s = slot_of(slot);
-    if (s == nullptr) return;
-    (void)s->conn.flush();
-    if (s->conn.queued() > kCheckpointBacklog) return;
-    (void)post(s->conn, thp::Checkpoint{.tab = s->tab, .at = at, .format = std::string{kPack}, .data = {std::move(pack)}});
+bool checkpoint(int slot, std::uint64_t at, std::string pack) {
+    return g_links.with([](Links& l, int n, std::uint64_t upto, std::string screen) {
+        Slot* s = l.of(n);
+        if (s == nullptr || !s->conn.flush()) return true;   // (gone: nobody to save it with)
+        if (s->conn.queued() > kCheckpointBacklog) return false;
+        (void)post(s->conn, thp::Checkpoint{.tab = s->tab, .at = upto, .format = std::string{kPack}, .data = {std::move(screen)}});
+        return true;
+    }, slot, at, std::move(pack));
 }
 
 bool resize(int slot, int cols, int rows, int px_w, int px_h) {
-    std::lock_guard lk{g_mu};
-    Slot* s = slot_of(slot);
-    return s != nullptr &&
-           post(s->conn, thp::Size{.tab = s->tab, .cols = static_cast<std::uint16_t>(cols), .rows = static_cast<std::uint16_t>(rows),
-                                   .px_w = static_cast<std::uint16_t>(px_w), .px_h = static_cast<std::uint16_t>(px_h)});
+    return g_links.with([](Links& l, int n, int c, int r, int w, int h) {
+        Slot* s = l.of(n);
+        return s != nullptr &&
+               post(s->conn, thp::Size{.tab = s->tab, .cols = static_cast<std::uint16_t>(c), .rows = static_cast<std::uint16_t>(r),
+                                       .px_w = static_cast<std::uint16_t>(w), .px_h = static_cast<std::uint16_t>(h)});
+    }, slot, cols, rows, px_w, px_h);
 }
 
 bool flush(int slot) {
-    std::lock_guard lk{g_mu};
-    Slot* s = slot_of(slot);
-    return s == nullptr || s->conn.queued() == 0 || !s->conn.flush() || s->conn.queued() == 0;   // (gone: nothing will ever go)
+    return g_links.with([](Links& l, int n) {
+        Slot* s = l.of(n);
+        return s == nullptr || s->conn.queued() == 0 || !s->conn.flush() || s->conn.queued() == 0;   // (gone: nothing will ever go)
+    }, slot);
 }
 
-void drain(int slot) {
+void drain(int slot, std::chrono::milliseconds patience) {
     using namespace std::chrono_literals;
     auto nap = 1ms;
     std::size_t before = 0;
     // it takes megabytes as fast as it reads them; one that takes nothing
-    // (busy, mid upgrade) is asked less often, and given up on in ~10 s
-    for (auto idle = 0ms; idle < 10s; std::this_thread::sleep_for(nap)) {
-        std::size_t left = 0;
-        {
-            std::lock_guard lk{g_mu};
-            Slot* s = slot_of(slot);
-            if (s == nullptr || !s->conn.flush()) return;
-            left = s->conn.queued();
-        }
+    // (busy, mid upgrade) is asked less often, and given up on after `patience`
+    for (auto idle = 0ms; idle < patience; mayag::pause_for(nap)) {
+        const std::size_t left = g_links.with([](Links& l, int n) {
+            Slot* s = l.of(n);
+            return s != nullptr && s->conn.flush() ? s->conn.queued() : std::size_t{0};
+        }, slot);
         if (left == 0) return;
         const bool moved = left != before;
         before = left;
@@ -398,40 +411,40 @@ void drain(int slot) {
 }
 
 void end(int slot) {
-    std::lock_guard lk{g_mu};
-    if (Slot* s = slot_of(slot)) s->ending = true;
+    g_links.with([](Links& l, int n) { if (Slot* s = l.of(n)) s->ending = true; }, slot);
 }
 
 void claim(int slot) {
-    std::lock_guard lk{g_mu};
-    if (Slot* s = slot_of(slot)) (void)post(s->conn, thp::Claim{.tab = s->tab});
+    g_links.with([](Links& l, int n) { if (Slot* s = l.of(n)) (void)post(s->conn, thp::Claim{.tab = s->tab}); }, slot);
 }
 
 int code(int slot) {
-    std::lock_guard lk{g_mu};
-    Slot* s = slot_of(slot);
-    if (s == nullptr) return 0;
-    if (s->code >= 0) return s->code;
-    // it looks at its children once a second: a ping has it look now (keep.cpp)
-    if (s->conn.queued() == 0) (void)post(s->conn, thp::Ping{});
-    std::string buf;
-    const int got = s->conn.read(buf);
-    if (got > 0) s->in.feed(buf);
-    while (auto m = s->in.next())
-        if (const auto* e = std::get_if<thp::Ended>(&*m); e && e->tab == s->tab) s->code = std::max(e->code, 0);
-    if (got < 0 && s->code < 0) s->code = 0;   // the keeper is gone: nobody will ever say
-    return s->code;
+    return g_links.with([](Links& l, int n) {
+        Slot* s = l.of(n);
+        if (s == nullptr) return 0;
+        if (s->code >= 0) return s->code;
+        // it looks at its children once a second: a ping has it look now (keep.cpp)
+        if (s->conn.queued() == 0) (void)post(s->conn, thp::Ping{});
+        std::string buf;
+        const int got = s->conn.read(buf);
+        if (got > 0) s->in.feed(buf);
+        while (auto m = s->in.next())
+            if (const auto* e = std::get_if<thp::Ended>(&*m); e && e->tab == s->tab) s->code = std::max(e->code, 0);
+        if (got < 0 && s->code < 0) s->code = 0;   // the keeper is gone: nobody will ever say
+        return s->code;
+    }, slot);
 }
 
 void release(int slot) {
-    std::unique_ptr<Slot> s;
-    {
-        std::lock_guard lk{g_mu};
-        const auto it = g_slots.find(slot);
-        if (it == g_slots.end()) return;
-        s = std::move(it->second);
-        g_slots.erase(it);
-    }
+    const auto s = g_links.with([](Links& l, int n) {
+        std::unique_ptr<Slot> out;
+        if (const auto it = l.by.find(n); it != l.by.end()) {
+            out = std::move(it->second);
+            l.by.erase(it);
+        }
+        return out;
+    }, slot);
+    if (!s) return;
     if (s->ending) (void)send(s->conn, thp::End{.tab = s->tab});
     else (void)send(s->conn, thp::Detach{.tab = s->tab});
     (void)send(s->conn, thp::Bye{});
@@ -448,11 +461,11 @@ void Pty::tee(std::string_view bytes) const {
     if (kept >= 0) kept::tee(kept, bytes);
 }
 std::uint64_t Pty::origin() const { return kept >= 0 ? kept::origin(kept) : 0; }
-void Pty::checkpoint(std::uint64_t at, std::string pack) const {
-    if (kept >= 0) kept::checkpoint(kept, at, std::move(pack));
+bool Pty::checkpoint(std::uint64_t at, std::string pack) const {
+    return kept < 0 || kept::checkpoint(kept, at, std::move(pack));
 }
-void Pty::drain() const {
-    if (kept >= 0) kept::drain(kept);
+void Pty::drain(std::chrono::milliseconds patience) const {
+    if (kept >= 0) kept::drain(kept, patience);
 }
 void Pty::end() const {
     if (kept >= 0) kept::end(kept);

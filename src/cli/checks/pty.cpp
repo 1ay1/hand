@@ -17,7 +17,6 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 namespace hand::cli::checks {
@@ -54,7 +53,7 @@ void pty([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             for (const auto& c : l.cells) red = red || (c.text == "r" && c.fg == 0xE06C75);
         ok(red, "shell output reaches the grid in the palette's red");
         int code = -1;
-        for (int i = 0; i < 40 && code < 0; ++i) { code = hand::pty_reap(pty.pid()); if (code < 0) std::this_thread::sleep_for(std::chrono::milliseconds(25)); }
+        for (int i = 0; i < 40 && code < 0; ++i) { code = hand::pty_reap(pty.pid()); if (code < 0) mayag::pause_for(std::chrono::milliseconds(25)); }
         ok(code == 7, "the exit code comes back");
     }
 #if !MAYAG_OS_WINDOWS
@@ -68,11 +67,11 @@ void pty([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         (void)::sigaction(SIGINT, &was, nullptr);
         bool stopped = false;
         if (sl.ok()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));   // sleep is up and on the tty
+            mayag::pause_for(std::chrono::milliseconds(100));   // sleep is up and on the tty
             sl.write("\x03");
             for (int i = 0; i < 40 && !stopped; ++i) {
                 stopped = hand::pty_reap(sl.pid()) >= 0;
-                if (!stopped) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                if (!stopped) mayag::pause_for(std::chrono::milliseconds(25));
             }
         }
         ok(stopped, "ctrl-C stops a child even when hand itself ignores SIGINT");
@@ -96,7 +95,7 @@ void pty([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
                 alive = lf.read(buf);
                 if (buf.size() != was) { quiet = 0; continue; }
                 if (++quiet == 20) alive = lf.rest(buf);   // 20 ms quiet: the flood is over
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                mayag::pause_for(std::chrono::milliseconds(1));
             }
         }
         const std::size_t end = buf.find("onlcr");

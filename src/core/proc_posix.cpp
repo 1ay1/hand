@@ -1,5 +1,6 @@
 // hand::proc — POSIX (Linux, macOS).
 
+#include <mayag/core/sync.hpp>
 #include <mayag/core/target.hpp>
 #include <hand/core/proc.hpp>
 #include <hand/core/pty.hpp>
@@ -260,7 +261,7 @@ Channel::~Channel() {
         int st = 0;
         for (int i = 0; i < 20; ++i) {
             if (::waitpid(pid_, &st, WNOHANG) == pid_) return;
-            ::usleep(1000);
+            mayag::pause_for(std::chrono::milliseconds(1));
         }
         ::kill(pid_, SIGKILL);
         while (::waitpid(pid_, &st, 0) < 0 && errno == EINTR) {}

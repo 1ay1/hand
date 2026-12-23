@@ -12,7 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
-#include <thread>
+#include <mayag/core/sync.hpp>
 
 namespace hand::fx {
 
@@ -146,10 +146,18 @@ std::optional<App::Msg> pty_write(mayag::CoOwned<Pty> pty, std::string bytes, Se
 void pty_release(mayag::CoOwned<Pty> pty) { pty->end(); }   // closed, not detached; the parameter's destructor is the work
 void pty_let_go(mayag::CoOwned<Pty>) {}   // put away, not closed: the destructor detaches and the program stays in the keeper
 void pty_claim(mayag::CoOwned<Pty> pty) { pty->claim(); }
-void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) { pty->checkpoint(at, std::move(pack)); }
-void pty_checkpoint_live(Sink, mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) {
+void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) {
+    // the window is leaving: this one goes even if another is on its way, but
+    // a keeper that takes nothing does not hold the window open
+    pty->drain(std::chrono::seconds(1));
+    (void)pty->checkpoint(at, std::move(pack));
+}
+void pty_checkpoint_live(Sink out, mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack, SessionId sid) {
     pty->drain();   // the one before it: behind a backlog this would be skipped (kept::checkpoint)
-    pty->checkpoint(at, std::move(pack));
+    if (!pty->checkpoint(at, std::move(pack))) {
+        out.send(App::ScreenUnsaved{sid});
+        return;
+    }
     pty->drain();
 }
 
@@ -189,7 +197,7 @@ void away_check(Sink out, msg::KeptTab t) {
             silent = ipc::Conn::connect(at).ok() && !keep::status(at);
             break;
         }
-        if (!alive) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (!alive) mayag::pause_for(std::chrono::milliseconds(20));
     }
     out.send(App::AwayBack{.tab = std::move(t), .alive = alive, .silent = silent});
 }

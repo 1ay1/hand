@@ -11,6 +11,7 @@
 // --cat and --yes make the perf gates one program on every OS: Windows has no
 // coreutils, so they used to be skipped there, and its pty path went unmeasured.
 
+#include <mayag/core/sync.hpp>
 #include <mayag/core/target.hpp>
 #include <hand/core/platform.hpp>
 #include "cli.hpp"
@@ -26,7 +27,6 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 #if MAYAG_OS_WINDOWS
@@ -152,7 +152,7 @@ std::optional<int> fixture(int argc, char** argv) {
 #endif
         const std::string_view hi = "stubborn\r\n";
         plat::write_stdout(hi.data(), hi.size());
-        for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
+        for (;;) mayag::pause_for(std::chrono::hours(1));
     }
     // --lines N first prints "line 1" .. "line N" (the keeper's "nobody
     // watching" flood, no shell needed), then is --cat: it stays, so its tab does.

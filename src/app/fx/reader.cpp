@@ -8,7 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
-#include <thread>
+#include <mayag/core/sync.hpp>
 
 namespace hand::fx {
 
@@ -102,7 +102,7 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
             // and an older one looks only once a second
             for (int i = 0; i < (kept ? 150 : 20) && code < 0 && !st.stop_requested(); ++i) {
                 code = pty->reap();
-                if (code < 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                if (code < 0) mayag::pause_for(std::chrono::milliseconds(10));
             }
             out.send(App::Exited{std::max(code, 0), sid});
             return;

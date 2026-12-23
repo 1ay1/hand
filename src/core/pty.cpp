@@ -344,6 +344,7 @@ int Pty::reap() {
 }
 
 int pty_reap(pid_t pid) {
+    if (pid <= 0) return -1;   // no child (a relayed tab): waitpid(-1) would take another tab's exit
     int status = 0;
     const pid_t r = ::waitpid(pid, &status, WNOHANG);
     if (r != pid) return -1;

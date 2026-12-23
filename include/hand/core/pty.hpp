@@ -12,6 +12,7 @@
 #include <mayag/core/sync.hpp>
 
 #include <cstdint>
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -120,9 +121,11 @@ class Pty {
     [[nodiscard]] std::uint64_t origin() const;
     /// The screen as of offset `at` (a toe pack): what a later window
     /// starts from if the ring no longer reaches back that far.
-    void checkpoint(std::uint64_t at, std::string pack) const;
-    /// Wait until the keeper has it (and what was posted behind it).
-    void drain() const;
+    /// False: skipped, an earlier one is still on its way (send it again later).
+    [[nodiscard]] bool checkpoint(std::uint64_t at, std::string pack) const;
+    /// Wait until the keeper has it (and what was posted behind it), or has
+    /// taken nothing for `patience`.
+    void drain(std::chrono::milliseconds patience = std::chrono::seconds(10)) const;
     /// The tab is closed, not just this window: the program ends with this
     /// Pty instead of staying in the keeper.
     void end() const;

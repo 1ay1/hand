@@ -135,7 +135,8 @@ bool take_back(const std::string& address, std::uint64_t tab);
 [[nodiscard]] std::string prelude(int slot);
 void tee(int slot, std::string_view bytes);
 [[nodiscard]] std::uint64_t origin(int slot);
-void checkpoint(int slot, std::uint64_t at, std::string pack);
+/// False: skipped, an earlier one is still on its way (send it again later).
+[[nodiscard]] bool checkpoint(int slot, std::uint64_t at, std::string pack);
 /// False: the keeper is gone, nobody was told.
 [[nodiscard]] bool resize(int slot, int cols, int rows, int px_w, int px_h);
 /// What is queued for the keeper, as far as its socket takes it now. False: some still waits.
@@ -144,7 +145,8 @@ bool flush(int slot);
 /// megabytes, a socket holds a fraction of one: the rest, left for the next
 /// post, held up every size behind it (a tab stayed at its old width for
 /// minutes after the window grew). Off the UI thread and the world lane.
-void drain(int slot);
+/// Gives up once the keeper has taken nothing for `patience`.
+void drain(int slot, std::chrono::milliseconds patience);
 void end(int slot);
 void claim(int slot);
 /// The program's exit code if the keeper has said, else -1.

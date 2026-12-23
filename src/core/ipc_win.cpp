@@ -369,7 +369,7 @@ void wait_any(std::span<const Wait> ws, int timeout_ms, std::vector<char>& ready
             idx.push_back(i);
         }
     if (hs.empty()) {
-        ::Sleep(timeout_ms < 0 ? 1000u : static_cast<DWORD>(timeout_ms));
+        mayag::pause_for(std::chrono::milliseconds(timeout_ms < 0 ? 1000 : timeout_ms));
         return;
     }
     // WaitForMultipleObjects takes 64: more than that and the first 64 are
@@ -379,7 +379,7 @@ void wait_any(std::span<const Wait> ws, int timeout_ms, std::vector<char>& ready
     if (hs.size() > n) t = std::min<DWORD>(t, 5);
     const DWORD r = ::WaitForMultipleObjects(n, hs.data(), FALSE, t);
     if (r == WAIT_FAILED) {
-        ::Sleep(1);
+        mayag::pause_for(std::chrono::milliseconds(1));
         return;
     }
     for (std::size_t k = 0; k < hs.size(); ++k)

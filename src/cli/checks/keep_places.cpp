@@ -29,10 +29,11 @@
 #include <toe/term/update.hpp>
 #include <toe/thp/thp.hpp>
 
+#include <mayag/core/scope.hpp>
+#include <mayag/core/sync.hpp>
 #include <mayag/core/target.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -42,7 +43,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <thread>
 #include <variant>
 #include <vector>
 
@@ -365,46 +365,51 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
 
         // ...the window's way (kept::reach, watch_places, answer): the reach
         // waits as long as the question is open, past its own timeout
-        {
-            std::atomic<int> reached{-1};
-            std::thread reacher([&] {
+        mayag::scope([&](mayag::Nursery& n) {
+            // what the three helpers say: each fact written before its flag
+            // is raised, read after it is seen up
+            struct Said {
+                mayag::Flag reached, reach_ok, heard, went, answered, enough;
+                mayag::Cell<kept::Question> question;
+            };
+            const auto said = mayag::CoOwned<Said>::make();
+            auto reacher = n.spawn([](std::vector<std::string> argv, std::string at, mayag::CoOwned<Said> s) {
                 std::string why;
-                reached = kept::reach("dev2", fake, kept::Want{.address = laddr}, &why, 1200) ? 1 : 0;
-            });
-            // what the watch heard: the question (its fields written before
-            // `heard_it` is set, read after it is seen), and that it went
-            kept::Question heard;
-            std::atomic<bool> heard_it{false}, went{false};
-            std::jthread watcher([&](const std::stop_token& st) {
-                kept::watch_places(laddr, [&] { return st.stop_requested(); }, [](const std::vector<kept::PlaceNow>&) {},
+                if (kept::reach("dev2", argv, kept::Want{.address = at}, &why, 1200)) s->reach_ok.raise();
+                s->reached.raise();
+            }, fake, laddr, said);
+            auto watcher = n.spawn([](std::string at, mayag::CoOwned<Said> s) {
+                kept::watch_places(at, [&] { return s->enough.up(); }, [](const std::vector<kept::PlaceNow>&) {},
                                    [&](kept::Question q) {
-                                       if (q.done) went = true;
-                                       else if (q.place == "dev2" && !heard_it.load()) {
-                                           heard = std::move(q);
-                                           heard_it = true;
+                                       if (q.done) s->went.raise();
+                                       else if (q.place == "dev2" && !s->heard.up()) {
+                                           s->question.with([](kept::Question& mine, kept::Question got) { mine = std::move(got); }, std::move(q));
+                                           s->heard.raise();
                                        }
                                    });
-            });
-            const bool shown = until(step, {&w}, [&] { return heard_it.load(); }, 8000);
-            const kept::Question q = shown ? heard : kept::Question{};
+            }, laddr, said);
+            const bool shown = until(step, {&w}, [&] { return said->heard.up(); }, 8000);
+            const kept::Question q = said->question.read([](const kept::Question& mine) { return mine; });
             // hold it past the reach's 1.2 s: it must still be waiting
             const auto hold = Clock::now() + std::chrono::milliseconds(1800);
             (void)until(step, {&w}, [&] { return Clock::now() >= hold; }, 3000);
-            const bool waited = reached.load() == -1;
-            std::atomic<bool> answered{false};
-            std::thread answerer([&] { answered = kept::answer(q.address, q.id, "sesame", false); });
-            const bool let_in = until(step, {&w}, [&] { return reached.load() == 1 && went.load(); }, 8000);
+            const bool waited = !said->reached.up();
+            auto answerer = n.spawn([](kept::Question asked, mayag::CoOwned<Said> s) {
+                if (kept::answer(asked.address, asked.id, "sesame", false)) s->answered.raise();
+            }, q, said);
+            const bool let_in = until(step, {&w}, [&] { return said->reach_ok.up() && said->went.up(); }, 8000);
             answerer.join();
-            watcher.request_stop();
-            for (int i = 0; i < 20 && reached.load() == -1; ++i) step();
-            if (reached.load() == -1) (void)until(step, {&w}, [&] { return reached.load() != -1; }, 5000);
+            said->enough.raise();
+            for (int i = 0; i < 20 && !said->reached.up(); ++i) step();
+            if (!said->reached.up()) (void)until(step, {&w}, [&] { return said->reached.up(); }, 5000);
+            watcher.join();
             reacher.join();
             ok(shown && q.kind == kept::Question::Kind::secret && q.text.find("password") != std::string::npos,
                "keep/places: a window's watch hears ssh's question (x-hand-prompt), with its kind and words");
-            ok(waited && answered.load() && let_in, "keep/places: ...the window's reach waits while it is open, and its answer lets the place in");
+            ok(waited && said->answered.up() && let_in, "keep/places: ...the window's reach waits while it is open, and its answer lets the place in");
             w.send(ext::Leave{.name = "dev2"});
             (void)until(step, {&w}, [&] { return !w.place("dev2"); }, 3000);
-        }
+        });
     }
 
     // ── a keeper process: handoff to a window, and an upgrade in place ────
@@ -628,25 +633,26 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
     }
 
     // ── this machine's keeper is too old for places: one beside it keeps them ──
-    {
+    mayag::scope([&](mayag::Nursery& n) {
         // the old keeper, as one from before places says hello: no x-hand-place
         const std::string oaddr = address("old");
         ipc::Listener lis = ipc::Listener::listen(oaddr);
-        std::atomic<bool> stop{false};
-        std::thread old{[&] {
+        const bool listening = lis.ok();
+        const auto stop = mayag::CoOwned<mayag::Flag>::make();
+        auto old = n.spawn([](ipc::Listener at, mayag::CoOwned<mayag::Flag> enough) {
             std::vector<ipc::Conn> cs;
-            while (!stop.load()) {
-                while (auto c = lis.accept()) {
+            while (!enough->up()) {
+                while (auto c = at.accept()) {
                     (void)c->send_all(thp::encode(thp::Hello{.who = "hand (before places)"}) + thp::encode(thp::Tabs{}));
                     cs.push_back(std::move(*c));
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                mayag::pause_for(std::chrono::milliseconds(1));
             }
-        }};
+        }, std::move(lis), stop);
         std::string why;
         const auto at = kept::places_address(oaddr, &why);
         const std::string next = kept::beside(oaddr);
-        ok(lis.ok() && at && *at == next && next != oaddr,
+        ok(listening && at && *at == next && next != oaddr,
            "keep/places: this machine's keeper too old for places: a newer one beside it keeps them (" + (at ? *at : why) + ")");
         const auto ns = keep::status(next);
         ok(ns && ns->does_places && ns->pid != 0, "keep/places: ...started at once, and it does places");
@@ -659,10 +665,10 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             p.end();
         }
         const auto by = Clock::now() + std::chrono::seconds(5);
-        while (!kept::list(next).empty() && Clock::now() < by) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        stop = true;
+        while (!kept::list(next).empty() && Clock::now() < by) mayag::pause_for(std::chrono::milliseconds(5));
+        stop->raise();
         old.join();
-    }
+    });
 #endif
 }
 

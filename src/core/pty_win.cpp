@@ -9,7 +9,7 @@
 //
 // A ConPTY session is four objects: an input pipe we write to, an output pipe
 // we read from, the HPCON itself, and the child process. They must be torn
-// down in that order or conhost leaks; `Session` owns that order.
+// down in that order or conhost leaks; `~Pty` owns that order.
 //
 // Handles do not fit in an int, so sessions live in a small table and `fd` is
 // an index into it. That keeps hand/core/pty.hpp free of windows.h, which is
@@ -36,29 +36,40 @@
 #include <cstdint>
 #include <cwchar>
 #include <filesystem>
+#include <optional>
 #include <string_view>
-#include <mutex>
 #include <string>
 #include <vector>
 
 namespace hand {
 namespace {
 
-struct Session {
-    HANDLE in = INVALID_HANDLE_VALUE;    ///< we write here → child's stdin
-    HANDLE out = INVALID_HANDLE_VALUE;   ///< child's stdout → we read here (an OVERLAPPED named pipe: waitable)
-    HPCON pc = nullptr;
-    HANDLE proc = INVALID_HANDLE_VALUE;
-    DWORD pid = 0;
-    bool used = false;
+/// One pty's handles, as numbers: what threads may copy. -1: none.
+struct Ends {
+    std::intptr_t in = -1;       ///< we write here → child's stdin
+    std::intptr_t out = -1;      ///< child's stdout → we read here (an OVERLAPPED named pipe: waitable)
+    std::intptr_t pc = 0;        ///< the HPCON; 0 until the host is up
+    std::intptr_t proc = -1;
     /// Held only while start() runs, or for good if the spawn
     /// failed: then the error text sits in the pipe and the reader never
     /// sees EOF, so the tab stays open showing it (as a sync failure did).
-    HANDLE out_w = INVALID_HANDLE_VALUE;
-    COORD size{80, 24};                  ///< the latest size asked for (applied once pc exists)
-    // The read always in flight on `out` (reader thread only): its event is
-    // what the reader sleeps on, so output wakes it the instant it lands.
-    HANDLE ev = nullptr;                 ///< manual-reset; signalled when the read completes
+    std::intptr_t out_w = -1;
+    /// Manual-reset; signalled when the read in flight completes. What the
+    /// reader sleeps on, so output wakes it the instant it lands.
+    std::intptr_t ev = 0;
+    unsigned long pid = 0;
+    bool used = false;
+};
+std::intptr_t num(HANDLE h) { return reinterpret_cast<std::intptr_t>(h); }
+HANDLE handle(std::intptr_t n) { return reinterpret_cast<HANDLE>(n); }
+void close_end(std::intptr_t n) {
+    if (n != -1 && n != 0) ::CloseHandle(handle(n));
+}
+
+/// The read always in flight on `out`. The slot's reader thread's alone (and
+/// start()'s before there is one, ~Pty's once it is gone): never shared, so
+/// not in the table.
+struct InFlight {
     OVERLAPPED ov{};
     bool pending = false;                ///< a read was issued and not yet harvested
     std::array<char, 65536> rbuf{};
@@ -66,21 +77,41 @@ struct Session {
 
 // 64 concurrent ptys is far more than tabs anyone opens, and a fixed table
 // means an `fd` stays valid for the process lifetime (no ABA on reuse within
-// a frame). The mutex is taken only on spawn/close, never per read.
+// a frame). Tasks start tabs and the world lane closes them while the UI
+// thread asks after them: everyone gets a copy of the numbers.
 constexpr int kMaxSessions = 64;
-std::array<Session, kMaxSessions> g_sessions{};
-std::mutex g_mu;
+using Table = std::array<Ends, kMaxSessions>;
+mayag::Cell<Table> g_table;
+std::array<InFlight, kMaxSessions> g_reads{};
 
 /// A pid stand-in while the shell is still being started: negative, so it
 /// is never a real pid, and it names the slot so pty_reap can find it.
 constexpr int pending_pid(int slot) { return -(slot + 2); }
 constexpr int slot_of_pending(int pid) { return -pid - 2; }
 
-Session* session_of(int fd) {
-    if (fd < 0 || fd >= kMaxSessions) return nullptr;
-    Session& s = g_sessions[static_cast<std::size_t>(fd)];
-    return s.used ? &s : nullptr;
+/// fd's handles; nullopt when it is no open pty.
+std::optional<Ends> ends_of(int fd) {
+    if (fd < 0 || fd >= kMaxSessions) return std::nullopt;
+    const Ends e = g_table.read([](const Table& t, int i) { return t[static_cast<std::size_t>(i)]; }, fd);
+    return e.used ? std::optional{e} : std::nullopt;
 }
+/// Take a free slot for `e`; -1 when there is none.
+int take_slot(Ends e) {
+    return g_table.with([](Table& t, Ends mine) {
+        for (int i = 0; i < kMaxSessions; ++i)
+            if (Ends& s = t[static_cast<std::size_t>(i)]; !s.used) {
+                s = mine;
+                s.used = true;
+                return i;
+            }
+        return -1;
+    }, e);
+}
+/// What slot `i` holds from now on (an unused Ends: it is free again).
+void put_slot(int i, Ends e) {
+    g_table.with([](Table& t, int at, Ends now) { t[static_cast<std::size_t>(at)] = now; }, i, e);
+}
+InFlight& read_of(int fd) { return g_reads[static_cast<std::size_t>(fd)]; }
 
 // ── the pseudoconsole host ───────────────────────────────────────────────────
 // The inbox ConPTY (kernel32's CreatePseudoConsole) repaints its whole
@@ -417,49 +448,40 @@ std::string narrow(const std::wstring& w) {
 }  // namespace
 
 Pty::~Pty() {
-    if (master < 0 || master >= kMaxSessions) return;
+    const auto e = ends_of(master);
+    if (!e) return;
     if (kept >= 0) {   // the keeper's program: our handles go, the program stays
         std::string late;
         pty_pause(master, late);   // a read that landed but was never shown: the keeper's ring has it
         if (!late.empty()) tee(late);
-        {
-            std::lock_guard lk{g_mu};
-            Session* s = session_of(master);
-            if (s != nullptr) {
-                for (HANDLE h : {s->in, s->out, s->proc})
-                    if (h != INVALID_HANDLE_VALUE && h != nullptr) ::CloseHandle(h);
-                if (s->ev != nullptr) ::CloseHandle(s->ev);
-                *s = Session{};
-            }
-        }
+        put_slot(master, Ends{.used = true});   // nobody finds a handle that is being closed
+        for (const std::intptr_t h : {e->in, e->out, e->proc, e->ev}) close_end(h);
+        put_slot(master, {});
         kept::release(kept);
         return;
     }
-    std::lock_guard lk{g_mu};
-    Session* s = session_of(master);
-    if (s == nullptr) return;
-    if (s->out_w != INVALID_HANDLE_VALUE) ::CloseHandle(s->out_w);
+    put_slot(master, Ends{.used = true});   // nobody finds a handle that is being closed; the slot stays ours
+    close_end(e->out_w);
     // Order matters: close our input end first so the shell sees EOF and
     // exits on its own, then the HPCON (which waits for conhost to drain),
     // then the handles. Closing the HPCON first can hang on a busy child.
-    if (s->in != INVALID_HANDLE_VALUE) ::CloseHandle(s->in);
-    if (s->pc != nullptr) pc_close(s->pc);
-    if (s->out != INVALID_HANDLE_VALUE) {
-        if (s->pending) {   // the kernel writes into rbuf until the read is gone
-            DWORD got = 0;
-            ::CancelIoEx(s->out, &s->ov);
-            (void)::GetOverlappedResult(s->out, &s->ov, &got, TRUE);
-        }
-        ::CloseHandle(s->out);
+    close_end(e->in);
+    if (e->pc != 0) pc_close(reinterpret_cast<HPCON>(e->pc));
+    if (InFlight& r = read_of(master); r.pending) {   // the kernel writes into rbuf until the read is gone
+        DWORD got = 0;
+        ::CancelIoEx(handle(e->out), &r.ov);
+        (void)::GetOverlappedResult(handle(e->out), &r.ov, &got, TRUE);
+        r.pending = false;
     }
-    if (s->ev != nullptr) ::CloseHandle(s->ev);
-    if (s->proc != INVALID_HANDLE_VALUE) {
+    close_end(e->out);
+    close_end(e->ev);
+    if (e->proc != -1) {
         // The shell gets the chance to notice the closed pipe; if it is wedged
         // it is killed, because a leaked conhost outlives the window.
-        if (::WaitForSingleObject(s->proc, 250) == WAIT_TIMEOUT) ::TerminateProcess(s->proc, 0);
-        ::CloseHandle(s->proc);
+        if (::WaitForSingleObject(handle(e->proc), 250) == WAIT_TIMEOUT) ::TerminateProcess(handle(e->proc), 0);
+        close_end(e->proc);
     }
-    *s = Session{};
+    put_slot(master, {});   // last: until here nobody else gets the slot (or its read buffer)
 }
 
 std::string Pty::resolve_shell(std::string shell) {
@@ -497,40 +519,36 @@ Pty::Started Pty::adopt(const PtyAdopt& a) {
         return {};
     };
     if (a.handles.size() != 3 || std::ranges::find(a.handles, std::intptr_t{-1}) != a.handles.end()) return give_up();
-    int slot = -1;
-    std::lock_guard lk{g_mu};
-    for (int i = 0; i < kMaxSessions && slot < 0; ++i)
-        if (!g_sessions[static_cast<std::size_t>(i)].used) slot = i;
-    if (slot < 0) return give_up();
-    Session& s = g_sessions[static_cast<std::size_t>(slot)];
-    s = Session{};
-    s.ev = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (s.ev == nullptr) return give_up();
-    s.used = true;
-    s.in = reinterpret_cast<HANDLE>(a.handles[0]);
-    s.out = reinterpret_cast<HANDLE>(a.handles[1]);
-    s.proc = reinterpret_cast<HANDLE>(a.handles[2]);
-    s.pid = static_cast<DWORD>(a.pid);
-    s.ov.hEvent = s.ev;
+    Ends e{.in = a.handles[0], .out = a.handles[1], .proc = a.handles[2], .pid = static_cast<unsigned long>(a.pid)};
+    e.ev = num(::CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (e.ev == 0) return give_up();
+    const int slot = take_slot(e);
+    if (slot < 0) {
+        close_end(e.ev);
+        return give_up();
+    }
+    InFlight& r = read_of(slot);
+    r.pending = false;
+    r.ov = OVERLAPPED{};
+    r.ov.hEvent = handle(e.ev);
     return Started{slot, a.pid, a.kept};
 }
 
 void pty_pause(int fd, std::string& out) {
-    Session* s = session_of(fd);
-    if (s == nullptr || !s->pending) return;
-    ::CancelIoEx(s->out, &s->ov);
+    const auto e = ends_of(fd);
+    if (!e || !read_of(fd).pending) return;
+    InFlight& r = read_of(fd);
+    ::CancelIoEx(handle(e->out), &r.ov);
     DWORD got = 0;
-    if (::GetOverlappedResult(s->out, &s->ov, &got, TRUE) != FALSE && got > 0) out.append(s->rbuf.data(), got);
-    s->pending = false;
-    ::ResetEvent(s->ev);
+    if (::GetOverlappedResult(handle(e->out), &r.ov, &got, TRUE) != FALSE && got > 0) out.append(r.rbuf.data(), got);
+    r.pending = false;
+    ::ResetEvent(handle(e->ev));
 }
 
 std::vector<std::intptr_t> pty_handles(int fd) {
-    Session* s = session_of(fd);
-    if (s == nullptr || s->in == INVALID_HANDLE_VALUE || s->out == INVALID_HANDLE_VALUE || s->proc == INVALID_HANDLE_VALUE)
-        return {};
-    return {reinterpret_cast<std::intptr_t>(s->in), reinterpret_cast<std::intptr_t>(s->out),
-            reinterpret_cast<std::intptr_t>(s->proc)};
+    const auto e = ends_of(fd);
+    if (!e || e->in == -1 || e->out == -1 || e->proc == -1) return {};
+    return {e->in, e->out, e->proc};
 }
 
 const char* pty_kind() noexcept { return "conpty"; }
@@ -547,18 +565,10 @@ Pty::Started Pty::start(const PtySpec& spec) {
     const auto& env = spec.env;
     const auto& args = spec.args;
     const auto& cwd = spec.cwd;
-    int slot = -1;
-    {
-        std::lock_guard lk{g_mu};
-        for (int i = 0; i < kMaxSessions; ++i)
-            if (!g_sessions[static_cast<std::size_t>(i)].used) {
-                slot = i;
-                g_sessions[static_cast<std::size_t>(i)].used = true;
-                break;
-            }
-    }
+    const int slot = take_slot({});
     if (slot < 0) return {};
-    Session& s = g_sessions[static_cast<std::size_t>(slot)];
+    Ends s;   // filled here; the table gets it once the shell runs (nobody has this Pty yet)
+    s.used = true;
 
     // Two pipes, crossed: conhost reads our input pipe and writes our output
     // pipe. We keep the far ends; the HPCON owns the near ones. Made HERE,
@@ -570,16 +580,12 @@ Pty::Started Pty::start(const PtySpec& spec) {
     // polled, and the poll's back-off (up to 16 ms once idle) sat between
     // every keystroke and its echo -- a 16 ms p50. Now a read is always in
     // flight and its event wakes the reader the moment conhost writes.
-    HANDLE in_read = INVALID_HANDLE_VALUE, out_write = INVALID_HANDLE_VALUE;
+    HANDLE in_read = INVALID_HANDLE_VALUE, in_write = INVALID_HANDLE_VALUE, out_read = INVALID_HANDLE_VALUE, out_write = INVALID_HANDLE_VALUE;
     const auto overlapped_pipe = [&](HANDLE& rd, HANDLE& wr) {
-        static unsigned long serial = 0;
-        unsigned long n;
-        {
-            std::lock_guard lk{g_mu};
-            n = ++serial;
-        }
+        static mayag::IdSource serial;
         wchar_t name[96];
-        std::swprintf(name, 96, L"\\\\.\\pipe\\hand-pty-%lu-%d-%lu", ::GetCurrentProcessId(), slot, n);
+        std::swprintf(name, 96, L"\\\\.\\pipe\\hand-pty-%lu-%d-%llu", ::GetCurrentProcessId(), slot,
+                      static_cast<unsigned long long>(serial.next()));
         rd = ::CreateNamedPipeW(name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                                 1, 0, 128 * 1024, 0, nullptr);
@@ -588,20 +594,21 @@ Pty::Started Pty::start(const PtySpec& spec) {
         if (wr == INVALID_HANDLE_VALUE) { ::CloseHandle(rd); rd = INVALID_HANDLE_VALUE; return false; }
         return true;
     };
-    s.ev = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (s.ev == nullptr || ::CreatePipe(&in_read, &s.in, nullptr, 0) == FALSE || !overlapped_pipe(s.out, out_write)) {
-        std::lock_guard lk{g_mu};
-        if (in_read != INVALID_HANDLE_VALUE) ::CloseHandle(in_read);
-        if (s.in != INVALID_HANDLE_VALUE) ::CloseHandle(s.in);
-        if (s.ev != nullptr) ::CloseHandle(s.ev);
-        s = Session{};
+    s.ev = num(::CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    const bool piped = s.ev != 0 && ::CreatePipe(&in_read, &in_write, nullptr, 0) != FALSE && overlapped_pipe(out_read, out_write);
+    if (!piped) {
+        for (const std::intptr_t h : {num(in_read), num(in_write), s.ev}) close_end(h);
+        put_slot(slot, {});
         return {};
     }
-    s.ov = OVERLAPPED{};
-    s.ov.hEvent = s.ev;
-    s.pending = false;
-    s.out_w = out_write;
-    s.size = COORD{static_cast<SHORT>(cols > 0 ? cols : 80), static_cast<SHORT>(rows > 0 ? rows : 24)};
+    s.in = num(in_write);
+    s.out = num(out_read);
+    s.out_w = num(out_write);
+    InFlight& r = read_of(slot);
+    r.pending = false;
+    r.ov = OVERLAPPED{};
+    r.ov.hEvent = handle(s.ev);
+    const COORD size{static_cast<SHORT>(cols > 0 ? cols : 80), static_cast<SHORT>(rows > 0 ? rows : 24)};
     const Started started{slot, static_cast<pid_t>(pending_pid(slot))};
 
     // conhost (~20 ms) and the shell's process (~30 ms), here and now. hand
@@ -612,31 +619,32 @@ Pty::Started Pty::start(const PtySpec& spec) {
         // exactly where the shell's first prompt would have.
         const std::string msg = "\x1b[31mhand: could not start a shell (" + what + ")\x1b[0m\r\n";
         DWORD w = 0;
-        (void)::WriteFile(s.out_w, msg.data(), static_cast<DWORD>(msg.size()), &w, nullptr);
+        (void)::WriteFile(out_write, msg.data(), static_cast<DWORD>(msg.size()), &w, nullptr);
+        put_slot(slot, s);   // out_w stays open: the message stays on screen
     };
     shell = resolve_shell(std::move(shell));
     HPCON pc = nullptr;
-    const HRESULT hr = pc_create(s.size, in_read, s.out_w, &pc);
+    const HRESULT hr = pc_create(size, in_read, out_write, &pc);
     // conhost dup'd both ends; ours is dead weight now and MUST be closed,
     // or the child never sees EOF when the pty goes away.
     ::CloseHandle(in_read);
     if (FAILED(hr) || pc == nullptr) {
         fail("CreatePseudoConsole");
-        return started;   // out_w stays open: the message stays on screen
+        return started;
     }
     HANDLE proc = INVALID_HANDLE_VALUE;
     DWORD pid = 0;
     const bool ok = start_child(pc, shell, env, args, cwd, proc, pid);
-    std::lock_guard lk{g_mu};
-    s.pc = pc;
+    s.pc = reinterpret_cast<std::intptr_t>(pc);
     if (!ok) {
         fail(shell);
         return started;
     }
-    s.proc = proc;
+    s.proc = num(proc);
     s.pid = pid;
-    ::CloseHandle(s.out_w);   // conhost holds its own copy; EOF now follows the shell
-    s.out_w = INVALID_HANDLE_VALUE;
+    close_end(s.out_w);   // conhost holds its own copy; EOF now follows the shell
+    s.out_w = -1;
+    put_slot(slot, s);
     return Started{slot, static_cast<pid_t>(pid)};
 }
 
@@ -715,11 +723,11 @@ bool start_child(HPCON pc, const std::string& shell, const std::vector<std::pair
 }  // namespace
 
 void Pty::write(std::string_view bytes) const {
-    Session* s = session_of(master);
-    if (s == nullptr || s->in == INVALID_HANDLE_VALUE) return;
+    const auto s = ends_of(master);
+    if (!s || s->in == -1) return;
     while (!bytes.empty()) {
         DWORD wrote = 0;
-        if (::WriteFile(s->in, bytes.data(), static_cast<DWORD>(bytes.size()), &wrote, nullptr) == FALSE) return;
+        if (::WriteFile(handle(s->in), bytes.data(), static_cast<DWORD>(bytes.size()), &wrote, nullptr) == FALSE) return;
         if (wrote == 0) return;   // pipe gone: drop, never hang the UI
         bytes.remove_prefix(wrote);
     }
@@ -734,22 +742,18 @@ void Pty::resize(int cols, int rows, int /*px_w*/, int /*px_h*/) const {
         (void)kept::resize(kept, cols, rows, 0, 0);
         return;
     }
-    std::lock_guard lk{g_mu};   // the table is shared with tasks starting other tabs
-    Session* s = session_of(master);
-    if (s == nullptr) return;
     // ConPTY has no pixel geometry; cells are all it models.
-    const COORD size{static_cast<SHORT>(cols > 0 ? cols : 80), static_cast<SHORT>(rows > 0 ? rows : 24)};
-    s->size = size;   // still starting: the worker applies it
-    if (s->pc != nullptr) pc_resize(s->pc, size);
+    if (const auto s = ends_of(master); s && s->pc != 0)
+        pc_resize(reinterpret_cast<HPCON>(s->pc), COORD{static_cast<SHORT>(cols > 0 ? cols : 80), static_cast<SHORT>(rows > 0 ? rows : 24)});
 }
 
 namespace {
-/// Issue the next overlapped read on `s.out` unless one is in flight.
+/// Issue the next overlapped read on `out` unless one is in flight.
 /// Reader thread only. False: the pipe is broken (conhost is gone).
-bool arm(Session& s) {
+bool arm(const Ends& e, InFlight& s) {
     if (s.pending) return true;
     s.ov.Offset = s.ov.OffsetHigh = 0;
-    if (::ReadFile(s.out, s.rbuf.data(), static_cast<DWORD>(s.rbuf.size()), nullptr, &s.ov) != FALSE ||
+    if (::ReadFile(handle(e.out), s.rbuf.data(), static_cast<DWORD>(s.rbuf.size()), nullptr, &s.ov) != FALSE ||
         ::GetLastError() == ERROR_IO_PENDING) {
         s.pending = true;   // done now or later, the event says when
         return true;
@@ -759,14 +763,14 @@ bool arm(Session& s) {
 
 /// Take the in-flight read's bytes if it finished. 1: bytes taken (or a
 /// zero-length completion), 0: still in flight, -1: the pipe is broken.
-int harvest(Session& s, std::string& out) {
+int harvest(const Ends& e, InFlight& s, std::string& out) {
     if (!s.pending) return 0;
     DWORD got = 0;
-    if (::GetOverlappedResult(s.out, &s.ov, &got, FALSE) == FALSE) {
-        const DWORD e = ::GetLastError();
-        if (e == ERROR_IO_INCOMPLETE) return 0;
+    if (::GetOverlappedResult(handle(e.out), &s.ov, &got, FALSE) == FALSE) {
+        const DWORD err = ::GetLastError();
+        if (err == ERROR_IO_INCOMPLETE) return 0;
         s.pending = false;
-        return e == ERROR_MORE_DATA ? (out.append(s.rbuf.data(), s.rbuf.size()), 1) : -1;
+        return err == ERROR_MORE_DATA ? (out.append(s.rbuf.data(), s.rbuf.size()), 1) : -1;
     }
     s.pending = false;
     out.append(s.rbuf.data(), got);
@@ -775,8 +779,9 @@ int harvest(Session& s, std::string& out) {
 }  // namespace
 
 bool pty_read(int fd, std::string& out, int timeout_ms) {
-    Session* s = session_of(fd);
-    if (s == nullptr || s->out == INVALID_HANDLE_VALUE) return false;
+    const auto s = ends_of(fd);
+    if (!s || s->out == -1) return false;
+    InFlight& r = read_of(fd);
 
     // Never blocks past timeout_ms: the reader thread owns the stop check.
     // Harvest the read in flight, then keep reading while reads complete at
@@ -790,24 +795,21 @@ bool pty_read(int fd, std::string& out, int timeout_ms) {
     const std::size_t before = out.size();
     const auto pump = [&]() -> bool {   // false: broken
         for (;;) {
-            const int h = harvest(*s, out);
+            const int h = harvest(*s, r, out);
             if (h < 0) return false;
-            if (h == 0 && s->pending) return true;   // in flight: the event will say
+            if (h == 0 && r.pending) return true;   // in flight: the event will say
             if (out.size() - before >= (1u << 20)) return true;
-            if (!arm(*s)) return false;
+            if (!arm(*s, r)) return false;
         }
     };
     if (!pump()) return out.size() > before;   // drained what was there; EOF next call
     if (out.size() > before) return true;
-    const auto exited = [&] {
-        const HANDLE p = s->proc;
-        return p != INVALID_HANDLE_VALUE && ::WaitForSingleObject(p, 0) == WAIT_OBJECT_0;
-    };
+    const auto exited = [&] { return s->proc != -1 && ::WaitForSingleObject(handle(s->proc), 0) == WAIT_OBJECT_0; };
     // The shell's last bytes may still be in flight through conhost: give
     // them a moment before calling an exited shell's empty pipe EOF.
     const DWORD wait = exited() ? 15u : static_cast<DWORD>(std::max(timeout_ms, 0));
     if (wait == 0) return true;   // nothing yet, still alive
-    (void)::WaitForSingleObject(s->ev, wait);
+    (void)::WaitForSingleObject(handle(s->ev), wait);
     if (!pump()) return out.size() > before;
     if (out.size() > before) return true;
     return !exited();
@@ -816,10 +818,10 @@ bool pty_read(int fd, std::string& out, int timeout_ms) {
 std::intptr_t pty_handle(int fd) {
     // On Windows the thing to wait on is the in-flight read's event (armed
     // here, so the very first wait already has a read behind it).
-    Session* s = session_of(fd);
-    if (s == nullptr || s->out == INVALID_HANDLE_VALUE || s->ev == nullptr) return -1;
-    if (!arm(*s)) ::SetEvent(s->ev);   // broken: wake the reader now, its read reports EOF
-    return reinterpret_cast<std::intptr_t>(s->ev);
+    const auto s = ends_of(fd);
+    if (!s || s->out == -1 || s->ev == 0) return -1;
+    if (!arm(*s, read_of(fd))) ::SetEvent(handle(s->ev));   // broken: wake the reader now, its read reports EOF
+    return s->ev;
 }
 
 // ConPTY re-renders the console itself: no line discipline to take over.
@@ -837,23 +839,26 @@ int Pty::reap() {
 int pty_reap(pid_t pid) {
     // Find the session by pid so the process handle can be waited on; a bare
     // pid cannot be waited for without reopening it.
-    std::lock_guard lk{g_mu};
+    if (pid == -1 || pid == 0) return -1;   // no child (a relayed tab)
     if (pid < -1) {
         // A pid captured while the shell was still starting (pending_pid):
         // the slot knows the real one by now. Not started yet, or the start
         // failed (its error stays on screen): still running.
-        const int slot = slot_of_pending(static_cast<int>(pid));
-        if (slot < 0 || slot >= kMaxSessions) return -1;
-        const Session& ps = g_sessions[static_cast<std::size_t>(slot)];
-        if (!ps.used || ps.proc == INVALID_HANDLE_VALUE) return -1;
-        pid = static_cast<pid_t>(ps.pid);
+        const auto s = ends_of(slot_of_pending(static_cast<int>(pid)));
+        if (!s || s->proc == -1) return -1;
+        pid = static_cast<pid_t>(s->pid);
     }
-    for (Session& s : g_sessions) {
-        if (!s.used || s.pid != static_cast<DWORD>(pid)) continue;
-        DWORD code = 0;
-        if (::GetExitCodeProcess(s.proc, &code) == FALSE) return -1;
-        return code == STILL_ACTIVE ? -1 : static_cast<int>(code);
-    }
+    // (the code is read under the lock: ~Pty takes the handle out before it closes it)
+    const int known = g_table.read([](const Table& t, unsigned long who) {
+        for (const Ends& s : t) {
+            if (!s.used || s.proc == -1 || s.pid != who) continue;
+            DWORD code = 0;
+            if (::GetExitCodeProcess(handle(s.proc), &code) == FALSE || code == STILL_ACTIVE) return -1;
+            return static_cast<int>(code);
+        }
+        return -2;
+    }, static_cast<unsigned long>(pid));
+    if (known != -2) return known;
     // Not ours (or already torn down): ask the OS directly.
     const HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
     if (h == nullptr) return 0;   // gone: treat as a clean exit
@@ -871,8 +876,8 @@ pid_t pty_foreground(int fd) {
     // most recently started descendant of the shell instead: for "is a
     // program running right now" (the title, the ctrl-C hint) that is the
     // same answer in practice.
-    Session* s = session_of(fd);
-    if (s == nullptr || s->pid == 0) return -1;
+    const auto s = ends_of(fd);
+    if (!s || s->pid == 0) return -1;
 
     const HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return -1;

@@ -107,11 +107,18 @@ shapes, and the compiler checks each one:
 
 jaal's banlist runs over hand (`concurrency_src`, `concurrency_include_hand`).
 `std::thread`, `mutex`, `atomic`, `detach`, `thread_local`, `async`,
-`future` and `const_cast` are allowed only where `tests/allow_raw_*.txt`
-grants them, each with a reason:
-- the Windows ConPTY spawner and pipe-drain threads (joined);
-- the one atomic inside `OutputCredit`;
-- `exec`'s `char* const argv[]`.
+`future`, `volatile` and bare sleeps appear nowhere in hand, on any OS, tests
+included. What replaces them, all from mayag:
+- a process-wide table behind one lock: `Cell<T>` (the keeper links, the
+  ConPTY table, the idle ssh channels);
+- one shared bit, also in a signal handler: `Flag`;
+- a word in memory the keeper maps too: `shm::` (`core/ring.cpp`);
+- helper threads for one call: `scope` (Windows' pipe drains);
+- a wait: `delay_for` in a task or stream, `pause_for` elsewhere. Both abort
+  under a lock.
+
+The only grants in `tests/allow_raw_*.txt` are two `const_cast`s for `exec`'s
+`char* const argv[]`.
 
 The `_allowlist_tight` tests fail when a grant is no longer used, so the
 lists can only shrink.

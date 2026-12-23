@@ -29,10 +29,11 @@
 #include <hand/core/pty.hpp>
 #include <hand/ssh/hosts.hpp>
 
+#include <mayag/core/scope.hpp>
+#include <mayag/core/sync.hpp>
 #include <mayag/core/target.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -40,7 +41,6 @@
 #include <fstream>
 #include <functional>
 #include <string>
-#include <thread>
 #include <vector>
 
 #if MAYAG_OS_LINUX
@@ -508,21 +508,22 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         }
 
         // ── ...and so when this machine's keeper is from an older hand ───────────
-        {
+        mayag::scope([&](mayag::Nursery& n) {
             // the old keeper as it says hello: no places (x-hand-place)
             const std::string oaddr = ipc::keep_address("keep-test-live-old-" + std::to_string(self_pid()));
             ipc::Listener lis = ipc::Listener::listen(oaddr);
-            std::atomic<bool> stop{false};
-            std::thread old{[&] {
+            const bool listening = lis.ok();
+            const auto stop = mayag::CoOwned<mayag::Flag>::make();
+            auto old = n.spawn([](ipc::Listener at, mayag::CoOwned<mayag::Flag> enough) {
                 std::vector<ipc::Conn> cs;
-                while (!stop.load()) {
-                    while (auto c = lis.accept()) {
+                while (!enough->up()) {
+                    while (auto c = at.accept()) {
                         (void)c->send_all(toe::thp::encode(toe::thp::Hello{.who = "hand (before places)"}) + toe::thp::encode(toe::thp::Tabs{}));
                         cs.push_back(std::move(*c));
                     }
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    mayag::pause_for(std::chrono::milliseconds(1));
                 }
-            }};
+            }, std::move(lis), stop);
             rt.send(A::Msg{E{[&](A::Model& mm) {
                 mm.cfg.demo = false;
                 mm.cfg.tabs_keep = true;
@@ -538,7 +539,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             const std::string next = kept::beside(oaddr);
             rt.send(A::Msg{A::ConnectHost{h0}});
             const bool kept_there = pump_until(25000, [&] { return rt.model().tab().place == dest && rt.model().tab().pty; });
-            ok(lis.ok() && kept_there && rt.model().tab().kept, "keep there, behind an older keeper: still kept on " + dest + " (by a newer keeper beside it)");
+            ok(listening && kept_there && rt.model().tab().kept, "keep there, behind an older keeper: still kept on " + dest + " (by a newer keeper beside it)");
             if (!kept_there) dump();
             ok(std::ranges::any_of(kept::list(next), [&](const kept::Row& r) { return r.place == dest; }),
                "keep there, behind an older keeper: ...the one beside it relays it, so the next window finds it");
@@ -548,12 +549,12 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 (void)pump_until(8000, [&] { return !rt.model().session(s0); });
             }
             if (const auto s2 = keep::status(next); s2 && s2->pid > 0) (void)::kill(static_cast<pid_t>(s2->pid), SIGTERM);
-            stop = true;
+            stop->raise();
             old.join();
             rt.send(A::Msg{E{[cfg0, env0](A::Model& mm) { mm.cfg = cfg0; mm.env = env0; }}});
             rt.tick();
             ok(rt.model().tab_count() == tabs0, "keep there, behind an older keeper: its tab ended there, closed here");
-        }
+        });
     }
 
     // ═══ putting hand on a host (opt-in: it replaces the host's ~/.local/bin/hand) ═══

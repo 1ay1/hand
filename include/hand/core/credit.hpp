@@ -15,15 +15,12 @@
 //
 // Threads share one OutputCredit through mayag::CoOwned, which requires
 // mayag::Sync -- PROVEN below by jaal, from the two fields: a Waker (const
-// ends) and an atomic flag. This file is one of the few places in hand
-// allowed a raw atomic (tests/allow_raw_include_hand.txt), because it IS the
-// safe type the rest of hand uses.
+// ends) and a mayag::Flag.
 
 #include <hand/core/platform.hpp>
 
 #include <mayag/core/sync.hpp>
 
-#include <atomic>
 #include <cstdint>
 
 namespace hand {
@@ -35,14 +32,14 @@ class OutputCredit {
     OutputCredit& operator=(const OutputCredit&) = delete;
 
     /// Reader: may a chunk go out now (none is with the UI)?
-    [[nodiscard]] bool free() const noexcept { return !out.load(std::memory_order_acquire); }
+    [[nodiscard]] bool free() const noexcept { return !out.up(); }
     /// Reader: a chunk is on its way.
-    void spend() noexcept { out.store(true, std::memory_order_release); }
+    void spend() noexcept { out.raise(); }
     /// Reader: the loop is gone, so the chunk never left.
-    void refund() noexcept { out.store(false, std::memory_order_release); }
+    void refund() noexcept { out.lower(); }
     /// UI: the chunk is fed; the reader may send the next one.
     void give_back() noexcept {
-        out.store(false, std::memory_order_release);
+        out.lower();
         wake.signal();
     }
     /// Reader: sleep until the pty has bytes, the credit comes back, someone
@@ -58,7 +55,7 @@ class OutputCredit {
 
     // Public on purpose: the state jaal checks.
     const plat::Waker wake;
-    std::atomic<bool> out{false};   ///< a chunk is with the UI
+    mayag::Flag out;   ///< a chunk is with the UI
 };
 static_assert(mayag::Sync<OutputCredit>, "OutputCredit must be safe to share between a reader and the UI");
 

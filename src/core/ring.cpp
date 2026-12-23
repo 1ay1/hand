@@ -1,10 +1,10 @@
 // hand::Ring — shared-memory output ring (include/hand/core/ring.hpp).
 
 #include <mayag/core/target.hpp>
+#include <mayag/core/sync.hpp>
 #include <hand/core/ring.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <cstring>
 
 #if MAYAG_OS_WINDOWS
@@ -23,8 +23,8 @@ namespace {
 
 constexpr std::uint64_t kMagic = 0x31676e69'52444e48ull;   // "HNDRing1"
 
-/// The first 64 bytes of the mapping. `end` is touched only through
-/// std::atomic_ref: a lock-free 64-bit word is an atomic across processes
+/// The first 64 bytes of the mapping. `end` and `next` are touched only
+/// through mayag::shm: a lock-free 64-bit word is an atomic across processes
 /// as much as across threads (the same cache line, the same instruction).
 struct Header {
     std::uint64_t magic;
@@ -34,7 +34,6 @@ struct Header {
     std::uint64_t spare[4];
 };
 static_assert(sizeof(Header) == 64);
-static_assert(std::atomic_ref<std::uint64_t>::is_always_lock_free);
 
 }  // namespace
 
@@ -52,7 +51,7 @@ struct Ring::Impl {
     [[nodiscard]] Header& head() const noexcept { return *static_cast<Header*>(base); }
     [[nodiscard]] char* data() const noexcept { return static_cast<char*>(base) + sizeof(Header); }
     [[nodiscard]] std::uint64_t end() const noexcept {
-        return std::atomic_ref<std::uint64_t>{head().end}.load(std::memory_order_acquire);
+        return mayag::shm::load_acquire(head().end);
     }
 
     ~Impl() {
@@ -121,8 +120,8 @@ Ring Ring::make(std::size_t cap) {
     p->head().magic = kMagic;
     p->head().cap = cap;
     p->cap = cap;
-    std::atomic_ref<std::uint64_t>{p->head().end}.store(0, std::memory_order_release);
-    std::atomic_ref<std::uint64_t>{p->head().next}.store(0, std::memory_order_release);
+    mayag::shm::store_release(p->head().end, 0);
+    mayag::shm::store_release(p->head().next, 0);
     r.p_ = std::move(p);
     return r;
 }
@@ -159,11 +158,11 @@ void Ring::append(std::string_view bytes) noexcept {
     std::size_t at = static_cast<std::size_t>(e % c);
     const std::size_t first = std::min(bytes.size(), c - at);
     // claim first: a reader that copied what this overwrites sees `next` past it
-    std::atomic_ref<std::uint64_t>{p_->head().next}.store(e + bytes.size(), std::memory_order_relaxed);
-    std::atomic_thread_fence(std::memory_order_release);
+    mayag::shm::store_relaxed(p_->head().next, e + bytes.size());
+    mayag::shm::fence_release();
     std::memcpy(p_->data() + at, bytes.data(), first);
     std::memcpy(p_->data(), bytes.data() + first, bytes.size() - first);
-    std::atomic_ref<std::uint64_t>{p_->head().end}.store(e + bytes.size(), std::memory_order_release);
+    mayag::shm::store_release(p_->head().end, e + bytes.size());
 }
 
 bool Ring::copy(std::uint64_t from, std::uint64_t to, std::string& out) const {
@@ -178,8 +177,8 @@ bool Ring::copy(std::uint64_t from, std::uint64_t to, std::string& out) const {
     out.append(p_->data() + at, one);
     out.append(p_->data(), n - one);
     // the writer may have lapped `from` while we copied: then what we hold is torn
-    std::atomic_thread_fence(std::memory_order_acquire);
-    const std::uint64_t next = std::atomic_ref<std::uint64_t>{p_->head().next}.load(std::memory_order_relaxed);
+    mayag::shm::fence_acquire();
+    const std::uint64_t next = mayag::shm::load_relaxed(p_->head().next);
     if (next > c && from < next - c) {
         out.resize(before);
         return false;

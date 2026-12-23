@@ -50,8 +50,8 @@ void pty_claim(mayag::CoOwned<Pty> pty);
 /// window starts from it (tabs.keep). No-op for a pty of this window's own.
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack);
 /// ...while the window goes on: sent whole, nothing left queued in the way of
-/// a later resize. A Cmd::task.
-void pty_checkpoint_live(Sink out, mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack);
+/// a later resize. ScreenUnsaved if it was skipped. A Cmd::task.
+void pty_checkpoint_live(Sink out, mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack, SessionId sid);
 /// The keeper's tabs no window shows, as KeptTabs (none running: empty). A Cmd::task.
 void kept_tabs(Sink out, std::string address, std::string place);
 /// The window's layout to the keeper (THP layout). A Cmd::run.

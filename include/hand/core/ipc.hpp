@@ -12,6 +12,8 @@
 // hand out what to wait on (wait_any). A Conn may be read on one thread
 // while another writes it -- the two directions share no state.
 
+#include <mayag/core/sync.hpp>
+
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -140,3 +142,6 @@ void close_handle(std::intptr_t h) noexcept;
 bool set_inherit(std::intptr_t h, bool on) noexcept;
 
 }  // namespace hand::ipc
+
+// It owns its socket / pipe and its lock: moved whole to whichever thread accepts.
+MAYAG_SENDABLE(hand::ipc::Listener);

@@ -167,11 +167,17 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
                     else if ((cr > 0.0f) != (sign > 0.0f)) simple = false;
                 }
             };
-            for (int i = 0; i < 3; ++i) { rt.tick(); look(); }
+            // (any of the first frames: on a slow machine the tail lands within a few)
             const auto& tr = rt.model().tab().trail;
-            ok(tr.moving && tr.tx < tr.to.l - 3.0f && attached,
+            bool far = false, taper = false;
+            for (int i = 0; i < 3; ++i) {
+                rt.tick(); look();
+                far = far || (tr.moving && tr.tx < tr.to.l - 3.0f);
+                taper = taper || (tr.moving && std::fabs(tr.y[0] - tr.y[3]) < 0.5f * std::fabs(tr.y[1] - tr.y[2]));
+            }
+            ok(far && attached,
                "a 30-cell jump trails: the head is on the cursor at once, the tail far behind");
-            ok(std::fabs(tr.y[0] - tr.y[3]) < 0.5f * std::fabs(tr.y[1] - tr.y[2]), "...tapering to a comet on a long jump");
+            ok(taper, "...tapering to a comet on a long jump");
             ok(rt.model().tab().cur_x == static_cast<float>(rt.model().tab().term->cursor().col),
                "...while the cursor itself is already at its cell (the trail travels, not the cursor)");
             const float tail0 = tr.tx;

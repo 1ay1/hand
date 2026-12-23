@@ -19,6 +19,7 @@
 #include <toe/thp/thp.hpp>
 
 #include <mayag/core/target.hpp>
+#include <mayag/core/sync.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -34,7 +35,6 @@
 #include <optional>
 #include <random>
 #include <string_view>
-#include <thread>
 #include <variant>
 #include <vector>
 
@@ -91,13 +91,13 @@ using LinkId = std::uint64_t;
 
 /// SIGUSR2: `hand keep --upgrade` asks. A flag the loop reads (poll wakes
 /// with EINTR; at worst the next probe, a second later, sees it).
-volatile std::sig_atomic_t g_upgrade_asked = 0;
+mayag::Flag g_upgrade_asked;
 /// SIGTERM / SIGINT: the session ends, the machine shuts down. Every tab is
 /// written to disk (THP §6.1), then the keeper goes.
-volatile std::sig_atomic_t g_stop_asked = 0;
+mayag::Flag g_stop_asked;
 #if !MAYAG_OS_WINDOWS
-void on_usr2(int) { g_upgrade_asked = 1; }
-void on_term(int) { g_stop_asked = 1; }
+void on_usr2(int) { g_upgrade_asked.raise(); }
+void on_term(int) { g_stop_asked.raise(); }
 #endif
 
 /// hand's version, as `hand keep` was started (an upgraded image says its own).
@@ -1784,7 +1784,7 @@ struct Keeper::Impl final : Relay::Host {
                 verdict = "did not answer its dry run in time";
                 return false;
             }
-            (void)::poll(nullptr, 0, 5);
+            mayag::pause_for(std::chrono::milliseconds(5));
         }
         if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return true;
         if (WIFEXITED(status) && WEXITSTATUS(status) == 127) verdict = "could not be run";
@@ -1911,8 +1911,7 @@ struct Keeper::Impl final : Relay::Host {
             probe();
             probe_at = Clock::now() + kProbe;
         }
-        if (g_upgrade_asked != 0) {
-            g_upgrade_asked = 0;
+        if (g_upgrade_asked.take()) {
             note("an upgrade was asked for");
             (void)upgrade(nullptr);
         }
@@ -1921,7 +1920,7 @@ struct Keeper::Impl final : Relay::Host {
         } catch (const std::exception& e) {
             note("disk: %s", e.what());
         }
-        if (g_stop_asked != 0) {   // the session ends: the destructor keeps the tabs on disk
+        if (g_stop_asked.up()) {   // the session ends: the destructor keeps the tabs on disk
             note("asked to stop: %zu tabs kept on disk", static_cast<std::size_t>(std::ranges::count_if(tabs, [&](const Tab& t) { return keeps(t); })));
             return false;
         }
@@ -2060,7 +2059,7 @@ bool request_upgrade(const std::string& address, std::string* why, int timeout_m
     if (::kill(static_cast<pid_t>(before->pid), SIGUSR2) != 0) return fail(std::string{"could not signal it: "} + std::strerror(errno));
     const auto until = Clock::now() + std::chrono::milliseconds(timeout_ms);
     while (Clock::now() < until) {
-        (void)::poll(nullptr, 0, 50);
+        mayag::pause_for(std::chrono::milliseconds(50));
         const auto now = status(address, 1000);
         if (!now) continue;   // between images: the socket is the same, the answer comes once it resumes
         if (now->pid == before->pid && now->generation > before->generation) return true;
@@ -2332,7 +2331,7 @@ bool ensure(const std::string& address) {
     }
     spawn_detached(argv);
     for (int i = 0; i < 100; ++i) {   // up in ~10 ms; give it 2 s on a loaded machine
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        mayag::pause_for(std::chrono::milliseconds(20));
         if (ipc::Conn::connect(addr).ok()) return true;
     }
     return false;

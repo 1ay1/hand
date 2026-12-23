@@ -111,8 +111,10 @@ struct BringBack { std::uint64_t serial = 0; };
 struct AwayBack { KeptTab tab; bool alive = false; bool silent = false; };
 /// The window's layout did not reach the keeper (fx::save_layout_live).
 struct LayoutUnsaved {};
+/// This tab's screen was not sent: the one before it is still on its way (fx::pty_checkpoint_live).
+struct ScreenUnsaved { SessionId sid = kNoSession; };
 using TabMsg = std::variant<NewTab, CloseTab, SelectTab, StepTab, MoveTab, TabPress, TabDrag, TabDragAt, TabRelease, UndoClose, ClosedDue,
-                            PutAway, BringBack, AwayBack, LayoutUnsaved>;
+                            PutAway, BringBack, AwayBack, LayoutUnsaved, ScreenUnsaved>;
 
 // ── panes: a tab split into several shells ──────────────────────────────────────────────────────
 using Dir = hand::Dir;

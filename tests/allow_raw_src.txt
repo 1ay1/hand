@@ -4,50 +4,12 @@
 # and include/hand/ by ctest `concurrency`. A line that is no longer needed
 # fails `concurrency_allowlist_tight`, so this list cannot rot.
 #
-# Everything else -- the whole app, view, config, ssh and cli -- gets NOTHING:
-# background work is a mayag task or stream (Sendable arguments, a weak Sink
-# back), shared state is a mayag CoOwned<T> of a Sync T. Each grant below is a
-# claim a human checked, with the reason beside it.
-
-# Windows ConPTY: g_mu guards the process-wide session table. Sessions are
-# started by spawn tasks (mayag Cmd::task) and closed on the world lane while
-# the UI thread asks after them (pty_reap, the foreground probe). No thread of
-# hand's own: the lanes are jaal's.
-core/pty_win.cpp: mutex
-
-# Keeper tabs (core/kept.cpp): g_mu guards the table of links to the keeper,
-# one per kept tab, by slot -- Pty holds only the slot number, so it stays a
-# plain Sync value. Taken by the spawn task that opens a tab, the reader's
-# tee, and the world lane's resize/checkpoint/release; never across a wait
-# longer than one short THP send.
-core/kept.cpp: mutex
-
-# The keeper's SIGUSR2 (upgrade in place): a signal handler may only set a
-# volatile std::sig_atomic_t; the loop reads it after poll wakes (the
-# self-pipe). The C++ standard's one sanctioned use of volatile.
-core/keep.cpp: volatile
-
-# Windows proc::run: stdout and stderr drained on two threads so a child that
-# fills one pipe can't deadlock on the other; both joined before return.
-core/proc_win.cpp: thread
+# Threads, locks, atomics and sleeps: NONE, in any file. Background work is a
+# mayag task or stream (Sendable arguments, a weak Sink back), a helper for one
+# call is a mayag::scope, shared state is a mayag Cell, Flag or CoOwned<T> of a
+# Sync T. Each grant below is a claim a human checked, with the reason beside it.
 
 # POSIX exec* takes char* const argv[]; the strings outlive the call and exec
 # never writes them. The C API's signature, not a mutation.
 core/pty.cpp: const_cast
 core/proc_posix.cpp: const_cast
-
-# proc::ChannelPool: idle remote channels shared by every task thread. A leaf
-# lock held only to move a unique_ptr in or out of a map -- never across I/O,
-# never with another lock taken inside; channels are closed after it is let go.
-core/proc_common.cpp: mutex
-
-# The self-test's stand-in session bus (colors.pair's portal client): one
-# thread answers as the D-Bus daemon would while the client runs on the test's
-# own; joined before the check reads what it saw (every wait in it bounded).
-cli/checks/desktop_pair.cpp: thread
-
-# The self-test's stand-in for a keeper from before places (kept::places_address):
-# one thread answers each hello without x-hand-place while the test asks; an
-# atomic flag stops it, and it is joined before the block ends.
-cli/checks/keep_places.cpp: thread atomic
-cli/checks/ssh_live.cpp: thread atomic
