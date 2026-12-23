@@ -457,6 +457,29 @@ below is appended under THP's evolution rules, so either side may be older):
   0.8-6.3 MB pack to 76-350 KB; 100 MB of build output over a 100 Mbit LAN
   took 5.5 s compressed, 8.6 s not), so a tab comes in a tenth of the time
   on a slow link and keys are no later.
+- **What a link can do follows the binaries, not its age.** Both keepers
+  upgrade in place and their link outlives both binaries, so a `hello` read
+  once goes stale: each side would go on treating the other as the hand it
+  first greeted (a place's open tabs counted, never listed). A keeper says
+  `hello` again on every link after an upgrade in place; a host answers a
+  repeated `hello` as it answers the first (its caps, its listing), and a
+  relay that hears one naming a new `x-hand-gen` says its own once more --
+  the answer names the same generation and is not answered, so it ends.
+  Older ends ignore a second `hello`, which is what they did before.
+- **Who asks.** `yield.by` is the asking computer's name; empty, a window
+  of the host's own (its link lists `handoff`: a pty is handed to no other
+  machine); `another computer` for a keeper elsewhere that names none. A
+  tab asked for by a window of the same computer has **moved**: the window
+  that let go closes its pane (its last tab stays, with a card). One asked
+  for from elsewhere is **lent**: the pane stays as a still, to come back to.
+- **A refusal says why.** `error` 3's text is for the person who asked: the
+  window that has it runs an older hand (restart that window), or it did
+  not let go in time (busy, asleep). A pane made only to bring the tab goes
+  with the refusal; the words are shown where you are.
+- **One listing, every tab.** A window's watch on its keepers is sent their
+  `tabs` on every change, the relayed ones with their place: with `places`
+  and `lent` that is every tab that runs and where each is shown, which is
+  the tabs page (ctrl+shift+l) -- the same facts from either computer.
 
 *Built:* `kept::watch_wanted` (a window's ear at each keeper it has tabs
 in), `TabWanted`/`TabGone`/`BringOpen`/`TakeBack`/`LentNews`/`TakeHome` (src/app/ssh.cpp), the
