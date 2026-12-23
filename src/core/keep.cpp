@@ -203,6 +203,9 @@ struct Link {
     bool places = false;  ///< it lists x-hand-place: told about places
     bool prompts = false; ///< it lists x-hand-prompt: it answers ssh's questions
     bool yields = false;  ///< it lists x-hand-yield: a window that lets go of a tab wanted elsewhere
+    bool held = false;    ///< it lists x-hand-held: the tabs it holds can be asked for (its window hears yield)
+    bool lent = false;    ///< it lists x-hand-lent: told which tabs only another computer shows, and which
+    std::string from;     ///< its hello's place: the computer it comes from, as it names itself ("": a window here)
     std::string who;
     std::uint64_t window = kWindow;
     std::vector<Shown> shown;
@@ -243,8 +246,11 @@ struct SavedLink {
     std::uint64_t window = kWindow;
     std::vector<SavedShown> shown;
     std::uint8_t places = 0, prompts = 0, yields = 0;
+    std::uint8_t held = 0, lent = 0;
+    std::string from;
     auto fields(this auto& s) {
-        return std::tie(s.id, s.fd, s.unsent, s.pending, s.who, s.greeted, s.quiet, s.window, s.shown, s.places, s.prompts, s.yields);
+        return std::tie(s.id, s.fd, s.unsent, s.pending, s.who, s.greeted, s.quiet, s.window, s.shown, s.places, s.prompts, s.yields,
+                        s.held, s.lent, s.from);
     }
 };
 struct SavedTab {
@@ -492,6 +498,9 @@ struct Keeper::Impl final : Relay::Host {
             l.places = sl.places != 0;
             l.prompts = sl.prompts != 0;
             l.yields = sl.yields != 0;
+            l.held = sl.held != 0;
+            l.lent = sl.lent != 0;
+            l.from = std::move(sl.from);
             l.who = std::move(sl.who);
             l.window = sl.window;
             for (const SavedShown& ss : sl.shown)
@@ -564,10 +573,12 @@ struct Keeper::Impl final : Relay::Host {
     // ── a command that ends unseen ──
 
     /// A window shows it (handed, or streamed to a link).
-    [[nodiscard]] bool shown_anywhere(TabId id) const {
+    [[nodiscard]] bool shown_anywhere(TabId id) const { return shown_by(id) != nullptr; }
+    /// ...and the link it is shown on.
+    [[nodiscard]] const Link* shown_by(TabId id) const {
         for (const Link& l : links)
-            if (std::ranges::any_of(l.shown, [&](const Shown& s) { return s.tab == id; })) return true;
-        return false;
+            if (std::ranges::any_of(l.shown, [&](const Shown& s) { return s.tab == id; })) return &l;
+        return nullptr;
     }
 
     /// A command that ran this long under the watch is worth a word (one
@@ -635,16 +646,18 @@ struct Keeper::Impl final : Relay::Host {
         if (std::vector<ext::OpenTab> out = lent(); out != lent_told) {
             lent_told = std::move(out);
             for (Link& l : links)
-                if (l.greeted && l.yields) l.send(ext::Lent{.list = lent_told});
+                if (l.greeted && (l.yields || l.lent)) l.send(ext::Lent{.list = lent_told});
         }
     }
     /// This machine's tabs that no window here has, only a link from
-    /// elsewhere (another computer's keeper, streaming it).
+    /// elsewhere (another computer's keeper, streaming it), and whose.
     [[nodiscard]] std::vector<ext::OpenTab> lent() const {
         std::vector<ext::OpenTab> out;
-        for (const Tab& t : tabs)
-            if (t.place.empty() && !t.handed && !t.ephemeral_of && !t.restored && t.alive && !t.finished() && shown_anywhere(t.id))
-                out.push_back(ext::OpenTab{.tab = static_cast<std::uint64_t>(t.id), .title = t.title, .cwd = t.cwd, .program = t.program});
+        for (const Tab& t : tabs) {
+            if (!t.place.empty() || t.handed || t.ephemeral_of || t.restored || !t.alive || t.finished()) continue;
+            if (const Link* by = shown_by(t.id))
+                out.push_back(ext::OpenTab{.tab = static_cast<std::uint64_t>(t.id), .title = t.title, .cwd = t.cwd, .program = t.program, .by = by->from});
+        }
         return out;
     }
     void announce_places() {
@@ -1230,11 +1243,18 @@ struct Keeper::Impl final : Relay::Host {
         l.places = h.cap(ext::kCap).has_value();
         l.prompts = h.cap(ext::kPromptCap).has_value();
         l.yields = h.cap(ext::kYieldCap).has_value();
+        l.held = h.cap(ext::kHeldCap).has_value();
+        l.lent = h.cap(ext::kLentCap).has_value();
+        l.from = h.place.substr(0, 64);
         l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
         // the windows' layouts first: a window reading up to the listing has them
         for (const auto& [who, blob] : layouts) l.send(Layout{.who = who, .data = {blob}});
         l.send(listing());
-        if (l.yields) l.send(ext::Lent{.list = lent()});
+        if (l.yields || l.lent) l.send(ext::Lent{.list = lent()});
+        // a window whose ear came up after its tab was asked for (it took the
+        // tab this instant): it hears the asks still waiting
+        if (l.yields)
+            for (const Waiting& w : waiting) l.send(ext::Yield{.tab = static_cast<std::uint64_t>(w.attach.tab), .by = from_of(w.link)});
         if (l.places) l.send(ext::Places{.list = relay->places()});
         if (l.prompts)
             for (const Question& q : questions) l.send(q.prompt);
@@ -1292,13 +1312,17 @@ struct Keeper::Impl final : Relay::Host {
         // (take) is asked back first; this attach waits for that.
         const bool asked = std::exchange(t->wanted, std::nullopt) == l.id;   // spent by this attach, whoever has the tab
         if (t->handed && *t->handed != l.id) {
-            if (asked && std::ranges::any_of(links, [](const Link& w) { return w.yields && !w.closed; })) {
+            // asked only of a window that lets go when asked: one that cannot
+            // (an older hand's) is refused now, not after the wait
+            const bool lets_go = std::ranges::any_of(links, [&](const Link& w) { return w.id == *t->handed && w.held && !w.closed; });
+            if (asked && lets_go) {
                 for (Link& w : links)
-                    if (w.yields) w.send(ext::Yield{.tab = static_cast<std::uint64_t>(a.tab)});
+                    if (w.yields) w.send(ext::Yield{.tab = static_cast<std::uint64_t>(a.tab), .by = l.from});
                 waiting.push_back(Waiting{.link = l.id, .attach = a, .by = Clock::now() + kYieldWait});
                 return;
             }
-            l.send(Error{.tab = a.tab, .code = 3, .text = "the tab is open in another window"});
+            l.send(Error{.tab = a.tab, .code = 3, .text = asked && !lets_go ? "the window that has it is from an older hand: it cannot be asked to let go"
+                                                                            : "the tab is open in another window"});
             return;
         }
         // the window that showed it until now is told (a relay there -- another
@@ -1589,6 +1613,11 @@ struct Keeper::Impl final : Relay::Host {
 
     /// The attaches waiting for a window to let go: served once it has,
     /// refused when it does not in time.
+    [[nodiscard]] std::string from_of(LinkId id) const {
+        for (const Link& l : links)
+            if (l.id == id) return l.from;
+        return {};
+    }
     void settle_waiting() {
         const auto now = Clock::now();
         for (std::size_t i = 0; i < waiting.size();) {
@@ -1726,6 +1755,9 @@ struct Keeper::Impl final : Relay::Host {
             sl.places = l.places;
             sl.prompts = l.prompts;
             sl.yields = l.yields;
+            sl.held = l.held;
+            sl.lent = l.lent;
+            sl.from = l.from;
             sl.window = l.window;
             for (const Shown& sh : l.shown)
                 sl.shown.push_back(SavedShown{.tab = static_cast<std::uint64_t>(sh.tab), .sent = sh.sent, .acked = sh.acked,

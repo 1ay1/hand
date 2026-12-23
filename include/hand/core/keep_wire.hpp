@@ -46,6 +46,15 @@ inline constexpr std::string_view kPromptCap = "x-hand-prompt";
 /// A link that lists it is told of a tab wanted elsewhere (yield) and lets go
 /// of it; a keeper that lists it asks (a take of a tab a window has).
 inline constexpr std::string_view kYieldCap = "x-hand-yield";
+/// A link that lists it holds tabs for a window that lets go when asked (the
+/// window hears `yield` on another link of its own). A tab held by a link
+/// that does not list it is never asked for: its take is refused at once,
+/// not after the wait.
+inline constexpr std::string_view kHeldCap = "x-hand-held";
+/// A link that lists it is told `lent` and nothing else of the yield
+/// extension: another machine's keeper, which says by it where a tab it
+/// lists as shown is shown.
+inline constexpr std::string_view kLentCap = "x-hand-lent";
 
 enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86, yield = 0x87, lent = 0x88 };
 constexpr thp::Type type_of(Ext e) { return static_cast<thp::Type>(e); }
@@ -68,7 +77,8 @@ struct Leave {
 struct OpenTab {
     std::uint64_t tab = 0;      ///< this keeper's id of it
     std::string title, cwd, program;
-    auto fields(this auto& s) { return std::tie(s.tab, s.title, s.cwd, s.program); }
+    std::string by;             ///< the computer whose window shows it, as that computer names itself ("": a window of the place itself, or not said)
+    auto fields(this auto& s) { return std::tie(s.tab, s.title, s.cwd, s.program, s.by); }
     friend bool operator==(const OpenTab&, const OpenTab&) = default;
 };
 struct PlaceInfo {
@@ -139,7 +149,8 @@ struct Take {
 struct Yield {
     static constexpr thp::Type type = type_of(Ext::yield);
     std::uint64_t tab = 0;
-    auto fields(this auto& s) { return std::tie(s.tab); }
+    std::string by;                  ///< the computer that asks, as it names itself ("": not said)
+    auto fields(this auto& s) { return std::tie(s.tab, s.by); }
     friend bool operator==(const Yield&, const Yield&) = default;
 };
 struct Lent {

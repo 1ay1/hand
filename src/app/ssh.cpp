@@ -76,7 +76,7 @@ std::string link_line(const Model& m, const Session& se) {
     const Host& r = *se.remote;
     if (const auto* pl = place_down(m, se))   // kept there: the work goes on, whatever the link
         return pl->now.state == kept::PlaceNow::State::failed ? "unreachable \u00B7 still running there" : "reconnecting\u2026 \u00B7 still running there";
-    if (taken_elsewhere(m, se)) return "open on another computer";
+    if (taken_elsewhere(m, se)) return "open " + shown_where(m, se);
     if (se.link.dropped) return se.link.retry_at >= 0.0 ? "reconnecting\u2026" : "disconnected";
     if (se.link.launched && !se.link.answered) return "connecting\u2026";
     std::string s = (r.user.empty() ? "" : r.user + "@") + (r.hostname.empty() ? r.alias : r.hostname);
@@ -100,6 +100,14 @@ bool taken_elsewhere(const Model& m, const Session& se) {
     const auto it = m.ssh.places.find(se.place);
     return it != m.ssh.places.end() && it->second.now.address == se.kept_address &&
            std::ranges::find(it->second.now.elsewhere, se.kept_tab) != it->second.now.elsewhere.end();
+}
+
+std::string shown_where(const Model& m, const Session& se) {
+    if (se.lent) return se.lent_to.empty() ? std::string{"on another computer"} : "on " + se.lent_to;
+    if (const auto it = m.ssh.places.find(se.place); it != m.ssh.places.end())
+        for (const kept::PlaceNow::Open& t : it->second.now.open)
+            if (t.tab == se.kept_tab) return t.by.empty() ? std::string{"in a window there"} : "on " + t.by;
+    return "on another computer";
 }
 
 std::vector<kept::PlaceNow::Open> open_there(const Model& m, const std::string& place) {
@@ -208,13 +216,18 @@ std::vector<SshHost> host_rows(const Model& m) {
         m.each_session([&](const Session& se) {
             if (se.place != h.alias || se.kept_tab == 0) return;
             using W = SshHost::Tab::Where;
+            const bool taken = taken_elsewhere(m, se);
+            const std::string where = taken ? shown_where(m, se) : std::string{};
             s.tabs.push_back({.id = se.kept_tab, .name = !se.name.empty() ? se.name : !se.title.empty() ? se.title : fg_process(se),
-                              .folder = se.term ? se.term->cwd() : std::string{}, .where = taken_elsewhere(m, se) ? W::elsewhere : W::here});
+                              .folder = se.term ? se.term->cwd() : std::string{},
+                              .where = !taken ? W::here : where == "in a window there" ? W::open_there : W::elsewhere,
+                              .by = where.starts_with("on ") && where != "on another computer" ? where.substr(3) : std::string{}});
         });
         for (const auto& a : m.away)
-            if (a.place == h.alias) s.tabs.push_back({.id = a.id, .name = a.title, .folder = {}, .where = SshHost::Tab::Where::away});
+            if (a.place == h.alias) s.tabs.push_back({.id = a.id, .name = a.title, .folder = {}, .where = SshHost::Tab::Where::away, .by = {}});
         for (const auto& t : open_there(m, h.alias))
-            s.tabs.push_back({.id = t.tab, .name = open_name(t), .folder = t.cwd, .where = SshHost::Tab::Where::open_there});
+            s.tabs.push_back({.id = t.tab, .name = open_name(t), .folder = t.cwd,
+                              .where = t.by.empty() ? SshHost::Tab::Where::open_there : SshHost::Tab::Where::elsewhere, .by = t.by});
         if (const auto it = m.ssh.manager.links.find(h.alias); it != m.ssh.manager.links.end()) {
             s.link = it->second.state;
             s.rtt_ms = it->second.rtt_ms;
@@ -526,8 +539,8 @@ App::Cmd App::update(Model& m, Manager p) {
                 std::optional<std::pair<std::size_t, SessionId>> at;
                 for (std::size_t i = 0; i < m.tab_count() && !at; ++i) {
                     if (m.at(i).place == host().alias && m.at(i).kept_tab == a.tab) at = std::pair{i, m.at(i).sid};
-                    for (const Session& p : m.at(i).panes)
-                        if (p.place == host().alias && p.kept_tab == a.tab) at = std::pair{i, p.sid};
+                    for (const Session& pane : m.at(i).panes)
+                        if (pane.place == host().alias && pane.kept_tab == a.tab) at = std::pair{i, pane.sid};
                 }
                 if (!at) break;
                 m.strip.switch_dir = at->first > m.active() ? 1 : -1;
@@ -801,12 +814,13 @@ App::Cmd App::update(Model& m, TabWanted w) {
     cmds.push_back(Cmd::run(fx::pty_let_go, std::exchange(se->pty, PtyRef{}).share()));
     se->lent = true;
     se->lent_seen = false;
+    se->lent_to = w.by;
     se->input.clear();
     se->grid_key = 0;
     if (se->sid != m.tab().sid) {
         int n = 0;
         m.each_session([&](const Session& s) { n += s.lent ? 1 : 0; });
-        say(m, (n == 1 ? std::string{"a tab is"} : std::to_string(n) + " tabs are") + " open on another computer now",
+        say(m, (n == 1 ? std::string{"a tab is"} : std::to_string(n) + " tabs are") + " open " + shown_where(m, *se) + " now",
             "still running here \u00B7 enter in one takes it back", Toast::Kind::info);
     }
     return Cmd::batch(std::move(cmds));
@@ -846,8 +860,10 @@ App::Cmd App::update(Model& m, BringOpen b) {
     for (const kept::PlaceNow::Open& t : open_there(m, b.place)) {
         if (b.tab != 0 && t.tab != b.tab) continue;
         Session se = spawn_session(m, "");
+        // what is happening, dimmed: the window there is asked, and lets go within moments (its screen replaces this)
+        (void)se.term->feed("\x1b[2m\u21C4 asking " + b.place + " for " + open_name(t) + "\u2026\x1b[0m\r\n");
         adopt_kept(m, se, msg::KeptTab{.id = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program, .place = b.place, .address = it->second.now.address},
-                   Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true, .keep_address = m.env.keep_address});
+                   Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true, .keep_address = m.env.keep_address, .ask = true});
         (void)m.tabs.insert(m.active() + 1 + n, std::move(se));
         ++n;
     }
@@ -880,8 +896,11 @@ App::Cmd App::update(Model& m, LentNews n) {
     m.each_session([&](Session& se) {
         if (!se.lent || se.kept_address != n.address) return;
         const auto it = m.ssh.out.find(n.address);
-        if (it != m.ssh.out.end() && std::ranges::any_of(it->second, [&](const kept::PlaceNow::Open& t) { return t.tab == se.kept_tab; }))
-            se.lent_seen = true;
+        if (it != m.ssh.out.end())
+            if (const auto t = std::ranges::find_if(it->second, [&](const kept::PlaceNow::Open& o) { return o.tab == se.kept_tab; }); t != it->second.end()) {
+                se.lent_seen = true;
+                if (!t->by.empty()) se.lent_to = t->by;   // (who has it now: it may have moved on to a third computer)
+            }
         se.grid_key = 0;
     });
     const auto out = out_there(m);
@@ -890,8 +909,11 @@ App::Cmd App::update(Model& m, LentNews n) {
     std::string names;
     for (std::size_t i = 0; i < out.size() && i < 3; ++i) names += (i > 0 ? ", " : "") + open_name(out[i].second);
     if (out.size() > 3) names += " and " + std::to_string(out.size() - 3) + " more";
+    // one computer has them all: named
+    const std::string& by = out.front().second.by;
+    const bool one = !by.empty() && std::ranges::all_of(out, [&](const auto& o) { return o.second.by == by; });
     m.toast.card = Toast{.title = (out.size() == 1 ? std::string{"a tab of this computer is"} : std::to_string(out.size()) + " tabs of this computer are") +
-                                  " open on another one",
+                                  " open on " + (one ? by : std::string{"another one"}),
                          .body = chord(m, "ctrl+shift+r", "\u2303\u21e7R") + " takes " + (out.size() == 1 ? "it" : "them") + " back \u00B7 " + names,
                          .kind = Toast::Kind::info, .action = "take them back"};
     ++m.toast.serial;
@@ -908,6 +930,7 @@ App::Cmd App::update(Model& m, TakeHome h) {
         se.kept = true;   // (not had after all: the pane stays with its card, to ask again)
         se.kept_tab = t.tab;
         se.kept_address = address;
+        (void)se.term->feed("\x1b[2m\u21C4 asking " + (t.by.empty() ? std::string{"the other computer"} : t.by) + " for " + open_name(t) + "\u2026\x1b[0m\r\n");
         adopt_kept(m, se, msg::KeptTab{.id = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program, .address = address},
                    Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true, .ask = true});
         (void)m.tabs.insert(m.active() + 1 + n, std::move(se));

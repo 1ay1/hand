@@ -47,6 +47,12 @@ namespace hand::remote {
 /// Asks the local ssh once whether it knows the second (an older one would
 /// refuse to connect); blocking the first time (a few ms).
 [[nodiscard]] std::vector<std::string> latency_opts(const HostBook& book);
+/// ssh options for a keeper's link to a place: compressed. A tab brought
+/// from there comes as its whole screen and history -- megabytes of text
+/// that pack to a tenth (measured on kept tabs: 0.8-6.3 MB to 76-350 KB);
+/// on a 100 Mbit LAN 100 MB of build output took 5.5 s with it and 8.6 s
+/// without. Empty when ~/.ssh/config sets Compression itself.
+[[nodiscard]] std::vector<std::string> bulk_opts(const HostBook& book);
 
 /// `ssh [options] destination` for `h` (append the remote command).
 [[nodiscard]] std::vector<std::string> ssh_args(const Host& h, const HostBook& book);

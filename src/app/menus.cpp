@@ -81,7 +81,8 @@ void out_items(const Model& m, std::vector<Action>& out) {
     const auto tabs = out_there(m);
     if (tabs.empty()) return;
     for (std::size_t i = 0; i < tabs.size() && i < kShown; ++i) {
-        Action a = item("Take back \u00b7 " + open_name(tabs[i].second), "", App::TakeHome{tabs[i].first, tabs[i].second.tab});
+        Action a = item("Take back \u00b7 " + open_name(tabs[i].second) + (tabs[i].second.by.empty() ? std::string{} : " \u00b7 from " + tabs[i].second.by), "",
+                        App::TakeHome{tabs[i].first, tabs[i].second.tab});
         if (i == 0) a.section = "ON ANOTHER COMPUTER";
         out.push_back(std::move(a));
     }

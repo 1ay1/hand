@@ -65,6 +65,8 @@ Started start(Launch l, bool spare = false) {
             // the relay is ssh -T, which marks its packets bulk: it carries keys
             const auto fast = remote::latency_opts(l.ssh->book);
             dest.insert(dest.end(), fast.begin(), fast.end());
+            const auto bulk = remote::bulk_opts(l.ssh->book);   // ...and whole screens, when a tab comes over
+            dest.insert(dest.end(), bulk.begin(), bulk.end());
             if (kept::reach(l.place, keep::ssh_recipe(to, dest), kept::Want{.address = *keeper}, &why)) {
                 // going back to a host that kept tabs no window shows: the first of
                 // them, instead of yet another shell (the rest follow, KeptTabs)

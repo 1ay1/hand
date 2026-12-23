@@ -230,6 +230,9 @@ const SshModel::PlaceLink* place_down(const Model& m, const Session& se);
 /// keeper says so) or one of this machine's (Session::lent): this pane no
 /// longer follows it until taken back.
 bool taken_elsewhere(const Model& m, const Session& se);
+/// ...and where it is shown now, as said after "open ": "on laptop" (that
+/// computer's own name), "in a window there", "on another computer".
+std::string shown_where(const Model& m, const Session& se);
 /// The tabs at `place` open in a window there and not in this one.
 std::vector<kept::PlaceNow::Open> open_there(const Model& m, const std::string& place);
 /// What such a tab is called: its title, else its program, else its folder.

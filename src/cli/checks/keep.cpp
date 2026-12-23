@@ -589,7 +589,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 for (int go = 0; go < 5; ++go) {
                     w = Window{};
                     w.conn = ipc::Conn::connect(addr4);
-                    w.send(thp::Hello{.who = "hand-test far", .caps = {"window=1048576"}});
+                    w.send(thp::Hello{.who = "hand-test far", .place = "laptop", .caps = {"window=1048576"}});
                     w.send(ext::Take{.tab = tab});
                     w.send(thp::Attach{.tab = thp::TabId{tab}, .cols = 80, .rows = 24, .formats = {"vt"}});
                     (void)pump_until(6000, [&] {
@@ -614,8 +614,10 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             }
             rt.tick();
             ok(lent && rt.node_rect(mayag::dsl::node_id("place.take")).has_value() &&
-                   hand::view::tab_info(rt.model(), rt.model().active()).host == "open on another computer",
-               "keep: ...here a card says where it went and offers it back, and its tab says so too");
+                   hand::view::tab_info(rt.model(), rt.model().active()).host == "open on laptop",
+               "keep: ...here a card says which computer has it and offers it back, and its tab says so too");
+            if (lent && hand::view::tab_info(rt.model(), rt.model().active()).host != "open on laptop")
+                std::printf("    (its tab says \"%s\")\n", hand::view::tab_info(rt.model(), rt.model().active()).host.c_str());
             const std::string in0 = rt.model().tab().input;
             rt.type("lost?");
             far.send(thp::In{.tab = thp::TabId{id}, .data = {"typed-there\r"}});

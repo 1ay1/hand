@@ -75,6 +75,7 @@ struct HostBook {
     bool sets_alive = false;      ///< ... ServerAliveInterval
     bool sets_qos = false;        ///< ... IPQoS
     bool sets_obscure = false;    ///< ... ObscureKeystrokeTiming
+    bool sets_compress = false;   ///< ... Compression
     std::string config_label;     ///< "~/.ssh/config"
     std::vector<Folder> folders;  ///< defaults per folder (folders with none are implied by their hosts)
     [[nodiscard]] const Host* find(std::string_view alias) const;

@@ -314,7 +314,7 @@ void remote(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermB
         return;
     }
     if (detail::taken_elsewhere(m, se)) {   // a window on another computer follows it now
-        layers.push_back(mayag::dsl::taken_elsewhere(c, "place", b, {.alias = se.place, .since = 1.0, .motion = m.cfg.motion, .free = detail::lent_free(m, se)}));
+        layers.push_back(mayag::dsl::taken_elsewhere(c, "place", b, {.alias = se.place, .since = 1.0, .motion = m.cfg.motion, .free = detail::lent_free(m, se), .where = detail::shown_where(m, se)}));
         return;
     }
     if (!se.remote) return;

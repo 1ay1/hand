@@ -102,6 +102,7 @@ struct PlaceNow {
     struct Open {
         std::uint64_t tab = 0;
         std::string title, cwd, program;
+        std::string by;   ///< the computer whose window shows it, as it names itself ("": a window of the place itself, or not said)
         friend bool operator==(const Open&, const Open&) = default;
     };
     std::vector<Open> open;
@@ -139,13 +140,14 @@ bool retry_place(const std::string& address, const std::string& place);
 /// on another machine took it (PlaceNow::elsewhere). False: not sent.
 bool take_back(const std::string& address, std::uint64_t tab);
 /// Follow what the keeper at `address` says of this window's own tabs:
-/// `wanted(tab)` -- a window on another machine asks for one (let go of it,
+/// `wanted(tab, by)` -- a window on another machine (`by`: its computer's
+/// name, "" when not said) asks for one (let go of it,
 /// if it is this window's); `gone(tab)` -- one so asked for has ended since;
 /// `lent(tabs)` -- the tabs there that only another computer shows now.
 /// `wait(h, ms)` sleeps until `h` is readable (-1: nothing to read) or `ms`
 /// passed (-1: no limit); false: stop, and this returns.
 void watch_wanted(const std::string& address, const std::function<bool(std::intptr_t h, int ms)>& wait,
-                  const std::function<void(std::uint64_t)>& wanted, const std::function<void(std::uint64_t)>& gone,
+                  const std::function<void(std::uint64_t, std::string)>& wanted, const std::function<void(std::uint64_t)>& gone,
                   const std::function<void(std::vector<PlaceNow::Open>)>& lent);
 
 // ── for Pty (by slot) ───────────────────────────────────────────────────────

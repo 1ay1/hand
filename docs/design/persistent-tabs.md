@@ -423,6 +423,41 @@ there, not free, so nothing came over. Now they do, when asked for:
   window gets the focus or the tab comes to the front (`come_home`); a
   window nobody is at takes nothing, so two computers never pull at a tab.
 
+**The hand-off on the wire** (`x-hand-yield`, on top of THP; every field
+below is appended under THP's evolution rules, so either side may be older):
+
+| frame | dir | body | |
+|---|---|---|---|
+| `take` 0x86 | T→H | `tab:u64` | the user asked for this tab: the next `attach` of it on this link may ask a window for it |
+| `yield` 0x87 | H→T | `tab:u64` `by:str` | to links listing `x-hand-yield`: let go of it; `by` is the asking computer's name |
+| `lent` 0x88 | H→T | `list<OpenTab>` | the host's tabs only another computer shows, on every change |
+
+`OpenTab := tab:u64 title:str cwd:str program:str by:str` (a `rec`).
+
+- **Names.** A relay's `hello.place` is its computer's own name. The host
+  keeps it per link, so `yield.by` says who asks and `OpenTab.by` who shows
+  a tab: the card reads **this tab is open on laptop**, not "on another
+  computer". A relay lists `x-hand-lent` and is sent `lent` too: a tab the
+  host lists as shown that is *not* in it is in a window of the host's own
+  (**desk · open in a window there**); one in it is on a third computer,
+  named.
+- **Only a window that can let go is asked.** A window's tab link lists
+  `x-hand-held`. A take of a tab held by a link without it (an older hand's
+  window under a newer keeper) is refused at once with `error` 3 and the
+  reason, instead of after the 3 s wait.
+- **No ask is lost to a race.** The window hears `yield` on a link of its
+  own, opened when its first tab is; one that says `hello` while an attach
+  waits is sent the pending asks.
+- **One round trip to ask, one to answer.** `take` and `attach` go together;
+  the window's detach serves the waiting attach at once (no poll), and the
+  refusal has its own deadline in the host's wait.
+- **Whole screens cross compressed.** A tab brought over arrives as its
+  screen and history: megabytes of text. hand reaches a place with ssh's
+  `Compression=yes` unless `~/.ssh/config` sets it (measured on kept tabs:
+  0.8-6.3 MB pack to 76-350 KB; 100 MB of build output over a 100 Mbit LAN
+  took 5.5 s compressed, 8.6 s not), so a tab comes in a tenth of the time
+  on a slow link and keys are no later.
+
 *Built:* `kept::watch_wanted` (a window's ear at each keeper it has tabs
 in), `TabWanted`/`TabGone`/`BringOpen`/`TakeBack`/`LentNews`/`TakeHome` (src/app/ssh.cpp), the
 keeper's `Waiting` attaches (src/core/keep.cpp); checked in the keep suite

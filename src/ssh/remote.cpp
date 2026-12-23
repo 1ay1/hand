@@ -58,6 +58,11 @@ std::vector<std::string> latency_opts(const HostBook& book) {
     return o;
 }
 
+std::vector<std::string> bulk_opts(const HostBook& book) {
+    if (book.sets_compress) return {};
+    return {"-o", "Compression=yes"};
+}
+
 std::vector<std::string> ssh_args(const Host& h, const HostBook& book) {
     std::vector<std::string> a{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"};
     const auto c = control_opts(book);

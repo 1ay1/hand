@@ -113,7 +113,7 @@ std::optional<Link> greet(const Want& w, std::string* why) {
     if (!keep::ensure(w.address)) return fail("the keeper did not start");
     Link l{ipc::Conn::connect(w.address.empty() ? ipc::keep_address() : w.address), {}};
     if (!l.conn.ok()) return fail("the keeper is not answering");
-    if (!send(l.conn, thp::Hello{.who = "hand", .caps = {"handoff", "checkpoint", "snap=" + std::string{kPack} + ",vt"}}))
+    if (!send(l.conn, thp::Hello{.who = "hand", .caps = {"handoff", "checkpoint", "snap=" + std::string{kPack} + ",vt", std::string{keep::ext::kHeldCap}}}))
         return fail("the keeper hung up");
     bool greeted = false;
     if (!until(l.conn, l.in, [&](const thp::Down& m) { return greeted = std::holds_alternative<thp::Hello>(m); }))

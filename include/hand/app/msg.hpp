@@ -358,8 +358,9 @@ struct RetryPlace { std::string place; };
 /// follow it here again, and that window is told. (kNoSession: every such pane.)
 struct TakeBack { SessionId sid = kNoSession; };
 /// A window on another computer asks for this keeper tab (kept::watch_wanted):
-/// whoever shows it lets go, and shows a card in its place.
-struct TabWanted { std::string address; std::uint64_t tab = 0; };
+/// whoever shows it lets go, and shows a card in its place. `by`: that
+/// computer's name for itself ("": not said).
+struct TabWanted { std::string address; std::uint64_t tab = 0; std::string by; };
 /// ...one let go of so has ended there.
 struct TabGone { std::string address; std::uint64_t tab = 0; };
 /// Tabs open in a window at `place` (PlaceNow::open) come to this window:

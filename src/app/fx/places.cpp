@@ -29,7 +29,7 @@ void watch_wanted(Sink out, std::stop_token st, std::string address) {
             if (!st.stop_requested()) (void)plat::wait_readable(stop, h, ms);
             return !st.stop_requested();
         },
-        [&](std::uint64_t tab) { (void)out.send(App::TabWanted{address, tab}); },
+        [&](std::uint64_t tab, std::string by) { (void)out.send(App::TabWanted{address, tab, std::move(by)}); },
         [&](std::uint64_t tab) { (void)out.send(App::TabGone{address, tab}); },
         [&](std::vector<kept::PlaceNow::Open> tabs) { (void)out.send(App::LentNews{address, std::move(tabs)}); });
 }

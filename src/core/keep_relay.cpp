@@ -5,6 +5,7 @@
 
 #include <hand/core/keep.hpp>
 #include <hand/core/platform.hpp>
+#include <hand/core/proc.hpp>
 #include <hand/core/pty.hpp>
 
 #include <mayag/core/target.hpp>
@@ -108,6 +109,7 @@ struct RTab {
     /// lists from elsewhere is listed here, not taken.
     bool mine = false;
     bool far_shown = false;        ///< another window there shows it (another machine's): not free here either
+    std::string far_by;            ///< ...on which computer, as dev's `lent` names it ("": a window of dev's own, or not said)
     bool fresh = true;             ///< nothing written yet: a first snapshot needs no reset
     bool ended = false;            ///< dev said so: close k once kq is out
     bool shut = false;             ///< the keeper closed its end: nothing more to read
@@ -139,7 +141,7 @@ struct Place {
     ipc::Conn conn;
     int err = -1;
     std::string errtail;
-    thp::Decoder<thp::Down> in;
+    thp::Decoder<ext::Down> in;
     bool greeted = false;
     bool ever_up = false;
     bool reborn = false;           ///< its hello named a new instance: its `tabs` say which of ours it restored
@@ -196,9 +198,10 @@ struct SavedRTab {
     std::uint8_t counted = 0, mine = 0;
     std::uint64_t sent = 0;
     std::uint8_t attached = 2, far_shown = 0;   ///< 2: from a keeper that did not say
+    std::string far_by;
     auto fields(this auto& s) {
         return std::tie(s.local, s.remote, s.k, s.kq, s.rat, s.acked, s.fresh, s.ended, s.code, s.cols, s.rows, s.title, s.cwd, s.program,
-                        s.counted, s.mine, s.sent, s.attached, s.far_shown);
+                        s.counted, s.mine, s.sent, s.attached, s.far_shown, s.far_by);
     }
 };
 struct SavedPlace {
@@ -372,7 +375,9 @@ struct Relay::Impl {
         p.pid = pid;
         p.conn = ipc::Conn::resume(sv[0], {});
         p.err = ep[0];
-        p.send(thp::Hello{.who = "hand", .caps = {"window=" + std::to_string(kWindow), "snap=vt", "ping"}});
+        // (its place: this computer's name for itself, so dev can say who asks for a tab and who shows it)
+        p.send(thp::Hello{.who = "hand", .place = proc::host_name().substr(0, 64),
+                          .caps = {"window=" + std::to_string(kWindow), "snap=vt", "ping", std::string{ext::kLentCap}}});
         note("place " + p.name + ": reaching it (" + p.argv.front() + ", pid " + std::to_string(pid) + ")");
         return true;
 #endif
@@ -808,6 +813,20 @@ struct Relay::Impl {
     void on(Place& p, const thp::Mode& m) {
         if (const RTab* t = p.remote(static_cast<std::uint64_t>(m.tab)); t != nullptr) host.relay_mode(t->local, m.flags);
     }
+    /// dev's tabs that only another computer shows, and which computer: one
+    /// it lists as shown and not here is in a window of dev's own.
+    void on(Place& p, const ext::Lent& l) {
+        bool changed = false;
+        for (RTab& t : p.tabs) {
+            const auto it = std::ranges::find_if(l.list, [&](const ext::OpenTab& o) { return o.tab == t.remote; });
+            std::string by = it == l.list.end() ? std::string{} : it->by.substr(0, 64);
+            if (by != t.far_by) {
+                t.far_by = std::move(by);
+                changed = changed || (t.far_shown && !t.attached);
+            }
+        }
+        if (changed) host.relay_changed();
+    }
     template <class M>
     void on(Place&, const M&) {}   // sized, layout, channels, ports: not relayed (yet)
 
@@ -950,7 +969,7 @@ std::vector<ext::PlaceInfo> Relay::places() const {
             if (t.far_shown && !t.attached && !t.ended) {
                 i.elsewhere.push_back(static_cast<std::uint64_t>(t.local));
                 if (p.up() && p.yields)
-                    i.open.push_back(ext::OpenTab{.tab = static_cast<std::uint64_t>(t.local), .title = t.title, .cwd = t.cwd, .program = t.program});
+                    i.open.push_back(ext::OpenTab{.tab = static_cast<std::uint64_t>(t.local), .title = t.title, .cwd = t.cwd, .program = t.program, .by = t.far_by});
             }
         out.push_back(std::move(i));
     }
@@ -1096,7 +1115,7 @@ std::string Relay::save(std::vector<std::intptr_t>& carry) const {
             sp.tabs.push_back(SavedRTab{.local = static_cast<std::uint64_t>(t.local), .remote = t.remote, .k = t.k, .kq = t.kq,
                                         .rat = t.rat, .acked = t.acked, .fresh = t.fresh, .ended = t.ended, .code = t.code,
                                         .cols = t.cols, .rows = t.rows, .title = t.title, .cwd = t.cwd, .program = t.program,
-                                        .counted = t.counted, .mine = t.mine, .sent = t.sent, .attached = t.attached, .far_shown = t.far_shown});
+                                        .counted = t.counted, .mine = t.mine, .sent = t.sent, .attached = t.attached, .far_shown = t.far_shown, .far_by = t.far_by});
             if (t.k >= 0) carry.push_back(t.k);
         }
         for (const auto& [req, w] : p.opens) sp.opens.emplace_back(req, (w.link << 32) | w.req);
@@ -1182,6 +1201,7 @@ bool Relay::restore(std::string_view blob, std::string* why) {
             t.attached = p.greeted && !st.ended && st.attached != 0;   // still shown on the link that carried over
             t.mine = st.mine != 0 || (st.attached == 2 && t.attached);
             t.far_shown = st.far_shown != 0;
+            t.far_by = std::move(st.far_by);
             t.counted = st.counted != 0;
             t.sent = st.sent;
             t.fresh = st.fresh != 0;

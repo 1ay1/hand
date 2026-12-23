@@ -24,6 +24,7 @@
 #include <hand/core/keep_wire.hpp>
 #include <hand/core/kept.hpp>
 #include <hand/core/platform.hpp>
+#include <hand/core/proc.hpp>
 #include <hand/core/pty.hpp>
 
 #include <toe/term/update.hpp>
@@ -686,12 +687,37 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const bool again = stays && until(step, {&w, &y}, [&] { return yields() >= 2; }, 5000);
         ok(again && waited < 5000, "keep/places: ...a window that never answers is not waited on for long: the tab stays there, and can be asked for again");
         if (!again) std::printf("    (tried %d, stays %d after %lld ms, asked %lld times)\n", tried ? 1 : 0, stays ? 1 : 0, static_cast<long long>(waited), static_cast<long long>(yields()));
+        {   // the ask names the computer that asks; a window whose ear comes up while the ask waits still hears it
+            const std::string me = proc::host_name().substr(0, 64);
+            std::string by = "?";
+            for (const ext::Down& m : y.got)
+                if (const auto* q = std::get_if<ext::Yield>(&m)) by = q->by;
+            Win late = hello(raddr, {std::string{ext::kYieldCap}});
+            const bool heard = again && until(step, {&w, &y, &late}, [&] {
+                return std::ranges::any_of(late.got, [](const ext::Down& m) { return std::holds_alternative<ext::Yield>(m); });
+            }, 2000);
+            ok(again && by == me && heard, "keep/places: ...the window there is told which computer asks, and one that starts listening while the ask waits hears it too");
+            if (!(by == me && heard)) std::printf("    (asked by \"%s\", this is \"%s\", heard late %d)\n", by.c_str(), me.c_str(), heard ? 1 : 0);
+            late.send(thp::Bye{});
+        }
         p.reset();   // it lets go (hand's window: its screen to the keeper, then the pty)
         const bool came = again && until(step, {&w, &y}, [&] { return text_of(w.seen(lt)).find("still-mine") != std::string::npos; }, 8000);
         w.send(thp::In{.tab = lt, .data = {"from-here\r"}});
         const bool echo = came && until(step, {&w, &y}, [&] { return text_of(w.seen(lt)).find("from-here") != std::string::npos; }, 5000);
         ok(came && echo, "keep/places: ...let go, it is here: its screen, and what is typed here");
         ok(echo && until(step, {&w, &y}, [&] { return open().empty(); }, 3000), "keep/places: ...and is no longer listed as open there");
+        {   // dev's windows are told its tab is on this computer, by name
+            const std::string me = proc::host_name().substr(0, 64);
+            const auto lent_to = [&] {
+                std::string by = "?";
+                for (const ext::Down& m : y.got)
+                    if (const auto* l = std::get_if<ext::Lent>(&m)) by = l->list.empty() ? std::string{"-"} : l->list.front().by;
+                return by;
+            };
+            const bool named = echo && until(step, {&w, &y}, [&] { return lent_to() == me; }, 3000);
+            ok(named, "keep/places: ...the windows there are told which computer shows it now");
+            if (!named) std::printf("    (lent to \"%s\", this is \"%s\")\n", lent_to().c_str(), me.c_str());
+        }
         // dev's window takes it back by asking (its card's enter): nothing holds it but a relay, so at once
         auto b = t ? kept::attach(t->tab, 80, 24, kept::kNothing, kept::Want{.address = raddr, .ask = true}, &why) : std::nullopt;
         std::string home;
@@ -699,8 +725,8 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             p.emplace(b->pty);
             home = p->prelude();
         }
-        ok(b && home.find("from-here") != std::string::npos && until(step, {&w, &y}, [&] { return open().size() == 1; }, 5000),
-           "keep/places: the window there takes it back: what was typed here is on its screen, and here it is listed as open there again");
+        ok(b && home.find("from-here") != std::string::npos && until(step, {&w, &y}, [&] { return open().size() == 1 && open().front().by.empty(); }, 5000),
+           "keep/places: the window there takes it back: what was typed here is on its screen, and here it is listed as open in a window there again");
         if (!b) std::printf("    (%s)\n", why.c_str());
         if (p) p->end();
         p.reset();

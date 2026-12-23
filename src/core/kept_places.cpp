@@ -35,7 +35,7 @@ using namespace std::chrono_literals;
 PlaceNow now_of(const ext::PlaceInfo& i, const std::string& address) {
     PlaceNow p{.name = i.name, .state = static_cast<PlaceNow::State>(i.state), .detail = i.detail, .tabs = i.tabs, .who = i.who,
                .address = address, .elsewhere = i.elsewhere, .rtt_ms = i.rtt_ms, .lost = i.lost};
-    for (const ext::OpenTab& t : i.open) p.open.push_back({.tab = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program});
+    for (const ext::OpenTab& t : i.open) p.open.push_back({.tab = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program, .by = t.by});
     constexpr std::string_view kAgain = " \u00B7 again in ";
     if (const auto at = p.detail.rfind(kAgain); at != std::string::npos) {
         p.retry_in_ms = std::atoi(p.detail.c_str() + at + kAgain.size()) * 1000;
@@ -224,7 +224,7 @@ bool take_back(const std::string& address, std::uint64_t tab) {
 }
 
 void watch_wanted(const std::string& address, const std::function<bool(std::intptr_t, int)>& wait,
-                  const std::function<void(std::uint64_t)>& wanted, const std::function<void(std::uint64_t)>& gone,
+                  const std::function<void(std::uint64_t, std::string)>& wanted, const std::function<void(std::uint64_t)>& gone,
                   const std::function<void(std::vector<PlaceNow::Open>)>& lent) {
     const std::string at = address.empty() ? ipc::keep_address() : address;
     std::vector<std::uint64_t> asked;   // what was wanted, until it ends (kept across a keeper's restart)
@@ -250,10 +250,10 @@ void watch_wanted(const std::string& address, const std::function<bool(std::intp
                     }
                 } else if (const auto* y = std::get_if<ext::Yield>(&*m)) {
                     if (std::ranges::find(asked, y->tab) == asked.end()) asked.push_back(y->tab);
-                    wanted(y->tab);
+                    wanted(y->tab, y->by.substr(0, 64));
                 } else if (const auto* out = std::get_if<ext::Lent>(&*m)) {
                     std::vector<PlaceNow::Open> list;
-                    for (const ext::OpenTab& t : out->list) list.push_back({.tab = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program});
+                    for (const ext::OpenTab& t : out->list) list.push_back({.tab = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program, .by = t.by.substr(0, 64)});
                     lent(std::move(list));
                 } else if (const auto* ts = std::get_if<thp::Tabs>(&*m)) {
                     std::erase_if(asked, [&](std::uint64_t id) {

@@ -285,6 +285,7 @@ HostBook hosts_load(const HostSources& s) {
             if (k == "serveraliveinterval") book.sets_alive = true;
             if (k == "ipqos") book.sets_qos = true;
             if (k == "obscurekeystroketiming") book.sets_obscure = true;
+            if (k == "compression") book.sets_compress = true;
         }
 
     // ── hosts.vibe: notes on those, plus ad-hoc hosts you connected to ──

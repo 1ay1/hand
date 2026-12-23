@@ -7,6 +7,7 @@
 #include "../../app/detail.hpp"
 #include "../../view/view.hpp"
 #include <hand/core/platform.hpp>
+#include <hand/ssh/remote.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -81,6 +82,9 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         const auto theirs = hand::ssh_argv(*gpu, own, {});
         ok(has(argv, "IPQoS=ef") && !has(theirs, "IPQoS=ef") && !has(theirs, "ObscureKeystrokeTiming=no"),
            "keys go out marked interactive and undelayed, unless ~/.ssh/config says otherwise");
+        own.sets_compress = true;
+        ok(has(hand::remote::bulk_opts(book), "Compression=yes") && hand::remote::bulk_opts(own).empty(),
+           "a keeper's link to a place is compressed (a tab's whole screen comes over it), unless ~/.ssh/config says otherwise");
         const bool muxed = std::find(argv.begin(), argv.end(), "ControlMaster=auto") != argv.end();
         ok(argv.back() == "gpu-box" && muxed == hand::plat::ssh_can_share(),
            "a config host runs as `ssh <alias>`, its connection shared where this OS's ssh can share one");
@@ -436,8 +440,8 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
                     if (row.alias == "dev")
                         for (const auto& t : row.tabs) (t.where == W::open_there ? there_n : mine_n) += 1;
                 rt.send(A::Msg{E{[](A::Model& mm) { mm.ssh.book.hosts.pop_back(); }}});
-                ok(there_n == 2 && mine_n >= 1, "...the hosts page lists dev's tabs one by one: this window's, and the ones a window there shows");
-                if (there_n != 2 || mine_n < 1) std::printf("    (there %d, mine %d)\n", there_n, mine_n);
+                ok(there_n == 3 && mine_n == 0, "...the hosts page lists dev's tabs one by one: the ones a window there shows, the one this window had among them");
+                if (there_n != 3 || mine_n != 0) std::printf("    (there %d, mine %d)\n", there_n, mine_n);
             }
             rt.press_key(K::r, cs);
             ok(!rt.model().toast.card, "...ctrl+shift+r takes the offer up");
