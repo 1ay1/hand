@@ -24,6 +24,7 @@
 #include <hand/core/keep.hpp>
 #include <hand/core/kept.hpp>
 #include <hand/core/platform.hpp>
+#include <hand/core/proc.hpp>
 #include <hand/core/pty.hpp>
 
 #include <toe/term/update.hpp>
@@ -423,6 +424,23 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         if (s1) std::printf("    (refused: %s)\n", s1->refused.c_str());
         w.send(thp::End{.tab = t});
         (void)until(w, [&] { return w.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);
+    }
+
+    // ── `hand keep --open`: a tab with no window, there for the first that asks ─
+    {
+        const std::string addr = address("open");
+        const auto r = proc::run({self_exe(), "keep", "--address", addr, "--open", "--", self_exe(), "--lines", "3"}, {}, 15000);
+        const auto rows = kept::list(addr);
+        ok(r.code == 0 && rows.size() == 1 && !rows.front().shown, "keep: `hand keep --open` starts a tab no window shows (and the keeper, if none ran)");
+        if (!rows.empty()) {
+            Win w = connect(addr);
+            const thp::TabId t{rows.front().id};
+            w.send(thp::Attach{.tab = t, .cols = 80, .rows = 24, .formats = {"vt"}});
+            ok(until(w, [&] { return (w.snap.data.data + w.after).find("line 3") != std::string::npos; }, 5000),
+               "keep: ...and the window that opens it later has what it printed");
+            w.send(thp::End{.tab = t});
+            (void)until(w, [&] { return w.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);
+        }
     }
 
     // ── the binary is replaced on disk (a rebuild): the keeper becomes it ─

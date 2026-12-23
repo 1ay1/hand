@@ -140,6 +140,9 @@ struct Status {
 int reach(const std::string& address, const std::string& name, std::vector<std::string> argv);
 /// Drop the link to place `name` (its tabs live on there).
 int leave(const std::string& address, const std::string& name);
+/// `hand keep --open [-- command...]`: a tab running `argv` (empty: the
+/// shell), kept with no window showing it until one opens it.
+int open(const std::string& address, std::vector<std::string> argv);
 
 /// Ask the keeper at `address` to upgrade in place, and wait (up to
 /// timeout_ms) until it answers as the next generation. False with `why`.

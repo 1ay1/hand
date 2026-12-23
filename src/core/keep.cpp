@@ -2367,9 +2367,49 @@ int leave(const std::string& address, const std::string& name) {
     return c.send_all(out) ? 0 : 1;
 }
 
+int open(const std::string& address, std::vector<std::string> argv) {
+    if (!ensure(address)) {
+        std::fputs("hand keep: no keeper could be started\n", stderr);
+        return 1;
+    }
+    ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
+    std::error_code ec;
+    std::string out = encode(Hello{.who = "hand keep --open"});
+    encode_into(out, Open{.req = 1, .cwd = std::filesystem::current_path(ec).string(), .argv = std::move(argv)});
+    if (!c.ok() || !c.send_all(out, 2000)) {
+        std::fputs("hand keep: the keeper is not answering\n", stderr);
+        return 1;
+    }
+    Decoder<ext::Down> in;
+    bool records = true;
+    std::string buf;
+    const auto until = Clock::now() + 10s;
+    for (;;) {
+        while (auto m = ext::next(in, records)) {
+            if (const auto* h = std::get_if<Hello>(&*m)) records = ext::writes_records(*h);
+            const auto* o = std::get_if<Opened>(&*m);
+            if (o == nullptr || o->req != 1) continue;
+            (void)c.send_all(encode(Bye{}), 200);
+            if (o->tab == TabId::none) {
+                std::fprintf(stderr, "hand keep: %s\n", o->error.c_str());
+                return 1;
+            }
+            std::printf("tab %llu: kept until a window opens it\n", static_cast<unsigned long long>(o->tab));
+            return 0;
+        }
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()).count();
+        buf.clear();
+        if (in.bad() || left <= 0 || c.read_wait(buf, static_cast<int>(left)) < 0) {
+            std::fputs("hand keep: the keeper did not open the tab\n", stderr);
+            return 1;
+        }
+        in.feed(buf);
+    }
+}
+
 int main(int argc, char** argv, std::string_view version) {
     Options o;
-    bool want_status = false, want_upgrade = false, want_stdio = false;
+    bool want_status = false, want_upgrade = false, want_stdio = false, want_open = false;
     std::optional<std::string> want_reach, want_leave;
     std::vector<std::string> via;
     int resume_fd = -1, verify_fd = -1;
@@ -2382,6 +2422,11 @@ int main(int argc, char** argv, std::string_view version) {
         else if (a == "--stdio") want_stdio = true;
         else if (a == "--reach" && i + 1 < argc) want_reach = argv[++i];
         else if (a == "--leave" && i + 1 < argc) want_leave = argv[++i];
+        else if (a == "--open") want_open = true;
+        else if (a == "--" && want_open) {   // what runs in it (default: the shell)
+            via.assign(argv + i + 1, argv + argc);
+            break;
+        }
         else if (a == "--" && want_reach) {   // the command that reaches it (default: ssh)
             via.assign(argv + i + 1, argv + argc);
             break;
@@ -2395,6 +2440,7 @@ int main(int argc, char** argv, std::string_view version) {
     if (want_stdio) return bridge(o.address);
     if (want_reach) return reach(o.address, *want_reach, std::move(via));
     if (want_leave) return leave(o.address, *want_leave);
+    if (want_open) return open(o.address, std::move(via));
     g_version = std::string{version};
     if (want_upgrade) {
         std::string why;

@@ -728,7 +728,9 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
 - **Upgrade in place.** The link to dev, its command's pid and stderr, and
   every tab's socket ride through exec with the rest; dev never notices.
 - **Commands.** `hand keep --reach dev [-- CMD...]` (asks on this tty if
-  ssh needs it, waits until up or failed), `--leave dev`, `--status`. The
+  ssh needs it, waits until up or failed), `--leave dev`, `--status`,
+  `--open [-- CMD...]` (a tab in this folder that no window shows yet:
+  `ssh dev hand keep --open` leaves one on dev for the tabs page). The
   stock recipe runs `sh -lc` there with `~/.local/bin` and `~/bin` added
   to PATH (a real login profile did not add them), and says "hand is not
   installed there" rather than `exec: hand: not found`.

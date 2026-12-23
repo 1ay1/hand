@@ -381,8 +381,8 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 const bool asked = rt.model().ssh.linking.contains(h0.alias);
                 const bool linked = pump_until(25000, [&] { return !rt.model().ssh.linking.contains(h0.alias); }) && !rt.model().ssh.not_there.contains(h0.alias);
                 const auto st = keep::status(kaddr);
-                const bool up = st && std::ranges::any_of(st->places, [&](const auto& p) { return p.name == h0.alias && p.state == 1; });
-                ok(asked && linked && up && rt.model().tab_count() == tabs_was, "keep there: the tabs page links " + dest + ": its keeper reached, no tab opened");
+                const bool placed = st && std::ranges::any_of(st->places, [&](const auto& p) { return p.name == h0.alias && p.state == 1; });
+                ok(asked && linked && placed && rt.model().tab_count() == tabs_was, "keep there: the tabs page links " + dest + ": its keeper reached, no tab opened");
                 std::printf("    (linked in %lld ms)\n", ms_since(t_l));
             }
             const auto t_k = Clock::now();
@@ -779,10 +779,10 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             // the same round trip in a plain ssh tab, run the way hand runs one
             // (its own connection here): no keystroke-timing decoys holding keys
             {
-                hand::Host h;
-                h.alias = h.hostname = dest;
-                h.command = "stty raw -echo; echo READY_$((40+2)); exec cat";
-                const auto argv = hand::ssh_argv(h, hand::HostBook{}, {.multiplex = false, .keepalive = false});
+                hand::Host plain;
+                plain.alias = plain.hostname = dest;
+                plain.command = "stty raw -echo; echo READY_$((40+2)); exec cat";
+                const auto argv = hand::ssh_argv(plain, hand::HostBook{}, {.multiplex = false, .keepalive = false});
                 Pty p{PtySpec{.cols = 80, .rows = 24, .shell = "ssh", .args = {argv.begin() + 1, argv.end()}}};
                 std::string seen;
                 const auto up_by = Clock::now() + std::chrono::seconds(15);
