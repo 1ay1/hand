@@ -921,6 +921,8 @@ std::string proc_name(pid_t pid) {
 // another process's cwd is in its PEB: not worth reading for a tab title
 std::string proc_cwd(pid_t /*pid*/) { return {}; }
 
+std::vector<pid_t> proc_ids() { return {}; }
+
 std::vector<std::string> proc_argv(pid_t pid) {
     // A full argv needs the remote PEB (NtQueryInformationProcess +
     // ReadProcessMemory), which needs rights hand does not want to require.

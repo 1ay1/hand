@@ -25,6 +25,8 @@
 #include <sys/sysctl.h>
 #endif
 
+#include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <vector>
 
@@ -385,6 +387,22 @@ std::vector<std::string> proc_argv(pid_t pid) {
     std::ifstream f{"/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary};
     std::string a;
     while (std::getline(f, a, '\0')) out.push_back(a);
+#endif
+    return out;
+}
+
+std::vector<pid_t> proc_ids() {
+    std::vector<pid_t> out;
+#if MAYAG_OS_APPLE
+    out.resize(static_cast<std::size_t>(std::max(::proc_listallpids(nullptr, 0), 0)) + 64);   // (some may start meanwhile)
+    const int n = ::proc_listallpids(out.data(), static_cast<int>(out.size() * sizeof(pid_t)));
+    out.resize(static_cast<std::size_t>(std::max(n, 0)));
+#else
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it{"/proc", ec}, end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (std::ranges::all_of(name, [](char c) { return c >= '0' && c <= '9'; })) out.push_back(static_cast<pid_t>(std::atoi(name.c_str())));
+    }
 #endif
     return out;
 }

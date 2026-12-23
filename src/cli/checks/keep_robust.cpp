@@ -244,6 +244,20 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         if (got && text(there) != text(truth)) {
             const std::string a = text(there), b = text(truth);
             std::printf("    (%zu vs %zu bytes of text; snapshot %zu bytes)\n", a.size(), b.size(), v.snap.data.data.size());
+            // where they part: the first row that differs, and how each ends
+            const auto part = static_cast<std::size_t>(std::ranges::mismatch(a, b).in1 - a.begin());
+            const std::size_t bol = part == 0 ? 0 : a.rfind('\n', part - 1) + 1;   // (npos + 1 is 0)
+            const auto row = [](const std::string& s, std::size_t at) {
+                return s.substr(std::min(at, s.size()), 48);
+            };
+            const auto end = [](const std::string& s) { return s.substr(s.size() > 48 ? s.size() - 48 : 0); };
+            const auto shown_as = [](std::string s) {
+                std::ranges::replace(s, '\n', '|');
+                return s;
+            };
+            std::printf("    (row %lld: \"%s\" vs \"%s\"; ends \"%s\" vs \"%s\")\n",
+                        static_cast<long long>(std::count(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(bol), '\n')),
+                        shown_as(row(a, bol)).c_str(), shown_as(row(b, bol)).c_str(), shown_as(end(a)).c_str(), shown_as(end(b)).c_str());
         }
         Win n = connect(k, addr);
         n.send(thp::Attach{.tab = t, .cols = 80, .rows = 24});   // lists no format at all

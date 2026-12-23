@@ -50,9 +50,6 @@
 #include <csignal>
 #include <sys/types.h>
 #endif
-#if MAYAG_OS_APPLE
-#include <libproc.h>
-#endif
 
 namespace hand::cli::checks {
 
@@ -68,15 +65,11 @@ std::vector<std::string> lines(int n) { return {self_exe(), "--lines", std::to_s
 /// What `ssh dev hand keep --stdio` amounts to, minus the network.
 std::vector<std::string> stdio_to(const std::string& addr) { return {self_exe(), "keep", "--stdio", "--address", addr}; }
 
-#if MAYAG_OS_APPLE
 /// The process running `hand keep --stdio --address addr` (the relay's
 /// command, as ssh would be): its pid, 0 when none.
-pid_t bridge_pid(const std::string& addr) {
-    std::vector<pid_t> pids(static_cast<std::size_t>(std::max(::proc_listallpids(nullptr, 0), 0)) + 64);
-    const int n = ::proc_listallpids(pids.data(), static_cast<int>(pids.size() * sizeof(pid_t)));
-    pids.resize(static_cast<std::size_t>(std::max(n, 0)));
+[[maybe_unused]] pid_t bridge_pid(const std::vector<pid_t>& pids, const std::string& addr) {
     for (const pid_t p : pids) {
-        const auto argv = proc_argv(p);   // empty for another user's
+        const auto argv = proc_argv(p);   // empty when it has ended, or is another user's
         const auto has = [&](const std::string& what) {
             return std::ranges::any_of(argv, [&](const std::string& a) { return a.find(what) != std::string::npos; });
         };
@@ -84,26 +77,6 @@ pid_t bridge_pid(const std::string& addr) {
     }
     return 0;
 }
-#elif MAYAG_OS_LINUX
-/// The process running `hand keep --stdio --address addr` (the relay's
-/// command, as ssh would be): its pid, 0 when none.
-pid_t bridge_pid(const std::string& addr) {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator("/proc", ec)) {
-        const std::string name = e.path().filename().string();
-        if (name.empty() || !std::ranges::all_of(name, [](char c) { return c >= '0' && c <= '9'; })) continue;
-        try {   // (one that ends while read throws: not there any more)
-            std::ifstream f(e.path() / "cmdline", std::ios::binary);
-            std::string cmd((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            if (cmd.find("--stdio") != std::string::npos && cmd.find(addr) != std::string::npos) return static_cast<pid_t>(std::stoi(name));
-        } catch (const std::exception&) {
-            continue;
-        }
-    }
-    return 0;
-}
-#endif
 
 }  // namespace
 
@@ -189,10 +162,9 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         }, 8000);
         ok(ended2, "keep/places: ...and closing it here ends its program at dev");
 
-#if MAYAG_OS_LINUX || MAYAG_OS_APPLE
         // ── the link drops: back by itself, exactly where it was ───────────
-        {
-            const pid_t b = bridge_pid(raddr);
+        if (const auto pids = proc_ids(); !pids.empty()) {   // (an OS that lists none: nothing to cut the link with)
+            const pid_t b = bridge_pid(pids, raddr);
             const std::size_t before = w.seen(l1).size();
             if (b > 0) (void)::kill(b, SIGKILL);
             const bool down = until(step, {&w, &d}, [&] {
@@ -222,7 +194,6 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             ok(back && since.find("lost-key") == std::string::npos,
                "keep/places: ...and a key typed while it was down was not sent late");
         }
-#endif
 
         // ── dev restarts (a reboot): its old tabs end, its new ones appear ──
         {

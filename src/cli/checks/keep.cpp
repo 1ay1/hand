@@ -238,11 +238,16 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         w.send(thp::In{.tab = tt, .data = {"twelve-bytes"}});
         (void)until(kk, w, [&] { return w.out.find("twelve-bytes") != std::string::npos; }, 8000);
         // --cat reads a line at a time, the tty echoing (the probe sees it within a second)
-        const bool cooked = until(kk, w, [&] {
-            const auto* md = w.last<thp::Mode>();
-            return md != nullptr && md->tab == tt && md->flags == (thp::Mode::kEcho | thp::Mode::kLines);
-        }, 4000);
-        ok(cooked, "keep: mode says how the tty takes keys (a line at a time, echoed)");
+        if (std::string_view{pty_kind()} == "posix") {
+            const bool cooked = until(kk, w, [&] {
+                const auto* md = w.last<thp::Mode>();
+                return md != nullptr && md->tab == tt && md->flags == (thp::Mode::kEcho | thp::Mode::kLines);
+            }, 4000);
+            ok(cooked, "keep: mode says how the tty takes keys (a line at a time, echoed)");
+        } else {   // a ConPTY does not say (pty_mode: -1): past a probe, nobody was told a guess
+            (void)until(kk, w, [] { return false; }, 1500);
+            ok(w.last<thp::Mode>() == nullptr, "keep: a tty that does not say how it takes keys: no mode is made up");
+        }
         w.conn = ipc::Conn{};
         Window x = connect(kk, addr2);
         x.send(thp::Attach{.tab = tt, .cols = 80, .rows = 24, .have = 0, .formats = {"vt"}});

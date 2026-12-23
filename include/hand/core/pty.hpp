@@ -195,6 +195,9 @@ int pty_reap(pid_t pid);
 /// A process's argv; empty when it is gone or not ours to read (Windows:
 /// its image name alone).
 [[nodiscard]] std::vector<std::string> proc_argv(pid_t pid);
+/// Every process there is, other users' too; empty where the OS is not asked
+/// (Windows) or does not say.
+[[nodiscard]] std::vector<pid_t> proc_ids();
 
 /// In a fork child, before exec: every signal disposition default, nothing
 /// blocked (ignored signals survive exec; a child must not inherit hand's).

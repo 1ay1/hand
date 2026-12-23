@@ -15,9 +15,8 @@ src/cli/fixtures.cpp: 5
 src/cli/checks/keep_robust.cpp: 4
 
 # The keeper's places (another computer's tabs over ssh): POSIX only for now
-# (a socket pair per tab, fork+exec of ssh); the link-drop check finds the
-# bridge process in /proc and kills it, as a dying network would.
-src/cli/checks/keep_places.cpp: 4
+# (a socket pair per tab, fork+exec of ssh).
+src/cli/checks/keep_places.cpp: 2
 
 # ssh against a real machine (HAND_LIVE_SSH; skipped otherwise): Linux
 # only -- it finds its own ssh in /proc and kills it, as a dying network
