@@ -227,9 +227,14 @@ App::Cmd App::update(Model& m, TabLook l) {
     auto& looks = m.ssh.tabs_page.looks;
     std::shared_ptr<const mayag::dsl::TermGrid> grid;
     if (!l.pack.empty()) {
-        // (a preview: a screen this big is somebody's mistake, and is reflowed to less)
-        Term t(std::clamp(l.cols, 2, 400), std::clamp(l.rows, 1, 150), m.palette, 0);
-        if (t.unpack(l.pack)) {
+        // its own word on its size first: unpacking sizes a screen to it, and it came from
+        // another program (another machine's, through two keepers)
+        constexpr int kWide = 1000, kTall = 400;
+        if (Term::pack_size(l.pack) != std::pair{l.cols, l.rows} || l.cols < 2 || l.rows < 1) {
+            l.why = "its screen could not be read";
+        } else if (l.cols > kWide || l.rows > kTall) {
+            l.why = "its screen is too big to preview";
+        } else if (Term t(l.cols, l.rows, m.palette, 0); t.unpack(l.pack)) {
             mayag::dsl::TermGrid g = t.snapshot();
             // its rows' versions are this short-lived Term's: the next look's Term may count
             // the same ones for other cells, so the view hashes the cells instead

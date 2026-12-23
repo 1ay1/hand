@@ -372,6 +372,11 @@ Effects Term::feed(std::string_view bytes, std::int64_t now_ms) {
 
 std::string Term::pack() const { return toe::term::pack(p_->m); }
 
+std::pair<int, int> Term::pack_size(std::string_view packed) noexcept {
+    const toe::Extent e = toe::term::pack_size(packed);
+    return {e.cols, e.rows};
+}
+
 bool Term::unpack(std::string_view packed) {
     const int c = cols(), r = rows();
     drop_pty_sized();   // the screen is replaced wholesale: nothing to rewind to

@@ -10,6 +10,8 @@
 
 #include <mayag/core/target.hpp>
 
+#include <toe/term/pack.hpp>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -937,8 +939,11 @@ struct Relay::Impl {
         p.peeks_out.erase(it);
         ext::Peeked out{.req = o.req, .tab = o.local, .state = k.state, .at = k.at, .cols = k.cols, .rows = k.rows, .why = k.why.substr(0, 128)};
         if (k.state == ext::Peeked::State::screen) {
-            if (k.data.data.size() <= kMaxPeekData && k.cols > 0 && k.rows > 0) out.data = k.data;
-            else out = ext::Peeked{.req = o.req, .tab = o.local, .why = "its screen is too much to preview"};
+            // (the pack's own size is what unpacking allocates for: it must be the one said)
+            const toe::Extent made = toe::term::pack_size(k.data.data);
+            if (k.data.data.size() > kMaxPeekData) out = ext::Peeked{.req = o.req, .tab = o.local, .why = "its screen is too much to preview"};
+            else if (k.cols == 0 || k.rows == 0 || made.cols != k.cols || made.rows != k.rows) out = ext::Peeked{.req = o.req, .tab = o.local, .why = "its screen could not be read"};
+            else out.data = k.data;
         } else if (k.state != ext::Peeked::State::same) {
             out.state = ext::Peeked::State::none;
         }

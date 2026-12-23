@@ -578,8 +578,16 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             rt.send(A::Msg{A::TabLook{.address = "", .tab = 902, .why = "its link is down"}});
             const bool still = look_of(902) != nullptr && look_of(902)->grid != nullptr && look_of(902)->why == "its link is down";
             rt.send(A::Msg{A::TabLook{.address = "", .tab = 902, .cols = 40, .rows = 6, .pack = "not a pack"}});
-            ok(other && mine && still && look_of(902)->why == "its screen could not be read" && rt.model().ssh.tabs_page.looks.size() == 1,
-               "...its preview: a look at the selected tab is its screen; one for another row is dropped; none now, the last stays as a still; a damaged one is said");
+            const bool junk = look_of(902) != nullptr && look_of(902)->why == "its screen could not be read";
+            // (a pack made at another size than it says: a window would size a screen to the pack's)
+            hand::Term wide(300, 100, rt.model().palette, 0);
+            rt.send(A::Msg{A::TabLook{.address = "", .tab = 912, .cols = 40, .rows = 6, .pack = wide.pack()}});
+            rt.send(A::Msg{A::TabsNav{.to = at(912)}});
+            rt.send(A::Msg{A::TabLook{.address = "", .tab = 912, .cols = 40, .rows = 6, .pack = wide.pack()}});
+            const bool lied = look_of(912) != nullptr && !look_of(912)->grid && look_of(912)->why == "its screen could not be read";
+            rt.send(A::Msg{A::TabsNav{.to = at(902)}});
+            ok(other && mine && still && junk && lied && rt.model().ssh.tabs_page.looks.size() == 2,
+               "...its preview: a look at the selected tab is its screen; one for another row is dropped; none now, the last stays as a still; a damaged one, or one not the size it says, is refused");
             // another window takes the selected tab: it moves up its machine's rows, and the keys stay on it
             const std::vector<R> first{R{.id = 901, .title = "build", .cwd = "/src", .shown = true}, R{.id = 902, .program = "htop"}, R{.id = 903, .program = "nvim", .shown = true},
                                        R{.id = 911, .title = "train", .place = "dev"}, R{.id = 912, .title = "logs", .place = "dev"}};

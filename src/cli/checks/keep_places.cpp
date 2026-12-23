@@ -902,7 +902,14 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                 while (auto m = p->in.next())
                     if (const auto* k = std::get_if<ext::Peek>(&*m)) {
                         // a far keeper gone wrong: an answer to what was never asked, then one far too big
+                        // -- and, the next time, a screen that is not the size it says
                         ++looks;
+                        if (looks >= 2) {
+                            toe::term::Model big{toe::term::Config{}, toe::Extent{300, 100}};
+                            (void)p->conn.send(thp::encode(ext::Peeked{.req = k->req, .tab = k->tab, .state = ext::Peeked::State::screen, .cols = 80, .rows = 24,
+                                                                       .data = {toe::term::pack(big)}}));
+                            continue;
+                        }
                         (void)p->conn.send(thp::encode(ext::Peeked{.req = k->req + 1000, .tab = k->tab, .state = ext::Peeked::State::screen, .cols = 80, .rows = 24, .data = {"junk"}}) +
                                            thp::encode(ext::Peeked{.req = k->req, .tab = k->tab, .state = ext::Peeked::State::screen, .cols = 80, .rows = 24,
                                                                    .data = {std::string(2u << 20, 'x')}}));
@@ -945,6 +952,10 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         ok(bad_no && looks == 1 && peeked(w, 2)->state == ext::Peeked::State::none && peeked(w, 2)->data.data.empty() &&
                std::ranges::count_if(w.got, [](const ext::Down& m) { return std::holds_alternative<ext::Peeked>(m); }) == 2,
            "keep/peek: a keeper there that answers what was never asked, then with 2 MB: the first is dropped, the second refused, nothing of either reaches the window");
+        w.send(ext::Peek{.req = 3, .tab = far_tab});
+        const bool lie_no = until(step, {&w}, [&] { return peeked(w, 3) != nullptr; }, 5000);
+        ok(lie_no && looks == 2 && peeked(w, 3)->state == ext::Peeked::State::none && peeked(w, 3)->data.data.empty(),
+           "keep/peek: ...and a screen that says 80x24 and is packed at 300x100 (what a window would size itself to) is refused here");
         // the keeper here is replaced in place: its links hear the new one's hello, dev's and a window's
         const auto heard = [&] { return std::ranges::count_if(w.got, [](const ext::Down& m) { return std::holds_alternative<thp::Hello>(m); }); };
         const auto heard0 = heard();

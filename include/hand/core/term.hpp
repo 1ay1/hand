@@ -76,6 +76,10 @@ class Term {
     /// Become the screen a pack holds (a keeper's snapshot). False: damaged
     /// (what was read before the damage stays).
     bool unpack(std::string_view packed);
+    /// The grid a pack was made at, from its head alone ({0, 0}: not a pack):
+    /// what to check before unpacking one from another machine (unpack sizes
+    /// the screen to it while it loads).
+    [[nodiscard]] static std::pair<int, int> pack_size(std::string_view packed) noexcept;
     void resize(int cols, int rows);
     /// For a pty that repaints its viewport after a resize (ConPTY): a
     /// drag reshapes the grid every frame, but the pty only hears the final
