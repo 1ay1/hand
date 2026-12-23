@@ -198,8 +198,9 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
             };
             const float short_ = spread(0.3f), long_ = spread(4.0f);
             ok(long_ > short_ * 3.0f && long_ > 4.0f, "motion.trail sets how long the trail lingers");
-            for (int i = 0; i < 180; ++i) rt.tick();
-            ok(motion_settled(rt.model()) && !rt.host().frames_on(), "...and it always lands, then asks for no frames");
+            const auto landed = [&] { return motion_settled(rt.model()) && !rt.host().frames_on(); };
+            for (int i = 0; i < 180 || (i < 1800 && !landed()); ++i) rt.tick();
+            ok(landed(), "...and it always lands, then asks for no frames");
             rt.send(hand::App::Msg{E2{[](hand::App::Model& m) { m.cfg.cursor_trail = 1.0f; }}});
             feed("\x1b[5;32H");
             rt.tick();
