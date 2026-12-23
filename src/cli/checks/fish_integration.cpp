@@ -32,15 +32,17 @@ void fish_integration([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, 
         const hand::Pty pty{{.cols = 80, .rows = 10, .shell = "/usr/bin/fish", .env = si.env, .args = si.args}};
         const bool up = pty.ok();
         std::string buf;
-        for (int i = 0; i < 40 && hand::pty_read(pty.fd(), buf, 50); ++i) {
+        int ran = 0, failed = 0;
+        // until it says how `false` went (a busy machine: fish takes seconds)
+        const auto by = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        for (int i = 0; failed == 0 && std::chrono::steady_clock::now() < by && hand::pty_read(pty.fd(), buf, 50); ++i) {
             const auto fx = t.feed(buf); buf.clear();
             if (!fx.reply.empty()) pty.write(fx.reply);
             if (i == 10) pty.write("false\r");
-            if (i == 20) pty.write("exit\r");
+            ran = failed = 0;
+            for (const auto& c : t.commands()) { ran += c.ran; failed += c.finished && c.exit_code == 1; }
         }
-        (void)t.feed(buf);
-        int ran = 0, failed = 0;
-        for (const auto& c : t.commands()) { ran += c.ran; failed += c.finished && c.exit_code == 1; }
+        pty.write("exit\r");
         std::printf("    fish: %d command(s) recorded, %d failed\n", ran, failed);
         ok(up && ran >= 1 && failed >= 1, "fish is integrated without touching its config");
     }
