@@ -735,19 +735,19 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 link.take();
                 return link.place("farbox");
             };
-            const bool listed = ft && pump_until(15000, [&] {
+            const bool named = ft && pump_until(15000, [&] {
                 const auto p = place();
                 return p && p->state == S::up && p->open.size() == 1;
             });
             const std::size_t n = rt.model().tab_count();
-            if (listed) {   // as the places watch tells the window
+            if (named) {   // as the places watch tells the window
                 const ext::PlaceInfo p = *place();
                 rt.send(A::Msg{A::PlaceNews{{kept::PlaceNow{.name = "farbox", .state = kept::PlaceNow::State::up, .tabs = p.tabs, .address = addr4,
                                                             .elsewhere = p.elsewhere,
                                                             .open = {{.tab = p.open.front().tab, .title = p.open.front().title, .cwd = p.open.front().cwd}}}}}});
                 rt.send(A::Msg{A::BringOpen{"farbox"}});
             }
-            const bool wanted = listed && pump_until(8000, [&] {
+            const bool wanted = named && pump_until(8000, [&] {
                 ear.take();
                 return ear.last<ext::Yield>() != nullptr;
             });
@@ -756,9 +756,9 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 const auto& t = rt.model().tab();
                 return t.pty && t.kept && t.place == "farbox" && text().find("over-there") != std::string::npos;
             });
-            ok(listed && wanted && here && rt.model().tab_count() == n + 1,
+            ok(named && wanted && here && rt.model().tab_count() == n + 1,
                "keep: a tab open in a window on another machine, brought here: that window is asked and lets go, the tab comes with its screen");
-            if (!here) std::printf("    (far keeper %d, listed %d, wanted %d, tabs %zu->%zu, screen \"%s\")\n", far_up ? 1 : 0, listed ? 1 : 0, wanted ? 1 : 0, n,
+            if (!here) std::printf("    (far keeper %d, listed %d, wanted %d, tabs %zu->%zu, screen \"%s\")\n", far_up ? 1 : 0, named ? 1 : 0, wanted ? 1 : 0, n,
                                    rt.model().tab_count(), text().substr(0, 80).c_str());
             rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "typed-here\r"; }}});
             ok(here && pump_until(5000, [&] { return text().find("typed-here") != std::string::npos; }), "keep: ...and is typed into from here");
