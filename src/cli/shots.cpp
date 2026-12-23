@@ -1611,13 +1611,13 @@ if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept" || shot == "a
         using O = hand::kept::PlaceNow::Open;
         using R = hand::kept::Row;
         rt.send(hand::App::Msg{hand::App::KeptNews{"", {R{.id = 3, .title = "xibe", .cwd = "/home/you/Projects/hand", .shown = true},
-                                                        R{.id = 4, .program = "nvim", .cwd = "/home/you/notes", .shown = true},
+                                                        R{.id = 4, .cwd = "/home/you/notes", .program = "nvim", .shown = true},
                                                         R{.id = 5, .title = "cargo watch", .cwd = "/home/you/Projects/api"},
-                                                        R{.id = 6, .program = "htop", .cwd = "/home/you"},
+                                                        R{.id = 6, .cwd = "/home/you", .program = "htop"},
                                                         R{.id = 21, .title = "train.py", .cwd = "/root/train", .shown = false, .place = "gpu-box"},
-                                                        R{.id = 22, .program = "nvtop", .cwd = "/root", .place = "gpu-box"},
+                                                        R{.id = 22, .cwd = "/root", .program = "nvtop", .place = "gpu-box"},
                                                         R{.id = 23, .title = "logs", .cwd = "/var/log", .place = "gpu-box"},
-                                                        R{.id = 31, .program = "psql", .cwd = "/srv", .place = "prod-db"}}}});
+                                                        R{.id = 31, .cwd = "/srv", .program = "psql", .place = "prod-db"}}}});
         rt.send(hand::App::Msg{hand::App::LentNews{"", {O{.tab = 4, .program = "nvim", .by = "laptop"}}}});
         rt.send(hand::App::Msg{hand::App::PlaceNews{{hand::kept::PlaceNow{.name = "gpu-box", .state = S::up, .tabs = 3, .elsewhere = {21, 22}, .rtt_ms = 12,
                                                                           .open = {O{.tab = 21, .title = "train.py"}, O{.tab = 22, .program = "nvtop", .by = "laptop"}}},
