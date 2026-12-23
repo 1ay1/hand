@@ -909,7 +909,7 @@ struct Keeper::Impl final : Relay::Host {
         spec.rows = clamp_rows(rows > 0 ? rows : t.rows);
         spec.cwd = t.cwd;
         spec.env = t.env;
-        if (!t.argv.empty() && runs_again(t.argv.front())) {
+        if (runs_again(t.argv)) {
             spec.shell = t.argv.front();
             spec.args.assign(t.argv.begin() + 1, t.argv.end());
         }
@@ -930,15 +930,25 @@ struct Keeper::Impl final : Relay::Host {
         return true;
     }
     /// A program that is safe to run again unasked: a shell, or a login to
-    /// another machine. Not `make deploy`.
-    [[nodiscard]] static bool runs_again(std::string_view exe) {
+    /// another machine. Not `make deploy` -- nor `sh -c "make deploy"`, which
+    /// is what `hand -e` starts.
+    [[nodiscard]] static bool runs_again(const std::vector<std::string>& argv) {
+        if (argv.empty()) return false;
+        const std::string_view exe = argv.front();
         const auto slash = exe.find_last_of("/\\");
         std::string_view base = slash == std::string_view::npos ? exe : exe.substr(slash + 1);
         if (base.ends_with(".exe")) base.remove_suffix(4);
         if (base.starts_with('-')) base.remove_prefix(1);
-        static constexpr std::string_view kSafe[] = {"sh",  "bash", "zsh", "fish", "nu",   "elvish", "xonsh", "ksh",        "mksh", "dash",
-                                                     "tcsh", "csh", "ion", "oil", "osh", "pwsh",   "cmd",   "powershell", "ssh",  "mosh", "et"};
-        return std::ranges::find(kSafe, base) != std::end(kSafe);
+        static constexpr std::string_view kLogins[] = {"ssh", "mosh", "et"};
+        if (std::ranges::find(kLogins, base) != std::end(kLogins)) return true;
+        static constexpr std::string_view kShells[] = {"sh",   "bash", "zsh", "fish", "nu",  "elvish", "xonsh", "ksh",       "mksh", "dash",
+                                                       "tcsh", "csh",  "ion", "oil",  "osh", "pwsh",   "cmd",   "powershell"};
+        if (std::ranges::find(kShells, base) == std::end(kShells)) return false;
+        // -c, -lc, -ic; cmd's /c. (PowerShell's integration is -Command with -NoExit: still a shell.)
+        return std::ranges::none_of(argv.begin() + 1, argv.end(), [](const std::string& a) {
+            if (a == "/c" || a == "/C") return true;
+            return a.size() >= 2 && a.size() <= 4 && a[0] == '-' && a[1] != '-' && a.back() == 'c';
+        });
     }
 
     /// Fold [t.at, upto) into the keeper's own model: the checkpoint moves

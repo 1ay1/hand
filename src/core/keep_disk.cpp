@@ -117,7 +117,23 @@ std::string folder_for(const std::string& address, const std::string& default_ad
     if (a.parent_path() != d.parent_path()) return {};
     if (a.stem() != d.stem() && a.stem().string() != d.stem().string() + "-next") return {};
     const fs::path home = state_home();
-    return home.empty() ? std::string{} : (home / "hand" / "keep" / a.stem()).string();
+    if (home.empty()) return {};
+    std::string keep = "keep";
+#if !MAYAG_OS_WINDOWS
+    // The default address follows $XDG_RUNTIME_DIR, the state folder does not:
+    // a nested or test session (its own runtime folder, the same home) has a
+    // keeper of its own at ITS default address. Sharing the login session's
+    // folder, it brought that one's tabs up as its own, dropped the ones it
+    // did not know, and left its own to open at the next login.
+    const std::string uid = std::to_string(::getuid());
+    const fs::path runtime = d.parent_path().lexically_normal();
+    if (runtime != fs::path{"/run/user"} / uid / "hand" && runtime != fs::path{"/tmp/hand-" + uid}) {
+        std::uint64_t h = 0xcbf29ce484222325ull;   // FNV-1a: the same folder every time
+        for (const char c : runtime.string()) h = (h ^ static_cast<unsigned char>(c)) * 0x100000001b3ull;
+        keep += '-' + std::to_string(h);
+    }
+#endif
+    return (home / "hand" / keep / a.stem()).string();
 }
 
 std::string encode(const Index& i) {

@@ -40,7 +40,7 @@ with open(os.path.join(cfg, "hand", "hand.vibe"), "w") as f:
 def launch(t, ready):
     prog = ["sh", "-c", f"date +%s%N > {ready}; exec sleep 600"]
     return {
-        "hand": ["env", f"XDG_CONFIG_HOME={cfg}", HAND, "-e", f"sh -c 'date +%s%N > {ready}; exec sleep 600'"],
+        "hand": ["env", f"XDG_CONFIG_HOME={cfg}", "HAND_KEEP=0", HAND, "-e", f"sh -c 'date +%s%N > {ready}; exec sleep 600'"],
         "alacritty": ["alacritty", "--config-file", "/dev/null", "-o", f'font.normal.family="{FONT}"', "-o", "font.size=12", "-e", *prog],
         "kitty": ["kitty", "--config", "NONE", "-o", f"font_family={FONT}", "-o", "font_size=12", *prog],
         "ghostty": ["ghostty", "--config-default-files=false", f"--font-family={FONT}", "--font-size=12", "-e", *prog],

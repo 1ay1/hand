@@ -57,7 +57,8 @@ struct Index {
 
 /// Where the keeper at `address` keeps its tabs: the user's state folder
 /// (it outlives a reboot, unlike the runtime folder the socket is in) for
-/// this user's own keeper (and `keep-next`); "" for any other address.
+/// this user's own keeper (and `keep-next`); "" for any other address. A
+/// session with a runtime folder of its own (nested, a test's) has its own.
 [[nodiscard]] std::string folder_for(const std::string& address, const std::string& default_address);
 
 [[nodiscard]] std::string encode(const Index& i);

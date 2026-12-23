@@ -76,7 +76,7 @@ chmod +x "$run"
 launch() {   # TERMINAL: its command line, running $run
     t=$1 r="$run $1"
     case "$t" in
-        hand)      echo "env XDG_CONFIG_HOME=$cfg ${HAND_ENV:-} $HAND -e '$r'" ;;
+        hand)      echo "env XDG_CONFIG_HOME=$cfg HAND_KEEP=0 ${HAND_ENV:-} $HAND -e '$r'" ;;
         alacritty) echo "alacritty --config-file /dev/null -o 'font.normal.family=\"$FONT\"' -o font.size=12 -e $r" ;;
         kitty)     echo "kitty --config NONE -o 'font_family=$FONT' -o font_size=12 $r" ;;
         ghostty)   echo "ghostty --config-default-files=false '--font-family=$FONT' --font-size=12 -e $r" ;;

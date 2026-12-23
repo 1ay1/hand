@@ -5,6 +5,8 @@
 # Renderer: vulkan by default -- sway on the GPU, so hand gets dmabuf and runs
 # its GPU path, as on a desktop (on pixman hand falls back to its software
 # rasteriser, and timing it there measures the wrong renderer).
+# HAND_KEEP_DISK=0: HOME is still the user's, and a keeper started in here must
+# never leave its tabs for the user's next login.
 # WLR_RENDERER=pixman when there is no GPU. Shots: `grim -t ppm`.
 set -e
 D=/tmp/hand-nest
@@ -25,4 +27,4 @@ for i in $(seq 1 50); do
   sleep 0.1
 done
 [ -n "$sock" ] || { echo "sway did not start"; tail -5 "$D/sway.log"; exit 1; }
-echo "XDG_RUNTIME_DIR=$D/run WAYLAND_DISPLAY=$sock SWAYSOCK=$D/run/$ipc"
+echo "XDG_RUNTIME_DIR=$D/run WAYLAND_DISPLAY=$sock SWAYSOCK=$D/run/$ipc HAND_KEEP_DISK=0"

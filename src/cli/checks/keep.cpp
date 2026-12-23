@@ -16,6 +16,7 @@
 #include "suites.hpp"
 
 #include "../../app/detail.hpp"
+#include "../../core/keep_disk.hpp"
 
 #include <hand/core/ipc.hpp>
 #include <hand/core/keep.hpp>
@@ -30,6 +31,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -293,7 +295,8 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         fs::create_directories(folder, ec);
         const std::string where = fs::canonical(folder, ec).string();
         const bool posix = std::string_view{pty_kind()} == "posix";
-        thp::TabId kept_id = thp::TabId::none;
+        const fs::path ran = folder / "ran";   // a line for each time the one-off command ran
+        thp::TabId kept_id = thp::TabId::none, once_id = thp::TabId::none;
         {
             keep::Keeper k1{keep::Options{.address = addr2, .linger_ms = -1, .disk = disk.string()}};
             Window w = connect(k1, addr2);
@@ -306,6 +309,14 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             for (const auto& m : w.got)
                 if (const auto* o = std::get_if<thp::Opened>(&m)) (o->req == 1 ? t1 : t2) = o->tab;
             kept_id = t1;
+            if (posix) {   // as `hand -e CMD` starts it
+                w.send(thp::Open{.req = 3, .cols = 90, .rows = 20, .cwd = where, .argv = {"/bin/sh", "-c", "echo x >> ran; exec sleep 600"}});
+                (void)until(k1, w, [&] {
+                    const auto* o = w.last<thp::Opened>();
+                    if (o != nullptr && o->req == 3) once_id = o->tab;
+                    return once_id != thp::TabId::none && fs::exists(ran, ec) && fs::file_size(ran, ec) > 0;
+                }, 5000);
+            }
             w.send(thp::Attach{.tab = t1, .cols = 90, .rows = 20, .formats = {"vt"}});
             w.send(thp::In{.tab = t1, .data = {"before-the-reboot\r"}});
             (void)until(k1, w, [&] { return w.out.find("before-the-reboot") != std::string::npos; }, 8000);
@@ -317,7 +328,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             keep::Keeper k2{keep::Options{.address = addr2, .linger_ms = -1, .disk = disk.string()}};
             Window w = connect(k2, addr2);
             const auto* ts = w.last<thp::Tabs>();
-            ok(ts && ts->list.size() == 1 && ts->list[0].id == static_cast<std::uint64_t>(kept_id) &&
+            ok(ts && ts->list.size() == (posix ? 2u : 1u) && ts->list[0].id == static_cast<std::uint64_t>(kept_id) &&
                    ts->list[0].state == thp::TabInfo::State::restored && ts->list[0].cols == 90,
                "keep/disk: the next keeper lists it, restored, same id and size (and not the closed one)");
             w.send(thp::Attach{.tab = kept_id, .cols = 90, .rows = 20, .formats = {"vt"}});
@@ -333,6 +344,19 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 }, 10000);
                 ok(revived, "keep/disk: ...and a shell runs in it again, in its folder");
                 if (!revived) std::printf("    (out: %s)\n", w.out.substr(0, 300).c_str());
+                // the one-off command does not: a shell, below what it printed
+                w.out.clear();
+                const char* sh = std::getenv("SHELL");   // plain sh: the user's own may greet for seconds
+                const std::string users = sh != nullptr ? sh : "";
+                plat::set_env("SHELL", "/bin/sh");
+                w.send(thp::Attach{.tab = once_id, .cols = 90, .rows = 20, .formats = {"vt"}});
+                w.send(thp::In{.tab = once_id, .data = {"echo a\"\"shell\r"}});
+                const bool shell = until(k2, w, [&] { return w.out.find("ashell") != std::string::npos; }, 10000);
+                plat::set_env("SHELL", users);   // "" reads as unset (resolve_shell)
+                ok(shell && fs::file_size(ran, ec) == 2, "keep/disk: a command (sh -c ...) is not run again after a restart: its tab gets a shell");
+                if (!shell || fs::file_size(ran, ec) != 2)
+                    std::printf("    (ran %d times; out: %s)\n", static_cast<int>(fs::file_size(ran, ec) / 2), w.out.substr(0, 600).c_str());
+                w.send(thp::End{.tab = once_id});
             }
             w.send(thp::End{.tab = kept_id});
             (void)until(k2, w, [&] { return k2.tabs() == 0; }, 5000);
@@ -344,6 +368,14 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         }
         fs::remove_all(disk, ec);
         fs::remove_all(folder, ec);
+        if (posix) {   // a nested session: its own runtime folder, the same home
+            namespace d = keep::disk;
+            const std::string nest = "/tmp/some-nest/hand/keep.sock", other = "/tmp/other-nest/hand/keep.sock";
+            const std::string here = d::folder_for(nest, nest);
+            ok(!here.empty() && here == d::folder_for(nest, nest) && here != d::folder_for(other, other) &&
+                   fs::path{here}.parent_path().filename() != "keep",
+               "keep/disk: a session with a runtime folder of its own never shares the login session's tabs");
+        }
     }
 
     // ── handoff (THP §2.3): a real keeper process hands the window its pty ──

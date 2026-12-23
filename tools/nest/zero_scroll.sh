@@ -29,7 +29,7 @@ if [ ! -x "$B/nestptr" ]; then
   g++ -std=c++20 -O1 -I"$B" "$B/nestptr.cpp" "$B/vp.o" -o "$B/nestptr" $(pkg-config --cflags --libs wayland-client) || exit 1
 fi
 
-export XDG_RUNTIME_DIR=$N/run WAYLAND_DISPLAY=wayland-1
+export XDG_RUNTIME_DIR=$N/run HAND_KEEP_DISK=0 WAYLAND_DISPLAY=wayland-1
 unset ZERO_WINDOW ZERO_TAB TMUX
 export ZERO_SOCKET=$N/zero.sock ZERO_NO_TOUR=1 SHELL=/bin/sh PS1='$ ' ENV=
 : > $N/ptr.cmds
