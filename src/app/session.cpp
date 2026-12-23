@@ -305,9 +305,10 @@ void step_trail(Model& m, Session& se, float mdt) {
         animate = false;
     }
     motion::trail_aim(se.trail, to, animate);
-    // the tail lands in about 0.22 s per unit of motion.trail (2: a ~200 ms comet)
+    // the tail closes all but 1/1024 in 0.12 s per unit of motion.trail (2.1: ~250 ms, half of it
+    // gone in 25 ms -- smear-cursor's pace; kitty's slow corners take 0.4 s)
     const bool own = m.cfg.cursor_anim == CursorAnim::glide || m.cfg.cursor_anim == CursorAnim::spring;
-    motion::trail_step(se.trail, mdt, m.metrics.cell_w, m.metrics.cell_h, 0.22f * len, cur.visible,
+    motion::trail_step(se.trail, mdt, m.metrics.cell_w, m.metrics.cell_h, 0.12f * len, cur.visible,
                        own ? se.cur_x - static_cast<float>(cur.col) : 0.0f, own ? se.cur_y - static_cast<float>(cur.row) : 0.0f);
 }
 

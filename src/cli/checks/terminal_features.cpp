@@ -148,7 +148,7 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
         ok(peak > goal + 0.3f && std::fabs(rt.model().tab().cur_x - goal) < 0.02f, "the spring cursor overshoots, then settles");
         {   // the comet: its head on the cursor, the tail chasing, tapering, never folded
             rt.send(hand::App::Msg{E2{[](hand::App::Model& m) {
-                m.cfg.cursor_anim = hand::CursorAnim::smear; m.cfg.cursor_trail = 1.0f; m.focused = true; }}});
+                m.cfg.cursor_anim = hand::CursorAnim::smear; m.cfg.cursor_trail = 2.0f; m.focused = true; }}});
             feed("\x1b[?1049h\x1b[5;1H");   // an editor's screen: its motions trail
             for (int i = 0; i < 60; ++i) rt.tick();
             feed("\x1b[5;31H");               // jump 30 cells right

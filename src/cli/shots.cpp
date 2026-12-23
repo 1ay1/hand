@@ -606,6 +606,12 @@ if (shot == "motion") {   // every animation on its own: how long it moves, what
     run("scroll a notch", [&] { rt.window().scroll(Vec2{400.0f, 300.0f}, Vec2{0.0f, 48.0f}); rt.tick(); });
     run("scroll back to live", [&] { rt.window().scroll(Vec2{400.0f, 300.0f}, Vec2{0.0f, -480.0f}); rt.tick(); });
     run("cursor glides", [&] { rt.send(Msg{hand::App::Output{"\x1b[12;40H"}}); });
+    // an editor's jump: the comet (smear + motion.trail), from rest to rest
+    rt.send(Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.cfg.cursor_anim = hand::CursorAnim::smear; m.focused = true; }}});
+    rt.send(Msg{hand::App::Output{"\x1b[?1049h\x1b[5;1H"}});
+    run("cursor trail (30-cell jump)", [&] { rt.send(Msg{hand::App::Output{"\x1b[5;31H"}}); });
+    run("cursor trail (8 rows down)", [&] { rt.send(Msg{hand::App::Output{"\x1b[13;31H"}}); });
+    rt.send(Msg{hand::App::Output{"\x1b[?1049l"}});
     run("bell", [&] { rt.send(Msg{hand::App::Output{"\a"}}); });
     run("new tab (strip appears)", [&] { rt.send(Msg{hand::App::NewTab{}}); });
     run("switch tab", [&] { rt.send(Msg{hand::App::StepTab{hand::Step::backward}}); });
