@@ -290,11 +290,12 @@ void step_trail(Model& m, Session& se, float mdt) {
         } else {
             const auto& last = cmds.back();
             if (last.ran && !last.finished) animate = false;   // a command's output
-            std::uint64_t done = 0;   // the newest command that finished (the newest block is its prompt)
-            for (auto it = cmds.rbegin(); it != cmds.rend(); ++it)
-                if (it->finished) { done = it->id; break; }
-            if (to != se.trail.to && done != se.trail_cmd) {   // the first move since one finished: to its prompt
-                se.trail_cmd = done;
+            // the newest block and whether it finished: a new prompt (the shell's first, at startup,
+            // too) or a command ending changes it, and the first move after either is the shell
+            // drawing its prompt, not a move you made
+            const std::uint64_t at = last.id << 1 | (last.finished ? 1u : 0u);
+            if (to != se.trail.to && at != se.trail_cmd) {
+                se.trail_cmd = at;
                 animate = false;
             }
         }

@@ -119,7 +119,14 @@ App::Sub App::subscribe(const Model& m) {
     subscribe_rest(m, s);
     if (const auto st = sticky_of(m); st && st->ran && !st->finished)
         s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));
-    if (!frames_wanted_by(m).empty()) s.push_back(Sub::on_frame([](double dt) -> Msg { return Tick{dt}; }));
+    // A blink alone needs no frame per refresh: one cell's slow fade is as
+    // smooth in 33 ms steps, and at 100 Hz that is a third of the wakeups for
+    // as long as the cursor blinks. Anything else moving runs on the display's clock.
+    const std::string why = frames_wanted_by(m);
+    if (m.env.blink_timer && (why == "blink fade" || why == "cursor breathe"))
+        s.push_back(Sub::every(std::chrono::milliseconds(33), Msg{Tick{0.033}}));
+    else if (!why.empty())
+        s.push_back(Sub::on_frame([](double dt) -> Msg { return Tick{dt}; }));
     return Sub::batch(std::move(s));
 }
 

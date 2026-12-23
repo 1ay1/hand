@@ -39,6 +39,7 @@ Env read_env(bool scripted) {
     // tabs.keep: an interactive run's tabs live in the keeper; a scripted
     // one's are its own (HAND_KEEP=0/1 overrides either way)
     e.keeper = !scripted;
+    e.blink_timer = !scripted;
     if (const std::string k = var("HAND_KEEP"); !k.empty()) e.keeper = k != "0";
     e.keep_address = var("HAND_KEEP_ADDRESS");
     e.wall_epoch_ms = std::chrono::duration_cast<std::chrono::milliseconds>(

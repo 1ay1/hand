@@ -9,6 +9,8 @@
 
 #include "suites.hpp"
 
+#include "../../app/detail.hpp"   // frames_wanted_by
+
 #include <hand/app.hpp>
 
 #include <cmath>
@@ -67,6 +69,16 @@ void keystroke([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         ok(!rt.model().cursor_on && a.back() == 0.0f && first > 0.0f && first < mid,
            ("the blink eases out (kitty's ease-in-out): it starts slow, speeds up, lands at 0 (" + std::to_string(first) + " then " +
             std::to_string(mid) + ")").c_str());
+        rt.send(App::Msg{App::Typed{"z"}});
+        // in a window: a blink alone steps on a timer (~30 a second), the display's clock stays off
+        for (int i = 0; i < 60; ++i) rt.send(App::Msg{App::Tick{1.0 / 60.0}});   // the key's own motion at rest
+        rt.send(App::Msg{E{[](App::Model& m) { m.env.blink_timer = true; }}});
+        rt.send(App::Msg{App::Blink{rt.model().blink_serial}});
+        const bool lone = hand::frames_wanted_by(rt.model()) == "blink fade" && !rt.host().frames_on();
+        for (int i = 0; i < 8; ++i) rt.send(App::Msg{App::Tick{0.033}});
+        ok(lone && rt.model().tab().cur_a == 0.0f && hand::frames_wanted_by(rt.model()).empty(),
+           "a blink with nothing else moving never runs the display's frame clock, and still lands");
+        rt.send(App::Msg{E{[](App::Model& m) { m.env.blink_timer = false; }}});
         rt.send(App::Msg{App::Typed{"z"}});
     }
     {

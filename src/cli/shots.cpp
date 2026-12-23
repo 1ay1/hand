@@ -612,6 +612,10 @@ if (shot == "motion") {   // every animation on its own: how long it moves, what
     run("cursor trail (30-cell jump)", [&] { rt.send(Msg{hand::App::Output{"\x1b[5;31H"}}); });
     run("cursor trail (8 rows down)", [&] { rt.send(Msg{hand::App::Output{"\x1b[13;31H"}}); });
     rt.send(Msg{hand::App::Output{"\x1b[?1049l"}});
+    // one blink: the cursor fades out (blink fade), what each of its frames costs
+    rt.send(Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
+        m.cfg.blink_style = hand::BlinkStyle::fade; m.cfg.cursor_blink = true; m.focused = true; m.blinks_idle = 0; }}});
+    run("cursor blink (one fade)", [&] { rt.send(Msg{hand::App::Blink{rt.model().blink_serial}}); });
     run("bell", [&] { rt.send(Msg{hand::App::Output{"\a"}}); });
     run("new tab (strip appears)", [&] { rt.send(Msg{hand::App::NewTab{}}); });
     run("switch tab", [&] { rt.send(Msg{hand::App::StepTab{hand::Step::backward}}); });

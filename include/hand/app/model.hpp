@@ -55,6 +55,10 @@ struct Env {
     /// The desktop's light / dark is watched (colors.pair). Off in scripted
     /// runs: they are told it (HAND_APPEARANCE, Desktop messages).
     bool          watch_desktop = true;
+    /// A blink fading with nothing else moving steps on a 33 ms timer, not
+    /// the display's clock. Off in scripted runs: their frames are driven
+    /// faster than real time, and a real timer would land anywhere.
+    bool          blink_timer = true;
     /// Keep one shell started and waiting for the next tab or pane (where a
     /// shell is slow to come up: PowerShell, ~600 ms). See Model::spare.
     bool          spare_shell = false;
