@@ -228,6 +228,12 @@ std::vector<SshHost> host_rows(const Model& m) {
         for (const auto& t : open_there(m, h.alias))
             s.tabs.push_back({.id = t.tab, .name = open_name(t), .folder = t.cwd,
                               .where = t.by.empty() ? SshHost::Tab::Where::open_there : SshHost::Tab::Where::elsewhere, .by = t.by});
+        // a window there shows them and its keeper cannot be asked (an older hand): said, not offered
+        if (const auto p = m.ssh.places.find(h.alias); p != m.ssh.places.end() && p->second.now.state == kept::PlaceNow::State::up)
+            s.kept_stuck = static_cast<int>(std::ranges::count_if(p->second.now.elsewhere, [&](std::uint64_t id) {
+                return std::ranges::none_of(s.tabs, [&](const SshHost::Tab& t) { return t.id == id; }) &&
+                       std::ranges::none_of(p->second.now.open, [&](const kept::PlaceNow::Open& o) { return o.tab == id; });   // (one on its way here is no row)
+            }));
         if (const auto it = m.ssh.manager.links.find(h.alias); it != m.ssh.manager.links.end()) {
             s.link = it->second.state;
             s.rtt_ms = it->second.rtt_ms;

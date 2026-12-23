@@ -148,6 +148,7 @@ struct Place {
     // THP §7.1
     bool pings = false;            ///< it answers ping
     bool yields = false;           ///< it can be asked for a tab a window there has (ext::kYieldCap)
+    std::string gen;               ///< its keeper's generation, as its last hello said: another one is a new binary there
     bool ping_out = false;
     std::uint64_t ping_id = 0;
     Clock::time_point heard{}, ping_sent{};
@@ -222,9 +223,10 @@ struct SavedPlace {
     std::uint8_t pings = 0;
     std::uint32_t rtt_ms = 0, lost = 0;
     std::uint8_t yields = 0;
+    std::string gen;
     auto fields(this auto& s) {
         return std::tie(s.name, s.argv, s.state, s.detail, s.who, s.instance, s.pid, s.fd, s.err, s.unsent, s.pending, s.errtail,
-                        s.greeted, s.ever_up, s.tries, s.retry_ms, s.tabs, s.opens, s.next_req, s.ends, s.pings, s.rtt_ms, s.lost, s.yields);
+                        s.greeted, s.ever_up, s.tries, s.retry_ms, s.tabs, s.opens, s.next_req, s.ends, s.pings, s.rtt_ms, s.lost, s.yields, s.gen);
     }
 };
 struct SavedRelay {
@@ -274,6 +276,14 @@ struct Relay::Impl {
     }
 
     void note(const std::string& s) { host.relay_note(s); }
+
+    /// What this keeper says of itself to a place's: this computer's name
+    /// (so dev can say who asks for a tab and who shows it), and what it
+    /// reads. Said again after an upgrade in place: it is this binary's.
+    [[nodiscard]] static thp::Hello hello() {
+        return thp::Hello{.who = "hand", .place = proc::host_name().substr(0, 64),
+                          .caps = {"window=" + std::to_string(kWindow), "snap=vt", "ping", std::string{ext::kLentCap}}};
+    }
 
     Place* place(std::string_view name) {
         for (Place& p : places)
@@ -375,9 +385,7 @@ struct Relay::Impl {
         p.pid = pid;
         p.conn = ipc::Conn::resume(sv[0], {});
         p.err = ep[0];
-        // (its place: this computer's name for itself, so dev can say who asks for a tab and who shows it)
-        p.send(thp::Hello{.who = "hand", .place = proc::host_name().substr(0, 64),
-                          .caps = {"window=" + std::to_string(kWindow), "snap=vt", "ping", std::string{ext::kLentCap}}});
+        p.send(hello());
         note("place " + p.name + ": reaching it (" + p.argv.front() + ", pid " + std::to_string(pid) + ")");
         return true;
 #endif
@@ -557,8 +565,26 @@ struct Relay::Impl {
     // ── dev's messages ─────────────────────────────────────────────────────
 
     void on(Place& p, const thp::Hello& h) {
-        if (p.greeted) return;
+        if (p.greeted) {
+            // again: dev's keeper was replaced in place (or answers ours, said
+            // again after our own upgrade) -- what it can do is what it says now
+            p.who = h.who.substr(0, 128);
+            p.pings = h.cap("ping").has_value();
+            if (const bool y = h.cap(ext::kYieldCap).has_value(); y != p.yields) {
+                p.yields = y;
+                note("place " + p.name + (y ? ": its tabs can be asked for now (" : ": its tabs cannot be asked for any more (") + p.who + ")");
+            }
+            host.relay_changed();
+            // a new binary there never heard what this one reads: told, once
+            // (its answer names the same generation, and is not answered)
+            if (std::string g{h.cap("x-hand-gen").value_or("")}; g != p.gen) {
+                p.gen = std::move(g);
+                p.send(hello());
+            }
+            return;
+        }
         p.greeted = true;
+        p.gen = std::string{h.cap("x-hand-gen").value_or("")};
         p.who = h.who.substr(0, 128);
         const std::string inst{h.cap("instance").value_or("")};
         if (!p.instance.empty() && !inst.empty() && inst != p.instance) {
@@ -1125,6 +1151,7 @@ std::string Relay::save(std::vector<std::intptr_t>& carry) const {
         sp.rtt_ms = p.rtt_ms;
         sp.lost = p.lost;
         sp.yields = p.yields;
+        sp.gen = p.gen;
         if (sp.fd >= 0) carry.push_back(sp.fd);
         if (sp.err >= 0) carry.push_back(sp.err);
         s.places.push_back(std::move(sp));
@@ -1188,6 +1215,7 @@ bool Relay::restore(std::string_view blob, std::string* why) {
         p.rtt_ms = sp.rtt_ms;
         p.lost = sp.lost;
         p.yields = sp.yields != 0;
+        p.gen = std::move(sp.gen);
         p.heard = now;
         for (SavedRTab& st : sp.tabs) {
             RTab t;
@@ -1218,6 +1246,9 @@ bool Relay::restore(std::string_view blob, std::string* why) {
             p.opens[static_cast<std::uint32_t>(req)] = Place::Pending{w >> 32, static_cast<std::uint32_t>(w & 0xffffffffu)};
         p.next_req = sp.next_req;
         p.ends = std::move(sp.ends);
+        // what this keeper reads is this binary's, not the one that greeted:
+        // dev hears it again (and answers with what it can do now)
+        if (p.greeted && p.conn.ok()) p.send(Impl::hello());
         p_->places.push_back(std::move(p));
     }
 #if !MAYAG_OS_WINDOWS

@@ -735,6 +735,77 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)until(step, {&w, &y}, [] { return false; }, 200);
     }
 
+    // ── a link older than the binaries at its ends: what each can do is what it says now ──
+    {
+        // dev's keeper as it was when the link came up (an older hand: no x-hand-yield), spoken by hand here
+        const std::string faddr = address("dev7"), laddr = address("here7");
+        ipc::Listener lis = ipc::Listener::listen(faddr);
+        struct Peer {
+            ipc::Conn conn;
+            thp::Decoder<ext::Up> in;
+        };
+        std::vector<std::unique_ptr<Peer>> peers;   // the bridge's look first (is a keeper there?), then the link
+        Peer* far = nullptr;                        // the one a relay greeted
+        int hellos = 0;
+        std::string named;
+        bool reads_lent = false;
+        std::string gen = "1";
+        bool can_yield = false;
+        const auto say = [&](Peer& to) {
+            std::vector<std::string> caps{"x-hand-gen=" + gen, "instance=dev7"};
+            if (can_yield) caps.emplace_back(ext::kYieldCap);
+            (void)to.conn.send(thp::encode(thp::Hello{.who = "hand (dev7)", .caps = std::move(caps)}) +
+                               thp::encode(thp::Tabs{.list = {thp::TabInfo{.id = 5, .title = "work", .cols = 80, .rows = 24, .state = thp::TabInfo::State::shown}}}));
+        };
+        const Step step = [&] {
+            while (auto c = lis.accept()) peers.push_back(std::make_unique<Peer>(Peer{std::move(*c), {}}));
+            for (auto& p : peers) {
+                std::string buf;
+                if (p->conn.read(buf) > 0) p->in.feed(buf);
+                while (auto m = p->in.next())
+                    if (const auto* h = std::get_if<thp::Hello>(&*m)) {
+                        if (h->cap("window")) {   // a relay's
+                            far = p.get();
+                            ++hellos;
+                            named = h->place;
+                            reads_lent = h->cap(ext::kLentCap).has_value();
+                        }
+                        say(*p);   // as a keeper answers every hello
+                    }
+                (void)p->conn.flush();
+            }
+        };
+        const bool here_up = lis.ok() && keep::ensure(laddr);
+        Win w = hello(laddr);
+        w.send(ext::Reach{.name = "dev7", .argv = stdio_to(faddr)});
+        const auto pl = [&] { return w.place("dev7").value_or(ext::PlaceInfo{}); };
+        const bool stuck = here_up && until(step, {&w}, [&] { return pl().state == S::up && pl().elsewhere.size() == 1; }, 10000);
+        ok(stuck && pl().open.empty() && hellos == 1,
+           "keep/places: dev's keeper from an older hand: its window's tab is known here, and not to be asked for");
+        // dev's keeper is replaced in place by one that can be asked: it says hello again, on the same link
+        gen = "2";
+        can_yield = true;
+        if (far != nullptr) say(*far);
+        const bool offered = stuck && until(step, {&w}, [&] { return pl().open.size() == 1 && hellos == 2; }, 5000);
+        ok(offered && pl().open.front().title == "work" && !named.empty() && reads_lent,
+           "keep/places: ...upgraded in place there, on the same link: the tab can be brought now, and dev hears what this keeper reads");
+        (void)until(step, {&w}, [] { return false; }, 150);
+        ok(hellos == 2, "keep/places: ...its answer to that is not answered again");
+        // the keeper here is replaced in place: its links hear the new one's hello, dev's and a window's
+        const auto heard = [&] { return std::ranges::count_if(w.got, [](const ext::Down& m) { return std::holds_alternative<thp::Hello>(m); }); };
+        const auto heard0 = heard();
+        std::string why;
+        const bool upgraded = offered && keep::request_upgrade(laddr, &why);
+        const bool again = upgraded && until(step, {&w}, [&] { return hellos == 3 && heard() == heard0 + 1; }, 5000);
+        (void)until(step, {&w}, [] { return false; }, 150);
+        ok(again && hellos == 3 && pl().state == S::up && pl().open.size() == 1,
+           "keep/places: upgraded in place here: dev and the window hear the new keeper's hello, once, and the tab is still to be brought");
+        if (!again) std::printf("    (upgraded %d [%s], hellos %d, heard %d)\n", upgraded ? 1 : 0, why.c_str(), hellos, static_cast<int>(heard() - heard0));
+        w.send(ext::Leave{.name = "dev7"});
+        w.send(thp::Bye{});
+        (void)until(step, {&w}, [] { return false; }, 200);
+    }
+
     // ── this machine's keeper is too old for places: one beside it keeps them ──
     mayag::scope([&](mayag::Nursery& n) {
         // the old keeper, as one from before places says hello: no x-hand-place

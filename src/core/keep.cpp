@@ -517,6 +517,11 @@ struct Keeper::Impl final : Relay::Host {
         start();
         std::string why;
         if (!relay->restore(s.relay, &why)) note("places did not carry over: %s", why.c_str());
+        // what this keeper can do is this binary's, not the one the links
+        // greeted: each hears it again (a relay on another computer learns
+        // it can ask for tabs now; a window's watch, that it will be asked)
+        for (Link& l : links)
+            if (l.greeted && !l.quiet && !l.closed) l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
     }
 
     ~Impl() override {
@@ -1236,7 +1241,9 @@ struct Keeper::Impl final : Relay::Host {
     // ── one link's messages ────────────────────────────────────────────────
 
     void on(Link& l, const Hello& h) {
-        if (l.greeted) return;   // once per link
+        // (again on a link that greeted: its end was replaced in place -- a
+        // keeper on another computer, upgraded -- and what it reads is what
+        // it says now; it is told everything as a new link is)
         l.greeted = true;
         l.who = h.who.substr(0, 256);
         if (const auto w = h.cap("window")) l.window = std::max<std::uint64_t>(std::strtoull(std::string{*w}.c_str(), nullptr, 10), kChunk);
