@@ -85,6 +85,7 @@ constexpr auto kVerify = 10s;                    ///< the new binary's dry run, 
 constexpr std::uint32_t kStateMagic = 0x504b4e48u;   // "HNKP"
 constexpr std::uint32_t kStateFormat = 2;            ///< 2: records length-prefixed (THP `rec`), places
 constexpr std::size_t kMaxQuestions = 16;            ///< ssh's questions waiting for a window at once
+constexpr std::size_t kMaxSecrets = 32;              ///< ssh's secrets kept in memory at once (the oldest goes)
 constexpr auto kDiskSoon = 2s;                       ///< THP §6.1: a tab opened, moved or renamed is on disk this soon...
 constexpr auto kDiskOutput = 30s;                    ///< ...one that only printed, this often
 
@@ -383,6 +384,17 @@ struct Keeper::Impl final : Relay::Host {
     };
     std::vector<Question> questions;
     std::uint32_t next_question = 1;
+    /// A password or a passphrase the user gave ssh, for this keeper's life: in
+    /// memory only (not in an upgrade's state, not on disk), so a link that drops
+    /// is made again without asking. One that did not let ssh in is forgotten.
+    struct Secret {
+        std::string place, asks;   ///< the place, and ssh's words for it (whose password, which key)
+        std::string text;
+        std::uint64_t run = 0;     ///< the run of the place's command it was last given to
+        bool proven = false;       ///< a run it was given to came up
+        bool pending = false;      ///< `run` has neither come up nor ended yet
+    };
+    std::vector<Secret> secrets;
     /// An attach waiting for the window that has the tab to let go (yield)
     struct Waiting {
         LinkId link = 0;
@@ -527,6 +539,7 @@ struct Keeper::Impl final : Relay::Host {
     }
 
     ~Impl() override {
+        for (Secret& s : secrets) wipe(s.text);
         try {
             disk_tick(true);   // THP §6.1: what is here now comes back next time
         } catch (const std::exception& e) {
@@ -729,6 +742,7 @@ struct Keeper::Impl final : Relay::Host {
             if (l.id == link) l.send(Opened{.tab = id, .req = req, .error = error});
     }
     void relay_changed() override {
+        weigh_secrets();
         announce_places();
         announce();
     }
@@ -738,6 +752,58 @@ struct Keeper::Impl final : Relay::Host {
     void relay_note(const std::string& line) override { note("%s", line.c_str()); }
 
     // ── ssh's questions ────────────────────────────────────────────────────────────
+
+    /// Is `text` ssh asking for something that stays true -- a password, a key's
+    /// passphrase -- and not a code that is good once?
+    static bool lasting(std::string_view text) {
+        const auto says = [&](std::string_view w) {
+            return std::ranges::search(text, w, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; }).begin() != text.end();
+        };
+        return (says("password") || says("passphrase")) && !says("one-time") && !says("otp") && !says("code");
+    }
+    static void wipe(std::string& s) {
+        std::ranges::fill(s, '\0');
+        s.clear();
+    }
+    std::vector<Secret>::iterator forget(std::vector<Secret>::iterator s) {
+        wipe(s->text);
+        return secrets.erase(s);
+    }
+    void forget_place(const std::string& place) {
+        for (auto s = secrets.begin(); s != secrets.end();) s = s->place == place ? forget(s) : s + 1;
+    }
+    void forget_one(const std::string& place, const std::string& asks) {
+        for (auto s = secrets.begin(); s != secrets.end();) s = s->place == place && s->asks == asks ? forget(s) : s + 1;
+    }
+    /// A place changed: what was given to its run let ssh in (it is up), or the
+    /// run ended without that -- then what was never right, or what ssh refused
+    /// in words, is forgotten.
+    void weigh_secrets() {
+        if (secrets.empty()) return;
+        const std::vector<ext::PlaceInfo> now = relay->places();
+        for (auto s = secrets.begin(); s != secrets.end();) {
+            const auto p = std::ranges::find_if(now, [&](const ext::PlaceInfo& i) { return i.name == s->place; });
+            if (p == now.end()) {   // left: nothing of it is kept
+                s = forget(s);
+                continue;
+            }
+            const Relay::Run run = relay->run(s->place);
+            if (s->pending && run.id == s->run && run.up) {
+                s->proven = true;
+                s->pending = false;
+            } else if (s->pending && (run.id != s->run || !run.live)) {
+                const std::string_view said = p->detail;
+                const bool denied = said.find("ermission denied") != std::string_view::npos || said.find("uthentication") != std::string_view::npos;
+                if (!s->proven || denied) {
+                    note("place %s: what was given for \"%s\" did not let ssh in: forgotten", s->place.c_str(), s->asks.c_str());
+                    s = forget(s);
+                    continue;
+                }
+                s->pending = false;
+            }
+            ++s;
+        }
+    }
 
     void tell_prompt(const ext::Prompt& p) {
         for (Link& l : links)
@@ -776,8 +842,9 @@ struct Keeper::Impl final : Relay::Host {
         if (!t.alive || t.hung_up || t.ephemeral_of) return false;
         return t.place.empty() || relay->keeps(t.id);
     }
+    /// (not its folder: a `cd` prints, and what prints is written in its own time)
     [[nodiscard]] static std::string sig(const Tab& t) {
-        return std::to_string(t.cols) + 'x' + std::to_string(t.rows) + '\0' + t.title + '\0' + t.cwd + '\0' + t.program;
+        return std::to_string(t.cols) + 'x' + std::to_string(t.rows) + '\0' + t.title + '\0' + t.program;
     }
     /// Where its program is now (a shell that cd'd), else where it started.
     [[nodiscard]] std::string folder_of(const Tab& t) const {
@@ -1488,7 +1555,10 @@ struct Keeper::Impl final : Relay::Host {
             announce_places();
         }
     }
-    void on(Link&, const ext::Leave& v) { relay->leave(v.name); }
+    void on(Link&, const ext::Leave& v) {
+        forget_place(v.name);
+        relay->leave(v.name);
+    }
     /// The user asked for this tab on `l`: its attach, next, may ask the window
     /// that has it. A relayed tab another machine took follows here again
     /// (and that machine's window is told, Error 5, as this one was).
@@ -1512,12 +1582,28 @@ struct Keeper::Impl final : Relay::Host {
         titled = true;
     }
     void on(Link& l, const ext::Ask& a) {
+        const std::string place = a.place.substr(0, 64), text = a.text.substr(0, 1024);
+        // given before, and it let ssh in: given again to a new run of the link.
+        // Asked twice in one run: it was not right (a password changed there)
+        if (a.kind == ext::Asking::secret)
+            if (const auto s = std::ranges::find_if(secrets, [&](const Secret& x) { return x.place == place && x.asks == text; }); s != secrets.end()) {
+                const Relay::Run run = relay->run(place);
+                if (run.id != s->run && run.live) {
+                    s->run = run.id;
+                    s->pending = true;
+                    l.send(ext::Answer{.id = a.id, .text = s->text});
+                    note("place %s asks: %s (given before: answered from memory)", place.c_str(), text.c_str());
+                    return;
+                }
+                note("place %s: what was given for \"%s\" did not let ssh in: forgotten", place.c_str(), text.c_str());
+                (void)forget(s);
+            }
         if (questions.size() >= kMaxQuestions) {
             l.send(ext::Answer{.id = a.id, .cancel = 1});
             return;
         }
         Question q{.id = next_question++, .asker = l.id, .ask = a.id,
-                   .prompt = ext::Prompt{.place = a.place.substr(0, 64), .text = a.text.substr(0, 1024), .kind = a.kind}};
+                   .prompt = ext::Prompt{.place = place, .text = text, .kind = a.kind}};
         q.prompt.id = q.id;
         note("place %s asks: %s", q.prompt.place.c_str(), q.prompt.text.c_str());
         questions.push_back(q);
@@ -1530,6 +1616,13 @@ struct Keeper::Impl final : Relay::Host {
         if (q == questions.end()) return;   // answered already (by another window), or its asker gave up
         for (Link& asker : links)
             if (asker.id == q->asker) asker.send(ext::Answer{.id = q->ask, .cancel = a.cancel, .text = a.text});
+        // kept for the next time this place's link is made, if it lets ssh in now
+        if (const Relay::Run run = relay->run(q->prompt.place);
+            opt.remember && a.cancel == 0 && !a.text.empty() && a.text.size() <= 1024 && q->prompt.kind == ext::Asking::secret && lasting(q->prompt.text) && run.live) {
+            forget_one(q->prompt.place, q->prompt.text);
+            if (secrets.size() >= kMaxSecrets) (void)forget(secrets.begin());
+            secrets.push_back(Secret{.place = q->prompt.place, .asks = q->prompt.text, .text = a.text, .run = run.id, .pending = true});
+        }
         settle(q);
     }
     // channels (§13) come with the remote phase: refused, not ignored
@@ -1689,8 +1782,13 @@ struct Keeper::Impl final : Relay::Host {
             check_mode(t);   // a mode set with nothing printed (a password read after its prompt)
             const pid_t pg = pty_foreground(t.pty->fd());
             std::string name = pg > 0 ? proc_name(pg) : std::string{};
-            if (name == t.program) continue;
+            // where it is now (a shell that cd'd): what the tabs page, another computer's
+            // window and a restart go by
+            std::string where = folder_of(t);
+            if (name == t.program && where == t.cwd) continue;
             t.program = std::move(name);
+            t.cwd = std::move(where);
+            titled = true;   // (the listing says it too: the tabs page, a keeper on another computer)
             for (Link& l : links)
                 if (l.showing(t.id) && !l.quiet) l.send(Meta{.tab = t.id, .title = t.title, .cwd = t.cwd, .program = t.program});
         }
@@ -2487,6 +2585,7 @@ int main(int argc, char** argv, std::string_view version) {
     if (!version.empty()) o.who = "hand " + std::string{version};
     if (const char* v = std::getenv("HAND_KEEP_AUTO_UPGRADE"); v == nullptr || std::string_view{v} != "0") o.auto_upgrade = true;
     o.notify = notify_wanted();
+    if (const char* v = std::getenv("HAND_KEEP_REMEMBER"); v != nullptr && std::string_view{v} == "0") o.remember = false;
     for (int i = 0; i < argc; ++i)
         if (std::string_view{argv[i]} == "--no-auto-upgrade") o.auto_upgrade = false;
     if (o.log.empty()) {

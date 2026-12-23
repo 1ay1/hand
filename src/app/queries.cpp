@@ -29,6 +29,14 @@ bool in_strip(const Model& m, Vec2 p) { return in_strip(m, p.y); }
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se) { return se.proc; }
 
+const kept::Row* kept_row(const Model& m, const Session& se) {
+    if (se.kept_tab == 0) return nullptr;
+    const auto l = m.ssh.listed.find(se.kept_address);
+    if (l == m.ssh.listed.end()) return nullptr;
+    const auto r = std::ranges::find_if(l->second, [&](const kept::Row& k) { return k.id == se.kept_tab; });
+    return r == l->second.end() ? nullptr : &*r;
+}
+
 std::string cwd_of(const Model& m, const Session& se) {
     std::string c = se.term ? se.term->cwd() : std::string{};
     // an `ssh` typed in it: the far shell's folder is no path here

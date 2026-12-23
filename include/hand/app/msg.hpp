@@ -387,6 +387,7 @@ struct TabsNav {
     std::string type;
     bool erase = false, clear = false;
     bool all = false;
+    bool window = false;   ///< every tab of the row's machine (another one), in a window of their own
 };
 /// A machine this one has been to, linked again without opening a tab on it:
 /// its keeper is reached (ssh), and its tabs are listed on the tabs page.

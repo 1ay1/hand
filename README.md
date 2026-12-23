@@ -188,7 +188,11 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
   host again brings its tabs back, screens and all. A host without hand, or
   with its own command or tunnels, is a plain ssh tab. A password, a
   passphrase, a one-time code or a new host key is asked in a sheet in the
-  window (dots, never the text).
+  window (dots, never the text). A password or a passphrase that let ssh in
+  is asked once a session: the keeper holds it in memory (never on disk,
+  no keyring needed) and gives it again when that link is made again, so a
+  dropped network comes back by itself. One that stops working is
+  forgotten and asked for; `HAND_KEEP_REMEMBER=0` turns this off.
 - **Tabs you left open come with you.** Connect to a machine where hand is
   still open and it names the tabs in that window and offers them:
   `ctrl+shift+r` brings them here, screens and history included (the menu
@@ -205,7 +209,10 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
   you reach -- each by its title, with where it is shown now. `enter` goes
   to one or has it here (a window that has it is asked, and lets go) and
   the page goes; `shift+enter`, or the button on a machine's line, has every
-  tab of that machine here at once. Type to narrow it -- or a host's name:
+  tab of that machine here at once, and `ctrl+enter` (`⌘↩`) gives them a
+  window of their own (`hand --tabs-of dev` from a shell does the same).
+  A tab on another machine is named for its folder and program there, and
+  a machine reached under two names is listed once. Type to narrow it -- or a host's name:
   a machine with no link yet gets a row that links it (no tab is opened
   there), and its tabs are listed. A machine whose hand is too old to hand
   a tab over says so, with a button that puts this hand there.

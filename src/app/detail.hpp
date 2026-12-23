@@ -118,6 +118,9 @@ const Session* terminal_of(const Model& m, const Session& se);
 Session* terminal_of(Model& m, Session& se);
 /// The foreground process of a session's shell, as the last probe found it.
 const std::string& fg_process(const Session& se);
+/// A kept tab as its keeper lists it now (what runs in it, where): for a tab on
+/// another machine, the only word on that. Null: not kept, or not listed here yet.
+const kept::Row* kept_row(const Model& m, const Session& se);
 /// Where a session's shell is on this machine: what it said (OSC 7), else
 /// what the OS says (a shell without hand's integration, a kept tab's screen
 /// from before, an `ssh` typed in it).
@@ -190,6 +193,10 @@ Session* closed_session(Model& m, SessionId sid);
 /// A keeper's tab into session `se` (its pty is taken over, as the program
 /// runs on): the last window's, a host's, one put away.
 void adopt_kept(Model& m, Session& se, const msg::KeptTab& t, Launch l);
+/// A window opened for one machine's tabs (`hand --tabs-of`, SshModel::gather):
+/// once its keeper has listed them they open here, in place of the tab the
+/// window started with. Called as the keepers' news comes.
+App::Cmd gather_tabs(Model& m);
 /// The window's tabs and splits, as the keeper keeps them (layout_kept.cpp).
 std::string window_layout(const Model& m);
 /// Free keeper tabs back where `blob` had them -- split, named, in order --

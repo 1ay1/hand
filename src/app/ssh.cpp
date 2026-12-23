@@ -63,12 +63,14 @@ std::int64_t unix_now(const Model& m) { return m.wall_ms / 1000; }
 double link_clock(const Model& m) { return std::chrono::duration<double>(m.now - m.began).count(); }
 
 std::string remote_cwd(const Model& m, const Session& se) {
-    if (!se.remote || !se.term) return {};
+    if (!se.term || (!se.remote && se.place.empty())) return {};
     // the far shell's OSC 7 names its machine; an older one from the local
     // shell this ssh was typed in names this one, and says nothing about there
     const std::string host = se.term->cwd_host();
-    if (host.empty() || host == "localhost" || host == m.env.host_name) return {};
-    return se.term->cwd();
+    if (!host.empty() && host != "localhost" && host != m.env.host_name) return se.term->cwd();
+    // a tab kept there, its shell silent (no integration): its keeper knows where it is
+    if (const kept::Row* k = se.place.empty() ? nullptr : kept_row(m, se)) return k->cwd;
+    return {};
 }
 
 std::string link_line(const Model& m, const Session& se) {
@@ -756,7 +758,7 @@ App::Cmd App::update(Model& m, PlaceNews n) {
                    std::string{" open on another computer"},
             "this window stopped following it \u00B7 enter in it takes it back", Toast::Kind::info);
     offer_open(m);
-    return {};
+    return gather_tabs(m);
 }
 
 App::Cmd App::update(Model& m, RetryPlace r) {

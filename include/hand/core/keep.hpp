@@ -70,6 +70,11 @@ struct Options {
     /// (HAND_KEEP_NOTIFY=0: off). `tell`, if set, is told instead (tests).
     bool notify = false;
     std::function<void(const std::string& title, const std::string& body)> tell;
+    /// A password or a key's passphrase ssh asked for, once it let ssh in, is
+    /// given again when that place's link is made again -- for this keeper's
+    /// life, in its memory: never on disk, never across an upgrade.
+    /// HAND_KEEP_REMEMBER=0: every one is asked for every time.
+    bool remember = true;
 };
 
 class Keeper {

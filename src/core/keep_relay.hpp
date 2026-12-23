@@ -101,6 +101,13 @@ class Relay {
 
     [[nodiscard]] std::vector<ext::PlaceInfo> places() const;
     [[nodiscard]] std::size_t live() const;   ///< places with a link up or trying
+    /// The run of `name`'s command now: `id` counts its starts (0: none yet),
+    /// `live` while that command's link is open, `up` once it spoke THP.
+    struct Run {
+        std::uint64_t id = 0;
+        bool live = false, up = false;
+    };
+    [[nodiscard]] Run run(const std::string& name) const;
 
     // ── the keeper's loop ──────────────────────────────────────────────────
     /// What to wait on; `tags` names each entry for ready().

@@ -103,6 +103,8 @@ std::vector<TabRow> tab_rows(const Model& m) {
                        (se.launch && se.launch->adopt == k.id && (se.launch->keep_address == address || se.kept_address == address));
             });
             if (mine) continue;
+            // one machine linked under two names: its tabs are listed once, under the first
+            if (const auto p = m.ssh.places.find(k.place); !k.place.empty() && p != m.ssh.places.end() && !p->second.now.same.empty() && m.ssh.places.contains(p->second.now.same)) continue;
             TabRow r{.machine = k.place, .address = address, .tab = k.id, .name = leaf_name(k.title, k.program, k.cwd),
                      .folder = k.place.empty() ? short_path(m, k.cwd) : k.cwd, .program = k.program,
                      .where = k.shown ? W::window : W::background};
@@ -229,7 +231,31 @@ App::Cmd App::update(Model& m, ToggleTabs) {
 App::Cmd App::update(Model& m, KeptNews n) {
     if (n.rows.empty()) m.ssh.listed.erase(n.address);
     else m.ssh.listed[n.address] = std::move(n.rows);
-    return {};
+    return gather_tabs(m);
+}
+
+App::Cmd detail::gather_tabs(Model& m) {
+    if (m.ssh.gather.empty() || !m.first_launch || m.tab_count() == 0) return {};
+    // its keeper's word on it: up, and what runs there listed
+    const auto p = m.ssh.places.find(m.ssh.gather);
+    if (p == m.ssh.places.end() || p->second.now.state != kept::PlaceNow::State::up) return {};
+    const auto l = m.ssh.listed.find(p->second.now.address);
+    const bool listed = l != m.ssh.listed.end() && std::ranges::any_of(l->second, [&](const kept::Row& r) { return r.place == m.ssh.gather; });
+    if (!listed) return {};   // (none there: the window's own wait says so, and it gets a shell)
+    const std::string machine = std::exchange(m.ssh.gather, std::string{});
+    m.ssh.tabs_page.filter.clear();
+    const std::vector<TabRow> rows = tab_rows(m);
+    const auto at = std::ranges::find_if(rows, [&](const TabRow& r) { return r.machine == machine; });
+    if (at == rows.end()) return {};
+    const SessionId home = m.at(0).sid;
+    const std::size_t before = m.tab_count();
+    App::Cmd opened = App::update(m, App::TabsNav{.to = static_cast<int>(at - rows.begin()), .all = true});
+    if (m.tab_count() == before) return opened;   // nothing of it can be had now: the wait gives the window its shell, and says so
+    // they are here: the tab the window opened with (it never ran anything) makes way
+    m.first_launch.reset();
+    App::Cmd gone;
+    if (const auto i = m.tab_of(home); i && !m.at(*i).pty && !m.at(*i).launch) gone = App::update(m, App::CloseTab{TabIndex{*i}, Confirm::given});
+    return App::Cmd::batch(std::move(opened), std::move(gone));
 }
 
 App::Cmd App::update(Model& m, TabsNav n) {
@@ -245,7 +271,7 @@ App::Cmd App::update(Model& m, TabsNav n) {
     if (n.clear || n.erase || !n.type.empty()) pg.sel = 0;
     if (n.to >= 0) pg.sel = n.to;
     pg.sel = last < 0 ? 0 : std::clamp(pg.sel + n.by, 0, last);
-    if (!(n.go || n.all) || last < 0) return {};
+    if (!(n.go || n.all || n.window) || last < 0) return {};
     const TabRow r = rows[static_cast<std::size_t>(pg.sel)];
     using W = TabRow::Where;
     // chosen: the page has done its work and goes (ctrl+shift+l has it back) --
@@ -256,6 +282,12 @@ App::Cmd App::update(Model& m, TabsNav n) {
         return Cmd::batch(update(m, CloseTab{TabIndex{*page}, Confirm::given}), std::move(c));
     };
     if (r.where == W::unlinked) return r.by.empty() ? update(m, LinkPlace{r.machine}) : Cmd{};
+    if (n.window) {   // that machine's tabs, in a window of their own (hand --tabs-of): it asks for the ones shown here
+        if (m.cfg.demo || r.machine.empty()) return {};
+        const auto p = m.ssh.places.find(r.machine);
+        if (p == m.ssh.places.end() || p->second.now.state != kept::PlaceNow::State::up) return {};
+        return done(Cmd::run(fx::new_window, r.machine));
+    }
     // a tab of a keeper's that no pane here has: a pane for it, `at` tabs after the one in front
     const auto pane_for = [&](const TabRow& k, std::size_t at) {
         Session se = spawn_session(m, "");

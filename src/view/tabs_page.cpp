@@ -84,6 +84,12 @@ Node tabs_page(const Ctx& c, const Model& m) {
         }
         return o;
     };
+    // another machine, linked, with tabs: they can have a window of their own
+    const auto windowed = [&](const std::string& machine) {
+        if (machine.empty() || of(machine).tabs == 0) return false;
+        const auto p = m.ssh.places.find(machine);
+        return p != m.ssh.places.end() && p->second.now.state == kept::PlaceNow::State::up;
+    };
     const auto head_chip = [&](std::uint64_t id, std::string label_) {
         const bool hot = c.hovered(id);
         return (h(text_owned(std::move(label_)) | font(fs * 0.88f) | fg(hot ? readable_on(accent) : accent))
@@ -100,8 +106,11 @@ Node tabs_page(const Ctx& c, const Model& m) {
         if (const auto p = m.ssh.places.find(r.machine); !r.machine.empty() && p != m.ssh.places.end()) {
             using S = kept::PlaceNow::State;
             const kept::PlaceNow& now = p->second.now;
-            if (now.state == S::up) note = now.rtt_ms > 0 ? std::to_string(now.rtt_ms) + " ms away" : std::string{"linked"};
-            else {
+            if (now.state == S::up) {
+                note = now.rtt_ms > 0 ? std::to_string(now.rtt_ms) + " ms away" : std::string{"linked"};
+                for (const auto& [other, link] : m.ssh.places)   // (its other names here: the same keeper answers them)
+                    if (link.now.same == r.machine) note += " \u00B7 also " + other;
+            } else {
                 note = now.state == S::failed ? "unreachable \u00B7 its tabs run on there" : "reconnecting\u2026 \u00B7 its tabs run on there";
                 tone = amber;
             }
@@ -116,6 +125,7 @@ Node tabs_page(const Ctx& c, const Model& m) {
         if (o.stuck && m.ssh.book.find(r.machine) != nullptr)
             cells.push_back(head_chip(part_id("tabsup", o.first), m.ssh.installing.contains(r.machine) ? "updating hand there\u2026" : "update hand there"));
         if (o.can > 1) cells.push_back(head_chip(part_id("tabsall", o.first), (r.machine.empty() ? "bring all " : "open all ") + std::to_string(o.can) + " here"));
+        if (windowed(r.machine)) cells.push_back(head_chip(part_id("tabswin", o.first), n == 1 ? "in a new window" : "all in a new window"));
         if (n > 0) cells.push_back((text_owned(std::to_string(n) + (n == 1 ? " tab" : " tabs")) | font(fs * 0.9f) | fg(faint)).build());
         return (h(std::move(cells))
                 | gap(fs * 0.7f) | align(Align::end) | width(pct(100)) | height(head_h) | pad(0, fs * 0.6f, fs * 0.45f, fs * 0.6f)).build();
@@ -185,6 +195,9 @@ Node tabs_page(const Ctx& c, const Model& m) {
     if (sel >= 0)
         if (const TabRow& r = rows[static_cast<std::size_t>(sel)]; of(r.machine).can > 1)
             keys.push_back(key("\u21E7\u23CE", "all of " + (r.machine.empty() ? std::string{"this computer's"} : r.machine + "'s") + " here"));
+    if (sel >= 0)
+        if (const TabRow& r = rows[static_cast<std::size_t>(sel)]; windowed(r.machine))
+            keys.push_back(key(chord(m, "ctrl \u23CE", "\u2318\u23CE"), r.machine + "'s tabs in a new window"));
     keys.push_back(key("esc", pg.filter.empty() ? "done" : "clear"));
     col.push_back(spacer().build());
     col.push_back((h(std::move(keys)) | gap(fs * 1.3f) | align(Align::center) | mayag::dsl::wrap | width(pct(100)) | pad(fs * 0.6f, 0, fs * 1.0f, 0)).build());

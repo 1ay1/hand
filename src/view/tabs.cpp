@@ -99,8 +99,10 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
     // an ssh tab: what runs there and where are the far machine's; ssh itself
     // is all this one sees (a typed `ssh` keeps its local shell's folder too)
     const Host* far = se.remote ? &*se.remote : nullptr;
-    const std::string proc = far ? std::string{} : fg_process(se);
-    const std::string cwd = far ? remote_cwd(m, se) : cwd_of(m, se);
+    // a tab kept on another machine: its keeper there says what runs in it and where
+    const kept::Row* there = se.place.empty() ? nullptr : kept_row(m, se);
+    const std::string proc = there ? there->program : far ? std::string{} : fg_process(se);
+    const std::string cwd = far || !se.place.empty() ? remote_cwd(m, se) : cwd_of(m, se);
     // the last command that ran: going now, or how it ended
     std::optional<Term::Command> last;
     if (se.term) {
@@ -115,7 +117,7 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
     if (far && se.name.empty() && ti.title != far->alias && ti.title.find(far->alias) == std::string::npos &&
         (far->hostname.empty() || ti.title.find(far->hostname) == std::string::npos))
         ti.title = far->alias + " · " + ti.title;   // ...and so does an ssh tab, whatever names it
-    ti.cwd = far ? cwd : short_path(m, cwd);
+    ti.cwd = far || !se.place.empty() ? cwd : short_path(m, cwd);
     ti.process = far ? std::string{"ssh"} : proc;
     if (far) {   // its second line: the machine, or how the link is doing
         ti.host = link_line(m, se);

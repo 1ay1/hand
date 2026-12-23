@@ -352,7 +352,23 @@ everything that made the remote tabs work, exactly as it was:
   cwd for *new tab here* (OSC 7), notifications (OSC 9/99/777), progress,
   command marks (OSC 133), and kitty and sixel images.
 - **Passwords and 2FA** on a reconnect appear in the same small sheet
-  (§7.3). With an agent or keys, the reconnect is silent.
+  (§7.3). With an agent or keys, the reconnect is silent -- and with a
+  password or a key's passphrase too, after the first time: the keeper
+  keeps what let ssh in, per place and per question, in its memory only
+  (never on disk, not in an upgrade's state; wiped when the place is left
+  or the keeper goes), and gives it to the next run of that place's
+  command. It is proven by the link coming up. Asked twice in one run, or a
+  run that ends in "Permission denied", and it is forgotten and the sheet
+  asks. A one-time code is never kept. `HAND_KEEP_REMEMBER=0`: nothing is.
+- **A window for a machine.** `hand --tabs-of dev` (the tabs page's
+  "all in a new window", ctrl+enter) opens with every tab that runs on
+  dev in place of a shell of its own: it waits for the keeper's word on
+  dev (linking it first if need be, ssh's questions in that window), asks
+  the windows that show its tabs, and falls back to a shell with a word
+  why if none came.
+- **One machine, two names** (an alias and its address): the same keeper
+  answers both links (its hello's instance), so the second says `same`
+  and the tabs page lists the machine once.
 
 ### 7.5 Two computers on one tab
 

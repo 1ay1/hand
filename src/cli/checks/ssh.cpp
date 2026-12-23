@@ -531,8 +531,6 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         using R = kept::Row;
         using O = kept::PlaceNow::Open;
         using W = hand::detail::TabRow::Where;
-        const Mods cs{.shift = true, .ctrl = true};
-        const std::size_t tabs0 = rt.model().tab_count();
         const SessionId from = rt.model().tab().sid;
         rt.send(A::Msg{A::KeptNews{"", {R{.id = 901, .title = "build", .cwd = "/src", .shown = true}, R{.id = 902, .program = "htop"},
                                         R{.id = 903, .program = "nvim", .shown = true}, R{.id = 911, .title = "train", .place = "dev"},
@@ -582,6 +580,28 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             rt.tick();
             ok(dev_at < all.size() && has_text(rt, "open all 2 here") && rt.node_rect(dsl::part_id("tabsall", 0)).has_value(),
                "...each machine's head has all of its tabs here in one go (shift+enter)");
+            ok(has_text(rt, "all in a new window") && rt.node_rect(dsl::part_id("tabswin", 0)).has_value() && has_text(rt, "dev's tabs in a new window"),
+               "...or in a window of their own (ctrl+enter): hand --tabs-of dev");
+            {   // one machine linked under two names (its alias, its address): the same keeper answers both, its tabs are listed once
+                const std::vector<R> local{R{.id = 901, .title = "build", .cwd = "/src", .shown = true}, R{.id = 902, .program = "htop"}, R{.id = 903, .program = "nvim", .shown = true},
+                                           R{.id = 911, .title = "train", .place = "dev"}, R{.id = 912, .title = "logs", .place = "dev"}};
+                std::vector<R> twice = local;
+                twice.push_back(R{.id = 921, .title = "train", .place = "10.0.0.9"});
+                twice.push_back(R{.id = 922, .title = "logs", .place = "10.0.0.9"});
+                const kept::PlaceNow dev{.name = "dev", .state = kept::PlaceNow::State::up, .tabs = 2, .elsewhere = {911}, .open = {O{.tab = 911, .title = "train"}}};
+                rt.send(A::Msg{A::PlaceNews{{dev, kept::PlaceNow{.name = "10.0.0.9", .state = kept::PlaceNow::State::up, .tabs = 2, .same = "dev"}}}});
+                rt.send(A::Msg{A::KeptNews{"", twice}});
+                rt.send(A::Msg{A::TabsNav{.clear = true}});
+                rt.type("dev");
+                rt.tick();
+                const auto once = hand::detail::tab_rows(rt.model());
+                ok(std::ranges::count_if(once, [](const auto& r) { return r.machine == "dev"; }) == 2 && has_text(rt, "also 10.0.0.9") &&
+                       std::ranges::none_of(hand::detail::tab_rows(rt.model()), [](const auto& r) { return r.machine == "10.0.0.9"; }),
+                   "...a machine linked under two names is one machine: its tabs once, its other name on its line");
+                rt.send(A::Msg{A::PlaceNews{{dev}}});
+                rt.send(A::Msg{A::KeptNews{"", local}});
+                rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});
+            }
             rt.press_key(K::escape);
             rt.tick();
             const hand::Config cfg0 = rt.model().cfg;

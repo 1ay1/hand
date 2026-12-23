@@ -134,6 +134,8 @@ using DesktopNote = proc::DesktopNote;
 void notify(DesktopNote n);
 /// A link: `launcher` from hand.vibe, or the system's opener when it is empty.
 void open_url(std::string launcher, std::string url);
+/// Another window of hand, for every tab of `machine` (`hand --tabs-of`).
+void new_window(std::string machine);
 /// The desktop's light / dark, as it changes (Desktop): a stream for as
 /// long as a scheme pair is set.
 void watch_desktop(Sink out, std::stop_token st);

@@ -163,8 +163,14 @@ void question(const Ctx& c, const Model& m, const kept::Question& q) {
                         shown += "\u2022";
                         ++k;
                     }
+            // (a password or a passphrase is given again when the link is made again, from the
+            // keeper's memory; a code is good once)
+            const bool lasting = (says(text, "password") || says(text, "passphrase")) && !says(text, "code") && !says(text, "otp") && !says(text, "one-time");
+            if (q.kind == K::secret && lasting) d.body += " \u00B7 asked once a session";
             d.field = DialogField{.text = std::move(shown),
-                                  .placeholder = q.kind == K::secret ? "never shown \u00B7 never saved" : "type the answer"};
+                                  .placeholder = q.kind != K::secret ? "type the answer"
+                                                 : lasting           ? "never shown \u00B7 remembered for this session, never on disk"
+                                                                     : "never shown \u00B7 never saved"};
             d.actions = {{"cancel", "esc", T::normal}, {q.kind == K::secret ? "sign in" : "answer", "\u23CE", T::primary}};
             d.focused = 1;
             break;

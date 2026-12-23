@@ -76,6 +76,9 @@ struct SshModel {
     std::string offer_install;
     std::set<std::string> installing;   ///< under way now
     std::set<std::string> linking;      ///< machines being linked from the tabs page (LinkPlace), until PlaceLinked
+    /// `hand --tabs-of X`: this window opened for machine X's tabs, and waits for
+    /// its keeper's word on them ("" once they came, or none did in time).
+    std::string gather;
     /// ssh's questions for places (PlaceAsks), oldest first: the first is
     /// the one shown. `draft`: what is typed for it (never shown if secret).
     std::vector<kept::Question> questions;

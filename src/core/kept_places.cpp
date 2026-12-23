@@ -36,6 +36,7 @@ PlaceNow now_of(const ext::PlaceInfo& i, const std::string& address) {
     PlaceNow p{.name = i.name, .state = static_cast<PlaceNow::State>(i.state), .detail = i.detail, .tabs = i.tabs, .who = i.who,
                .address = address, .elsewhere = i.elsewhere, .rtt_ms = i.rtt_ms, .lost = i.lost};
     for (const ext::OpenTab& t : i.open) p.open.push_back({.tab = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program, .by = t.by});
+    p.same = i.same;
     constexpr std::string_view kAgain = " \u00B7 again in ";
     if (const auto at = p.detail.rfind(kAgain); at != std::string::npos) {
         p.retry_in_ms = std::atoi(p.detail.c_str() + at + kAgain.size()) * 1000;

@@ -156,6 +156,7 @@ struct Place {
     std::uint32_t rtt_ms = 0;
     std::uint32_t lost = 0;        ///< key bytes that never arrived at the last reconnect
     int tries = 0;
+    std::uint64_t run = 0;         ///< how many times its command was started (not carried over an upgrade)
     Clock::time_point retry_at{};
     std::vector<RTab> tabs;
     struct Pending { std::uint64_t link = 0; std::uint32_t req = 0; };
@@ -384,6 +385,7 @@ struct Relay::Impl {
         ::close(ep[1]);
         (void)::fcntl(ep[0], F_SETFL, ::fcntl(ep[0], F_GETFL) | O_NONBLOCK);
         p.pid = pid;
+        ++p.run;
         p.conn = ipc::Conn::resume(sv[0], {});
         p.err = ep[0];
         p.send(hello());
@@ -1007,6 +1009,15 @@ std::vector<ext::PlaceInfo> Relay::places() const {
                 if (p.up() && p.yields)
                     i.open.push_back(ext::OpenTab{.tab = static_cast<std::uint64_t>(t.local), .title = t.title, .cwd = t.cwd, .program = t.program, .by = t.far_by});
             }
+        // one machine reached by two names (an alias and its address): the same keeper answers both
+        if (p.up() && !p.instance.empty())
+            for (const Place& q : p_->places) {
+                if (&q == &p) break;
+                if (q.up() && q.instance == p.instance) {
+                    i.same = q.name;
+                    break;
+                }
+            }
         out.push_back(std::move(i));
     }
     return out;
@@ -1014,6 +1025,12 @@ std::vector<ext::PlaceInfo> Relay::places() const {
 
 std::size_t Relay::live() const {
     return static_cast<std::size_t>(std::ranges::count_if(p_->places, [](const Place& p) { return p.state != ext::PlaceInfo::State::failed; }));
+}
+
+Relay::Run Relay::run(const std::string& name) const {
+    const auto p = std::ranges::find_if(p_->places, [&](const Place& x) { return x.name == name; });
+    if (p == p_->places.end()) return {};
+    return Run{.id = p->run, .live = p->conn.ok(), .up = p->up()};
 }
 
 void Relay::waits(std::vector<ipc::Wait>& ws, std::vector<std::uint64_t>& tags) {

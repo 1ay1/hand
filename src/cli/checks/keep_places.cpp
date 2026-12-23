@@ -361,6 +361,35 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         }, 8000);
         const bool put_away = std::ranges::any_of(w.prompts, [&](const ext::Prompt& p) { return p.id == p2.id && p.done == 1; });
         ok(q2 && in && put_away, "keep/places: ...the right one lets it in, and every window puts the prompt away");
+        // the link drops: made again with what let ssh in, nobody asked a second time
+        if (const auto pids = proc_ids(); in && !pids.empty()) {
+            w.prompts.clear();
+            const pid_t b = bridge_pid(pids, raddr);
+            if (b > 0) (void)::kill(b, SIGKILL);
+            const bool down = b > 0 && until(step, {&w}, [&] {
+                const auto p = w.place("dev2");
+                return p && p->state != S::up;
+            }, 5000);
+            const bool back = down && until(step, {&w}, [&] {
+                const auto p = w.place("dev2");
+                return p && p->state == S::up;
+            }, 10000);
+            ok(back && w.prompts.empty(), "keep/places: the link drops: it is back by itself, the password given again from the keeper's memory (no window asked)");
+            if (!back || !w.prompts.empty()) std::printf("    (down %d, back %d, prompts %zu)\n", down, back, w.prompts.size());
+        }
+        w.send(ext::Leave{.name = "dev2"});
+        (void)until(step, {&w}, [&] { return !w.place("dev2"); }, 3000);
+        // left: nothing of it is remembered. Reached again, ssh's question comes to the window
+        w.prompts.clear();
+        w.send(ext::Reach{.name = "dev2", .argv = fake});
+        const bool q3 = until(step, {&w}, asked, 8000);
+        ok(q3, "keep/places: ...a place that was left is asked for again: its password went with it");
+        if (q3) w.send(ext::Answer{.id = std::ranges::find_if(w.prompts, [](const ext::Prompt& p) { return p.done == 0; })->id, .cancel = 1});
+        (void)until(step, {&w}, [&] {
+            const auto p = w.place("dev2");
+            return p && p->state == S::failed;
+        }, 5000);
+        w.prompts.clear();
         w.send(ext::Leave{.name = "dev2"});
         (void)until(step, {&w}, [&] { return !w.place("dev2"); }, 3000);
 

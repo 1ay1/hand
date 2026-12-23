@@ -385,6 +385,136 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 ok(asked && linked && placed && rt.model().tab_count() == tabs_was, "keep there: the tabs page links " + dest + ": its keeper reached, no tab opened");
                 std::printf("    (linked in %lld ms)\n", ms_since(t_l));
             }
+            // tabs that already run on another machine and no window shows (a window there left
+            // them, or `hand keep --open`): a window made for that machine has them all by itself,
+            // the tabs page opens one (enter) or the rest (shift+enter), and each is a tab like any
+            // other. In a keeper of its own there: nothing of the user's is touched.
+            {
+                const std::string me = std::to_string(self_pid());
+                const std::string fdir = "/tmp/hand-live-far-" + me, faddr = fdir + "/keep.sock", box = "farlive";
+                const std::string path = "PATH=\"$PATH:$HOME/.local/bin:$HOME/bin\"; ";
+                const auto far_sh = [&](const std::string& cmd) { return proc::run({"ssh", "-T", dest, path + cmd}, {}, 20000); };
+                bool made = true;
+                for (const char* sub : {"one", "two", "three"})
+                    made = made && far_sh("mkdir -p " + fdir + "/" + sub + " && cd " + fdir + "/" + sub + " && hand keep --address " + faddr +
+                                          " --open -- sh -c 'echo FAR_" + sub + "_$((6*7)); exec sh'").code == 0;
+                std::string why;
+                const auto t_r = Clock::now();
+                const bool reached = made && kept::reach(box, {"ssh", "-T", dest, path + "exec hand keep --stdio --address " + faddr},
+                                                         kept::Want{.address = kaddr}, &why, 20000);
+                if (!reached) std::printf("    (far tabs made %d; reach: %s)\n", made, why.c_str());
+                using W = hand::detail::TabRow::Where;
+                const auto far_rows = [&] {
+                    std::vector<hand::detail::TabRow> r;
+                    for (const auto& row : hand::detail::tab_rows(rt.model()))
+                        if (row.machine == box) r.push_back(row);
+                    return r;
+                };
+                const auto here = [&] {   // its tabs this window shows
+                    std::vector<SessionId> r;
+                    for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                        if (rt.model().at(i).place == box && rt.model().at(i).pty) r.push_back(rt.model().at(i).sid);
+                    return r;
+                };
+                const auto put_away = [&] {
+                    for (const SessionId s : here()) rt.send(A::Msg{A::PutAway{s}});
+                    return pump_until(8000, [&] { return here().empty(); });
+                };
+                const auto all_behind = [&] {   // (the page is open: its keeper's listing is followed)
+                    return pump_until(8000, [&] {
+                        const auto rows = far_rows();
+                        return rows.size() == 3 && std::ranges::all_of(rows, [](const auto& r) { return r.where == W::background; });
+                    });
+                };
+                // a window opened for it (hand --tabs-of): as that window starts -- one tab that
+                // runs nothing yet, which makes way (a second one here stays: the window's own)
+                rt.send(A::Msg{E{[](A::Model& mm) { mm.cfg.demo = true; }}});
+                rt.send(A::Msg{A::NewTab{}});
+                rt.send(A::Msg{E{[](A::Model& mm) { mm.cfg.demo = false; }}});
+                const std::size_t tabs_was = rt.model().tab_count() - 1;
+                const SessionId started = rt.model().at(0).sid;
+                const bool home_free = !rt.model().at(0).pty && !rt.model().at(0).launch;
+                const auto t_g = Clock::now();
+                rt.send(A::Msg{E{[box](A::Model& mm) {
+                    mm.ssh.gather = box;
+                    hand::Launch l;
+                    l.keep = true;
+                    mm.first_launch = l;
+                }}});
+                const bool gathered = reached && pump_until(15000, [&] { return here().size() == 3; });
+                const bool as_window = rt.model().ssh.gather.empty() && !rt.model().first_launch && rt.model().tab_count() == tabs_was + 3 && rt.model().tab().place == box &&
+                                       home_free && !rt.model().tab_of(started);
+                ok(gathered && as_window, "tabs there: a window made for a machine (hand --tabs-of) has every tab that runs there, by itself; the tab it started with makes way");
+                if (gathered && !as_window) std::printf("    (gather '%s', first launch %d, tabs %zu was %zu, in front '%s', home free %d, still here %d)\n", rt.model().ssh.gather.c_str(), rt.model().first_launch.has_value(), rt.model().tab_count(), tabs_was, rt.model().tab().place.c_str(), home_free, rt.model().tab_of(started).has_value());
+                if (gathered) std::printf("    (reached in %lld ms, its 3 tabs here %lld ms after the window asked)\n", static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_g - t_r).count()), ms_since(t_g));
+                else std::printf("    (here %zu, rows %zu, gather '%s', tabs %zu was %zu)\n", here().size(), far_rows().size(), rt.model().ssh.gather.c_str(), rt.model().tab_count(), tabs_was);
+                rt.send(A::Msg{E{[](A::Model& mm) { mm.ssh.gather.clear(); mm.first_launch.reset(); }}});
+                // one of them: its screen as it was, typing, its size, where it is
+                const bool screen = gathered && pump_until(8000, [&] { return shows("FAR_") && shows("_42"); });
+                type("echo T=$((40+2))= S=$(stty size)= D=$(basename $PWD)=\r");
+                const hand::Session& ft = rt.model().tab();
+                const std::string size_there = "S=" + std::to_string(ft.term->rows()) + " " + std::to_string(ft.term->cols()) + "=";
+                const bool typed = screen && pump_until(8000, [&] { return shows("T=42="); });
+                ok(typed && shows(size_there), "tabs there: ...each with its screen as it was; keys reach its program, and it is this window's size there");
+                if (!typed || !shows(size_there)) dump();
+                const std::string folder = shows("D=one=") ? "one" : shows("D=two=") ? "two" : "three";
+                const auto name_now = [&] { return hand::view::tab_info(rt.model(), rt.model().active()).title; };
+                ok(typed && rt.model().tab().kept && name_now().find(folder) != std::string::npos,
+                   "tabs there: ...and it is named for its folder there, like a tab of this computer");
+                if (typed) std::printf("    (title '%s', folder there %s, its folder as this window has it '%s')\n", name_now().c_str(), folder.c_str(), hand::detail::remote_cwd(rt.model(), rt.model().tab()).c_str());
+                // put away, they are the page's: by folder, in the background there
+                const bool away = gathered && put_away();
+                rt.press_key(K::l, cs);
+                rt.type(box);
+                rt.tick();
+                const bool behind = away && all_behind();
+                ok(behind && rt.model().tab().tabs_page, "tabs there: put away, the tabs page lists them: in the background there");
+                if (!behind) std::printf("    (away %d, rows %zu, here %zu)\n", away, far_rows().size(), here().size());
+                const auto row_of = [&](const std::string& sub) {
+                    const auto rows = hand::detail::tab_rows(rt.model());
+                    for (std::size_t i = 0; i < rows.size(); ++i)
+                        if (rows[i].machine == box && rows[i].folder == fdir + "/" + sub) return static_cast<int>(i);
+                    return -1;
+                };
+                const int two = row_of("two");
+                const auto t_o = Clock::now();
+                if (two >= 0) rt.send(A::Msg{A::TabsNav{.to = two, .go = true}});
+                const bool one_here = two >= 0 && pump_until(10000, [&] { return rt.model().tab().place == box && shows("FAR_two_42"); });
+                ok(one_here && here().size() == 1 && !rt.model().tab().tabs_page, "tabs there: enter on one opens it here, its screen as it was, and the page goes");
+                if (one_here) std::printf("    (open %lld ms after enter)\n", ms_since(t_o));
+                else std::printf("    (row %d, here %zu, rows %zu)\n", two, here().size(), far_rows().size());
+                rt.press_key(K::l, cs);
+                rt.type(box);
+                rt.tick();
+                const auto rows = hand::detail::tab_rows(rt.model());
+                const auto head = std::ranges::find_if(rows, [&](const auto& r) { return r.machine == box; });
+                const std::size_t head_at = static_cast<std::size_t>(head - rows.begin());
+                const bool chips = head != rows.end() && rt.node_rect(dsl::part_id("tabsall", head_at)).has_value() && rt.node_rect(dsl::part_id("tabswin", head_at)).has_value();
+                if (head != rows.end()) rt.send(A::Msg{A::TabsNav{.to = static_cast<int>(head - rows.begin()), .all = true}});
+                const bool all_here = pump_until(10000, [&] { return here().size() == 3; });
+                ok(chips && all_here && !rt.model().tab().tabs_page, "tabs there: shift+enter on its line opens the rest here (its head offers that, and a window of their own)");
+                if (!chips || !all_here) std::printf("    (chips %d, here %zu)\n", chips, here().size());
+                // closed here, they end there; the place is left
+                for (int n = 0; n < 3; ++n)
+                    for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                        if (rt.model().at(i).place == box) {
+                            rt.send(A::Msg{A::CloseTab{hand::TabIndex{i}, hand::Confirm::given}});
+                            rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});
+                            break;
+                        }
+                if (const auto pg = [&]() -> std::optional<std::size_t> {
+                        for (std::size_t i = 0; i < rt.model().tab_count(); ++i)
+                            if (rt.model().at(i).tabs_page) return i;
+                        return std::nullopt;
+                    }())
+                    rt.send(A::Msg{A::CloseTab{hand::TabIndex{*pg}, hand::Confirm::given}});
+                const bool ended = pump_until(10000, [&] { return far_rows().empty() && here().empty(); }) ||
+                                   far_sh("hand keep --address " + faddr + " --status").out.find("tabs    0") != std::string::npos;
+                ok(ended && rt.model().tab_count() == tabs_was, "tabs there: closed here, they end there");
+                if (!ended) std::printf("    (rows %zu, here %zu, tabs %zu was %zu)\n", far_rows().size(), here().size(), rt.model().tab_count(), tabs_was);
+                (void)proc::run({self_exe(), "keep", "--address", kaddr, "--leave", box}, {}, 5000);
+                (void)far_sh("rm -rf " + fdir);
+            }
             const auto t_k = Clock::now();
             rt.send(A::Msg{A::ConnectHost{h0}});
             const bool kept_there = pump_until(25000, [&] { return rt.model().tab().place == dest && rt.model().tab().pty; });

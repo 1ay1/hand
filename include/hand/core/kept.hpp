@@ -106,6 +106,7 @@ struct PlaceNow {
         friend bool operator==(const Open&, const Open&) = default;
     };
     std::vector<Open> open;
+    std::string same;   ///< the place linked before it that is this same machine ("": none): its tabs are listed there
     friend bool operator==(const PlaceNow&, const PlaceNow&) = default;
 };
 /// ssh asking something on a place's behalf (its askpass, through the

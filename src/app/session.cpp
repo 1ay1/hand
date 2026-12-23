@@ -230,7 +230,15 @@ App::Cmd App::init(Model& m, const Flags& f) {
     if (m.tab().launch && m.tab().launch->keep && m.cfg.shell_cli.empty()) {
         m.first_launch = std::exchange(m.tab().launch, std::nullopt);
         m.tab().starting = true;   // keys typed meanwhile wait for whichever shell comes
-        cmds.push_back(Cmd::task(fx::kept_tabs, m.env.keep_address, std::string{}));
+        if (m.cfg.tabs_of.empty() || !m.env.keeper || m.cfg.demo) {
+            cmds.push_back(Cmd::task(fx::kept_tabs, m.env.keep_address, std::string{}));
+        } else {
+            // a window for that machine's tabs: they open once its keeper has listed them
+            // (KeptNews, PlaceNews: gather_tabs). None in time: a shell here, and a word why
+            m.ssh.gather = m.cfg.tabs_of;
+            (void)m.tab().term->feed("\x1b[2m\u21C4 opening " + m.ssh.gather + "'s tabs\u2026\x1b[0m\r\n");
+            cmds.push_back(Cmd::after(std::chrono::seconds(6), Msg{KeptTabs{}}));
+        }
     }
     cmds.push_back(SetTitle{"hand"});
     // the host book: prod marks and typed `ssh` on tabs need it before the hosts page ever opens
@@ -875,6 +883,27 @@ App::Cmd App::update(Model& m, KeptTabs k) {
     }
     std::optional<Launch> first = std::exchange(m.first_launch, std::nullopt);
     if (!first || m.tab_count() == 0) return {};
+    if (!m.ssh.gather.empty()) {   // a window for one machine's tabs, and they have not come
+        if (m.ssh.linking.contains(m.ssh.gather) || !m.ssh.questions.empty()) {   // being linked (ssh may be asking): its answer is waited for
+            m.first_launch = std::move(first);
+            return Cmd::after(std::chrono::seconds(2), Msg{KeptTabs{}});
+        }
+        const auto p = m.ssh.places.find(m.ssh.gather);
+        // typed at a shell (`hand --tabs-of dev`), dev not linked yet: linked now, as the tabs page would
+        if (p == m.ssh.places.end() && !m.ssh.not_there.contains(m.ssh.gather) && m.ssh.book.find(m.ssh.gather) != nullptr) {
+            m.first_launch = std::move(first);
+            return Cmd::batch(update(m, LinkPlace{m.ssh.gather}), Cmd::after(std::chrono::seconds(2), Msg{KeptTabs{}}));
+        }
+        const auto no = m.ssh.not_there.find(m.ssh.gather);
+        m.toast.card = Toast{.title = "no tab of " + m.ssh.gather + " came",
+                             .body = no != m.ssh.not_there.end() ? no->second
+                                     : p == m.ssh.places.end()   ? "this computer is not linked to it \u00B7 the tabs page links it"
+                                     : p->second.now.state != kept::PlaceNow::State::up ? "its link is down \u00B7 its tabs run on there"
+                                                                                        : "none runs there",
+                             .kind = Toast::Kind::warning};
+        ++m.toast.serial;
+        m.ssh.gather.clear();
+    }
     Session& home = m.at(0);
     const bool home_free = !home.pty && !home.launch;
     if (k.tabs.empty()) {

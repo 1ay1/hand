@@ -3,6 +3,7 @@
 #include "fx.hpp"
 
 #include <hand/core/appearance.hpp>
+#include <hand/core/platform.hpp>
 #include <hand/core/proc.hpp>
 
 namespace hand::fx {
@@ -14,6 +15,7 @@ void open_url(std::string launcher, std::string url) {
     if (launcher.empty() || launcher == "xdg-open") return proc::open_url(url);
     spawn_detached({launcher, url});
 }
+void new_window(std::string machine) { spawn_detached({plat::self_exe(), "--tabs-of", std::move(machine)}); }
 
 void watch_desktop(Sink out, std::stop_token st) {
     watch_appearance(st, [&](Appearance a) { (void)out.send(App::Desktop{a}); });
