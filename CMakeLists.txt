@@ -5,7 +5,7 @@
 # hand names mayag only. jaal is mayag's implementation detail and is never
 # included or linked by anything in this tree; `tests/layering` enforces it.
 cmake_minimum_required(VERSION 3.24)
-project(hand VERSION 0.5.0 LANGUAGES C CXX
+project(hand VERSION 0.5.1 LANGUAGES C CXX
         DESCRIPTION "A terminal you set up by looking at it")
 
 # Build types: Dev (the default) is for the edit-build-test loop. hand's own

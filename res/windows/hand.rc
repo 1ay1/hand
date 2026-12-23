@@ -6,8 +6,8 @@
 IDI_HAND ICON "hand.ico"   // the first icon group: Explorer's, the taskbar's (tools/release_icons.sh)
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION     0, 5, 0, 0
-PRODUCTVERSION  0, 5, 0, 0
+FILEVERSION     0, 5, 1, 0
+PRODUCTVERSION  0, 5, 1, 0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          VOS_NT_WINDOWS32
@@ -20,11 +20,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "hand"
             VALUE "FileDescription",  "hand terminal"
-            VALUE "FileVersion",      "0.5.0"
+            VALUE "FileVersion",      "0.5.1"
             VALUE "InternalName",     "hand"
             VALUE "OriginalFilename", "hand.exe"
             VALUE "ProductName",      "hand"
-            VALUE "ProductVersion",   "0.5.0"
+            VALUE "ProductVersion",   "0.5.1"
         END
     END
     BLOCK "VarFileInfo"

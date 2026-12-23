@@ -36,9 +36,11 @@ workspace manager. Open it and you get a shell, with nothing in the way.
   opacity, blur and sheen yourself.
 - **Type, done right.** Sharp text at any size, real ligatures, Nerd Font
   icons, and a font picker that shows every monospace face on your machine.
-- **A cursor that moves.** It glides from cell to cell and leaves a soft
-  trail behind it. Add ripples, pixie dust or fireworks as you type, if
+- **A cursor that moves.** It glides from cell to cell and trails a comet
+  behind it on a jump. Add ripples, pixie dust or fireworks as you type, if
   that's your thing.
+- **Full-screen programs fill the window.** The bars of Emacs, vim and the
+  like run on through the padding to the window's edges (`window.extend`).
 - **1,298 colour schemes**, the whole [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes)
   catalogue, previewed live as you arrow through them, and a theme editor to
   make your own.
@@ -254,7 +256,8 @@ motion {
 ```
 
 **Your own themes.** The Theme page edits every colour of the scheme in use,
-live in a sample terminal. **Randomize** (`ctrl+r`) makes a whole new scheme,
+live in a sample terminal. **Randomize** (`ctrl+r`) makes a whole new scheme
+in one of two dozen moods (synthwave, phosphor, aurora, sakura, ...),
 dark or light, every colour readable on its paper; *From this colour* tints
 one around the colour you are editing. The picker is a design tool's: a
 saturation × value square and a hue slider in Okhsv (perceptual, so a hue
