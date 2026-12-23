@@ -1021,7 +1021,8 @@ App::Cmd App::update(Model& m, Blink b) {
     m.blink_from = m.tab().cur_a;   // the fade runs from wherever it is
     m.blink_flip_at = m.time;
     m.cursor_on = !m.cursor_on || !m.cfg.cursor_blink;
-    if (m.cfg.blink_style == BlinkStyle::hard) m.tab().cur_a = m.cursor_on ? 1.0f : 0.0f;
+    // A cursor nobody sees keeps its phase but fades through no frames.
+    if (m.cfg.blink_style == BlinkStyle::hard || !detail::cursor_in_view(se)) m.tab().cur_a = m.cursor_on ? 1.0f : 0.0f;
     return {};
 }
 
@@ -1047,8 +1048,9 @@ App::Cmd App::update(Model& m, Tick t) {
     {   // the tab strip eases in/out (the grid refits as it does); a switched tab slides in
         const float goal = (m.cfg.strip_always() || m.tab_count() > 1) ? 1.0f : 0.0f;
         if (m.strip.t != goal) {
-            m.strip.t += (goal - m.strip.t) * (1.0f - std::exp(-mdt * 18.0f));
-            if (std::fabs(goal - m.strip.t) < 0.01f) m.strip.t = goal;
+            // strip_h() is whole pixels: a frame that moved it by less drew nothing new
+            ease_on_grid(m.strip.t, goal, 1.0f - std::exp(-mdt * 18.0f),
+                         1.0f / std::clamp(m.cfg.tab_height, Config::kTabHeightMin, Config::kTabHeightMax));
             fit(m);
         }
         if (m.strip.switch_t < 1.0f) m.strip.switch_t = std::min(1.0f, m.strip.switch_t + mdt * 9.0f);   // ~110 ms
@@ -1088,10 +1090,11 @@ App::Cmd App::update(Model& m, Tick t) {
             // kitty's animated blink (cursor_blink_interval 0.5 ease-in-out):
             // each flip eases over a fixed time from wherever the cursor was,
             // slow at both ends -- never the sudden start of an exponential.
-            // Under a modal's scrim nothing shows the fade: it lands at once.
+            // Under a modal's scrim, or with the cursor hidden or scrolled
+            // away, nothing shows the fade: it lands at once.
             const float goal = cursor_lit(m) ? 1.0f : 0.0f;
             const double dur = std::min(0.22, 0.45 * static_cast<double>(m.cfg.blink_ms) / 1000.0) / std::max(0.05, static_cast<double>(m.cfg.motion_speed));
-            const float u = modal_open(m) || !m.cfg.motion ? 1.0f : static_cast<float>(std::clamp((m.time - m.blink_flip_at) / dur, 0.0, 1.0));
+            const float u = modal_open(m) || !m.cfg.motion || !detail::cursor_in_view(se) ? 1.0f : static_cast<float>(std::clamp((m.time - m.blink_flip_at) / dur, 0.0, 1.0));
             const float e = u * u * (3.0f - 2.0f * u);
             se.cur_a = u >= 1.0f ? goal : m.blink_from + (goal - m.blink_from) * e;
         }

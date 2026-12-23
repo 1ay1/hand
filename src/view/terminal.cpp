@@ -54,7 +54,9 @@ const TermGrid& snapshot(const Model& m, const Session& se, bool above) {
     if (se.hint && front) key ^= std::hash<std::string>{}(se.hint->typed) * 31 + 0x9E37;
     if (!m.preedit.empty() && front) key ^= std::hash<std::string>{}(m.preedit) * 131 + 0x51ED;
     if (!se.grid || se.grid_key != key) {
-        auto g = se.term->snapshot(above);
+        // the grid before gives its unchanged rows to the new one, unless something else still holds it
+        std::shared_ptr<TermGrid> last = std::move(se.grid);
+        auto g = se.term->snapshot(above, last && last.use_count() == 1 ? last.get() : nullptr);
         if (!app_shape)
             g.cursor_shape = cfg.cursor == CursorShape::beam ? TermCursorShape::beam
                            : cfg.cursor == CursorShape::underline ? TermCursorShape::underscore : TermCursorShape::block;
@@ -67,7 +69,7 @@ const TermGrid& snapshot(const Model& m, const Session& se, bool above) {
             g.hint_typed = se.hint->typed;
         }
         if (front) g.preedit = m.preedit;
-        se.grid = std::make_shared<const TermGrid>(std::move(g));
+        se.grid = std::make_shared<TermGrid>(std::move(g));
         se.grid_key = key;
         se.grid_live = se.term->scroll_offset() == 0 && !above;
     }
@@ -395,12 +397,14 @@ void minimap(std::vector<Node>& layers, const Ctx& c, const Model& m, const Term
     sb.buckets = scrollback_buckets(info.total, used, 2.0f);
     sb.runs = se.term->minimap(sb.buckets);
     sb.runs_version = se.term->minimap_version();
+    // the handlers need the scale alone, not a copy (two each) of every run of the map a frame
+    const ScrollbackInfo scale{.total = sb.total, .first = sb.first, .visible = sb.visible};
     layers.push_back((node(scrollback_dock(c, "minimap", sb, m.size))
-                      | on_press([sb, hgt](const Pressed& p) -> App::Msg {
-                            return App::ScrollToLine{scrollback_pos_at(sb, p.local.y, hgt)};   // a jump: glide there
+                      | on_press([scale, hgt](const Pressed& p) -> App::Msg {
+                            return App::ScrollToLine{scrollback_pos_at(scale, p.local.y, hgt)};   // a jump: glide there
                         })
-                      | on_drag([sb, hgt](const Dragged& d) -> App::Msg {
-                            return App::ScrollToLine{scrollback_pos_at(sb, d.local.y, hgt), true};   // follow the pointer
+                      | on_drag([scale, hgt](const Dragged& d) -> App::Msg {
+                            return App::ScrollToLine{scrollback_pos_at(scale, d.local.y, hgt), true};   // follow the pointer
                         })).build());
 
     if (m.minimap.peek_t <= 0.0f || m.minimap.hover_y < 0.0f || info.total <= 0) return;

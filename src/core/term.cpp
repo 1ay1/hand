@@ -1063,7 +1063,7 @@ std::optional<Term::Command> Term::command_at_top() const {
     return std::nullopt;
 }
 
-dsl::TermGrid Term::snapshot(bool above) const {
+dsl::TermGrid Term::snapshot(bool above, dsl::TermGrid* reuse) const {
     using toe::term::Attr;
     using toe::term::has;
     auto& s = p_->m.screen;   // `above` peeks one row up by scrolling and back: state is restored
@@ -1074,35 +1074,26 @@ dsl::TermGrid Term::snapshot(bool above) const {
     g.cols = s.size().cols;
     g.rows = s.size().rows + shift;
     g.lines.resize(static_cast<std::size_t>(g.rows));
-    const bool searching = s.searching();
+    const bool searching = s.searching(), selecting = s.has_selection();
+    if (reuse != nullptr && reuse->cols != g.cols) reuse = nullptr;
+    // Where a row of this grid was in `reuse`: as far off as the last one
+    // found (rows scroll together), else in its own place.
+    int moved = 0;
+    const auto take = [&](int r, std::uint64_t version) -> dsl::TermRowView* {
+        if (reuse == nullptr || version == 0) return nullptr;
+        const int n = static_cast<int>(reuse->lines.size());
+        const auto is = [&](int k) {
+            return k >= 0 && k < n && reuse->lines[static_cast<std::size_t>(k)].version == version &&
+                   static_cast<int>(reuse->lines[static_cast<std::size_t>(k)].cells.size()) == g.cols;
+        };
+        for (const int k : {r + moved, r, r + 1, r - 1})
+            if (is(k)) { moved = k - r; return &reuse->lines[static_cast<std::size_t>(k)]; }
+        return nullptr;
+    };
     const auto emit = [&](int vrow, int r) {
         const auto cells = s.row(toe::Row{vrow});
-        auto& out = g.lines[static_cast<std::size_t>(r)].cells;
-        out.resize(static_cast<std::size_t>(g.cols));
+        dsl::TermRowView& line = g.lines[static_cast<std::size_t>(r)];
         const std::int64_t abs = s.viewport_to_abs(vrow);
-        // selection and search matches, as runs on this row
-        int sel_start = -1, hit_start = -1;
-        for (int c = 0; c < g.cols; ++c) {
-            dsl::TermCell& d = out[static_cast<std::size_t>(c)];
-            const bool in_sel = s.has_selection() && s.is_selected(abs, c);
-            if (in_sel && sel_start < 0) sel_start = c;
-            if (!in_sel && sel_start >= 0) {
-                g.selection.push_back({r, sel_start, c - sel_start});
-                sel_start = -1;
-            }
-            const bool hit = searching && s.is_search_match(abs, c);
-            if (hit && hit_start < 0) hit_start = c;
-            if (hit && s.is_current_search_match(abs, c)) g.current_match = static_cast<int>(g.matches.size());
-            if (!hit && hit_start >= 0) {
-                g.matches.push_back({r, hit_start, c - hit_start});
-                hit_start = -1;
-            }
-            if (c >= static_cast<int>(cells.size())) continue;
-            convert_cell(s, pal, cells[static_cast<std::size_t>(c)], d, bold_bright_);
-            if ((d.flags & dsl::term_attr::blink) != 0 && !d.text.empty() && d.text != " ") g.lines[static_cast<std::size_t>(r)].blinks = true;
-        }
-        if (sel_start >= 0) g.selection.push_back({r, sel_start, g.cols - sel_start});
-        if (hit_start >= 0) g.matches.push_back({r, hit_start, g.cols - hit_start});
         // toe's row_version names a live row's CONTENT (equal tokens, equal
         // cells; a row that scrolls carries its token up -- toe's
         // damage_test proves both), so the view keys this row on it instead
@@ -1124,8 +1115,41 @@ dsl::TermGrid Term::snapshot(bool above) const {
             z = mix(z + s.palette_epoch() * 0xBF58476D1CE4E5B9ull);
             z = mix(z + at * 0x94D049BB133111EBull);
             z = mix(z + p_->gen * 0xC2B2AE3D27D4EB4Full);
-            g.lines[static_cast<std::size_t>(r)].version = z | 1u;
+            line.version = z | 1u;
         }
+        if (dsl::TermRowView* was = take(r, line.version)) {
+            line.cells = std::move(was->cells);
+            line.blinks = was->blinks;
+            was->version = 0;   // given away
+        } else {
+            line.cells.resize(static_cast<std::size_t>(g.cols));
+            const int n = std::min(g.cols, static_cast<int>(cells.size()));
+            for (int c = 0; c < n; ++c) {
+                dsl::TermCell& d = line.cells[static_cast<std::size_t>(c)];
+                convert_cell(s, pal, cells[static_cast<std::size_t>(c)], d, bold_bright_);
+                if ((d.flags & dsl::term_attr::blink) != 0 && !d.text.empty() && d.text != " ") line.blinks = true;
+            }
+        }
+        if (!selecting && !searching) return;
+        // selection and search matches, as runs on this row
+        int sel_start = -1, hit_start = -1;
+        for (int c = 0; c < g.cols; ++c) {
+            const bool in_sel = selecting && s.is_selected(abs, c);
+            if (in_sel && sel_start < 0) sel_start = c;
+            if (!in_sel && sel_start >= 0) {
+                g.selection.push_back({r, sel_start, c - sel_start});
+                sel_start = -1;
+            }
+            const bool hit = searching && s.is_search_match(abs, c);
+            if (hit && hit_start < 0) hit_start = c;
+            if (hit && s.is_current_search_match(abs, c)) g.current_match = static_cast<int>(g.matches.size());
+            if (!hit && hit_start >= 0) {
+                g.matches.push_back({r, hit_start, c - hit_start});
+                hit_start = -1;
+            }
+        }
+        if (sel_start >= 0) g.selection.push_back({r, sel_start, g.cols - sel_start});
+        if (hit_start >= 0) g.matches.push_back({r, hit_start, g.cols - hit_start});
     };
     if (above) { s.scroll(1); emit(0, 0); s.scroll(-1); }
     for (int r = 0; r < s.size().rows; ++r) emit(r, r + shift);

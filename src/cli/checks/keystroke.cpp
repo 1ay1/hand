@@ -79,6 +79,16 @@ void keystroke([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         ok(lone && rt.model().tab().cur_a == 0.0f && hand::frames_wanted_by(rt.model()).empty(),
            "a blink with nothing else moving never runs the display's frame clock, and still lands");
         rt.send(App::Msg{E{[](App::Model& m) { m.env.blink_timer = false; }}});
+        // a cursor the program hid blinks through no frames at all, and is whole again when shown
+        rt.send(App::Msg{App::Typed{"z"}});
+        for (int i = 0; i < 60; ++i) rt.send(App::Msg{App::Tick{1.0 / 60.0}});
+        rt.send(App::Msg{App::Output{std::string{"\x1b[?25l"}}});
+        for (int i = 0; i < 60; ++i) rt.send(App::Msg{App::Tick{1.0 / 60.0}});
+        rt.send(App::Msg{App::Blink{rt.model().blink_serial}});
+        const bool unseen = hand::frames_wanted_by(rt.model()).empty();
+        rt.send(App::Msg{App::Output{std::string{"\x1b[?25h"}}});
+        rt.send(App::Msg{App::Typed{"z"}});
+        ok(unseen && rt.model().cursor_on, "a hidden cursor's blink asks for no frames; shown and typed at, it is lit");
         rt.send(App::Msg{App::Typed{"z"}});
     }
     {

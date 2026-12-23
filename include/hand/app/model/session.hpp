@@ -195,7 +195,7 @@ struct Session {
     Remote                  link;
     double                  opened_at = 0.0;      ///< the tab's own entrance animation
     // snapshot cache: a pure function of the term and the decorations, keyed
-    mutable std::shared_ptr<const mayag::dsl::TermGrid> grid;   // memo: equals recomputing it
+    mutable std::shared_ptr<mayag::dsl::TermGrid> grid;         // memo: equals recomputing it (its rows move into the next one)
     mutable std::uint64_t   grid_key = 0;                       // memo: what `grid` was made from
     /// Inline pictures (kitty graphics, sixel) on the GPU: toe's image id ->
     /// the texture `image(tex)` draws, and the pixels' version it holds.

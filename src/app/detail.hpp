@@ -66,6 +66,13 @@ inline GridPlace grid_place(const Config& c, mayag::Vec2 room, float cw, float c
 }
 /// A full-screen program is on this session's screen (vim, Emacs, htop).
 inline bool full_screen(const Session& se) { return se.term && se.term->alt_screen(); }
+/// The cursor is somewhere you can see it: not hidden by the program (most
+/// full-screen ones do), nor scrolled out below the view.
+inline bool cursor_in_view(const Session& se) {
+    if (!se.term) return false;
+    const auto cur = se.term->cursor();
+    return cur.visible && cur.row + se.term->scroll_offset() < se.term->rows();
+}
 /// The settings page's widest: past it, a centred column (sidebar + rows).
 /// Wide enough for the Theme page's picker beside its readouts and a
 /// 62-column sample terminal, without stretching a row's title from its control.

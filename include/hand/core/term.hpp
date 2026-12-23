@@ -264,7 +264,10 @@ class Term {
     /// The visible screen as mayag's TermGrid. `above`: also the row just
     /// above the viewport, as line 0 (for sub-row smooth scrolling); every
     /// row index in the grid is then +1.
-    [[nodiscard]] mayag::dsl::TermGrid snapshot(bool above = false) const;
+    /// `reuse`: an earlier snapshot of this Term, done with: rows whose
+    /// version is unchanged are MOVED out of it instead of converted again
+    /// (a keystroke converts one row, a scrolled line one). Same result.
+    [[nodiscard]] mayag::dsl::TermGrid snapshot(bool above = false, mayag::dsl::TermGrid* reuse = nullptr) const;
     /// Any absolute rows as a grid (a peek / live tail), at most `max_cols` wide.
     [[nodiscard]] mayag::dsl::TermGrid grid_at(std::int64_t first_abs, int rows, int max_cols = 0) const;
     [[nodiscard]] std::int64_t total_rows() const;
