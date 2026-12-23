@@ -1021,6 +1021,24 @@ struct Keeper::Impl final : Relay::Host {
         return true;
     }
 
+    /// Add output already taken from the pty, covering what it pushes out: a
+    /// read can bring more than the ring has room for, and what an append past
+    /// it overwrites is lost for good.
+    void take_in(Tab& t, std::string_view bytes) {
+        while (!bytes.empty()) {
+            const std::uint64_t held = t.end() - t.held();
+            if (held >= t.ring.cap()) {
+                if (make_room(t)) continue;
+                cover(t, t.end());   // (a full ring's links are all told to skip ahead: not reached)
+                t.base = t.end();
+                continue;
+            }
+            const std::size_t n = std::min(bytes.size(), static_cast<std::size_t>(t.ring.cap() - held));
+            t.ring.append(bytes.substr(0, n));
+            bytes.remove_prefix(n);
+        }
+    }
+
     [[nodiscard]] bool may_read(Tab& t) {
         if (!t.alive || !t.pty || t.handed) return false;
         return t.end() - t.held() < t.ring.cap() || make_room(t);
@@ -1042,8 +1060,8 @@ struct Keeper::Impl final : Relay::Host {
         if (!unseen) t.watching = false;
         const std::uint64_t before = t.end();
 #if MAYAG_OS_WINDOWS
-        alive = pty_read(t.pty->fd(), scratch, 0);
-        t.ring.append(scratch);
+        alive = pty_read(t.pty->fd(), scratch, 0);   // (as much as 1 MiB)
+        take_in(t, scratch);
 #else
         // never more than the ring has room for: a read past it would
         // overwrite output nobody has covered yet (lost for good) -- what
