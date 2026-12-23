@@ -27,6 +27,7 @@
 #include <hand/core/proc.hpp>
 #include <hand/core/pty.hpp>
 
+#include <toe/term/pack.hpp>
 #include <toe/term/update.hpp>
 #include <toe/thp/thp.hpp>
 
@@ -65,6 +66,29 @@ std::vector<std::string> cat() { return {self_exe(), "--cat"}; }
 std::vector<std::string> lines(int n) { return {self_exe(), "--lines", std::to_string(n)}; }
 /// What `ssh dev hand keep --stdio` amounts to, minus the network.
 std::vector<std::string> stdio_to(const std::string& addr) { return {self_exe(), "keep", "--stdio", "--address", addr}; }
+
+/// The answer to look `req`, once `w` has it.
+const ext::Peeked* peeked(const Win& w, std::uint32_t req) {
+    for (const auto& m : w.got)
+        if (const auto* p = std::get_if<ext::Peeked>(&m); p != nullptr && p->req == req) return p;
+    return nullptr;
+}
+/// What a pack's screen (and any history it holds) says, as plain text.
+std::string pack_text(const std::string& pack, int cols, int rows) {
+    if (pack.empty() || cols <= 0 || rows <= 0) return {};
+    toe::term::Model m{toe::term::Config{}, toe::Extent{cols, rows}};
+    if (!toe::term::unpack(m, pack)) return "(not a pack)";
+    const auto& s = m.screen;
+    std::string t;
+    for (std::int64_t r = 0, n = s.total_rows(); r < n; ++r) {
+        std::string line;
+        for (const auto& c : s.abs_row_cells(r)) line.push_back(c.cp > 0 && c.cp < 0x80 ? static_cast<char>(c.cp) : ' ');
+        while (!line.empty() && line.back() == ' ') line.pop_back();
+        t += line;
+        t += '\n';
+    }
+    return t;
+}
 
 /// The process running `hand keep --stdio --address addr` (the relay's
 /// command, as ssh would be): its pid, 0 when none.
@@ -136,6 +160,62 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const bool echoed = until(step, {&w, &d}, [&] { return w.seen(l1).find("ping-dev") != std::string::npos; }, 5000);
         const auto rtt = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - k0).count();
         ok(echoed, "keep/places: ...keys typed here reach dev's program, and its answer comes back");
+        {   // a look at it (ext peek) from another window here: its screen as it is now, nothing taken
+            Win v = hello(laddr, {std::string{ext::kPeekCap}});
+            (void)until(step, {&v, &w, &d}, [&] { return v.last<thp::Tabs>() != nullptr; }, 3000);
+            const bool says = v.last<thp::Hello>() != nullptr && v.last<thp::Hello>()->cap(ext::kPeekCap).has_value();
+            const auto t_p = Clock::now();
+            v.send(ext::Peek{.req = 7, .tab = static_cast<std::uint64_t>(l1)});
+            const bool got = until(step, {&v, &w, &d}, [&] { return peeked(v, 7) != nullptr; }, 5000);
+            const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t_p).count();
+            const ext::Peeked first = got ? *peeked(v, 7) : ext::Peeked{};
+            const std::string scr = pack_text(first.data.data, first.cols, first.rows);
+            ok(says && got && first.state == ext::Peeked::State::screen && first.tab == static_cast<std::uint64_t>(l1) && first.cols == 80 &&
+                   first.rows == 24 && scr.find("ping-dev") != std::string::npos && scr.find("line 300") != std::string::npos,
+               "keep/peek: a look at a tab on dev, through this keeper: its screen as it is now");
+            if (got) std::printf("    (%lld us, %zu bytes: the screen alone, no history)\n", static_cast<long long>(us), first.data.data.size());
+            else std::printf("    (no answer)\n");
+            ok(got && first.data.data.size() < 16000 && scr.find("line 150\n") == std::string::npos, "keep/peek: ...the screen alone: a few KB, whatever its history");
+            v.send(ext::Peek{.req = 8, .tab = static_cast<std::uint64_t>(l1), .have = first.at});
+            const bool again = until(step, {&v, &w, &d}, [&] { return peeked(v, 8) != nullptr; }, 5000);
+            ok(again && peeked(v, 8)->state == ext::Peeked::State::same && peeked(v, 8)->data.data.empty(), "keep/peek: ...nothing printed since: the next look says so in a few bytes");
+            // it prints: the next look has it, and the window that shows it was never disturbed
+            w.send(thp::In{.tab = l1, .data = {"peek-again\r"}});
+            (void)until(step, {&v, &w, &d}, [&] { return w.seen(l1).find("peek-again") != std::string::npos; }, 5000);
+            v.send(ext::Peek{.req = 9, .tab = static_cast<std::uint64_t>(l1), .have = first.at});
+            const bool fresh = until(step, {&v, &w, &d}, [&] { return peeked(v, 9) != nullptr; }, 5000);
+            const auto shown = w.tabs_at("dev");
+            ok(fresh && pack_text(peeked(v, 9)->data.data, 80, 24).find("peek-again") != std::string::npos && peeked(v, 9)->at > first.at &&
+                   shown.size() == 1 && shown.front().state == thp::TabInfo::State::shown && shown.front().cols == 80 &&
+                   std::ranges::none_of(w.got, [](const ext::Down& m) { return std::holds_alternative<ext::Yield>(m); }),
+               "keep/peek: ...what it printed since is in the next one; the window that shows it keeps it, its size untouched, unasked");
+            // a look that waits: held while the screen is as the asker has it, answered the moment it prints
+            const std::uint64_t at9 = fresh ? peeked(v, 9)->at : 0;
+            v.send(ext::Peek{.req = 20, .tab = static_cast<std::uint64_t>(l1), .have = at9, .wait = 1});
+            const bool held = fresh && !until(step, {&v, &w, &d}, [&] { return peeked(v, 20) != nullptr; }, 120);
+            const auto t_h = Clock::now();
+            w.send(thp::In{.tab = l1, .data = {"held-look\r"}});
+            const bool pushed = until(step, {&v, &w, &d}, [&] { return peeked(v, 20) != nullptr; }, 3000);
+            const auto push_us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t_h).count();
+            ok(held && pushed && peeked(v, 20)->state == ext::Peeked::State::screen && peeked(v, 20)->at > at9,
+               "keep/peek: a look that waits is held while nothing prints, and answered the moment something does (no polling)");
+            if (pushed) std::printf("    (key typed here -> the watcher's new screen: %lld us, through both keepers)\n", static_cast<long long>(push_us));
+            (void)until(step, {&v, &w, &d}, [&] { return w.seen(l1).find("held-look\r\nheld-look") != std::string::npos; }, 3000);
+            // dev's own keeper, of its own tab (which this keeper's link shows)
+            d.send(ext::Peek{.req = 3, .tab = static_cast<std::uint64_t>(r1)});
+            const bool own = until(step, {&v, &w, &d}, [&] { return peeked(d, 3) != nullptr; }, 5000);
+            ok(own && peeked(d, 3)->state == ext::Peeked::State::screen && pack_text(peeked(d, 3)->data.data, 80, 24).find("peek-again") != std::string::npos,
+               "keep/peek: ...and a look at dev itself, of a tab another link shows, says the same");
+            v.send(ext::Peek{.req = 10, .tab = 424242});
+            const bool no = until(step, {&v, &w, &d}, [&] { return peeked(v, 10) != nullptr; }, 5000);
+            ok(no && peeked(v, 10)->state == ext::Peeked::State::none && !peeked(v, 10)->why.empty(), "keep/peek: a look at a tab that is not there is answered: none, and why");
+            // a window that asks a thousand times: asked again before its answer, the look on its way is the new one's
+            for (std::uint32_t i = 0; i < 1000; ++i) v.send(ext::Peek{.req = 100 + i, .tab = static_cast<std::uint64_t>(l1), .have = peeked(v, 9)->at});
+            const bool all = until(step, {&v, &w, &d}, [&] { return peeked(v, 1099) != nullptr; }, 10000);
+            w.send(thp::In{.tab = l1, .data = {"still-here\r"}});
+            ok(all && until(step, {&v, &w, &d}, [&] { return w.seen(l1).find("still-here") != std::string::npos; }, 5000),
+               "keep/peek: a thousand looks in a row: one is on its way to dev at a time, the last is answered, and the tab goes on");
+        }
         if (echoed) std::printf("    (key to echo through the relay: %lld us)\n", static_cast<long long>(rtt));
 
         // a tab opened AT dev, sized there, ended there
@@ -806,9 +886,11 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         bool reads_lent = false;
         std::string gen = "1";
         bool can_yield = false;
+        int looks = 0;
         const auto say = [&](Peer& to) {
             std::vector<std::string> caps{"x-hand-gen=" + gen, "instance=dev7"};
             if (can_yield) caps.emplace_back(ext::kYieldCap);
+            if (can_yield) caps.emplace_back(ext::kPeekCap);
             (void)to.conn.send(thp::encode(thp::Hello{.who = "hand (dev7)", .caps = std::move(caps)}) +
                                thp::encode(thp::Tabs{.list = {thp::TabInfo{.id = 5, .title = "work", .cols = 80, .rows = 24, .state = thp::TabInfo::State::shown}}}));
         };
@@ -818,7 +900,13 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                 std::string buf;
                 if (p->conn.read(buf) > 0) p->in.feed(buf);
                 while (auto m = p->in.next())
-                    if (const auto* h = std::get_if<thp::Hello>(&*m)) {
+                    if (const auto* k = std::get_if<ext::Peek>(&*m)) {
+                        // a far keeper gone wrong: an answer to what was never asked, then one far too big
+                        ++looks;
+                        (void)p->conn.send(thp::encode(ext::Peeked{.req = k->req + 1000, .tab = k->tab, .state = ext::Peeked::State::screen, .cols = 80, .rows = 24, .data = {"junk"}}) +
+                                           thp::encode(ext::Peeked{.req = k->req, .tab = k->tab, .state = ext::Peeked::State::screen, .cols = 80, .rows = 24,
+                                                                   .data = {std::string(2u << 20, 'x')}}));
+                    } else if (const auto* h = std::get_if<thp::Hello>(&*m)) {
                         if (h->cap("window")) {   // a relay's
                             far = p.get();
                             ++hellos;
@@ -837,6 +925,11 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const bool stuck = here_up && until(step, {&w}, [&] { return pl().state == S::up && pl().elsewhere.size() == 1; }, 10000);
         ok(stuck && pl().open.empty() && hellos == 1,
            "keep/places: dev's keeper from an older hand: its window's tab is known here, and not to be asked for");
+        const std::uint64_t far_tab = w.tabs_at("dev7").empty() ? 0 : w.tabs_at("dev7").front().id;
+        w.send(ext::Peek{.req = 1, .tab = far_tab});
+        const bool old_no = until(step, {&w}, [&] { return peeked(w, 1) != nullptr; }, 5000);
+        ok(old_no && peeked(w, 1)->state == ext::Peeked::State::none && peeked(w, 1)->why.find("older") != std::string::npos && looks == 0,
+           "keep/peek: a keeper there too old to show a preview is not asked: the window hears why at once");
         // dev's keeper is replaced in place by one that can be asked: it says hello again, on the same link
         gen = "2";
         can_yield = true;
@@ -846,6 +939,12 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
            "keep/places: ...upgraded in place there, on the same link: the tab can be brought now, and dev hears what this keeper reads");
         (void)until(step, {&w}, [] { return false; }, 150);
         ok(hellos == 2, "keep/places: ...its answer to that is not answered again");
+        w.send(ext::Peek{.req = 2, .tab = far_tab});
+        const bool bad_no = until(step, {&w}, [&] { return peeked(w, 2) != nullptr; }, 5000);
+        (void)until(step, {&w}, [] { return false; }, 100);
+        ok(bad_no && looks == 1 && peeked(w, 2)->state == ext::Peeked::State::none && peeked(w, 2)->data.data.empty() &&
+               std::ranges::count_if(w.got, [](const ext::Down& m) { return std::holds_alternative<ext::Peeked>(m); }) == 2,
+           "keep/peek: a keeper there that answers what was never asked, then with 2 MB: the first is dropped, the second refused, nothing of either reaches the window");
         // the keeper here is replaced in place: its links hear the new one's hello, dev's and a window's
         const auto heard = [&] { return std::ranges::count_if(w.got, [](const ext::Down& m) { return std::holds_alternative<thp::Hello>(m); }); };
         const auto heard0 = heard();
@@ -856,6 +955,44 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         ok(again && hellos == 3 && pl().state == S::up && pl().open.size() == 1,
            "keep/places: upgraded in place here: dev and the window hear the new keeper's hello, once, and the tab is still to be brought");
         if (!again) std::printf("    (upgraded %d [%s], hellos %d, heard %d)\n", upgraded ? 1 : 0, why.c_str(), hellos, static_cast<int>(heard() - heard0));
+        // ── dev's keeper gone wrong (or not hand at all): what it can make this one hold is bounded ──
+        if (far != nullptr && again) {
+            const auto work = [&] {
+                for (const auto& i : w.tabs_at("dev7"))
+                    if (i.id == far_tab) return i;
+                return thp::TabInfo{};
+            };
+            // names a megabyte long, with an escape sequence in them: listed cut, and clean
+            std::string huge(1u << 20, 'T');
+            huge.insert(3, "\x1b]0;evil\x07\n");
+            (void)far->conn.send(thp::encode(thp::Tabs{.list = {thp::TabInfo{.id = 5, .title = huge, .cwd = std::string(1u << 20, '/'), .program = std::string(70000, 'p'),
+                                                                             .cols = 80, .rows = 24, .state = thp::TabInfo::State::shown}}}));
+            const bool cut = until(step, {&w}, [&] { return work().title.size() == 256; }, 8000);
+            const thp::TabInfo listed = work();
+            ok(cut && listed.cwd.size() == 4096 && listed.program.size() == 64 &&
+                   std::ranges::none_of(listed.title, [](char ch) { return static_cast<unsigned char>(ch) < 0x20; }),
+               "keep/hostile: a megabyte of title, folder and program from there, escapes in it: listed here cut (256 / 4096 / 64) and clean");
+            if (!cut) std::printf("    (title %zu, cwd %zu, program %zu)\n", listed.title.size(), listed.cwd.size(), listed.program.size());
+            // four hundred tabs: 128 are relayed, the rest refused, and the keeper is as it was
+            thp::Tabs lots{.list = {thp::TabInfo{.id = 5, .title = "work", .cols = 80, .rows = 24, .state = thp::TabInfo::State::shown}}};
+            for (std::uint64_t id = 100; id < 500; ++id) lots.list.push_back(thp::TabInfo{.id = id, .title = "t" + std::to_string(id), .cols = 80, .rows = 24});
+            (void)far->conn.send(thp::encode(lots));
+            const bool capped = until(step, {&w}, [&] { return w.tabs_at("dev7").size() >= 128; }, 10000);
+            (void)until(step, {&w}, [] { return false; }, 300);
+            const auto st = keep::status(laddr);
+            ok(capped && w.tabs_at("dev7").size() == 128 && st && st->tabs.size() == 128,
+               "keep/hostile: four hundred tabs listed there: 128 are relayed here, no more, and this keeper answers as before");
+            if (!capped || w.tabs_at("dev7").size() != 128) std::printf("    (%zu relayed)\n", w.tabs_at("dev7").size());
+            // a thousand renames in a burst: a listing or two here, not a thousand
+            const auto listings = [&] { return std::ranges::count_if(w.got, [](const ext::Down& m) { return std::holds_alternative<thp::Tabs>(m); }); };
+            const auto l0 = listings();
+            std::string burst;
+            for (int i = 0; i < 1000; ++i) burst += thp::encode(thp::Meta{.tab = thp::TabId{5}, .title = "r" + std::to_string(i)});
+            (void)far->conn.send(burst);
+            const bool renamed = until(step, {&w}, [&] { return work().title == "r999"; }, 8000);
+            ok(renamed && listings() - l0 <= 4, "keep/hostile: a thousand renames in a burst from there: its last name is listed, in a listing or two");
+            if (!renamed || listings() - l0 > 4) std::printf("    (title '%s', %d listings)\n", work().title.c_str(), static_cast<int>(listings() - l0));
+        }
         w.send(ext::Leave{.name = "dev7"});
         w.send(thp::Bye{});
         (void)until(step, {&w}, [] { return false; }, 200);

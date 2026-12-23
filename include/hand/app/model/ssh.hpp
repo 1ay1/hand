@@ -10,6 +10,7 @@
 #include <mayag/widget/ssh_manager.hpp>
 
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -55,6 +56,18 @@ struct SshModel {
     struct TabsPage {
         int sel = 0;
         std::string filter;
+        /// The screens of the tabs last selected, each as its keeper had it
+        /// (TabLook; the selected one's is followed while the page is in front):
+        /// the preview beside the list. Newest last, a few kept so going back to
+        /// a row shows it at once. A tab of this window is drawn from its own screen.
+        struct Look {
+            std::string address;
+            std::uint64_t tab = 0;
+            std::shared_ptr<const mayag::dsl::TermGrid> grid;    ///< null: none, and `why`
+            std::string why;
+        };
+        std::vector<Look> looks;
+        static constexpr std::size_t kLooks = 12;
     };
     TabsPage tabs_page;
     /// `ssh dev` typed in a plain tab: once a run per host, a word offers a

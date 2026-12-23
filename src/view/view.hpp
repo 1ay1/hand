@@ -15,6 +15,8 @@ namespace hand::view {
 [[nodiscard]] mayag::Node tabs(const mayag::Ctx& c, const Model& m, float height);
 /// The terminal: the grid, the cursor's motion, and what sits over the cells.
 [[nodiscard]] mayag::Node terminal(const mayag::Ctx& c, const Model& m);
+/// A session's screen as it is now (cached like the terminal's own): the tabs page's preview of a tab of this window.
+[[nodiscard]] const mayag::dsl::TermGrid& screen_grid(const Model& m, const Session& se);
 /// The front tab: its terminal, or its panes (a split tab) and the dividers between them.
 [[nodiscard]] mayag::Node panes(const mayag::Ctx& c, const Model& m);
 /// What floats over the whole window: dialog, toasts, search, HUD. Posted

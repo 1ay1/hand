@@ -106,7 +106,7 @@ std::vector<TabRow> tab_rows(const Model& m) {
             // one machine linked under two names: its tabs are listed once, under the first
             if (const auto p = m.ssh.places.find(k.place); !k.place.empty() && p != m.ssh.places.end() && !p->second.now.same.empty() && m.ssh.places.contains(p->second.now.same)) continue;
             TabRow r{.machine = k.place, .address = address, .tab = k.id, .name = leaf_name(k.title, k.program, k.cwd),
-                     .folder = k.place.empty() ? short_path(m, k.cwd) : k.cwd, .program = k.program,
+                     .folder = k.place.empty() ? short_path(m, k.cwd) : k.cwd, .program = k.program, .title = k.title,
                      .where = k.shown ? W::window : W::background};
             if (k.place.empty()) {
                 if (const auto o = m.ssh.out.find(address); o != m.ssh.out.end())
@@ -176,7 +176,80 @@ std::vector<TabRow> tab_rows(const Model& m) {
     return out;
 }
 
+KeepSelected::KeepSelected(Model& m) : m_(m) {
+    bool page = false;
+    for (std::size_t i = 0; i < m.tab_count(); ++i) page = page || m.at(i).tabs_page;
+    if (!page) return;
+    const std::vector<TabRow> rows = tab_rows(m);
+    if (rows.empty()) return;
+    const TabRow& r = rows[static_cast<std::size_t>(std::clamp(m.ssh.tabs_page.sel, 0, static_cast<int>(rows.size()) - 1))];
+    on_ = true;
+    sid_ = r.sid;
+    tab_ = r.tab;
+    address_ = r.address;
+    machine_ = r.machine;
+}
+
+KeepSelected::~KeepSelected() {
+    if (!on_) return;
+    const std::vector<TabRow> rows = tab_rows(m_);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const TabRow& r = rows[i];
+        const bool same = sid_ != kNoSession ? r.sid == sid_ : tab_ != 0 ? r.tab == tab_ && r.address == address_ : r.tab == 0 && r.sid == kNoSession && r.machine == machine_;
+        if (same) {
+            m_.ssh.tabs_page.sel = static_cast<int>(i);
+            return;
+        }
+    }
+    // (it is gone: the line it was on, as far as there is one)
+    m_.ssh.tabs_page.sel = rows.empty() ? 0 : std::clamp(m_.ssh.tabs_page.sel, 0, static_cast<int>(rows.size()) - 1);
+}
+
+std::optional<LookAt> look_target(const Model& m) {
+    if (!m.tab().tabs_page || !m.env.keeper || m.cfg.demo) return std::nullopt;
+    const std::vector<TabRow> rows = tab_rows(m);
+    if (rows.empty()) return std::nullopt;
+    const TabRow& r = rows[static_cast<std::size_t>(std::clamp(m.ssh.tabs_page.sel, 0, static_cast<int>(rows.size()) - 1))];
+    using W = TabRow::Where;
+    if (r.tab == 0 || r.where == W::here || r.where == W::unlinked || r.where == W::offline) return std::nullopt;
+    return LookAt{r.address, r.tab};
+}
+
 }  // namespace detail
+
+/// The selected tab's screen, from its keeper: the preview's. One for a row
+/// the keys have left since is dropped.
+App::Cmd App::update(Model& m, TabLook l) {
+    const std::vector<TabRow> rows = tab_rows(m);
+    if (rows.empty()) return {};
+    const TabRow& r = rows[static_cast<std::size_t>(std::clamp(m.ssh.tabs_page.sel, 0, static_cast<int>(rows.size()) - 1))];
+    if (r.tab != l.tab || r.address != l.address) return {};
+    auto& looks = m.ssh.tabs_page.looks;
+    std::shared_ptr<const mayag::dsl::TermGrid> grid;
+    if (!l.pack.empty()) {
+        // (a preview: a screen this big is somebody's mistake, and is reflowed to less)
+        Term t(std::clamp(l.cols, 2, 400), std::clamp(l.rows, 1, 150), m.palette, 0);
+        if (t.unpack(l.pack)) {
+            mayag::dsl::TermGrid g = t.snapshot();
+            // its rows' versions are this short-lived Term's: the next look's Term may count
+            // the same ones for other cells, so the view hashes the cells instead
+            for (auto& line : g.lines) line.version = 0;
+            grid = std::make_shared<const mayag::dsl::TermGrid>(std::move(g));
+        } else {
+            l.why = "its screen could not be read";
+        }
+    }
+    const auto was = std::ranges::find_if(looks, [&](const auto& k) { return k.tab == l.tab && k.address == l.address; });
+    // (why there is none now: the last screen stays under the word, a still)
+    if (!grid && was != looks.end() && was->grid) {
+        was->why = std::move(l.why);
+        return {};
+    }
+    if (was != looks.end()) looks.erase(was);
+    if (looks.size() >= SshModel::TabsPage::kLooks) looks.erase(looks.begin());
+    looks.push_back(SshModel::TabsPage::Look{.address = std::move(l.address), .tab = l.tab, .grid = std::move(grid), .why = std::move(l.why)});
+    return {};
+}
 
 namespace {
 
@@ -229,6 +302,7 @@ App::Cmd App::update(Model& m, ToggleTabs) {
 }
 
 App::Cmd App::update(Model& m, KeptNews n) {
+    const KeepSelected hold{m};
     if (n.rows.empty()) m.ssh.listed.erase(n.address);
     else m.ssh.listed[n.address] = std::move(n.rows);
     return gather_tabs(m);
@@ -297,7 +371,7 @@ App::Cmd App::update(Model& m, TabsNav n) {
         se.kept_address = k.address;
         // a window has it: asked, and it lets go within moments (its screen replaces this line)
         if (k.where == W::window) (void)se.term->feed("\x1b[2m\u21C4 asking the other window for " + k.name + "\u2026\x1b[0m\r\n");
-        adopt_kept(m, se, msg::KeptTab{.id = k.tab, .title = k.name, .cwd = k.machine.empty() ? std::string{} : k.folder, .program = k.program, .place = k.machine, .address = k.address},
+        adopt_kept(m, se, msg::KeptTab{.id = k.tab, .title = k.title, .cwd = k.machine.empty() ? std::string{} : k.folder, .program = k.program, .place = k.machine, .address = k.address},
                    Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true,
                           .keep_address = k.machine.empty() ? std::string{} : m.env.keep_address, .ask = k.where == W::window});
         (void)m.tabs.insert(m.active() + 1 + at, std::move(se));

@@ -1625,6 +1625,24 @@ if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept" || shot == "a
         rt.send(hand::App::Msg{hand::App::ToggleTabs{}});
         if (const char* f = std::getenv("HAND_SHOT_FILTER")) rt.send(hand::App::Msg{hand::App::TabsNav{.type = f}});
         if (const char* d = std::getenv("HAND_SHOT_DOWN")) rt.send(hand::App::Msg{hand::App::TabsNav{.by = std::atoi(d)}});
+        {   // the selected row's screen, as its keeper would say it (TabLook)
+            const auto rows = hand::detail::tab_rows(rt.model());
+            const auto sel = static_cast<std::size_t>(std::clamp(rt.model().ssh.tabs_page.sel, 0, std::max(static_cast<int>(rows.size()) - 1, 0)));
+            if (!rows.empty() && rows[sel].tab != 0 && rows[sel].where != hand::detail::TabRow::Where::here) {
+                hand::Term t(96, 28, rt.model().palette, 0);
+                (void)t.feed("\x1b[1;32myou@gpu-box\x1b[0m:\x1b[1;34m/root/train\x1b[0m$ python train.py --epochs 40 --amp\r\n"
+                             "\x1b[2m[12:04:11]\x1b[0m loaded 1,281,167 images \x1b[2m(8 workers)\x1b[0m\r\n"
+                             "\x1b[2m[12:04:13]\x1b[0m model: resnet50  \x1b[36m25.6 M params\x1b[0m  cuda:0  amp=on\r\n\r\n"
+                             "epoch \x1b[1m17\x1b[0m/40  \x1b[32m\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\x1b[90m\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\x1b[0m  61%  3051/5005  \x1b[33m2.31 it/s\x1b[0m  eta 14:06\r\n"
+                             "  loss \x1b[1m1.8423\x1b[0m   top1 \x1b[32m58.31\x1b[0m   top5 \x1b[32m81.02\x1b[0m   lr 6.1e-2   gpu \x1b[31m97%\x1b[0m  21.4 / 24.0 GB\r\n\r\n"
+                             "\x1b[2mepoch 16  loss 1.9107  top1 56.84  top5 79.90  \x1b[0m\x1b[32m\u2713 saved ckpt/e16.pt\x1b[0m\r\n"
+                             "\x1b[2mepoch 15  loss 1.9862  top1 55.12  top5 78.77\x1b[0m\r\n"
+                             "\x1b[2mepoch 14  loss 2.0710  top1 53.40  top5 77.31\x1b[0m\r\n");
+                const bool none = std::getenv("HAND_SHOT_NOLOOK") != nullptr;
+                rt.send(hand::App::Msg{hand::App::TabLook{.address = rows[sel].address, .tab = rows[sel].tab, .cols = 96, .rows = 28, .pack = none ? std::string{} : t.pack(),
+                                                          .why = none ? "hand there is older: it shows no preview" : ""}});
+            }
+        }
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.toast.card.reset(); }}});
     } else if (shot == "hosts-kept") {
         rt.send(hand::App::Msg{hand::App::ToggleHosts{}});

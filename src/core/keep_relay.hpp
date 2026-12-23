@@ -66,6 +66,11 @@ class Relay {
         /// How its tty treats keys changed upstream (THP `mode`).
         virtual void relay_mode(TabId tab, std::uint8_t flags) = 0;
         virtual void relay_note(const std::string& line) = 0;
+        /// A place's answer to a peek (or why there is none), for `link`.
+        virtual void relay_peeked(std::uint64_t link, const ext::Peeked& p) = 0;
+        /// Is ssh asking the user something on `place`'s behalf now (a password,
+        /// a new host key)? Its hello is waited for as long as it is.
+        [[nodiscard]] virtual bool relay_asking(const std::string& place) const = 0;
     };
 
     /// `address`: this keeper's (askpass finds it there); `exe`: hand itself.
@@ -90,6 +95,9 @@ class Relay {
     /// What a window here read as its title: its place's keeper lists it by
     /// that name too (if it takes one, ext::kTitleCap).
     void name(TabId tab, const std::string& title);
+    /// A look at a tab there (ext peek): asked of its place, answered through
+    /// Host::relay_peeked -- at once when it cannot be asked.
+    void peek(std::uint64_t link, std::uint32_t req, TabId tab, std::uint64_t have, bool wait = false);
     /// Another machine's window shows it at its place now: listed here as
     /// shown, so a window here does not take it unasked.
     [[nodiscard]] bool elsewhere(TabId tab) const;

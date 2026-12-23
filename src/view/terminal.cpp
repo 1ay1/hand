@@ -495,6 +495,8 @@ void minimap(std::vector<Node>& layers, const Ctx& c, const Model& m, const Term
 
 }  // namespace
 
+const mayag::dsl::TermGrid& screen_grid(const Model& m, const Session& se) { return snapshot(m, se, false); }
+
 Node terminal(const Ctx& c, const Model& m) {
     const Session& se = m.tab();
     const float frac = draw_frac(m);

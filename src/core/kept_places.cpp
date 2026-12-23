@@ -291,4 +291,89 @@ void watch_wanted(const std::string& address, const std::function<bool(std::intp
     }
 }
 
+void watch_peek(const std::string& address, std::uint64_t tab, const std::function<bool(std::intptr_t, int)>& wait,
+                const std::function<void(Look)>& on, int every_ms) {
+    using S = ext::Peeked::State;
+    const std::string at = address.empty() ? ipc::keep_address() : address;
+    std::uint64_t have = thp::kNothing;
+    std::string said;   // why there is nothing to show, as last told (told once)
+    bool told = false;
+    const auto none = [&](const std::string& why) {
+        if (told && have == thp::kNothing && why == said) return;
+        have = thp::kNothing;
+        said = why;
+        told = true;
+        on(Look{.why = why});
+    };
+    std::string buf;
+    std::uint32_t req = 0;
+    int again = 0;
+    // Each look waits at its keeper until the screen changes (Peek.wait), so this asks once
+    // per change: at most every kQuick ms while it prints (~30 a second), and nothing at
+    // all while it is still. A keeper that answers `same` at once (it holds no more looks)
+    // is asked less and less often, up to every `every_ms`.
+    constexpr int kQuick = 30;
+    int pace = 0;
+    while (wait(-1, again)) {
+        again = 1000;   // a keeper that is not there, or went: found again
+        ipc::Conn c = ipc::Conn::connect(at);
+        if (!c.ok() || !c.send_all(thp::encode(thp::Hello{.who = "hand peek", .caps = {std::string{ext::kPeekCap}}}), 1000)) continue;
+        thp::Decoder<ext::Down> in;
+        bool records = true, open = true, can = false, asked = false;
+        auto asked_at = Clock::now() - std::chrono::milliseconds(pace);
+        const auto greet_by = Clock::now() + 5s;
+        while (open) {
+            buf.clear();
+            if (c.read(buf) < 0) break;
+            in.feed(buf);
+            while (auto m = ext::next(in, records)) {
+                if (const auto* h = std::get_if<thp::Hello>(&*m)) {
+                    records = ext::writes_records(*h);
+                    can = h->cap(ext::kPeekCap).has_value();
+                    if (!can) {   // an older keeper: it is replaced in place, or once its tabs close
+                        none("this keeper is older: no preview until it is replaced");
+                        again = 10000;
+                        open = false;
+                        break;
+                    }
+                } else if (const auto* k = std::get_if<ext::Peeked>(&*m); k != nullptr && asked && k->req == req) {
+                    asked = false;
+                    if (k->state == S::screen && !k->data.data.empty() && k->cols > 0 && k->rows > 0) {
+                        have = k->at;
+                        told = true;
+                        said.clear();
+                        pace = kQuick;
+                        on(Look{.at = k->at, .cols = k->cols, .rows = k->rows, .pack = k->data.data});
+                    } else if (k->state != S::same) {
+                        pace = every_ms;
+                        none(k->why.empty() ? std::string{"nothing to show"} : k->why.substr(0, 128));
+                    } else {   // held and still the same: asked again at once; not held: eased off
+                        const bool held = Clock::now() - asked_at > 200ms;
+                        pace = held ? 0 : std::min(std::max(pace, kQuick) * 2, every_ms);
+                    }
+                }
+            }
+            if (!open || in.bad()) break;
+            const auto now = Clock::now();
+            if (!can && now >= greet_by) break;                 // it never said hello: not a keeper worth waiting on
+            if (asked && now - asked_at > 4s) asked = false;    // never answered (a held look comes back within ~2 s): asked again
+            const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - asked_at).count();
+            int ms = 1000;
+            if (can && !asked) {
+                if (since >= pace) {
+                    if (!c.send_all(thp::encode(ext::Peek{.req = ++req, .tab = tab, .have = have, .wait = 1}), 500)) break;
+                    asked = true;
+                    asked_at = now;
+                } else {
+                    ms = static_cast<int>(pace - since);
+                }
+            }
+            if (!wait(c.readable(), ms)) {
+                (void)c.send_all(thp::encode(thp::Bye{}), 200);
+                return;
+            }
+        }
+    }
+}
+
 }  // namespace hand::kept

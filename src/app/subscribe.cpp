@@ -54,6 +54,9 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
     // and ssh's questions for them; the hosts page too, which counts the tabs
     // kept on each host; and a question still open (its answer settles it)
     if ((elsewhere || m.ssh.manager.open || m.tab().tabs_page || !m.ssh.questions.empty() || !m.ssh.gather.empty()) && m.env.keeper && !m.cfg.demo) s.push_back(Sub::stream("places." + m.env.keep_address, fx::watch_places, m.env.keep_address));
+    // the tabs page's preview: the selected tab's screen, from the keeper that holds it
+    if (const auto at = look_target(m))
+        s.push_back(Sub::stream("look." + at->address + "#" + std::to_string(at->tab), fx::watch_look, at->address, at->tab));
     // a kept tab may be wanted by a window on another computer: its keeper asks here
     if (m.env.keeper && !m.cfg.demo) {
         std::vector<std::string> at;

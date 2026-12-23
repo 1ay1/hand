@@ -239,6 +239,7 @@ struct TabRow {
     SessionId     sid = kNoSession; ///< its pane in this window, if it has one
     std::size_t   index = 0;        ///< ...and that pane's tab in the strip
     std::string   name, folder, program;
+    std::string   title;            ///< what its program calls it ("": it never said): `name` falls back to the program or the folder
     Where         where = Where::here;
     std::string   by;               ///< lent, third: that computer's name ("": not said)
     bool          head = false;     ///< the first row of its machine
@@ -249,6 +250,34 @@ struct TabRow {
 /// computer's keeper's and each place's -- this computer first, narrowed by
 /// what was typed on the page.
 std::vector<TabRow> tab_rows(const Model& m);
+/// The tab the page's preview follows through its keeper (fx::watch_look):
+/// the selected row's, when a keeper holds it, it can be reached, and this
+/// window has no live screen of it. None: the page is not in front, or the
+/// row is a tab of this window (drawn from its own screen) or no tab at all.
+struct LookAt {
+    std::string address;
+    std::uint64_t tab = 0;
+    friend bool operator==(const LookAt&, const LookAt&) = default;
+};
+std::optional<LookAt> look_target(const Model& m);
+/// The tabs page's selection stays on its tab while the rows move under it: a
+/// keeper's news re-sorts them (a tab another window just took goes up its
+/// machine's list), and the keys are on a tab, not on a line number. Made
+/// before the model changes; puts the selection back as it goes.
+class KeepSelected {
+  public:
+    explicit KeepSelected(Model& m);
+    ~KeepSelected();
+    KeepSelected(const KeepSelected&) = delete;
+    KeepSelected& operator=(const KeepSelected&) = delete;
+
+  private:
+    Model& m_;
+    bool on_ = false;
+    SessionId sid_ = kNoSession;
+    std::uint64_t tab_ = 0;
+    std::string address_, machine_;
+};
 /// The book as the hosts page shows it: every host, with its live tabs,
 /// link and tunnels.
 std::vector<mayag::dsl::SshHost> host_rows(const Model& m);

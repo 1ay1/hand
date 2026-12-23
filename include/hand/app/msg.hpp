@@ -18,7 +18,7 @@
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
 //        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack TabWanted TabGone BringOpen LentNews TakeHome
-//        │               ToggleTabs TabsNav KeptNews LinkPlace PlaceLinked
+//        │               ToggleTabs TabsNav KeptNews TabLook LinkPlace PlaceLinked
 //        │               InstallHand HandInstalled PlaceAsks QuestionAct   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
@@ -397,6 +397,15 @@ struct PlaceLinked { std::string alias; bool ok = false; std::string why; };
 /// A keeper's tabs, as it lists them now (each change): `address` as a
 /// tab's Session::kept_address has it.
 struct KeptNews { std::string address; std::vector<kept::Row> rows; };
+/// The screen of tab `tab` of the keeper at `address`, as it is now (a look:
+/// nothing is taken): the tabs page's preview. `pack` empty: none, and `why`.
+struct TabLook {
+    std::string address;
+    std::uint64_t tab = 0;
+    int cols = 0, rows = 0;
+    std::string pack;   ///< its screen alone (no history), as a toe pack
+    std::string why;
+};
 /// A host without hand: this machine's hand goes to ~/.local/bin there
 /// (same OS and CPU only), so tabs on it can be kept there.
 struct InstallHand { std::string alias; };
@@ -412,7 +421,7 @@ struct QuestionAct {
 };
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
                             TabLinkProbe, PlaceNews, RetryPlace, TakeBack, TabWanted, TabGone, BringOpen, LentNews, TakeHome, InstallHand, HandInstalled, PlaceAsks, QuestionAct,
-                            ToggleTabs, TabsNav, KeptNews, LinkPlace, PlaceLinked>;
+                            ToggleTabs, TabsNav, KeptNews, TabLook, LinkPlace, PlaceLinked>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

@@ -154,6 +154,22 @@ void watch_wanted(const std::string& address, const std::function<bool(std::intp
                   const std::function<void(std::uint64_t, std::string)>& wanted, const std::function<void(std::uint64_t)>& gone,
                   const std::function<void(std::vector<PlaceNow::Open>)>& lent);
 
+/// A look at a tab without taking it (ext peek): its screen alone, as a toe
+/// pack, as of offset `at`. `pack` empty: there is none to show, and `why`.
+struct Look {
+    std::uint64_t at = 0;
+    int cols = 0, rows = 0;
+    std::string pack;
+    std::string why;
+};
+/// Follow tab `tab` of the keeper at `address` until told to stop: `on` with
+/// its screen at once and each time it changed since. Each look is held by the
+/// keeper until the screen changes (ext Peek.wait): one request per change, at
+/// most ~30 a second, none while the tab is still. `every_ms`: how often a
+/// keeper that cannot hold a look is asked. `wait` as watch_wanted's.
+void watch_peek(const std::string& address, std::uint64_t tab, const std::function<bool(std::intptr_t h, int ms)>& wait,
+                const std::function<void(Look)>& on, int every_ms = 320);
+
 // ── for Pty (by slot) ───────────────────────────────────────────────────────
 [[nodiscard]] std::string prelude(int slot);
 void tee(int slot, std::string_view bytes);

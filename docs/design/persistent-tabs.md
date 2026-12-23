@@ -369,6 +369,25 @@ everything that made the remote tabs work, exactly as it was:
 - **One machine, two names** (an alias and its address): the same keeper
   answers both links (its hello's instance), so the second says `same`
   and the tabs page lists the machine once.
+- **A look, not a take** (`x-hand-peek`). The tabs page shows the selected
+  tab's screen beside the list, live, before anything is asked for. A tab
+  of this window is drawn from its own screen. Any other is asked of the
+  keeper that holds it: `peek{req, tab, have, wait}` is answered by
+  `peeked{req, tab, state, at, cols, rows, why, data}` -- the screen alone
+  (no history) as a toe pack, a few hundred bytes to a few KB. Nothing is
+  attached, resized or taken, and the window that shows the tab is never
+  asked. The keeper keeps a history-less model per previewed tab (at most
+  4, dropped 5 s after the last look) and feeds it from the ring, so a
+  look costs what printed since the last one. With `wait`, a look whose
+  screen is still as the asker has it (`have`) is held until it changes
+  (at most 2 s, then `same`): the watcher asks once per change, at most
+  ~30 a second, and not at all while the tab is still. A tab at a place
+  is asked of its place through the relay and the answer passed back.
+  Bounds: one pending look per asker and tab (asked again, the pending
+  one is the new one's), 16 held per keeper and 16 on their way per
+  place, each given up after 5 s, 1 MiB per answer, and an answer to a
+  look never asked is dropped. A keeper too old to answer is not asked:
+  the window hears why at once and shows the tab's facts without a screen.
 
 ### 7.5 Two computers on one tab
 

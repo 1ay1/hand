@@ -86,6 +86,13 @@ constexpr std::uint32_t kStateMagic = 0x504b4e48u;   // "HNKP"
 constexpr std::uint32_t kStateFormat = 2;            ///< 2: records length-prefixed (THP `rec`), places
 constexpr std::size_t kMaxQuestions = 16;            ///< ssh's questions waiting for a window at once
 constexpr std::size_t kMaxSecrets = 32;              ///< ssh's secrets kept in memory at once (the oldest goes)
+constexpr std::size_t kMaxCommand = 1u << 20;        ///< a tab's argv, and its environment, in bytes
+constexpr std::size_t kMaxPeeks = 4;                 ///< tabs with a preview screen at once (the one looked at longest ago goes)
+constexpr std::size_t kMaxPeek = 1u << 20;           ///< a preview's bytes (a screen is a few KB; pictures on it can be more)
+constexpr auto kPeekIdle = 5s;                       ///< a preview nobody asked for in this long is dropped
+constexpr std::size_t kMaxPeekWaits = 16;            ///< looks held for a change at once (one more is answered at once)
+constexpr auto kPeekHold = 2s;                       ///< ...for this long at most, then `same`
+constexpr auto kPeekTick = 16ms;                     ///< ...looked at this often (a handed tab's ring fills without a word to the keeper)
 constexpr auto kDiskSoon = 2s;                       ///< THP §6.1: a tab opened, moved or renamed is on disk this soon...
 constexpr auto kDiskOutput = 30s;                    ///< ...one that only printed, this often
 
@@ -146,6 +153,11 @@ struct Tab {
     std::uint64_t at = 0;
     std::string pack;
     std::optional<toe::term::Model> model;
+    // a preview of it (ext peek): its screen alone, no history, fed from the ring as it
+    // is asked for and dropped when nobody looks any more
+    std::optional<toe::term::Model> peek;
+    std::uint64_t peek_at = 0;      ///< the offset `peek` covers
+    Clock::time_point peeked{};
     // ephemeral: ended when the link that opened it goes, unless claimed
     std::optional<LinkId> ephemeral_of;
     std::string inq;   ///< input the pty has not taken yet (never a blocking write)
@@ -395,6 +407,16 @@ struct Keeper::Impl final : Relay::Host {
         bool pending = false;      ///< `run` has neither come up nor ended yet
     };
     std::vector<Secret> secrets;
+    /// A look (ext peek, wait) held until its tab's screen changes.
+    struct PeekWait {
+        LinkId link = 0;
+        std::uint32_t req = 0;
+        TabId tab{};
+        std::uint64_t have = 0;
+        std::uint16_t cols = 0, rows = 0;
+        Clock::time_point by{};
+    };
+    std::vector<PeekWait> peek_waits;
     /// An attach waiting for the window that has the tab to let go (yield)
     struct Waiting {
         LinkId link = 0;
@@ -638,6 +660,7 @@ struct Keeper::Impl final : Relay::Host {
 #endif
         c.emplace_back(ext::kYieldCap);
         c.emplace_back(ext::kTitleCap);
+        c.emplace_back(ext::kPeekCap);
         if (!refused.empty()) c.push_back("x-hand-refused=" + refused);
         return c;
     }
@@ -723,7 +746,7 @@ struct Keeper::Impl final : Relay::Host {
         t->program = info.program;
         for (Link& l : links)
             if (l.showing(t->id) && !l.quiet) l.send(Meta{.tab = t->id, .title = t->title, .cwd = t->cwd, .program = t->program});
-        announce();
+        titled = true;   // listed with the next probe: a place that renames a tab a thousand times a second costs one listing
     }
     void relay_ended(TabId id, std::int32_t code) override {
         Tab* t = tab(id);
@@ -750,6 +773,62 @@ struct Keeper::Impl final : Relay::Host {
         if (Tab* t = tab(id)) tell_mode(*t, flags);
     }
     void relay_note(const std::string& line) override { note("%s", line.c_str()); }
+    void relay_peeked(std::uint64_t link, const ext::Peeked& p) override {
+        for (Link& l : links)
+            if (l.id == link && !l.closed) l.send(p);
+    }
+    [[nodiscard]] bool relay_asking(const std::string& place) const override {
+        return std::ranges::any_of(questions, [&](const Question& q) { return q.prompt.place == place; });
+    }
+
+    // ── a look at a tab (ext peek) ───────────────────────────────────────────────────
+
+    /// The tab's screen as it is now, for a window that only looks: nothing is
+    /// attached or resized, and the window that shows it is not asked. The
+    /// screen alone, in a model of its own that follows the ring from one look
+    /// to the next -- a look costs what printed since the last one.
+    void peek(Tab& t, std::uint64_t have, ext::Peeked& out) {
+        using S = ext::Peeked::State;
+        const std::uint64_t now = std::max(t.end(), t.at);
+        const bool sized = t.peek && t.peek->screen.size().cols == t.cols && t.peek->screen.size().rows == t.rows;
+        out.at = now;
+        out.cols = t.cols;
+        out.rows = t.rows;
+        t.peeked = Clock::now();
+        if (have == now && sized) {
+            out.state = S::same;
+            return;
+        }
+        if (t.at < t.held()) cover(t, t.held());   // the checkpoint must reach the ring
+        if (!sized || t.at > t.peek_at || t.peek_at < t.held()) {
+            // from the checkpoint: a window's (it reads a handed tab), or this keeper's own
+            if (!t.peek)   // one more preview: the one looked at longest ago makes room
+                while (std::ranges::count_if(tabs, [](const Tab& x) { return x.peek.has_value(); }) >= static_cast<std::ptrdiff_t>(kMaxPeeks)) {
+                    Tab* old = nullptr;
+                    for (Tab& x : tabs)
+                        if (x.peek && (old == nullptr || x.peeked < old->peeked)) old = &x;
+                    old->peek.reset();
+                }
+            toe::term::Config cfg;
+            cfg.scrollback_lines = 0;
+            t.peek.emplace(std::move(cfg), toe::Extent{t.cols, t.rows});
+            if (const std::string pk = t.model ? toe::term::pack(*t.model) : t.pack; !pk.empty()) (void)toe::term::unpack(*t.peek, pk);
+            t.peek_at = t.at;
+        }
+        while (t.peek_at < t.end()) {   // what printed since
+            const std::string more = t.since(t.peek_at, 1u << 20);
+            if (more.empty()) break;
+            (void)toe::term::feed_output(*t.peek, more);
+            t.peek_at += more.size();
+        }
+        std::string data = toe::term::pack(*t.peek);
+        if (data.size() > kMaxPeek) {
+            out.why = "its screen is too much to preview";
+            return;
+        }
+        out.state = S::screen;
+        out.data.data = std::move(data);
+    }
 
     // ── ssh's questions ────────────────────────────────────────────────────────────
 
@@ -1348,6 +1427,18 @@ struct Keeper::Impl final : Relay::Host {
             l.send(Opened{.req = o.req, .error = "this keeper holds " + std::to_string(kMaxTabs) + " tabs already"});
             return;
         }
+        // what it runs is kept with the tab (and on disk): a command line, not a payload
+        const auto bytes = [](const auto& list, auto&& size) {
+            std::size_t n = 0;
+            for (const auto& x : list) n += size(x);
+            return n;
+        };
+        if (o.cwd.size() > 4096 || o.argv.size() > 4096 || o.env.size() > 4096 ||
+            bytes(o.argv, [](const std::string& a) { return a.size(); }) > kMaxCommand ||
+            bytes(o.env, [](const auto& kv) { return kv.first.size() + kv.second.size(); }) > kMaxCommand) {
+            l.send(Opened{.req = o.req, .error = "its command or environment is too long"});
+            return;
+        }
         PtySpec spec;
         spec.cols = clamp_cols(o.cols);
         spec.rows = clamp_rows(o.rows);
@@ -1395,6 +1486,11 @@ struct Keeper::Impl final : Relay::Host {
             // (an older hand's) is refused now, not after the wait
             const bool lets_go = std::ranges::any_of(links, [&](const Link& w) { return w.id == *t->handed && w.held && !w.closed; });
             if (asked && lets_go) {
+                // (asked again while it waits: that one ask, with this attach -- not another round of yields)
+                if (const auto w = std::ranges::find_if(waiting, [&](const Waiting& x) { return x.link == l.id && x.attach.tab == a.tab; }); w != waiting.end()) {
+                    w->attach = a;
+                    return;
+                }
                 for (Link& w : links)
                     if (w.yields) w.send(ext::Yield{.tab = static_cast<std::uint64_t>(a.tab), .by = by_of(l)});
                 waiting.push_back(Waiting{.link = l.id, .attach = a, .by = Clock::now() + kYieldWait});
@@ -1580,6 +1676,62 @@ struct Keeper::Impl final : Relay::Host {
         t->title = std::move(title);
         if (!t->place.empty()) relay->name(t->id, t->title);   // its own keeper lists it too
         titled = true;
+    }
+    void on(Link& l, const ext::Peek& k) {
+        ext::Peeked out{.req = k.req, .tab = k.tab};
+        Tab* t = tab(TabId{k.tab});
+        if (t == nullptr || t->ephemeral_of) {
+            out.why = "no such tab";
+            l.send(out);
+            return;
+        }
+        if (!t->place.empty()) {   // its place holds its screen: asked, and its answer passed on (relay_peeked)
+            relay->peek(l.id, k.req, t->id, k.have, k.wait != 0);
+            return;
+        }
+        // (asked again before its answer: the look it had held is this one now)
+        std::erase_if(peek_waits, [&](const PeekWait& w) { return w.link == l.id && w.tab == t->id; });
+        // still as the asker has it, and it would wait: held until it changes (settle_peeks)
+        if (k.wait != 0 && k.have == std::max(t->end(), t->at) && peek_waits.size() < kMaxPeekWaits) {
+            t->peeked = Clock::now();
+            peek_waits.push_back(PeekWait{.link = l.id, .req = k.req, .tab = t->id, .have = k.have, .cols = t->cols, .rows = t->rows, .by = Clock::now() + kPeekHold});
+            return;
+        }
+        answer_peek(l, *t, k.req, k.have);
+    }
+    void answer_peek(Link& l, Tab& t, std::uint32_t req, std::uint64_t have) {
+        ext::Peeked out{.req = req, .tab = static_cast<std::uint64_t>(t.id)};
+        try {
+            peek(t, have, out);
+        } catch (const std::exception& e) {
+            t.peek.reset();
+            out = ext::Peeked{.req = req, .tab = static_cast<std::uint64_t>(t.id), .why = e.what()};
+        }
+        l.send(out);
+    }
+    /// The looks held for a change: answered once their tab printed (or was
+    /// resized, or ended), `same` when it stayed as it was for kPeekHold.
+    void settle_peeks() {
+        if (peek_waits.empty()) return;
+        const auto now = Clock::now();
+        std::erase_if(peek_waits, [&](const PeekWait& w) {
+            Link* l = nullptr;
+            for (Link& x : links)
+                if (x.id == w.link && !x.closed) l = &x;
+            if (l == nullptr) return true;   // its asker went
+            Tab* t = tab(w.tab);
+            if (t == nullptr || t->finished()) {
+                l->send(ext::Peeked{.req = w.req, .tab = static_cast<std::uint64_t>(w.tab), .why = "it ended"});
+                return true;
+            }
+            const bool changed = std::max(t->end(), t->at) != w.have || t->cols != w.cols || t->rows != w.rows;
+            if (!changed && now < w.by) {
+                t->peeked = now;   // (looked at: its preview stays)
+                return false;
+            }
+            answer_peek(*l, *t, w.req, changed ? (t->cols != w.cols || t->rows != w.rows ? kNothing : w.have) : w.have);
+            return true;
+        });
     }
     void on(Link& l, const ext::Ask& a) {
         const std::string place = a.place.substr(0, 64), text = a.text.substr(0, 1024);
@@ -1776,6 +1928,8 @@ struct Keeper::Impl final : Relay::Host {
     }
 
     void probe() {
+        for (Tab& t : tabs)   // a preview nobody looks at any more: its model goes
+            if (t.peek && Clock::now() - t.peeked > kPeekIdle) t.peek.reset();
         for (Tab& t : tabs) {
             if (!t.alive || !t.pty || !t.place.empty()) continue;   // a place's tab: its place says (relay_meta)
             if (t.handed && handed_ended(t)) continue;
@@ -2038,6 +2192,7 @@ struct Keeper::Impl final : Relay::Host {
         for (const Link& l : links)
             if (!l.greeted) due = std::min(due, l.born + kGreet);
         for (const Waiting& w : waiting) due = std::min(due, w.by);
+        if (!peek_waits.empty()) due = std::min(due, now + kPeekTick);
         due = relay->due(due);
         const int ms = static_cast<int>(std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(due - now).count()));
         return timeout_ms < 0 ? ms : std::min(timeout_ms, ms);
@@ -2141,6 +2296,7 @@ struct Keeper::Impl final : Relay::Host {
         }
         reap_links();
         settle_waiting();
+        settle_peeks();
         if (Clock::now() >= probe_at) {
             probe();
             if (std::exchange(titled, false)) announce();

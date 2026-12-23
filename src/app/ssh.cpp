@@ -698,6 +698,7 @@ App::Cmd App::update(Model& m, TabLinkProbe) {
 /// The keepers' word on their places. A tab kept on a place whose link went
 /// down shows it (its card, its second line); one that comes back, too.
 App::Cmd App::update(Model& m, PlaceNews n) {
+    const KeepSelected hold{m};
     using S = kept::PlaceNow::State;
     const double now = link_clock(m);
     std::map<std::string, SshModel::PlaceLink> next;
@@ -913,6 +914,7 @@ App::Cmd App::update(Model& m, BringOpen b) {
 /// shows. Those this window has no pane for (it opened after they went) are
 /// offered back once, and stay in the menu.
 App::Cmd App::update(Model& m, LentNews n) {
+    const KeepSelected hold{m};
     if (n.tabs.empty()) m.ssh.out.erase(n.address);
     else m.ssh.out[n.address] = std::move(n.tabs);
     // a pane lent out that the keeper names: once it names it no more, that

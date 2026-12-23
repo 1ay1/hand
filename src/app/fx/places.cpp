@@ -37,6 +37,20 @@ void watch_wanted(Sink out, std::stop_token st, std::string address) {
         [&](std::vector<kept::PlaceNow::Open> tabs) { (void)out.send(App::LentNews{address, std::move(tabs)}); });
 }
 
+void watch_look(Sink out, std::stop_token st, std::string address, std::uint64_t tab) {
+    const plat::Waker stop;
+    const std::stop_callback wake(st, [&stop] { stop.signal(); });
+    kept::watch_peek(
+        address, tab,
+        [&](std::intptr_t h, int ms) {
+            if (!st.stop_requested()) (void)plat::wait_readable(stop, h, ms);
+            return !st.stop_requested();
+        },
+        [&](kept::Look l) {
+            (void)out.send(App::TabLook{.address = address, .tab = tab, .cols = l.cols, .rows = l.rows, .pack = std::move(l.pack), .why = std::move(l.why)});
+        });
+}
+
 void retry_place(Sink /*out*/, std::string address, std::string place) { (void)kept::retry_place(address, place); }
 void take_back(Sink /*out*/, std::string address, std::uint64_t tab) { (void)kept::take_back(address, tab); }
 void answer_question(Sink /*out*/, std::string address, std::uint32_t id, std::string text, bool cancel) {

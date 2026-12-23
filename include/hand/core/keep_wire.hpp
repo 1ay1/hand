@@ -30,6 +30,11 @@
 //                 lists it by that name, for every other window and computer.
 //                 To a keeper that lists x-hand-title; of a relayed tab it is
 //                 passed on to the tab's place
+//   peek    T->H  a look at `tab`: its screen as it is now, unless it is still as
+//                 the asker has it (`have`) -- then, with `wait`, held until it
+//                 changes. Nothing is attached, resized or taken (x-hand-peek)
+//   peeked  H->T  ...the answer: the screen alone as a toe pack, `same`, or none
+//                 and why. Of a relayed tab, its place's answer passed on
 //
 // Kept in hand, not toe: a THP host that is not hand never sees them.
 
@@ -62,8 +67,12 @@ inline constexpr std::string_view kHeldCap = "x-hand-held";
 inline constexpr std::string_view kLentCap = "x-hand-lent";
 /// A keeper that lists it takes `named`.
 inline constexpr std::string_view kTitleCap = "x-hand-title";
+/// A keeper that lists it answers `peek`: a tab's screen as it is now, for a
+/// window that only looks (the tabs page's preview). Nothing is attached,
+/// taken, resized or asked of the window that shows it.
+inline constexpr std::string_view kPeekCap = "x-hand-peek";
 
-enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86, yield = 0x87, lent = 0x88, named = 0x89 };
+enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86, yield = 0x87, lent = 0x88, named = 0x89, peek = 0x8a, peeked = 0x8b };
 constexpr thp::Type type_of(Ext e) { return static_cast<thp::Type>(e); }
 
 struct Reach {
@@ -174,6 +183,32 @@ struct Named {
     auto fields(this auto& s) { return std::tie(s.tab, s.title); }
     friend bool operator==(const Named&, const Named&) = default;
 };
+/// T->H: the screen of `tab` as it is now, unless it is still as at `have`.
+/// `wait` 1: if it is, the answer is held until it changes (or for a second or
+/// two, then `same`) -- a watcher asks once per change and never polls.
+struct Peek {
+    static constexpr thp::Type type = type_of(Ext::peek);
+    std::uint32_t req = 0;
+    std::uint64_t tab = 0;                 ///< the keeper's id of it
+    std::uint64_t have = thp::kNothing;    ///< the `at` of the screen the asker holds
+    std::uint8_t wait = 0;
+    auto fields(this auto& s) { return std::tie(s.req, s.tab, s.have, s.wait); }
+    friend bool operator==(const Peek&, const Peek&) = default;
+};
+/// H->T: the answer. The screen alone (no history) as a toe pack: a few KB.
+struct Peeked {
+    static constexpr thp::Type type = type_of(Ext::peeked);
+    enum class State : std::uint8_t { screen = 0, same = 1, none = 2 };   ///< none: `why` (no such tab, its place cannot say)
+    std::uint32_t req = 0;
+    std::uint64_t tab = 0;
+    State state = State::none;
+    std::uint64_t at = 0;                  ///< where the tab's output stood for this screen
+    std::uint16_t cols = 0, rows = 0;
+    std::string why;
+    thp::Bytes data;
+    auto fields(this auto& s) { return std::tie(s.req, s.tab, s.state, s.at, s.cols, s.rows, s.why, s.data); }
+    friend bool operator==(const Peeked&, const Peeked&) = default;
+};
 
 // ── the keeper's message sets: THP's own, then the extension ───────────────
 
@@ -184,9 +219,9 @@ struct cat<std::variant<A...>, B...> {
 };
 
 /// Terminal -> keeper.
-using Up = cat<thp::Up, Reach, Leave, Ask, Answer, Take, Named>::type;
+using Up = cat<thp::Up, Reach, Leave, Ask, Answer, Take, Named, Peek>::type;
 /// Keeper -> terminal.
-using Down = cat<thp::Down, Places, Prompt, Answer, Yield, Lent>::type;
+using Down = cat<thp::Down, Places, Prompt, Answer, Yield, Lent, Peeked>::type;
 
 static_assert(thp::wire::set_ok<Up>::value, "keep Up: well-formed, each type once");
 static_assert(thp::wire::set_ok<Down>::value, "keep Down: well-formed, each type once");

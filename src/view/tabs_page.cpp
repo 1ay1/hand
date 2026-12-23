@@ -20,7 +20,13 @@ Node tabs_page(const Ctx& c, const Model& m) {
     const auto muted = ink.fade(0.62f), faint = ink.fade(0.42f), line = mix(paper, ink, 0.12f);
     const float fs = t.type_at(t.font_size, Tier::small);
     const float row_h = std::round(fs * 2.5f), head_h = std::round(fs * 3.1f);
-    const float cw = std::clamp(m.size.x - fs * 3.0f, 120.0f, fs * 78.0f), side = std::max((m.size.x - cw) * 0.5f, 0.0f);
+    // wide enough: the list, and beside it the selected tab's screen, live
+    const float full = std::max(m.size.x - fs * 3.0f, 120.0f);
+    const bool wide = full >= fs * 98.0f && m.size.y >= fs * 30.0f;
+    const float gutter = wide ? fs * 1.8f : 0.0f;
+    const float cw = wide ? std::clamp(full * 0.45f, fs * 52.0f, fs * 70.0f) : std::min(full, fs * 78.0f);
+    const float pw = wide ? std::min(full - cw - gutter, fs * 92.0f) : 0.0f;
+    const float side = std::max((m.size.x - cw - gutter - pw) * 0.5f, 0.0f);
 
     const std::vector<TabRow> rows = tab_rows(m);
     const auto& pg = m.ssh.tabs_page;
@@ -141,6 +147,9 @@ Node tabs_page(const Ctx& c, const Model& m) {
         col.push_back((v(std::move(card)) | width(pct(100)) | radius(t.rounded(8.0f)) | bg(mix(paper, ink, 0.035f)) | border(1.0f, line) | clip).build());
         card.clear();
     };
+    const auto tone_of = [&](const TabRow& r) {
+        return r.where == W::here ? green : r.where == W::background || r.where == W::offline || r.where == W::unlinked ? muted : r.where == W::lent || r.where == W::third ? amber : accent;
+    };
     for (std::size_t i = first; i < end; ++i) {
         const TabRow& r = rows[i];
         if (r.head || i == first) {
@@ -149,7 +158,7 @@ Node tabs_page(const Ctx& c, const Model& m) {
         }
         const std::uint64_t id = part_id("tabsp", i);
         const bool on = static_cast<int>(i) == sel, hot = c.hovered(id);
-        const auto tone = r.where == W::here ? green : r.where == W::background || r.where == W::offline || r.where == W::unlinked ? muted : r.where == W::lent || r.where == W::third ? amber : accent;
+        const auto tone = tone_of(r);
         const std::string verb = r.verb();
         std::vector<Node> cells;
         cells.push_back((text_owned(r.where == W::background || r.where == W::offline || r.where == W::unlinked ? "\u25CB" : "\u25CF") | font(fs * 0.8f) | fg(tone)).build());
@@ -202,7 +211,143 @@ Node tabs_page(const Ctx& c, const Model& m) {
     col.push_back(spacer().build());
     col.push_back((h(std::move(keys)) | gap(fs * 1.3f) | align(Align::center) | mayag::dsl::wrap | width(pct(100)) | pad(fs * 0.6f, 0, fs * 1.0f, 0)).build());
 
-    return (h(v(std::move(col)) | width(cw) | height(m.size.y)) | pad(0, side) | size(m.size.x, m.size.y) | bg(paper) | clip).build();
+    // ── the preview: the selected tab as it is now ─────────────────────────────────────
+    // A tab of this window is drawn from its own screen; any other from its keeper's
+    // (TabLook: a look, nothing is taken). The whole screen, scaled to fit: what you
+    // would get, before you ask for it.
+    const auto preview = [&]() -> Node {
+        if (sel < 0) return (v() | width(pw)).build();
+        const auto look_of = [&](const TabRow& k) -> const SshModel::TabsPage::Look* {
+            for (const auto& l : pg.looks)
+                if (l.tab == k.tab && l.address == k.address) return &l;
+            return nullptr;
+        };
+        const TabRow& r = rows[static_cast<std::size_t>(sel)];
+        const auto tone = tone_of(r);
+        const Session* own = r.sid != kNoSession ? m.session(r.sid) : nullptr;
+        const mayag::dsl::TermGrid* grid = nullptr;
+        int grid_cols = 0, grid_rows = 0;   // the tab's own size (the grid drawn may be a part of it)
+        std::string word;   // in place of a screen, or over a still of one
+        bool live = false;
+        if (r.where == W::unlinked) {
+            word = r.by.empty() ? "\u23CE links it: its tabs are listed here, none is opened" : r.by;
+        } else if (r.where == W::here && own != nullptr && own->term) {
+            grid = &screen_grid(m, *own);
+            live = true;
+        } else if (const auto* lk = look_of(r); r.tab != 0 && lk != nullptr) {
+            grid = lk->grid.get();
+            word = lk->why;
+            live = grid != nullptr && word.empty();
+        } else if (own != nullptr && own->term && !own->page()) {   // what this window last saw of it, until its keeper says
+            grid = &screen_grid(m, *own);
+            word = r.where == W::offline ? "its link is down \u00B7 it runs on there" : std::string{};
+        } else {
+            word = r.where == W::offline ? "its link is down \u00B7 it runs on there" : r.tab != 0 ? "\u2026" : "no keeper holds it";
+        }
+
+        const TermTheme th = term_theme_of(m.palette, m.cfg);
+        const float inset = fs * 0.75f;
+        const float avail_w = pw - 2.0f - inset * 2.0f, avail_h = std::max(m.size.y - fs * 24.0f, fs * 9.0f);
+        Node screen;
+        std::string showing;   // the part of it shown, when not all of it is
+        if (grid != nullptr && grid->cols > 0 && grid->rows > 0) {
+            // The terminal's own size when the whole screen fits; smaller, down to a size
+            // that still reads; past that, the part of it around the cursor (a screen of
+            // 400 columns shrunk to fit says nothing).
+            const float least = std::min(m.font_size, std::max(std::round(m.font_size * 0.72f), 8.0f));
+            float s = m.font_size;
+            auto cm = cell_metrics(m, s);
+            for (int k = 0; k < 6 && s > least; ++k) {
+                const float f = std::min(avail_w / (static_cast<float>(grid->cols) * cm.cell_w), avail_h / (static_cast<float>(grid->rows) * cm.cell_h));
+                if (f >= 1.0f) break;
+                s = std::max(std::floor(s * f * 4.0f) / 4.0f, least);
+                cm = cell_metrics(m, s);
+            }
+            const int vc = std::clamp(static_cast<int>(avail_w / cm.cell_w), 1, grid->cols), vr = std::clamp(static_cast<int>(avail_h / cm.cell_h), 1, grid->rows);
+            mayag::dsl::TermGrid cut;
+            if (vc < grid->cols || vr < grid->rows) {
+                const int nrows = std::min(grid->rows, static_cast<int>(grid->lines.size()));
+                const int r0 = grid->cursor_visible && grid->cursor_row >= vr ? std::min(grid->cursor_row - vr + 1, std::max(nrows - vr, 0)) : 0;
+                cut.cols = vc;
+                cut.rows = vr;
+                cut.cursor_shape = grid->cursor_shape;
+                cut.cursor_row = grid->cursor_row - r0;
+                cut.cursor_col = grid->cursor_col;
+                cut.cursor_visible = grid->cursor_visible && cut.cursor_row >= 0 && cut.cursor_row < vr && cut.cursor_col < vc;
+                cut.lines.resize(static_cast<std::size_t>(vr));
+                for (int i = 0; i < vr && r0 + i < nrows; ++i) {
+                    const auto& from = grid->lines[static_cast<std::size_t>(r0 + i)];
+                    auto& to = cut.lines[static_cast<std::size_t>(i)];
+                    to.cells.assign(from.cells.begin(), from.cells.begin() + std::min<std::ptrdiff_t>(vc, static_cast<std::ptrdiff_t>(from.cells.size())));
+                    to.version = from.version;
+                    to.blinks = from.blinks;
+                }
+                showing = std::to_string(vc) + "\u00D7" + std::to_string(vr) + " of it shown";
+                grid_cols = grid->cols;
+                grid_rows = grid->rows;
+                grid = &cut;
+            } else {
+                grid_cols = grid->cols;
+                grid_rows = grid->rows;
+            }
+            const float gw = static_cast<float>(grid->cols) * cm.cell_w, gh = static_cast<float>(grid->rows) * cm.cell_h;
+            const float frame_h = avail_h + inset * 2.0f;   // one height whatever the tab's size: the card does not jump from row to row
+            TermViewOptions o{.font_size = s, .line_height = m.cfg.line_height, .cell_width = m.cfg.cell_width, .padding = 0.0f, .origin_x = 0.0f, .origin_y = 0.0f,
+                              .focused = false, .cursor_on = true, .veil = live ? 0.0f : 0.45f, .marks = false, .opacity = 0.0f, .family = family_of(m.cfg)};
+            o.ligatures = m.cfg.font_ligatures;
+            if (m.fonts) o.font_key = m.fonts->generation();
+            std::vector<Node> layers;
+            layers.push_back((v(node(terminal_view(c, "tabs.preview", *grid, th, o)) | size(gw, gh) | clip) | pad(inset, inset) | width(pct(100)) | height(frame_h)).build());
+            if (!word.empty())
+                layers.push_back((h(text_owned(word) | font(fs) | fg(ink) | pad(fs * 0.35f, fs * 0.8f) | radius(t.rounded(6.0f)) | bg(paper.fade(0.92f)) | border(1.0f, line))
+                                  | center | width(pct(100)) | height(frame_h)).build());
+            screen = (z(std::move(layers)) | width(pct(100)) | height(frame_h) | bg(rgb(th.bg)) | clip).build();
+        } else {
+            screen = (h(text_owned(word) | font(fs) | fg(muted) | ellipsis | min_size(0, 0)) | center | width(pct(100)) | height(avail_h + inset * 2.0f) | pad(0, fs * 1.2f)
+                      | bg(rgb(th.bg))).build();
+        }
+
+        const auto fact = [&](std::string what, std::string value) {
+            return (h(text_owned(std::move(what)) | font(fs * 0.88f) | fg(faint) | width(fs * 4.4f),
+                      text_owned(std::move(value)) | font(fs * 0.92f) | monospace | fg(muted) | ellipsis | min_size(0, 0) | grow())
+                    | align(Align::center) | width(pct(100)) | height(fs * 1.75f)).build();
+        };
+        std::vector<Node> facts;
+        facts.push_back(fact("shown", r.where == W::unlinked ? std::string{"\u2014"} : r.state(m.tab_count())));
+        facts.push_back(fact(r.where == W::unlinked ? "host" : "folder", r.folder.empty() ? std::string{"\u2014"} : r.folder));
+        facts.push_back(fact("runs", r.program.empty() ? std::string{"\u2014"} : r.program));
+        facts.push_back(fact("size", grid_cols > 0 ? std::to_string(grid_cols) + "\u00D7" + std::to_string(grid_rows) + (showing.empty() ? std::string{} : " \u00B7 " + showing) : std::string{"\u2014"}));
+        facts.push_back(fact("on", r.machine.empty() ? (m.env.host_name.empty() ? std::string{"this computer"} : m.env.host_name + " \u00B7 this computer") : r.machine));
+
+        const std::string verb = r.sid != kNoSession && r.where != W::here ? std::string{"take back"} : r.verb();
+        const std::uint64_t go_id = part_id("tabsprev", 0);
+        const bool hot = c.hovered(go_id);
+        std::vector<Node> card;
+        std::vector<Node> headc;
+        headc.push_back((text_owned(r.where == W::background || r.where == W::offline || r.where == W::unlinked ? "\u25CB" : "\u25CF") | font(fs * 0.8f) | fg(tone)).build());
+        headc.push_back((text_owned(r.name) | font(fs * 1.08f) | monospace | semibold | fg(ink) | ellipsis | min_size(0, 0) | grow()).build());
+        const bool shown = grid_cols > 0;
+        if (shown)
+            headc.push_back((h(text_owned(live ? "\u25CF" : "\u25CB") | font(fs * 0.62f) | fg(live ? green : faint),
+                               text_owned(live ? "live" : "as it was") | font(fs * 0.85f) | fg(live ? green : faint))
+                             | gap(fs * 0.35f) | align(Align::center) | height(fs * 1.45f) | pad(0, fs * 0.6f) | radius(t.rounded(99.0f))
+                             | bg(live ? green.fade(0.12f) : mix(paper, ink, 0.07f))).build());
+        card.push_back((h(std::move(headc)) | gap(fs * 0.7f) | align(Align::center) | width(pct(100)) | height(fs * 2.9f) | pad(0, fs * 0.95f)).build());
+        card.push_back((box() | width(pct(100)) | height(1.0f) | bg(line)).build());
+        card.push_back(std::move(screen));
+        card.push_back((box() | width(pct(100)) | height(1.0f) | bg(line)).build());
+        card.push_back((v(std::move(facts)) | width(pct(100)) | pad(fs * 0.55f, fs * 0.95f, fs * 0.35f, fs * 0.95f)).build());
+        if (!verb.empty())
+            card.push_back((v(h(text_owned(verb) | font(fs) | semibold | fg(readable_on(accent)), text_owned("\u23CE") | font(fs * 0.85f) | fg(readable_on(accent).fade(0.8f)))
+                              | gap(fs * 0.5f) | center | width(pct(100)) | height(fs * 2.3f) | radius(t.rounded(6.0f)) | bg(hot ? mix(accent, ink, 0.12f) : accent)
+                              | pointer_cursor | role(a11y::Role::button) | label(verb + " " + r.name) | id_of_raw(go_id))
+                            | width(pct(100)) | pad(fs * 0.2f, fs * 0.95f, fs * 0.95f, fs * 0.95f)).build());
+        return (v(v(std::move(card)) | width(pct(100)) | radius(t.rounded(10.0f)) | bg(mix(paper, ink, 0.035f)) | border(1.0f, line) | clip)
+                | width(pw) | height(m.size.y) | pad(fs * 1.75f, 0, 0, 0)).build();
+    };
+
+    if (!wide) return (h(v(std::move(col)) | width(cw) | height(m.size.y)) | pad(0, side) | size(m.size.x, m.size.y) | bg(paper) | clip).build();
+    return (h(v(std::move(col)) | width(cw) | height(m.size.y), preview()) | gap(gutter) | pad(0, side) | size(m.size.x, m.size.y) | bg(paper) | clip).build();
 }
 
 }  // namespace hand::view

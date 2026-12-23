@@ -206,7 +206,11 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
 - **Every tab, on one page.** `ctrl+shift+l` opens a tab that lists every
   tab that runs: this window's, another window's, the ones in the
   background, the ones another computer shows, and the tabs on each machine
-  you reach -- each by its title, with where it is shown now. `enter` goes
+  you reach -- each by its title, with where it is shown now. Beside the
+  list is the selected tab as it is this moment, live: its screen, where it
+  is shown, its folder and size -- on another machine too, and without
+  taking it from the window that has it (a look costs that window nothing,
+  and a still tab costs the network nothing). `enter` goes
   to one or has it here (a window that has it is asked, and lets go) and
   the page goes; `shift+enter`, or the button on a machine's line, has every
   tab of that machine here at once, and `ctrl+enter` (`⌘↩`) gives them a

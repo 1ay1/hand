@@ -124,6 +124,21 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
     const std::string dest = want;
     const Mods cs{.shift = true, .ctrl = true};
 
+    // This suite connects to `dest` as a user would, and a connect takes the tabs its
+    // keeper holds ("tabs you left come with you") -- which the suite then closes. Tabs
+    // already there are somebody's work: it does not run, and says so.
+    {
+        const auto st = proc::run({"ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", dest,
+                                   "PATH=\"$PATH:$HOME/.local/bin:$HOME/bin\"; hand keep --status"}, {}, 20000);
+        const auto at = st.out.find("\ntabs ");
+        const int there = at == std::string::npos ? 0 : std::atoi(st.out.c_str() + at + 6);
+        if (there > 0) {
+            ok(false, "ssh live: not run: " + dest + "'s keeper already holds " + std::to_string(there) + (there == 1 ? " tab" : " tabs") +
+                          " (this suite would take and end them; close them there first)");
+            return;
+        }
+    }
+
     // HOME at a scratch folder: the shared ssh connections this makes (and
     // kills) are under it, never the ones the user's own hand window holds.
     // ssh finds its keys and config by the passwd entry, not $HOME.
@@ -470,6 +485,57 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 const bool behind = away && all_behind();
                 ok(behind && rt.model().tab().tabs_page, "tabs there: put away, the tabs page lists them: in the background there");
                 if (!behind) std::printf("    (away %d, rows %zu, here %zu)\n", away, far_rows().size(), here().size());
+                {   // the selected one's screen, live, in the page: looked at through both keepers, not taken
+                    const auto sel_row = [&] {
+                        const auto rows = hand::detail::tab_rows(rt.model());
+                        return rows.empty() ? hand::detail::TabRow{} : rows[static_cast<std::size_t>(std::clamp(rt.model().ssh.tabs_page.sel, 0, static_cast<int>(rows.size()) - 1))];
+                    };
+                    const auto sel_look = [&]() -> const hand::SshModel::TabsPage::Look* {
+                        const auto r = sel_row();
+                        for (const auto& k : rt.model().ssh.tabs_page.looks)
+                            if (k.tab == r.tab && k.address == r.address) return &k;
+                        return nullptr;
+                    };
+                    const auto grid_text = [&] {
+                        std::string t;
+                        if (const auto* k = sel_look(); k != nullptr && k->grid)
+                            for (const auto& line : k->grid->lines) {
+                                for (const auto& cell : line.cells) t += cell.text.empty() ? std::string{" "} : cell.text;
+                                t += '\n';
+                            }
+                        return t;
+                    };
+                    const auto rows0 = hand::detail::tab_rows(rt.model());
+                    for (std::size_t i = 0; i < rows0.size(); ++i)
+                        if (rows0[i].machine == box && rows0[i].folder == fdir + "/three") rt.send(A::Msg{A::TabsNav{.to = static_cast<int>(i)}});
+                    const auto t_v = Clock::now();
+                    const bool seen = behind && pump_until(8000, [&] { return grid_text().find("FAR_three_42") != std::string::npos; });
+                    const long long first_ms = ms_since(t_v);
+                    ok(seen && sel_row().where == W::background && here().empty(),
+                       "tabs there: the selected tab's screen is in the page, from its keeper there; the tab is not taken (still in the background there)");
+                    if (!seen) std::printf("    (look: %s, why '%s')\n", sel_look() == nullptr ? "none" : sel_look()->grid ? "a screen" : "no screen", sel_look() == nullptr ? "" : sel_look()->why.c_str());
+                    // it prints there (typed at that machine): the preview follows by itself
+                    const std::uint64_t far_id = sel_row().tab;
+                    bool follows = false;
+                    long long live_ms = 0;
+                    {
+                        Win typer = hello(kaddr);
+                        typer.send(thp::Attach{.tab = thp::TabId{far_id}, .cols = 80, .rows = 24, .formats = {"vt"}});
+                        const auto ready_by = Clock::now() + std::chrono::seconds(5);
+                        while (Clock::now() < ready_by && typer.seen(thp::TabId{far_id}).find("FAR_three_42") == std::string::npos) typer.take_wait(20);
+                        const auto t_u = Clock::now();
+                        typer.send(thp::In{.tab = thp::TabId{far_id}, .data = {"echo LIVE_$((20+3))_PREVIEW\r"}});
+                        typer.take_wait(1);   // (sent)
+                        follows = seen && pump_until(8000, [&] { return grid_text().find("LIVE_23_PREVIEW") != std::string::npos; });
+                        live_ms = ms_since(t_u);
+                        typer.send(thp::Detach{.tab = thp::TabId{far_id}});
+                        typer.send(thp::Bye{});
+                        typer.take_wait(50);
+                    }
+                    ok(follows, "tabs there: ...and it is live: what the tab prints there shows in the preview by itself");
+                    if (seen) std::printf("    (first screen %lld ms after the row was chosen; a line printed there shown %lld ms after it was typed)\n", first_ms, live_ms);
+                    (void)pump_until(3000, [&] { return sel_row().where == W::background; });
+                }
                 const auto row_of = [&](const std::string& sub) {
                     const auto rows = hand::detail::tab_rows(rt.model());
                     for (std::size_t i = 0; i < rows.size(); ++i)

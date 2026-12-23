@@ -90,6 +90,7 @@ std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
     if (c.node == part_id("toasts", 0) && m.toast.card) return ToastExpired{m.toast.serial};
     if (m.tab().tabs_page) {   // the tabs page: a row goes to its tab, or has it here; a machine's head has all of its, or updates its hand
         const auto rows = tab_rows(m);
+        if (c.node == part_id("tabsprev", 0)) return TabsNav{.go = true};   // the preview's button: the selected row's enter
         for (std::size_t i = 0, n = rows.size(); i < n; ++i) {
             if (c.node == part_id("tabsp", i)) return TabsNav{.to = static_cast<int>(i), .go = true};
             if (c.node == part_id("tabsall", i)) return TabsNav{.to = static_cast<int>(i), .all = true};

@@ -38,6 +38,14 @@ using TabId = thp::TabId;
 using namespace std::chrono_literals;
 
 constexpr std::size_t kMaxPlaces = 32;
+// What a place's keeper may make this one hold: it is another machine's program, and
+// may be an older hand, a broken one, or not hand at all.
+constexpr std::size_t kMaxPlaceTabs = 128;           ///< its tabs relayed here (each is a socket pair and a ring)
+constexpr std::size_t kMaxTitle = 256, kMaxCwd = 4096, kMaxProgram = 64, kMaxFarPlace = 64;
+constexpr std::size_t kMaxUnsent = 16u << 20;        ///< what waits to go to it: past that it is not reading, and is dropped
+constexpr std::size_t kMaxOpens = 64;                ///< opens asked of it and not answered
+constexpr auto kOpenWait = 30s;                      ///< ...one not answered by then: its window hears no
+constexpr auto kHelloWait = 120s;                    ///< reached, and no hello by then (ssh asking the user aside): not a keeper
 constexpr std::uint64_t kWindow = 4u << 20;          ///< what we let dev send unacked (a 100 ms link at 40 MB/s)
 constexpr std::uint64_t kAckEvery = kWindow / 4;     ///< acks only keep dev's window open: rarely
 constexpr std::size_t kQueueCap = kWindow + (1u << 20);   ///< a tab's output not yet in its socket (dev respects the window)
@@ -50,6 +58,9 @@ constexpr auto kKillGrace = 3s;
 constexpr auto kQuiet = 5s;       ///< THP §7.1: a link quiet this long is pinged...
 constexpr auto kDead = 15s;       ///< ...and one that brings nothing this long is dead
 constexpr auto kFreshKeys = 1s;   ///< THP §5.2: keys lost in flight younger than this are sent again
+constexpr std::size_t kMaxPeeksOut = 16;   ///< looks asked of a place and not answered yet
+constexpr auto kPeekWait = 5s;             ///< ...one not answered by then is given up on
+constexpr std::size_t kMaxPeekData = 1u << 20;
 constexpr std::string_view kVt = "vt";
 constexpr std::string_view kReset = "\x1b" "c" "\x1b[3J";   ///< before a mid-stream snapshot: RIS, then the history too
 
@@ -127,8 +138,37 @@ struct RTab {
     std::int32_t code = -1;
     std::uint16_t cols = 80, rows = 24;
     std::string title, cwd, program;
-    [[nodiscard]] std::uint64_t written() const noexcept { return rat - kq.size(); }
+    [[nodiscard]] std::uint64_t written() const noexcept { return rat > kq.size() ? rat - kq.size() : 0; }
 };
+
+/// A name from another machine, as this keeper will list it: no control bytes
+/// (it is drawn in a window, and printed by --status), cut at a character.
+std::string tidy(std::string_view s, std::size_t cap) {
+    std::string out;
+    out.reserve(std::min(s.size(), cap));
+    for (const char ch : s) {
+        const auto u = static_cast<unsigned char>(ch);
+        if (out.size() >= cap) break;
+        if (u < 0x20 || u == 0x7f) continue;
+        out.push_back(ch);
+    }
+    // not mid-character: back over the bytes of one cut short
+    std::size_t tail = 0;
+    while (tail < out.size() && tail < 4 && (static_cast<unsigned char>(out[out.size() - 1 - tail]) & 0xC0) == 0x80) ++tail;
+    if (tail < out.size()) {
+        const auto lead = static_cast<unsigned char>(out[out.size() - 1 - tail]);
+        const std::size_t want = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
+        if (want != tail) out.resize(out.size() - tail - (lead >= 0xC0 ? 1 : 0));
+    }
+    return out;
+}
+toe::thp::TabInfo tidy(toe::thp::TabInfo i) {
+    i.title = tidy(i.title, kMaxTitle);
+    i.cwd = tidy(i.cwd, kMaxCwd);
+    i.program = tidy(i.program, kMaxProgram);
+    i.place = tidy(i.place, kMaxFarPlace);
+    return i;
+}
 
 struct Place {
     std::string name;
@@ -149,6 +189,10 @@ struct Place {
     bool pings = false;            ///< it answers ping
     bool yields = false;           ///< it can be asked for a tab a window there has (ext::kYieldCap)
     bool names = false;            ///< it takes a tab's title from here (ext::kTitleCap); not carried over an upgrade: its next hello says
+    bool peeks = false;            ///< it answers a look at a tab (ext::kPeekCap); as `names`
+    struct PeekOut { std::uint64_t link = 0; std::uint32_t req = 0; std::uint64_t local = 0; Clock::time_point when{}; };
+    std::map<std::uint32_t, PeekOut> peeks_out;   ///< by the req we sent dev (not carried over an upgrade: the window asks again)
+    std::uint32_t next_peek = 1;
     std::string gen;               ///< its keeper's generation, as its last hello said: another one is a new binary there
     bool ping_out = false;
     std::uint64_t ping_id = 0;
@@ -159,8 +203,10 @@ struct Place {
     std::uint64_t run = 0;         ///< how many times its command was started (not carried over an upgrade)
     Clock::time_point retry_at{};
     std::vector<RTab> tabs;
-    struct Pending { std::uint64_t link = 0; std::uint32_t req = 0; };
+    struct Pending { std::uint64_t link = 0; std::uint32_t req = 0; Clock::time_point when{}; };
     std::map<std::uint32_t, Pending> opens;   ///< by the req we sent dev
+    Clock::time_point hello_by{};             ///< reached: its hello is due by then (extended while ssh asks the user)
+    bool refused_tabs = false;                ///< it lists more tabs than are relayed (said once)
     std::uint32_t next_req = 1;
     std::vector<std::uint64_t> ends;          ///< tabs to end at dev once the link is up
 
@@ -265,6 +311,7 @@ struct Relay::Impl {
 
     ~Impl() {
         for (Place& p : places) {
+            p.peeks_out.clear();   // (nobody to tell: the keeper is going)
             stop(p);
             for (RTab& t : p.tabs) close_fd(t.k);
         }
@@ -388,6 +435,7 @@ struct Relay::Impl {
         ++p.run;
         p.conn = ipc::Conn::resume(sv[0], {});
         p.err = ep[0];
+        p.hello_by = Clock::now() + kHelloWait;
         p.send(hello());
         note("place " + p.name + ": reaching it (" + p.argv.front() + ", pid " + std::to_string(pid) + ")");
         return true;
@@ -399,6 +447,9 @@ struct Relay::Impl {
         p.conn = {};
         close_fd(p.err);
         p.greeted = false;
+        // looks on their way: their windows hear there will be no answer
+        for (const auto& [id, o] : std::exchange(p.peeks_out, {}))
+            host.relay_peeked(o.link, ext::Peeked{.req = o.req, .tab = o.local, .why = "its link is down"});
         for (RTab& t : p.tabs) t.attached = false;
 #if !MAYAG_OS_WINDOWS
         if (p.pid > 0) {
@@ -462,12 +513,18 @@ struct Relay::Impl {
     [[nodiscard]] static std::string label(const Place& p, const thp::TabInfo& i) { return i.place.empty() ? p.name : p.name + "/" + i.place; }
 
     /// A socket pair for a tab of dev's, its other end given to the keeper.
-    RTab* adopt(Place& p, const thp::TabInfo& i) {
+    RTab* adopt(Place& p, const thp::TabInfo& said) {
 #if MAYAG_OS_WINDOWS
         (void)p;
-        (void)i;
+        (void)said;
         return nullptr;
 #else
+        if (p.tabs.size() >= kMaxPlaceTabs) {
+            if (!std::exchange(p.refused_tabs, true))
+                note("place " + p.name + ": it lists more than " + std::to_string(kMaxPlaceTabs) + " tabs: the rest are not relayed");
+            return nullptr;
+        }
+        const thp::TabInfo i = tidy(said);
         int sv[2] = {-1, -1};
         if (socket_pair(sv, true) != 0) {
             note("place " + p.name + ": no socket for a tab: " + std::strerror(errno));
@@ -574,6 +631,7 @@ struct Relay::Impl {
             p.who = h.who.substr(0, 128);
             p.pings = h.cap("ping").has_value();
             p.names = h.cap(ext::kTitleCap).has_value();
+            p.peeks = h.cap(ext::kPeekCap).has_value();
             if (const bool y = h.cap(ext::kYieldCap).has_value(); y != p.yields) {
                 p.yields = y;
                 note("place " + p.name + (y ? ": its tabs can be asked for now (" : ": its tabs cannot be asked for any more (") + p.who + ")");
@@ -606,6 +664,7 @@ struct Relay::Impl {
         p.pings = h.cap("ping").has_value();
         p.yields = h.cap(ext::kYieldCap).has_value();
         p.names = h.cap(ext::kTitleCap).has_value();
+        p.peeks = h.cap(ext::kPeekCap).has_value();
         if (p.pings) ping(p);   // the round trip, at once
         if (!p.ever_up) note("place " + p.name + ": up (" + p.who + ")");
         else note("place " + p.name + ": back");
@@ -650,10 +709,12 @@ struct Relay::Impl {
     void on(Place& p, const thp::Tabs& ts) {
         if (p.reborn) reborn(p, ts);
         bool changed = false;
-        for (const thp::TabInfo& i : ts.list) {
-            RTab* t = p.remote(i.id);
-            if (t == nullptr && i.state == thp::TabInfo::State::ended) continue;   // never ours: nothing to show
+        for (const thp::TabInfo& said : ts.list) {
+            RTab* t = p.remote(said.id);
+            if (t == nullptr && said.state == thp::TabInfo::State::ended) continue;   // never ours: nothing to show
+            const thp::TabInfo i = tidy(said);
             if (t == nullptr) {
+                if (p.tabs.size() >= kMaxPlaceTabs && p.refused_tabs) continue;   // (said, once: no room for more of its tabs)
                 t = adopt(p, i);
                 changed = true;
                 if (t == nullptr) continue;
@@ -709,8 +770,15 @@ struct Relay::Impl {
 
     void on(Place& p, const thp::Snapshot& s) {
         RTab* t = p.remote(static_cast<std::uint64_t>(s.tab));
-        if (t == nullptr || t->ended || s.format != kVt) return;
-        if (!t->fresh) t->kq += kReset;   // mid-stream: what came before is replaced
+        // (one for a tab not shown on this link was never asked for)
+        if (t == nullptr || t->ended || !t->attached || s.format != kVt) return;
+        // mid-stream: what came before is replaced -- and when that is more than a tab's
+        // queue may hold (a snapshot upon a snapshot the socket has not taken), it is
+        // dropped unsent: the reset that follows starts the screen over either way
+        if (!t->fresh) {
+            if (t->kq.size() > kQueueCap) t->kq.clear();
+            t->kq += kReset;
+        }
         t->kq += s.data.data;
         t->fresh = false;
         t->anew = false;
@@ -753,9 +821,11 @@ struct Relay::Impl {
     void on(Place& p, const thp::Meta& m) {
         RTab* t = p.remote(static_cast<std::uint64_t>(m.tab));
         if (t == nullptr) return;
-        t->title = m.title;
-        t->cwd = m.cwd;
-        t->program = m.program;
+        std::string title = tidy(m.title, kMaxTitle), cwd = tidy(m.cwd, kMaxCwd), program = tidy(m.program, kMaxProgram);
+        if (title == t->title && cwd == t->cwd && program == t->program) return;   // (said again: nothing to pass on)
+        t->title = std::move(title);
+        t->cwd = std::move(cwd);
+        t->program = std::move(program);
         host.relay_meta(t->local, thp::TabInfo{.id = t->remote, .title = t->title, .cwd = t->cwd, .program = t->program,
                                                .cols = t->cols, .rows = t->rows});
     }
@@ -858,6 +928,22 @@ struct Relay::Impl {
         }
         if (changed) host.relay_changed();
     }
+    /// dev's answer to a look we passed on: back to the window that asked, as
+    /// this keeper's tab. One we never asked for (or gave up on) is dropped.
+    void on(Place& p, const ext::Peeked& k) {
+        const auto it = p.peeks_out.find(k.req);
+        if (it == p.peeks_out.end()) return;
+        const Place::PeekOut o = it->second;
+        p.peeks_out.erase(it);
+        ext::Peeked out{.req = o.req, .tab = o.local, .state = k.state, .at = k.at, .cols = k.cols, .rows = k.rows, .why = k.why.substr(0, 128)};
+        if (k.state == ext::Peeked::State::screen) {
+            if (k.data.data.size() <= kMaxPeekData && k.cols > 0 && k.rows > 0) out.data = k.data;
+            else out = ext::Peeked{.req = o.req, .tab = o.local, .why = "its screen is too much to preview"};
+        } else if (k.state != ext::Peeked::State::same) {
+            out.state = ext::Peeked::State::none;
+        }
+        host.relay_peeked(o.link, out);
+    }
     template <class M>
     void on(Place&, const M&) {}   // sized, layout, channels, ports: not relayed (yet)
 
@@ -879,7 +965,10 @@ struct Relay::Impl {
             }
             std::visit([&](const auto& msg) { on(p, msg); }, *m);
         }
-        if (p.in.bad()) drop(p, "it is not speaking THP");
+        if (p.conn.ok() && p.in.bad()) drop(p, "it is not speaking THP");
+        // what we answer it with (pongs, acks) must be read too: a peer that sends and
+        // never reads would have this keeper queue for it without end
+        if (p.conn.ok() && p.conn.queued() > kMaxUnsent) drop(p, "it stopped reading");
     }
 };
 
@@ -939,8 +1028,12 @@ void Relay::open(std::uint64_t link, const toe::thp::Open& o) {
         p_->host.relay_opened(link, o.req, TabId::none, p == nullptr ? name + " is not a place this keeper reaches" : name + " is not connected");
         return;
     }
+    if (p->opens.size() >= kMaxOpens || p->tabs.size() >= kMaxPlaceTabs) {
+        p_->host.relay_opened(link, o.req, TabId::none, p->opens.size() >= kMaxOpens ? name + " is not answering" : "too many tabs of " + name + " are open here");
+        return;
+    }
     const std::uint32_t req = p->next_req++;
-    p->opens[req] = Place::Pending{link, o.req};
+    p->opens[req] = Place::Pending{link, o.req, Clock::now()};
     toe::thp::Open up = o;
     up.req = req;
     up.place = slash == std::string::npos ? std::string{} : o.place.substr(slash + 1);
@@ -965,6 +1058,28 @@ void Relay::name(TabId tab, const std::string& title) {
     if (t == nullptr || t->ended || t->title == title) return;
     t->title = title;
     if (p->up() && p->names && t->attached) p->send(ext::Named{.tab = t->remote, .title = title});
+}
+
+void Relay::peek(std::uint64_t link, std::uint32_t req, TabId tab, std::uint64_t have, bool wait) {
+    auto [p, t] = p_->find(tab);
+    const auto no = [&](std::string why) {
+        p_->host.relay_peeked(link, ext::Peeked{.req = req, .tab = static_cast<std::uint64_t>(tab), .why = std::move(why)});
+    };
+    if (t == nullptr || t->ended) return no("no such tab");
+    if (!p->up()) return no("its link is down");
+    if (!p->peeks) return no("hand there is older: it shows no preview");
+    const auto now = Clock::now();
+    std::erase_if(p->peeks_out, [&](const auto& kv) { return now - kv.second.when > kPeekWait; });   // never answered: given up on
+    // one look per asker and tab at a time: asked again before its answer, that answer is the new one's
+    for (auto& [id, o] : p->peeks_out)
+        if (o.link == link && o.local == static_cast<std::uint64_t>(tab)) {
+            o.req = req;
+            return;
+        }
+    if (p->peeks_out.size() >= kMaxPeeksOut) return no("it is not answering");
+    const std::uint32_t id = p->next_peek++;
+    p->peeks_out[id] = Place::PeekOut{.link = link, .req = req, .local = static_cast<std::uint64_t>(tab), .when = now};
+    p->send(ext::Peek{.req = id, .tab = t->remote, .have = have, .wait = wait ? std::uint8_t{1} : std::uint8_t{0}});
 }
 
 bool Relay::elsewhere(TabId tab) const {
@@ -1089,6 +1204,8 @@ Relay::Clock::time_point Relay::due(Clock::time_point d) const {
     for (const Place& p : p_->places) {
         if (p.state == ext::PlaceInfo::State::retrying && !p.conn.ok()) d = std::min(d, p.retry_at);
         if (p.up() && p.pings) d = std::min(d, p.heard + (p.ping_out ? kDead : kQuiet));
+        if (p.conn.ok() && !p.greeted) d = std::min(d, p.hello_by);
+        for (const auto& [req, w] : p.opens) d = std::min(d, w.when + kOpenWait);
     }
     if (!p_->leaving.empty()) d = std::min(d, Clock::now() + 50ms);
     return d;
@@ -1128,6 +1245,22 @@ void Relay::tick(Clock::time_point now) {
     // THP §7.1: a quiet link is asked; one that brings nothing at all is dead
     // (a hung keeper there, a link ssh still thinks is fine)
     for (Place& p : p_->places) {
+        // reached, and no hello: ssh is still asking the user (waited for), or what
+        // answers there is no keeper -- it would stay "connecting" for ever
+        if (p.conn.ok() && !p.greeted && now >= p.hello_by) {
+            if (p_->host.relay_asking(p.name)) p.hello_by = now + kHelloWait;
+            else p_->drop(p, "it never said hello");
+        }
+        // an open it never answered: the window that asked hears so
+        for (auto it = p.opens.begin(); it != p.opens.end();) {
+            if (now - it->second.when < kOpenWait) {
+                ++it;
+                continue;
+            }
+            const Place::Pending w = it->second;
+            it = p.opens.erase(it);
+            p_->host.relay_opened(w.link, w.req, TabId::none, p.name + " did not answer");
+        }
         if (!p.up() || !p.pings || !p.conn.ok()) continue;
         if (now - p.heard >= kDead) p_->drop(p, "it stopped answering");
         else if (now - p.heard >= kQuiet && !p.ping_out) p_->ping(p);
@@ -1270,8 +1403,9 @@ bool Relay::restore(std::string_view blob, std::string* why) {
             p.tabs.push_back(std::move(t));
         }
         for (const auto& [req, w] : sp.opens)
-            p.opens[static_cast<std::uint32_t>(req)] = Place::Pending{w >> 32, static_cast<std::uint32_t>(w & 0xffffffffu)};
+            p.opens[static_cast<std::uint32_t>(req)] = Place::Pending{w >> 32, static_cast<std::uint32_t>(w & 0xffffffffu), now};
         p.next_req = sp.next_req;
+        p.hello_by = now + kHelloWait;
         p.ends = std::move(sp.ends);
         // what this keeper reads is this binary's, not the one that greeted:
         // dev hears it again (and answers with what it can do now)
