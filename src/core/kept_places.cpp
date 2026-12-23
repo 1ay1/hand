@@ -35,6 +35,7 @@ using namespace std::chrono_literals;
 PlaceNow now_of(const ext::PlaceInfo& i, const std::string& address) {
     PlaceNow p{.name = i.name, .state = static_cast<PlaceNow::State>(i.state), .detail = i.detail, .tabs = i.tabs, .who = i.who,
                .address = address, .elsewhere = i.elsewhere, .rtt_ms = i.rtt_ms, .lost = i.lost};
+    for (const ext::OpenTab& t : i.open) p.open.push_back({.tab = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program});
     constexpr std::string_view kAgain = " \u00B7 again in ";
     if (const auto at = p.detail.rfind(kAgain); at != std::string::npos) {
         p.retry_in_ms = std::atoi(p.detail.c_str() + at + kAgain.size()) * 1000;
@@ -220,6 +221,55 @@ bool take_back(const std::string& address, std::uint64_t tab) {
     }
     (void)c.send_all(thp::encode(thp::Bye{}), 200);
     return true;
+}
+
+void watch_wanted(const std::string& address, const std::function<bool(std::intptr_t, int)>& wait,
+                  const std::function<void(std::uint64_t)>& wanted, const std::function<void(std::uint64_t)>& gone,
+                  const std::function<void(std::vector<PlaceNow::Open>)>& lent) {
+    const std::string at = address.empty() ? ipc::keep_address() : address;
+    std::vector<std::uint64_t> asked;   // what was wanted, until it ends (kept across a keeper's restart)
+    std::string buf;
+    int again = 0;
+    while (wait(-1, again)) {
+        again = 1000;   // a keeper that is not there, or went: found again
+        ipc::Conn c = ipc::Conn::connect(at);
+        if (!c.ok() || !c.send_all(thp::encode(thp::Hello{.who = "hand wanted", .caps = {std::string{ext::kYieldCap}}}), 1000)) continue;
+        thp::Decoder<ext::Down> in;
+        bool records = true, on = true;
+        while (on) {
+            buf.clear();
+            if (c.read(buf) < 0) break;
+            in.feed(buf);
+            while (auto m = ext::next(in, records)) {
+                if (const auto* h = std::get_if<thp::Hello>(&*m)) {
+                    records = ext::writes_records(*h);
+                    if (!h->cap(ext::kYieldCap)) {   // an older keeper never asks: it is replaced in place, or once its tabs close
+                        again = 10000;
+                        on = false;
+                        break;
+                    }
+                } else if (const auto* y = std::get_if<ext::Yield>(&*m)) {
+                    if (std::ranges::find(asked, y->tab) == asked.end()) asked.push_back(y->tab);
+                    wanted(y->tab);
+                } else if (const auto* out = std::get_if<ext::Lent>(&*m)) {
+                    std::vector<PlaceNow::Open> list;
+                    for (const ext::OpenTab& t : out->list) list.push_back({.tab = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program});
+                    lent(std::move(list));
+                } else if (const auto* ts = std::get_if<thp::Tabs>(&*m)) {
+                    std::erase_if(asked, [&](std::uint64_t id) {
+                        const bool runs = std::ranges::any_of(ts->list, [&](const thp::TabInfo& i) { return i.id == id && i.state != thp::TabInfo::State::ended; });
+                        if (!runs) gone(id);
+                        return !runs;
+                    });
+                }
+            }
+            if (!on || in.bad()) break;
+            if (!wait(c.readable(), -1)) {
+                (void)c.send_all(thp::encode(thp::Bye{}), 200);
+                return;
+            }
+        }
+    }
 }
 
 }  // namespace hand::kept

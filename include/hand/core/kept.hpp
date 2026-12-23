@@ -31,6 +31,7 @@ struct Want {
     std::string address;      ///< "" = this user's keeper (started if need be)
     bool ephemeral = false;   ///< a spare: ends with this window unless claimed
     std::string place;        ///< "": this computer; else a place the keeper reaches ("dev")
+    bool ask = false;         ///< attach: the user asked for this very tab -- a window that has it is asked to let go
 };
 
 /// A keeper tab, taken by this window.
@@ -97,6 +98,13 @@ struct PlaceNow {
     std::vector<std::uint64_t> elsewhere;   ///< its tabs there a window on another machine took (not followed here)
     std::uint32_t rtt_ms = 0;               ///< the link's round trip (THP ping); 0: not known
     std::uint32_t lost = 0;                 ///< key bytes typed as its link dropped that never arrived, so far (THP took)
+    /// The tabs of `elsewhere` that could be brought here, by name (empty: that keeper cannot be asked).
+    struct Open {
+        std::uint64_t tab = 0;
+        std::string title, cwd, program;
+        friend bool operator==(const Open&, const Open&) = default;
+    };
+    std::vector<Open> open;
     friend bool operator==(const PlaceNow&, const PlaceNow&) = default;
 };
 /// ssh asking something on a place's behalf (its askpass, through the
@@ -130,6 +138,15 @@ bool retry_place(const std::string& address, const std::string& place);
 /// Follow relayed tab `tab` of the keeper at `address` here again: a window
 /// on another machine took it (PlaceNow::elsewhere). False: not sent.
 bool take_back(const std::string& address, std::uint64_t tab);
+/// Follow what the keeper at `address` says of this window's own tabs:
+/// `wanted(tab)` -- a window on another machine asks for one (let go of it,
+/// if it is this window's); `gone(tab)` -- one so asked for has ended since;
+/// `lent(tabs)` -- the tabs there that only another computer shows now.
+/// `wait(h, ms)` sleeps until `h` is readable (-1: nothing to read) or `ms`
+/// passed (-1: no limit); false: stop, and this returns.
+void watch_wanted(const std::string& address, const std::function<bool(std::intptr_t h, int ms)>& wait,
+                  const std::function<void(std::uint64_t)>& wanted, const std::function<void(std::uint64_t)>& gone,
+                  const std::function<void(std::vector<PlaceNow::Open>)>& lent);
 
 // ── for Pty (by slot) ───────────────────────────────────────────────────────
 [[nodiscard]] std::string prelude(int slot);

@@ -632,6 +632,83 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)until(step, {&a, &b}, [] { return false; }, 100);
     }
 
+    // ── a tab open in a window on dev: listed here by name, asked for, let go ──
+    {
+        const std::string raddr = address("dev6"), laddr = address("here6");
+        const bool dev_up = keep::ensure(raddr);   // a process: its window's handoff is answered while this thread waits on it
+        Keeper here{Options{.address = laddr, .ring = 64u << 10, .linger_ms = -1}};
+        const Step step = [&] { (void)here.step(1); };
+        std::string why;
+        auto t = dev_up ? kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = raddr}, &why)
+                        : std::nullopt;
+        std::optional<Pty> p;   // dev's window: it reads the pty itself
+        std::string seen;
+        const auto read_for = [&](std::string_view what) {
+            const auto end = Clock::now() + std::chrono::seconds(5);
+            while (p && seen.find(what) == std::string::npos && Clock::now() < end) {
+                step();
+                std::string got;
+                (void)pty_read(p->fd(), got, 2);
+                p->tee(got);
+                seen += got;
+            }
+            return seen.find(what) != std::string::npos;
+        };
+        if (t) {
+            p.emplace(t->pty);
+            p->write("on-dev\r");
+        }
+        const bool typed = t && read_for("on-dev");
+        Win y = hello(raddr, {std::string{ext::kYieldCap}});   // ...and hears of a tab wanted elsewhere, as hand's window does
+        Win w = hello(laddr);
+        w.send(ext::Reach{.name = "dev6", .argv = stdio_to(raddr)});
+        const auto open = [&] {
+            const auto pl = w.place("dev6");
+            return pl && pl->state == S::up ? pl->open : std::vector<ext::OpenTab>{};
+        };
+        const auto yields = [&] { return std::ranges::count_if(y.got, [](const ext::Down& m) { return std::holds_alternative<ext::Yield>(m); }); };
+        const bool listed = typed && until(step, {&w, &y}, [&] { return open().size() == 1; }, 10000);
+        ok(listed && (!open().front().cwd.empty() || proc_cwd(self_pid()).empty()),
+           "keep/places: a tab open in a window on dev is listed here to be brought, with the folder it is in");
+        if (!listed) std::printf("    (dev %d, its tab %d [%s], typed %d)\n", dev_up ? 1 : 0, t ? 1 : 0, why.c_str(), typed ? 1 : 0);
+        const thp::TabId lt = listed ? thp::TabId{open().front().tab} : thp::TabId::none;
+        // a window here attaches it: dev's window is asked to let go. It does not (asleep, busy): nothing is taken from it
+        w.send(thp::Attach{.tab = lt, .cols = 80, .rows = 24, .formats = {"vt"}});
+        const bool asked = listed && until(step, {&w, &y}, [&] { return yields() == 1; }, 5000);
+        if (p) p->write("still-mine\r");
+        ok(asked && read_for("still-mine"), "keep/places: a window here asks for it: the window there is asked to let go, and keeps the tab until it does");
+        // ...refused in time: the tab is listed as open there again, and asking again (the card's enter) asks again
+        const bool tried = asked && until(step, {&w, &y}, [&] { return open().empty(); }, 2000);
+        const auto t0 = Clock::now();
+        const bool stays = tried && until(step, {&w, &y}, [&] { return open().size() == 1; }, 8000);
+        const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
+        w.send(ext::Take{.tab = static_cast<std::uint64_t>(lt)});
+        const bool again = stays && until(step, {&w, &y}, [&] { return yields() >= 2; }, 5000);
+        ok(again && waited < 5000, "keep/places: ...a window that never answers is not waited on for long: the tab stays there, and can be asked for again");
+        if (!again) std::printf("    (tried %d, stays %d after %lld ms, asked %lld times)\n", tried ? 1 : 0, stays ? 1 : 0, static_cast<long long>(waited), static_cast<long long>(yields()));
+        p.reset();   // it lets go (hand's window: its screen to the keeper, then the pty)
+        const bool came = again && until(step, {&w, &y}, [&] { return text_of(w.seen(lt)).find("still-mine") != std::string::npos; }, 8000);
+        w.send(thp::In{.tab = lt, .data = {"from-here\r"}});
+        const bool echo = came && until(step, {&w, &y}, [&] { return text_of(w.seen(lt)).find("from-here") != std::string::npos; }, 5000);
+        ok(came && echo, "keep/places: ...let go, it is here: its screen, and what is typed here");
+        ok(echo && until(step, {&w, &y}, [&] { return open().empty(); }, 3000), "keep/places: ...and is no longer listed as open there");
+        // dev's window takes it back by asking (its card's enter): nothing holds it but a relay, so at once
+        auto b = t ? kept::attach(t->tab, 80, 24, kept::kNothing, kept::Want{.address = raddr, .ask = true}, &why) : std::nullopt;
+        std::string home;
+        if (b) {
+            p.emplace(b->pty);
+            home = p->prelude();
+        }
+        ok(b && home.find("from-here") != std::string::npos && until(step, {&w, &y}, [&] { return open().size() == 1; }, 5000),
+           "keep/places: the window there takes it back: what was typed here is on its screen, and here it is listed as open there again");
+        if (!b) std::printf("    (%s)\n", why.c_str());
+        if (p) p->end();
+        p.reset();
+        w.send(ext::Leave{.name = "dev6"});
+        w.send(thp::Bye{});
+        (void)until(step, {&w, &y}, [] { return false; }, 200);
+    }
+
     // ── this machine's keeper is too old for places: one beside it keeps them ──
     mayag::scope([&](mayag::Nursery& n) {
         // the old keeper, as one from before places says hello: no x-hand-place

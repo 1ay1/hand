@@ -95,10 +95,66 @@ const SshModel::PlaceLink* place_down(const Model& m, const Session& se) {
 }
 
 bool taken_elsewhere(const Model& m, const Session& se) {
+    if (se.lent) return true;
     if (se.place.empty() || se.kept_tab == 0) return false;
     const auto it = m.ssh.places.find(se.place);
     return it != m.ssh.places.end() && it->second.now.address == se.kept_address &&
            std::ranges::find(it->second.now.elsewhere, se.kept_tab) != it->second.now.elsewhere.end();
+}
+
+std::vector<kept::PlaceNow::Open> open_there(const Model& m, const std::string& place) {
+    const auto it = m.ssh.places.find(place);
+    if (it == m.ssh.places.end() || it->second.now.state != kept::PlaceNow::State::up) return {};
+    std::vector<kept::PlaceNow::Open> out = it->second.now.open;
+    const std::string& at = it->second.now.address;
+    m.each_session([&](const Session& se) {   // here already (or on its way): not to be brought
+        std::erase_if(out, [&](const kept::PlaceNow::Open& t) {
+            return (se.kept_tab == t.tab && se.kept_address == at) || (se.launch && se.launch->adopt == t.tab && se.launch->keep_address == at);
+        });
+    });
+    return out;
+}
+
+std::string open_name(const kept::PlaceNow::Open& t) {
+    std::string s = !t.title.empty() ? t.title : !t.program.empty() ? t.program : t.cwd.substr(t.cwd.find_last_of('/') + 1);
+    if (s.empty()) s = "shell";
+    if (s.size() <= 32) return s;
+    std::size_t n = 31;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;   // not through a character
+    return s.substr(0, n) + "\u2026";
+}
+
+void offer_open(Model& m) {
+    constexpr double kFresh = 15.0;   // the listing follows the connection; a tab opened there an hour later is no news here
+    for (const auto& [place, at] : m.ssh.connected) {
+        if (link_clock(m) - at > kFresh || m.ssh.open_offered.contains(place)) continue;
+        const auto open = open_there(m, place);
+        if (open.empty()) continue;
+        m.ssh.open_offered.insert(place);
+        m.ssh.open_offer = place;
+        std::string names;
+        for (std::size_t i = 0; i < open.size() && i < 3; ++i) names += (i > 0 ? ", " : "") + open_name(open[i]);
+        if (open.size() > 3) names += " and " + std::to_string(open.size() - 3) + " more";
+        m.toast.card = Toast{.title = (open.size() == 1 ? std::string{"a tab is"} : std::to_string(open.size()) + " tabs are") + " open on " + place,
+                             .body = chord(m, "ctrl+shift+r", "\u2303\u21e7R") + " brings " + (open.size() == 1 ? "it" : "them") + " here \u00B7 " + names,
+                             .kind = Toast::Kind::info, .action = "bring here"};
+        ++m.toast.serial;
+        return;
+    }
+}
+
+std::vector<std::pair<std::string, kept::PlaceNow::Open>> out_there(const Model& m) {
+    std::vector<std::pair<std::string, kept::PlaceNow::Open>> out;
+    for (const auto& [address, tabs] : m.ssh.out)
+        for (const kept::PlaceNow::Open& t : tabs) {
+            bool here = false;   // a pane of this window's has it (with its card), or is taking it
+            m.each_session([&](const Session& se) {
+                here = here || (se.kept_tab == t.tab && se.kept_address == address) ||
+                       (se.launch && se.launch->adopt == t.tab && se.launch->keep_address == address);
+            });
+            if (!here) out.emplace_back(address, t);
+        }
+    return out;
 }
 
 const kept::Question* asking(const Model& m) { return m.ssh.questions.empty() ? nullptr : &m.ssh.questions.front(); }
@@ -247,6 +303,27 @@ App::Cmd probe_selected(Model& m) {
     auto& l = mg.links[h.alias];
     if (l.state != SshHost::Link::up) l.state = SshHost::Link::probing;   // a known-up host keeps its number while re-asked
     return App::Cmd::task(TaskKey{"ssh.probe"}, fx::probe_link, h, m.ssh.book);
+}
+
+/// A tab lent to a window on another computer (Session::lent): attached here
+/// again, that window asked to let go.
+App::Cmd have_back(Model& m, Session& se) {
+    if (m.cfg.demo) return {};
+    se.lent = false;
+    adopt_kept(m, se, msg::KeptTab{.id = se.kept_tab, .place = se.place, .address = se.kept_address},
+               Launch{.keep = true, .ask = true});
+    return {};   // the drain starts it
+}
+
+/// `n` tabs just put after the one in front: the first of them in front.
+App::Cmd front_new(Model& m, std::size_t n) {
+    if (n == 0) return {};
+    m.strip.switch_dir = 1;
+    activate(m, m.active() + 1);
+    m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+    m.ssh.manager.open = m.tab().hosts;
+    App::fit(m);
+    return SetTitle{m.tab().title};
 }
 
 void say(Model& m, std::string title, std::string body, Toast::Kind kind) {
@@ -609,6 +686,7 @@ App::Cmd App::update(Model& m, PlaceNews n) {
         say(m, (taken == 1 ? "a tab on " + taken_place + " is" : std::to_string(taken) + " tabs on " + taken_place + " are") +
                    std::string{" open on another computer"},
             "this window stopped following it \u00B7 enter in it takes it back", Toast::Kind::info);
+    offer_open(m);
     return {};
 }
 
@@ -624,12 +702,128 @@ App::Cmd App::update(Model& m, RetryPlace r) {
 }
 
 App::Cmd App::update(Model& m, TakeBack t) {
+    std::vector<SessionId> panes;
+    m.each_session([&](const Session& s) {
+        if (s.sid != t.sid && taken_elsewhere(m, s)) panes.push_back(s.sid);
+    });
+    if (t.sid == kNoSession) {   // every one of them
+        if (m.toast.card && m.toast.card->action == "take them back") m.toast.card.reset();
+        std::vector<Cmd> cmds;
+        for (const SessionId sid : panes) {
+            Session* s = m.session(sid);
+            if (s->lent) {
+                cmds.push_back(have_back(m, *s));
+            } else {
+                std::erase(m.ssh.places[s->place].now.elsewhere, s->kept_tab);
+                if (!m.cfg.demo) cmds.push_back(Cmd::task(fx::take_back, s->kept_address, s->kept_tab));
+            }
+        }
+        cmds.push_back(update(m, TakeHome{}));   // ...and those this window has no pane for
+        return Cmd::batch(std::move(cmds));
+    }
     Session* se = m.session(t.sid);
     if (se == nullptr || !taken_elsewhere(m, *se)) return {};
+    if (const std::size_t n = panes.size() + out_there(m).size(); n > 0) {   // you are back at this computer: the rest, in one go
+        m.toast.card = Toast{.title = (n == 1 ? std::string{"1 more tab is"} : std::to_string(n) + " more tabs are") + " on another computer",
+                             .body = chord(m, "ctrl+shift+r", "\u2303\u21e7R") + " takes " + (n == 1 ? "it" : "them") + " back too",
+                             .kind = Toast::Kind::info, .action = "take them back"};
+        ++m.toast.serial;
+    }
+    if (se->lent) return have_back(m, *se);
     // what the keeper will say next anyway: it follows the tab here again
     std::erase(m.ssh.places[se->place].now.elsewhere, se->kept_tab);
     if (m.cfg.demo) return {};
     return Cmd::task(fx::take_back, se->kept_address, se->kept_tab);
+}
+
+/// The keeper asks for a tab of this window's, for one on another computer:
+/// the screen as it is goes to the keeper, then the pty. The pane stays, with
+/// a card that takes the tab back.
+App::Cmd App::update(Model& m, TabWanted w) {
+    Session* se = nullptr;
+    m.each_session([&](Session& s) {
+        if (s.pty && s.kept && s.kept_tab == w.tab && s.kept_address == w.address) se = &s;
+    });
+    if (se == nullptr) return {};   // another window's, or let go already
+    std::vector<Cmd> cmds;
+    if (se->term)
+        cmds.push_back(Cmd::run(fx::pty_checkpoint, se->pty.share(), se->kept_origin + (se->bytes - se->kept_base), se->term->pack()));
+    cmds.push_back(Cmd::run(fx::pty_let_go, std::exchange(se->pty, PtyRef{}).share()));
+    se->lent = true;
+    se->input.clear();
+    se->grid_key = 0;
+    if (se->sid != m.tab().sid) {
+        int n = 0;
+        m.each_session([&](const Session& s) { n += s.lent ? 1 : 0; });
+        say(m, (n == 1 ? std::string{"a tab is"} : std::to_string(n) + " tabs are") + " open on another computer now",
+            "still running here \u00B7 enter in one takes it back", Toast::Kind::info);
+    }
+    return Cmd::batch(std::move(cmds));
+}
+
+App::Cmd App::update(Model& m, TabGone g) {
+    SessionId sid = kNoSession;
+    m.each_session([&](const Session& s) {
+        if (s.lent && s.kept_tab == g.tab && s.kept_address == g.address) sid = s.sid;
+    });
+    return sid == kNoSession ? Cmd{} : update(m, ClosePane{sid, Confirm::given, true});   // as if it had ended here
+}
+
+/// Tabs open at a place, into this window: attaching is asking (the keepers
+/// pass it on), and the window there lets go.
+App::Cmd App::update(Model& m, BringOpen b) {
+    const auto it = m.ssh.places.find(b.place);
+    if (it == m.ssh.places.end()) return {};
+    if (m.toast.card && m.toast.card->action == "bring here") m.toast.card.reset();
+    if (m.cfg.demo) return {};
+    std::size_t n = 0;
+    for (const kept::PlaceNow::Open& t : open_there(m, b.place)) {
+        if (b.tab != 0 && t.tab != b.tab) continue;
+        Session se = spawn_session(m, "");
+        adopt_kept(m, se, msg::KeptTab{.id = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program, .place = b.place, .address = it->second.now.address},
+                   Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true, .keep_address = m.env.keep_address});
+        (void)m.tabs.insert(m.active() + 1 + n, std::move(se));
+        ++n;
+    }
+    return front_new(m, n);
+}
+
+/// The keeper's word on which of this machine's tabs only another computer
+/// shows. Those this window has no pane for (it opened after they went) are
+/// offered back once, and stay in the menu.
+App::Cmd App::update(Model& m, LentNews n) {
+    if (n.tabs.empty()) m.ssh.out.erase(n.address);
+    else m.ssh.out[n.address] = std::move(n.tabs);
+    const auto out = out_there(m);
+    if (out.empty() || m.ssh.out_offered) return {};
+    m.ssh.out_offered = true;
+    std::string names;
+    for (std::size_t i = 0; i < out.size() && i < 3; ++i) names += (i > 0 ? ", " : "") + open_name(out[i].second);
+    if (out.size() > 3) names += " and " + std::to_string(out.size() - 3) + " more";
+    m.toast.card = Toast{.title = (out.size() == 1 ? std::string{"a tab of this computer is"} : std::to_string(out.size()) + " tabs of this computer are") +
+                                  " open on another one",
+                         .body = chord(m, "ctrl+shift+r", "\u2303\u21e7R") + " takes " + (out.size() == 1 ? "it" : "them") + " back \u00B7 " + names,
+                         .kind = Toast::Kind::info, .action = "take them back"};
+    ++m.toast.serial;
+    return {};
+}
+
+/// ...one of them (or all) into this window: asked for, as a card's enter asks.
+App::Cmd App::update(Model& m, TakeHome h) {
+    if (m.cfg.demo) return {};
+    std::size_t n = 0;
+    for (const auto& [address, t] : out_there(m)) {
+        if (h.tab != 0 && (t.tab != h.tab || address != h.address)) continue;
+        Session se = spawn_session(m, "");
+        se.kept = true;   // (not had after all: the pane stays with its card, to ask again)
+        se.kept_tab = t.tab;
+        se.kept_address = address;
+        adopt_kept(m, se, msg::KeptTab{.id = t.tab, .title = t.title, .cwd = t.cwd, .program = t.program, .address = address},
+                   Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true, .ask = true});
+        (void)m.tabs.insert(m.active() + 1 + n, std::move(se));
+        ++n;
+    }
+    return front_new(m, n);
 }
 
 App::Cmd App::update(Model& m, InstallHand i) {

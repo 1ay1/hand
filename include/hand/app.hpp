@@ -96,6 +96,8 @@ struct App {
     using HostsLoaded = msg::HostsLoaded; using TunnelProbe = msg::TunnelProbe; using TunnelScan = msg::TunnelScan;
     using LinkProbed = msg::LinkProbed; using TabLinkProbe = msg::TabLinkProbe;
     using PlaceNews = msg::PlaceNews; using RetryPlace = msg::RetryPlace; using TakeBack = msg::TakeBack;
+    using TabWanted = msg::TabWanted; using TabGone = msg::TabGone; using BringOpen = msg::BringOpen;
+    using LentNews = msg::LentNews; using TakeHome = msg::TakeHome;
     using InstallHand = msg::InstallHand; using HandInstalled = msg::HandInstalled;
     using PlaceAsks = msg::PlaceAsks; using QuestionAct = msg::QuestionAct;
 
@@ -262,6 +264,11 @@ struct App {
     static Cmd update(Model& m, PlaceNews n);
     static Cmd update(Model& m, RetryPlace r);
     static Cmd update(Model& m, TakeBack t);
+    static Cmd update(Model& m, TabWanted w);
+    static Cmd update(Model& m, TabGone g);
+    static Cmd update(Model& m, BringOpen b);
+    static Cmd update(Model& m, LentNews n);
+    static Cmd update(Model& m, TakeHome h);
     static Cmd update(Model& m, InstallHand i);
     static Cmd update(Model& m, HandInstalled h);
     static Cmd update(Model& m, PlaceAsks a);

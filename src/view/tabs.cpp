@@ -106,6 +106,7 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         ti.host = link_line(m, se);
         ti.host_danger = se.link.dropped || place_down(m, se) != nullptr || (m.cfg.ssh_prod_guard && remote_env(m, *far) == HostEnv::prod);
     }
+    if (!far && se.lent) ti.host = "open on another computer";   // one of this machine's, in a window elsewhere
     ti.unread = se.unread && i != m.active();
     ti.hue = scheme_hue(m, far ? far->alias : !cwd.empty() ? cwd : ti.title);
     ti.bell = se.bell && i != m.active();

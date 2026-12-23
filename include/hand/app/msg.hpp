@@ -17,7 +17,7 @@
 //        ├─ DialogMsg    Answer RememberToggle DialogFocus      the question
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
-//        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack
+//        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack TabWanted TabGone BringOpen LentNews TakeHome
 //        │               InstallHand HandInstalled PlaceAsks QuestionAct   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
@@ -58,7 +58,8 @@ struct Spawned { SessionId sid = kNoSession; std::optional<mayag::CoOwned<Pty>> 
                  std::string pack;   ///< a kept tab taken over: the screen it starts from (a toe pack; "": the prelude has it all)
                  std::string place;  ///< it runs at this place (Launch::place had)
                  std::string note; bool resumed = false;   ///< Launch::place not had: why (ssh runs here instead); `resumed`: a tab kept there, taken back (Launch::resume)
-                 std::uint64_t kept_tab = 0; std::string kept_address; };   ///< the keeper's tab and its address (put away: Session::kept_tab)
+                 std::uint64_t kept_tab = 0; std::string kept_address;   ///< the keeper's tab and its address (put away: Session::kept_tab)
+                 bool asked = false; std::string refused; };   ///< Launch::ask: a tab taken back from another computer, or why it was not
 /// The spare shell the warm effect started (Model::spare): for the next
 /// launch of the same program (empty pty: it did not start).
 struct SpareReady { std::optional<mayag::CoOwned<Pty>> pty; bool reflow_aware = false; bool kept = false;
@@ -354,8 +355,21 @@ struct PlaceNews { std::vector<kept::PlaceNow> list; };
 /// A place's link is down: try it again now ("": the front tab's place).
 struct RetryPlace { std::string place; };
 /// A window on another machine took this pane's tab (PlaceNow::elsewhere):
-/// follow it here again, and that window is told.
+/// follow it here again, and that window is told. (kNoSession: every such pane.)
 struct TakeBack { SessionId sid = kNoSession; };
+/// A window on another computer asks for this keeper tab (kept::watch_wanted):
+/// whoever shows it lets go, and shows a card in its place.
+struct TabWanted { std::string address; std::uint64_t tab = 0; };
+/// ...one let go of so has ended there.
+struct TabGone { std::string address; std::uint64_t tab = 0; };
+/// Tabs open in a window at `place` (PlaceNow::open) come to this window:
+/// `tab`, or all of them (0).
+struct BringOpen { std::string place; std::uint64_t tab = 0; };
+/// The tabs of this machine (the keeper at `address`) that only another
+/// computer shows now (kept::watch_wanted): they can be had back here.
+struct LentNews { std::string address; std::vector<kept::PlaceNow::Open> tabs; };
+/// ...one of them (or all: 0) that this window has no pane for, back here.
+struct TakeHome { std::string address; std::uint64_t tab = 0; };
 /// A host without hand: this machine's hand goes to ~/.local/bin there
 /// (same OS and CPU only), so tabs on it can be kept there.
 struct InstallHand { std::string alias; };
@@ -370,7 +384,7 @@ struct QuestionAct {
     std::string text;   ///< type: what was typed or pasted
 };
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
-                            TabLinkProbe, PlaceNews, RetryPlace, TakeBack, InstallHand, HandInstalled, PlaceAsks, QuestionAct>;
+                            TabLinkProbe, PlaceNews, RetryPlace, TakeBack, TabWanted, TabGone, BringOpen, LentNews, TakeHome, InstallHand, HandInstalled, PlaceAsks, QuestionAct>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

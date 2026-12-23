@@ -54,6 +54,14 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
     // and ssh's questions for them; the hosts page too, which counts the tabs
     // kept on each host; and a question still open (its answer settles it)
     if ((elsewhere || m.ssh.manager.open || !m.ssh.questions.empty()) && m.env.keeper && !m.cfg.demo) s.push_back(Sub::stream("places." + m.env.keep_address, fx::watch_places, m.env.keep_address));
+    // a kept tab may be wanted by a window on another computer: its keeper asks here
+    if (m.env.keeper && !m.cfg.demo) {
+        std::vector<std::string> at;
+        m.each_session([&](const Session& se) {
+            if (se.kept && (se.pty || se.lent) && se.kept_tab != 0 && std::ranges::find(at, se.kept_address) == at.end()) at.push_back(se.kept_address);
+        });
+        for (const std::string& a : at) s.push_back(Sub::stream("wanted." + a, fx::watch_wanted, a));
+    }
     // the hosts page's live tunnel status: who listens on each -L / -D port
     if (m.ssh.manager.open) s.push_back(Sub::every(std::chrono::milliseconds(900), Msg{TunnelProbe{}}));
     // the connected ssh tab in front: its round trip, every 20 s, over the

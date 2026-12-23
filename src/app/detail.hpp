@@ -226,9 +226,19 @@ std::string link_line(const Model& m, const Session& se);
 /// A tab kept on another machine whose link is down (its keeper says so):
 /// that place's link; nullptr when up, unknown, or the tab runs here.
 const SshModel::PlaceLink* place_down(const Model& m, const Session& se);
-/// A tab kept on another machine that a window on a third one took (its
-/// keeper says so): this pane no longer follows it until taken back.
+/// A tab a window on another computer took -- one kept on a place (its
+/// keeper says so) or one of this machine's (Session::lent): this pane no
+/// longer follows it until taken back.
 bool taken_elsewhere(const Model& m, const Session& se);
+/// The tabs at `place` open in a window there and not in this one.
+std::vector<kept::PlaceNow::Open> open_there(const Model& m, const std::string& place);
+/// What such a tab is called: its title, else its program, else its folder.
+std::string open_name(const kept::PlaceNow::Open& t);
+/// Just connected to a place where tabs are open: offer to bring them, once.
+void offer_open(Model& m);
+/// This machine's tabs that only another computer shows and this window has
+/// no pane for, each with its keeper's address.
+std::vector<std::pair<std::string, kept::PlaceNow::Open>> out_there(const Model& m);
 /// ssh's question the window shows now (the oldest still open), or null.
 const kept::Question* asking(const Model& m);
 /// ...and it has the keyboard: no dialog over it.

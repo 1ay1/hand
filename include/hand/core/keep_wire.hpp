@@ -15,8 +15,16 @@
 //                 the user about place `place`
 //   prompt  H->T  ...passed to every window that lists x-hand-place
 //   answer  <->   a window's answer (T->H); the keeper's to askpass (H->T)
-//   take    T->H  show relayed tab `tab` here again: a window on another
-//                 machine took it (places lists it in `elsewhere`)
+//   take    T->H  the attach of `tab` that follows is the user's word: a window
+//                 that has the tab is asked for it (yield) instead of the
+//                 attach being refused. Of a relayed tab: show it here again,
+//                 a window on another machine took it (`elsewhere`)
+//   yield   H->T  tab `tab` is wanted by a window on another machine: whoever
+//                 has it lets go (detach). Told to links listing x-hand-yield
+//   lent    H->T  the tabs of this machine that only a link from elsewhere
+//                 shows (another computer's keeper), by name, so a window
+//                 here can have them back: after hello and on change, to
+//                 links listing x-hand-yield
 //
 // Kept in hand, not toe: a THP host that is not hand never sees them.
 
@@ -35,8 +43,11 @@ namespace thp = toe::thp;
 inline constexpr std::string_view kCap = "x-hand-place";
 /// A link that lists it is told ssh's questions (prompt) and may answer them.
 inline constexpr std::string_view kPromptCap = "x-hand-prompt";
+/// A link that lists it is told of a tab wanted elsewhere (yield) and lets go
+/// of it; a keeper that lists it asks (a take of a tab a window has).
+inline constexpr std::string_view kYieldCap = "x-hand-yield";
 
-enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86 };
+enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86, yield = 0x87, lent = 0x88 };
 constexpr thp::Type type_of(Ext e) { return static_cast<thp::Type>(e); }
 
 struct Reach {
@@ -51,6 +62,14 @@ struct Leave {
     std::string name;
     auto fields(this auto& s) { return std::tie(s.name); }
     friend bool operator==(const Leave&, const Leave&) = default;
+};
+/// A tab at a place that a window there (or on a third machine) shows, and
+/// that a take would bring here.
+struct OpenTab {
+    std::uint64_t tab = 0;      ///< this keeper's id of it
+    std::string title, cwd, program;
+    auto fields(this auto& s) { return std::tie(s.tab, s.title, s.cwd, s.program); }
+    friend bool operator==(const OpenTab&, const OpenTab&) = default;
 };
 struct PlaceInfo {
     enum class State : std::uint8_t {
@@ -69,7 +88,8 @@ struct PlaceInfo {
     std::vector<std::uint64_t> elsewhere;
     std::uint32_t rtt_ms = 0;   ///< the link's round trip (THP ping), once up; 0: not known
     std::uint32_t lost = 0;     ///< key bytes that never arrived across drops, so far (THP took): a window says each rise
-    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who, s.elsewhere, s.rtt_ms, s.lost); }
+    std::vector<OpenTab> open;  ///< the tabs of `elsewhere`, by name -- empty when that keeper cannot be asked for them (no x-hand-yield)
+    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who, s.elsewhere, s.rtt_ms, s.lost, s.open); }
     friend bool operator==(const PlaceInfo&, const PlaceInfo&) = default;
 };
 struct Places {
@@ -112,9 +132,21 @@ struct Answer {
 };
 struct Take {
     static constexpr thp::Type type = type_of(Ext::take);
-    std::uint64_t tab = 0;           ///< this keeper's id of the relayed tab
+    std::uint64_t tab = 0;           ///< the keeper's id of it
     auto fields(this auto& s) { return std::tie(s.tab); }
     friend bool operator==(const Take&, const Take&) = default;
+};
+struct Yield {
+    static constexpr thp::Type type = type_of(Ext::yield);
+    std::uint64_t tab = 0;
+    auto fields(this auto& s) { return std::tie(s.tab); }
+    friend bool operator==(const Yield&, const Yield&) = default;
+};
+struct Lent {
+    static constexpr thp::Type type = type_of(Ext::lent);
+    std::vector<OpenTab> list;
+    auto fields(this auto& s) { return std::tie(s.list); }
+    friend bool operator==(const Lent&, const Lent&) = default;
 };
 
 // ── the keeper's message sets: THP's own, then the extension ───────────────
@@ -128,7 +160,7 @@ struct cat<std::variant<A...>, B...> {
 /// Terminal -> keeper.
 using Up = cat<thp::Up, Reach, Leave, Ask, Answer, Take>::type;
 /// Keeper -> terminal.
-using Down = cat<thp::Down, Places, Prompt, Answer>::type;
+using Down = cat<thp::Down, Places, Prompt, Answer, Yield, Lent>::type;
 
 static_assert(thp::wire::set_ok<Up>::value, "keep Up: well-formed, each type once");
 static_assert(thp::wire::set_ok<Down>::value, "keep Down: well-formed, each type once");

@@ -14,12 +14,15 @@
 //   * ending a tab ends it.
 
 #include "suites.hpp"
+#include "thp_win.hpp"
 
 #include "../../app/detail.hpp"
 #include "../../core/keep_disk.hpp"
+#include "../../view/view.hpp"
 
 #include <hand/core/ipc.hpp>
 #include <hand/core/keep.hpp>
+#include <hand/core/keep_wire.hpp>
 #include <hand/core/kept.hpp>
 #include <hand/core/platform.hpp>
 #include <hand/core/pty.hpp>
@@ -575,6 +578,205 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                        "keep: ...a tab not kept is not put away (it would end): a toast says why");
                     break;
                 }
+        }
+        {   // a window on another computer asks for a tab this one has (its keeper's relay: a take, then a streamed attach)
+            namespace ext = keep::ext;
+            const hand::SessionId home = rt.model().tab().sid;
+            const std::uint64_t id = rt.model().tab().kept_tab;
+            const auto far_text = [](const Window& w) { return w.snap.data.data + w.out; };
+            // (a window that took the tab this instant may not be listening yet: asked again, as the card's enter would)
+            const auto lend = [&](Window& w, std::uint64_t tab) {
+                for (int go = 0; go < 5; ++go) {
+                    w = Window{};
+                    w.conn = ipc::Conn::connect(addr4);
+                    w.send(thp::Hello{.who = "hand-test far", .caps = {"window=1048576"}});
+                    w.send(ext::Take{.tab = tab});
+                    w.send(thp::Attach{.tab = thp::TabId{tab}, .cols = 80, .rows = 24, .formats = {"vt"}});
+                    (void)pump_until(6000, [&] {
+                        w.take();
+                        return rt.model().tab().lent || w.last<thp::Error>() != nullptr;
+                    });
+                    if (rt.model().tab().lent) return true;
+                }
+                return false;
+            };
+            Window far;
+            const bool lent = id != 0 && lend(far, id);
+            const bool there = lent && pump_until(5000, [&] {
+                far.take();
+                return far_text(far).find("after-away") != std::string::npos;
+            });
+            ok(lent && !rt.model().tab().pty && there,
+               "keep: a window on another computer asks for a tab this one has: this one lets go, and the tab is there with its screen");
+            if (!(lent && there)) {
+                const auto* e = far.last<thp::Error>();
+                std::printf("    (lent %d, there %d, said \"%s\", it has %zu bytes)\n", lent ? 1 : 0, there ? 1 : 0, e ? e->text.c_str() : "", far_text(far).size());
+            }
+            rt.tick();
+            ok(lent && rt.node_rect(mayag::dsl::node_id("place.take")).has_value() &&
+                   hand::view::tab_info(rt.model(), rt.model().active()).host == "open on another computer",
+               "keep: ...here a card says where it went and offers it back, and its tab says so too");
+            const std::string in0 = rt.model().tab().input;
+            rt.type("lost?");
+            far.send(thp::In{.tab = thp::TabId{id}, .data = {"typed-there\r"}});
+            const bool typed = lent && pump_until(5000, [&] {
+                far.take();
+                return far.out.find("typed-there") != std::string::npos;
+            });
+            ok(typed && rt.model().tab().input == in0, "keep: ...what is typed there reaches it; what is typed here goes nowhere");
+            rt.press_key(mayag::Key::enter);
+            const bool back = lent && pump_until(10000, [&] {
+                far.take();
+                const auto& t = rt.model().tab();
+                return t.pty && !t.lent && t.kept_tab == id && text().find("typed-there") != std::string::npos;
+            });
+            const auto* told = far.last<thp::Error>();
+            ok(back && told != nullptr && told->code == 5 && !rt.node_rect(mayag::dsl::node_id("place.take")).has_value(),
+               "keep: ...enter takes it back, what was typed there on its screen; the other computer is told it went");
+            if (!back)
+                std::printf("    (pty %d lent %d starting %d, toast \"%s\", screen \"%s\")\n", rt.model().tab().pty ? 1 : 0, rt.model().tab().lent ? 1 : 0,
+                            rt.model().tab().starting ? 1 : 0, rt.model().toast.card ? rt.model().toast.card->body.c_str() : "", text().substr(0, 120).c_str());
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "home-again\r"; }}});
+            ok(back && pump_until(5000, [&] { return text().find("home-again") != std::string::npos; }) && text().find("lost?") == std::string::npos,
+               "keep: ...and it answers here again");
+            // one that ends over there closes here, as if it had ended here
+            rt.send(A::Msg{A::NewTab{}});
+            const bool second = pump_until(10000, [&] { return rt.model().tab().pty && rt.model().tab().kept && rt.model().tab().kept_tab != id; });
+            const std::uint64_t id2 = rt.model().tab().kept_tab;
+            const std::size_t n = rt.model().tab_count();
+            Window far2;
+            const bool lent2 = second && lend(far2, id2);
+            far2.send(thp::End{.tab = thp::TabId{id2}});
+            const bool closed = lent2 && pump_until(8000, [&] {
+                far2.take();
+                return rt.model().tab_count() == n - 1;
+            });
+            ok(closed, "keep: a tab that ends on the other computer closes here too");
+            if (!closed && rt.model().tab().sid != home) {
+                rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+                rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});
+            }
+            if (const auto i = rt.model().tab_of(home)) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*i}}});
+            (void)pump_until(5000, [&] { return kept::list(addr4).size() == 1; });
+        }
+        {   // a tab another computer took before this window opened: no pane here has it, so a word offers it back
+            const hand::SessionId home = rt.model().tab().sid;
+            std::uint64_t id = 0;
+            if (auto t = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = addr4})) {
+                id = t->tab;
+                Pty gone{t->pty};
+            }   // (the window that had it went: free)
+            Window far;   // the other computer's keeper follows it
+            far.conn = ipc::Conn::connect(addr4);
+            far.send(thp::Hello{.who = "hand-test far", .caps = {"window=1048576"}});
+            far.send(thp::Attach{.tab = thp::TabId{id}, .cols = 80, .rows = 24, .formats = {"vt"}});
+            far.send(thp::In{.tab = thp::TabId{id}, .data = {"left-there\r"}});
+            const bool offered = id != 0 && pump_until(5000, [&] {
+                far.take();
+                return rt.model().toast.card && rt.model().toast.card->action == "take them back";
+            });
+            bool in_menu = false;
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.menu.open = true; mm.menu.kind = hand::MenuModel::Kind::pane; mm.menu.sid = mm.tab().sid; }}});
+            for (const auto& act : hand::detail::menu_actions(rt.model())) in_menu = in_menu || (act.section == "ON ANOTHER COMPUTER" && act.label.starts_with("Take back"));
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.menu.open = false; }}});
+            ok(offered && rt.model().toast.card->title == "a tab of this computer is open on another one" && in_menu,
+               "keep: a tab of this machine that only another computer shows, and no pane here: a word offers it back, and the menu lists it");
+            const std::size_t n = rt.model().tab_count();
+            rt.press_key(mayag::Key::r, mayag::Mods{.shift = true, .ctrl = true});
+            const bool back = offered && pump_until(10000, [&] {
+                far.take();
+                const auto& t = rt.model().tab();
+                return t.pty && t.kept && t.kept_tab == id && text().find("left-there") != std::string::npos;
+            });
+            const auto* told = far.last<thp::Error>();
+            ok(back && rt.model().tab_count() == n + 1 && told != nullptr && told->code == 5,
+               "keep: ...ctrl+shift+r takes it back: a tab here with its screen, and the other computer is told");
+            if (!back) std::printf("    (offered %d, tabs %zu->%zu, lent %d, screen \"%s\")\n", offered ? 1 : 0, n, rt.model().tab_count(), rt.model().tab().lent ? 1 : 0,
+                                   text().substr(0, 80).c_str());
+            if (rt.model().tab().sid != home) {
+                rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+                rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});
+            } else if (id != 0) {
+                far.send(thp::End{.tab = thp::TabId{id}});
+            }
+            if (const auto i = rt.model().tab_of(home)) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*i}}});
+            (void)pump_until(5000, [&] {
+                far.take();
+                return kept::list(addr4).size() == 1;
+            });
+        }
+        if (const auto st = keep::status(addr4); st && st->does_places) {   // tabs open in a window on another machine: brought to this one, that window asked to let go
+            namespace ext = keep::ext;
+            using S = ext::PlaceInfo::State;
+            const hand::SessionId home = rt.model().tab().sid;
+            const std::string far_addr = address("far");
+            const bool far_up = keep::ensure(far_addr);
+            // that machine's window: a tab it shows (its pty handed over), and its ear for tabs wanted elsewhere
+            auto ft = far_up ? kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = far_addr})
+                             : std::nullopt;
+            std::optional<Pty> fp;
+            std::string seen;
+            if (ft) {
+                fp.emplace(ft->pty);
+                fp->write("over-there\r");
+                const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                while (seen.find("over-there") == std::string::npos && std::chrono::steady_clock::now() < end) {
+                    std::string got;
+                    (void)pty_read(fp->fd(), got, 20);
+                    fp->tee(got);
+                    seen += got;
+                }
+            }
+            thpw::Win ear = thpw::hello(far_addr, {std::string{ext::kYieldCap}});
+            // this machine's keeper reaches it, as ssh would
+            thpw::Win link = thpw::hello(addr4);
+            link.send(ext::Reach{.name = "farbox", .argv = {self_exe(), "keep", "--stdio", "--address", far_addr}});
+            const auto place = [&] {
+                link.take();
+                return link.place("farbox");
+            };
+            const bool listed = ft && pump_until(15000, [&] {
+                const auto p = place();
+                return p && p->state == S::up && p->open.size() == 1;
+            });
+            const std::size_t n = rt.model().tab_count();
+            if (listed) {   // as the places watch tells the window
+                const ext::PlaceInfo p = *place();
+                rt.send(A::Msg{A::PlaceNews{{kept::PlaceNow{.name = "farbox", .state = kept::PlaceNow::State::up, .tabs = p.tabs, .address = addr4,
+                                                            .elsewhere = p.elsewhere,
+                                                            .open = {{.tab = p.open.front().tab, .title = p.open.front().title, .cwd = p.open.front().cwd}}}}}});
+                rt.send(A::Msg{A::BringOpen{"farbox"}});
+            }
+            const bool wanted = listed && pump_until(8000, [&] {
+                ear.take();
+                return ear.last<ext::Yield>() != nullptr;
+            });
+            fp.reset();   // it lets go
+            const bool here = wanted && pump_until(10000, [&] {
+                const auto& t = rt.model().tab();
+                return t.pty && t.kept && t.place == "farbox" && text().find("over-there") != std::string::npos;
+            });
+            ok(listed && wanted && here && rt.model().tab_count() == n + 1,
+               "keep: a tab open in a window on another machine, brought here: that window is asked and lets go, the tab comes with its screen");
+            if (!here) std::printf("    (far keeper %d, listed %d, wanted %d, tabs %zu->%zu, screen \"%s\")\n", far_up ? 1 : 0, listed ? 1 : 0, wanted ? 1 : 0, n,
+                                   rt.model().tab_count(), text().substr(0, 80).c_str());
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "typed-here\r"; }}});
+            ok(here && pump_until(5000, [&] { return text().find("typed-here") != std::string::npos; }), "keep: ...and is typed into from here");
+            if (rt.model().tab().sid != home) {   // closed: it ends there
+                rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
+                rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});
+            }
+            (void)pump_until(5000, [&] { return kept::list(far_addr).empty(); });
+            if (!kept::list(far_addr).empty()) {   // never brought: ended where it is
+                ipc::Conn c = ipc::Conn::connect(far_addr);
+                (void)c.send_all(thp::encode(thp::Hello{.who = "hand-test"}));
+                for (const kept::Row& r : kept::list(far_addr)) (void)c.send_all(thp::encode(thp::End{.tab = thp::TabId{r.id}}));
+            }
+            link.send(ext::Leave{.name = "farbox"});
+            (void)pump_until(3000, [&] { return !place().has_value(); });
+            rt.send(A::Msg{A::PlaceNews{}});
+            if (const auto i = rt.model().tab_of(home)) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*i}}});
+            (void)pump_until(5000, [&] { return kept::list(addr4).size() == 1; });
         }
         rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
         rt.send(A::Msg{A::ClosedDue{rt.model().closed_serial}});   // the moment passes

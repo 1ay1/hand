@@ -83,6 +83,9 @@ struct Launch {
     /// ...an existing keeper tab to take over instead of starting `spec`
     /// (0: none) -- the last window's, still running.
     std::uint64_t            adopt = 0;
+    /// ...one another computer's window shows: it is asked for, and not had,
+    /// no shell starts in its place (Spawned::refused).
+    bool                     ask = false;
     /// ...at this place (the keeper reaches it by `ssh`'s host; ssh.keep_there):
     /// the program runs there, in that machine's keeper, and outlives this
     /// window, this keeper and the network. Not had: `ssh` runs here instead.
@@ -186,6 +189,7 @@ struct Session {
     std::uint64_t           kept_origin = 0;      ///< the tab offset of the kept pty's first byte here
     std::uint64_t           kept_base = 0;        ///< `bytes` when that byte came
     std::uint64_t           kept_saved = 0;       ///< `bytes` at the last checkpoint sent
+    bool                    lent = false;         ///< a window on another computer has this kept tab (TabWanted): no pty here until taken back
     bool                    flush_due = false;    ///< its pty is flushed again in a moment (PtyWaits)
     std::vector<float>      activity;             ///< output rate, one sample a second
     // what runs in it, as the last probe found (Probe / Probed)

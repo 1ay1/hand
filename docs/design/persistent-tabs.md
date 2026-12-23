@@ -379,6 +379,43 @@ typed lands in a shell someone else is looking at); enter, the card or the
 menu sends `take` (x-hand-place 0x86), the keeper asks for the tab again
 (`Relay::want`), and the other machine's window gets the same card.
 
+**Tabs you left open come with you.** You walk away from the desktop with
+hand open, and connect to it from the laptop: its tabs are in a window
+there, not free, so nothing came over. Now they do, when asked for:
+
+- The laptop's keeper lists them by name (`PlaceInfo::open`: title,
+  program, folder), and on connecting the window says so once: **3 tabs are
+  open on desk · xibe, nvim, train · ctrl+shift+r brings them here**, with
+  **bring here** on the toast. Afterwards the right-click menu has them
+  under **OPEN ON desk**, one by one or all.
+- Bringing one is an attach the user asked for: `take` (x-hand-place 0x86)
+  ahead of it marks it so, and the desk's keeper, instead of refusing a tab
+  its window holds (§2.3: a handed pty has one reader), asks that window
+  with `yield` (0x87, to links listing `x-hand-yield`). The window sends its
+  screen to the keeper, lets go of the pty, and keeps the pane with the
+  same calm card: **this tab is open on another computer · still running
+  here · nothing is lost · take back ⏎**.
+- A window that does not let go within 3 s (asleep, an older hand) keeps
+  its tab: the attach is refused as before, the laptop's pane shows the
+  card, and enter asks again. Nothing is ever taken from a window by force.
+- Back at the desk, enter in one takes it back, and a word offers the rest
+  in one go (**2 more tabs are on another computer · ctrl+shift+r takes
+  them back too**). The laptop's window gets the card. A tab that ended
+  over there closes here as if it had ended here.
+- A desk window opened *after* its tabs went (hand restarted there) has no
+  pane to put a card on. Its keeper says which of its tabs only another
+  computer shows (`lent`, 0x88), and the window offers them once: **2 tabs
+  of this computer are open on another one · ctrl+shift+r takes them
+  back**; the menu keeps them under **ON ANOTHER COMPUTER**.
+- A window's spare shell (started ahead for the next tab) is nobody's tab
+  yet and is not listed.
+
+*Built:* `kept::watch_wanted` (a window's ear at each keeper it has tabs
+in), `TabWanted`/`TabGone`/`BringOpen`/`TakeBack`/`LentNews`/`TakeHome` (src/app/ssh.cpp), the
+keeper's `Waiting` attaches (src/core/keep.cpp); checked in the keep suite
+(both sides through the app) and keep_places (asked, refused in time,
+let go, taken back).
+
 ### 7.6 Ending things
 
 - Closing a remote tab ends the program on dev -- after a moment: a closed

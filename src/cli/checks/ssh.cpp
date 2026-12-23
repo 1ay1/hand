@@ -401,6 +401,41 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         ok(!hand::detail::taken_elsewhere(rt.model(), rt.model().tab()) && !rt.node_rect(dsl::node_id("place.take")).has_value(),
            "...enter takes it back: the card goes");
         if (const auto i = rt.model().tab_of(other)) rt.send(A::Msg{A::SelectTab{hand::TabIndex{*i}}});
+        // just connected to dev, where a window has tabs open: once, a word offers to bring them here
+        {
+            using O = kept::PlaceNow::Open;
+            const auto there = [&](std::vector<O> open) {   // (77: the tab this window had from dev, now in that window too)
+                std::vector<std::uint64_t> ids;
+                for (const O& t : open) ids.push_back(t.tab);
+                rt.send(A::Msg{A::PlaceNews{{kept::PlaceNow{.name = "dev", .state = S::up, .tabs = 3, .elsewhere = std::move(ids), .open = std::move(open)}}}});
+            };
+            const std::vector<O> three{O{.tab = 91, .title = "xibe"}, O{.tab = 92, .program = "nvim"}, O{.tab = 77, .title = "mine"}};
+            there(three);
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});   // (the word that 77 went)
+            there(three);
+            ok(!rt.model().toast.card, "tabs open in a window on dev, long connected: no word (they are in the menu)");
+            rt.send(A::Msg{A::KeptTabs{.place = "dev"}});   // a tab there just opened: none free to come back by itself
+            const auto& card = rt.model().toast.card;
+            ok(card && card->action == "bring here" && card->title == "2 tabs are open on dev" && card->body.find("xibe, nvim") != std::string::npos,
+               "connecting to a machine where tabs are open in a window: a word names them and offers to bring them here");
+            rt.send(A::Msg{E{[kt](A::Model& mm) { mm.menu = hand::MenuModel{.open = true, .kind = hand::MenuModel::Kind::pane, .sid = kt}; }}});
+            int listed = 0;
+            bool all = false, own = false;
+            for (const auto& act : hand::detail::menu_actions(rt.model())) {
+                listed += act.label == "Bring here \u00b7 xibe" || act.label == "Bring here \u00b7 nvim" ? 1 : 0;
+                all = all || act.label == "Bring all 2 here";
+                own = own || act.label.find("mine") != std::string::npos;
+            }
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.menu.open = false; }}});
+            ok(listed == 2 && all && !own, "...the menu lists each under OPEN ON dev, and all of them; not the one this window has");
+            rt.press_key(K::r, cs);
+            ok(!rt.model().toast.card, "...ctrl+shift+r takes the offer up");
+            rt.send(A::Msg{A::KeptTabs{.place = "dev"}});
+            there(three);
+            ok(!rt.model().toast.card, "...offered once a run per machine");
+            there({});
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});
+        }
         // `ssh dev` typed in a plain tab: once, a word offers a tab kept on dev
         {
             const auto cfg_was = rt.model().cfg;

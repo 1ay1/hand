@@ -51,6 +51,17 @@ struct SshModel {
     /// tab kept on dev instead (`offer`: the host the toast's action opens).
     std::set<std::string> offered;
     std::string offer;
+    /// Tabs open in a window at a place this one just connected to: once a
+    /// run per place, a word offers to bring them here. `connected`: when it
+    /// did (link clock; the listing may come a moment later); `open_offer`:
+    /// the place the toast's action brings them from.
+    std::map<std::string, double> connected;
+    std::set<std::string> open_offered;
+    std::string open_offer;
+    /// This machine's tabs that only another computer shows now, by keeper
+    /// address (LentNews); `out_offered`: a word offered them back, once a run.
+    std::map<std::string, std::vector<kept::PlaceNow::Open>> out;
+    bool out_offered = false;
     /// A host found without hand: the toast's action installs it there.
     std::string offer_install;
     std::set<std::string> installing;   ///< under way now

@@ -21,7 +21,7 @@ namespace {
 constexpr std::string_view kLayoutWho = "hand window";   ///< who the window's layout is kept as (layout_kept.cpp)
 
 struct Started { PtyRef pty; bool reflow_aware = false; std::string pack; std::string place, note; bool resumed = false;
-                 std::uint64_t kept_tab = 0; std::string kept_address; };
+                 std::uint64_t kept_tab = 0; std::string kept_address; std::string refused; };
 
 /// A keeper tab, taken over: empty when it could not be had (the caller
 /// then starts its own -- a tab that does not outlive the window beats none).
@@ -36,10 +36,12 @@ Started take(std::optional<kept::Taken> t, bool reflow_aware, const std::string&
 /// (on the task this runs on, never the UI thread).
 Started start(Launch l, bool spare = false) {
     if (l.adopt != 0) {   // the last window's tab: its shell is already running
-        if (Started st = take(kept::attach(l.adopt, l.spec.cols, l.spec.rows, kept::kNothing, kept::Want{.address = l.keep_address}), false,
-                              l.keep_address);
+        std::string why;
+        if (Started st = take(kept::attach(l.adopt, l.spec.cols, l.spec.rows, kept::kNothing, kept::Want{.address = l.keep_address, .ask = l.ask}, &why),
+                              false, l.keep_address);
             st.pty)
             return st;
+        if (l.ask) return {.refused = why.empty() ? std::string{"the keeper did not hand it over"} : why};
         l.adopt = 0;   // gone meanwhile (or taken by another window): a fresh shell in its place
     }
     PtySpec spec = std::move(l.spec);
@@ -114,9 +116,11 @@ Started start(Launch l, bool spare = false) {
 }  // namespace
 
 void spawn(Sink out, SessionId sid, Launch l) {
+    const bool asked = l.ask;
     Started st = start(std::move(l));
     App::Spawned s{.sid = sid, .reflow_aware = st.reflow_aware, .pack = std::move(st.pack), .place = std::move(st.place), .note = std::move(st.note),
-                   .resumed = st.resumed, .kept_tab = st.kept_tab, .kept_address = std::move(st.kept_address)};
+                   .resumed = st.resumed, .kept_tab = st.kept_tab, .kept_address = std::move(st.kept_address), .asked = asked,
+                   .refused = std::move(st.refused)};
     if (st.pty) {
         s.kept = st.pty->is_kept();
         s.origin = st.pty->origin();

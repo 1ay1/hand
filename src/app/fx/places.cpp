@@ -20,6 +20,20 @@ void watch_places(Sink out, std::stop_token st, std::string address) {
                        [&](kept::Question q) { (void)out.send(App::PlaceAsks{std::move(q)}); });
 }
 
+void watch_wanted(Sink out, std::stop_token st, std::string address) {
+    const plat::Waker stop;   // asleep until the keeper speaks or this ends: an idle window wakes for nothing
+    const std::stop_callback wake(st, [&stop] { stop.signal(); });
+    kept::watch_wanted(
+        address,
+        [&](std::intptr_t h, int ms) {
+            if (!st.stop_requested()) (void)plat::wait_readable(stop, h, ms);
+            return !st.stop_requested();
+        },
+        [&](std::uint64_t tab) { (void)out.send(App::TabWanted{address, tab}); },
+        [&](std::uint64_t tab) { (void)out.send(App::TabGone{address, tab}); },
+        [&](std::vector<kept::PlaceNow::Open> tabs) { (void)out.send(App::LentNews{address, std::move(tabs)}); });
+}
+
 void retry_place(Sink /*out*/, std::string address, std::string place) { (void)kept::retry_place(address, place); }
 void take_back(Sink /*out*/, std::string address, std::uint64_t tab) { (void)kept::take_back(address, tab); }
 void answer_question(Sink /*out*/, std::string address, std::uint32_t id, std::string text, bool cancel) {

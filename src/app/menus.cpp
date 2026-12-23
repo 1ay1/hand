@@ -57,6 +57,38 @@ void away_items(const Model& m, std::vector<Action>& out) {
     out.push_back(rule());
 }
 
+/// The tabs open in a window on a machine this one is connected to, each
+/// brought here by a pick: a section per machine.
+void open_items(const Model& m, std::vector<Action>& out) {
+    constexpr std::size_t kShown = 6;
+    for (const auto& [place, link] : m.ssh.places) {
+        const auto open = open_there(m, place);
+        if (open.empty()) continue;
+        for (std::size_t i = 0; i < open.size() && i < kShown; ++i) {
+            Action a = item("Bring here \u00b7 " + open_name(open[i]), "", App::BringOpen{place, open[i].tab});
+            if (i == 0) a.section = "OPEN ON " + place;
+            out.push_back(std::move(a));
+        }
+        if (open.size() > 1) out.push_back(item("Bring all " + std::to_string(open.size()) + " here", "", App::BringOpen{place}));
+        out.push_back(rule());
+    }
+}
+
+/// This machine's tabs that only another computer shows and this window has
+/// no pane for: each taken back by a pick.
+void out_items(const Model& m, std::vector<Action>& out) {
+    constexpr std::size_t kShown = 6;
+    const auto tabs = out_there(m);
+    if (tabs.empty()) return;
+    for (std::size_t i = 0; i < tabs.size() && i < kShown; ++i) {
+        Action a = item("Take back \u00b7 " + open_name(tabs[i].second), "", App::TakeHome{tabs[i].first, tabs[i].second.tab});
+        if (i == 0) a.section = "ON ANOTHER COMPUTER";
+        out.push_back(std::move(a));
+    }
+    if (tabs.size() > 1) out.push_back(item("Take all " + std::to_string(tabs.size()) + " back", "", App::TakeHome{}));
+    out.push_back(rule());
+}
+
 /// "Put away": only a kept pane can (its program outlives the window); else no entry.
 void put_away_item(const Model& m, const Session& se, bool front, std::vector<Action>& out) {
     if (cannot_put_away(se).empty())
@@ -127,6 +159,8 @@ std::vector<Action> detail::menu_actions(const Model& m) {
         if (!m.closed.empty()) out.push_back(item("Bring back the tab just closed", chord(m, "ctrl+shift+R", "\u2303\u21e7R"), App::UndoClose{}));
         if (front && m.split()) out.push_back(item("Arrange panes\u2026", chord(m, "ctrl+shift+A", "\u2318\u21e7A"), App::ToggleArrange{}));
         out.push_back(rule());
+        open_items(m, out);
+        out_items(m, out);
         away_items(m, out);
         if (m.at(i).panes.empty()) put_away_item(m, m.at(i), front, out);
         Action close = item("Close tab", front ? chord(m, "ctrl+shift+W", "\u2318W") : "", App::CloseTab{TabIndex{i}});
@@ -154,8 +188,11 @@ std::vector<Action> detail::menu_actions(const Model& m) {
         out.push_back(rule());
     } else if (taken_elsewhere(m, se)) {   // another computer's window has it: have it back
         Action r = item("Take it back from the other computer", "\u23CE", App::TakeBack{se.sid});
-        r.section = "KEPT ON " + se.place;
+        r.section = se.place.empty() ? std::string{"OPEN ON ANOTHER COMPUTER"} : "KEPT ON " + se.place;
         out.push_back(std::move(r));
+        int n = 0;
+        m.each_session([&](const Session& s) { n += taken_elsewhere(m, s) ? 1 : 0; });
+        if (n > 1) out.push_back(item("Take all " + std::to_string(n) + " back", "", App::TakeBack{}));
         out.push_back(rule());
     } else if (se.remote && se.place.empty() && m.cfg.tabs_keep && m.cfg.ssh_keep_there && m.env.keeper &&
                m.ssh.not_there.contains(se.remote->alias) && m.ssh.not_there.at(se.remote->alias).find("not installed") != std::string::npos) {
@@ -207,6 +244,8 @@ std::vector<Action> detail::menu_actions(const Model& m) {
     out.push_back(rule());
     out.push_back(item("Hosts\u2026", chord(m, "ctrl+shift+H", "\u2303\u21e7H"), App::ToggleHosts{}));
     out.push_back(rule());
+    open_items(m, out);
+    out_items(m, out);
     away_items(m, out);
     put_away_item(m, se, true, out);
     Action close = split ? item("Close pane", chord(m, "ctrl+shift+W", "\u2318W"), App::ClosePane{se.sid})

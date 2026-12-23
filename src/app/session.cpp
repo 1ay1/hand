@@ -171,14 +171,21 @@ void App::settle_scroll(Model& m) {
     if (now == 0) se.new_below = 0;
 }
 
+namespace {
+/// An empty terminal for session `sid`, as the settings have it.
+auto new_term(const Model& m, SessionId sid, int cols, int rows) {
+    auto t = std::make_shared<Term>(std::max(cols, 2), std::max(rows, 1), m.palette, static_cast<int>(m.cfg.scrollback), m.env.entropy ^ sid.get());
+    t->set_bold_is_bright(m.cfg.bold_is_bright);
+    t->set_cell_pixels(static_cast<int>(std::lround(m.metrics.cell_w * m.dpi)), static_cast<int>(std::lround(m.metrics.cell_h * m.dpi)));
+    return t;
+}
+}  // namespace
+
 App::Session App::spawn_session(Model& m, const std::string& cwd) {
     Session se;
     se.sid = m.session_ids.next();
     se.opened_at = m.time;
-    se.term = std::make_shared<Term>(std::max(m.metrics.fit_cols, 2), std::max(m.metrics.fit_rows, 1), m.palette,
-                                     static_cast<int>(m.cfg.scrollback), m.env.entropy ^ se.sid.get());
-    se.term->set_bold_is_bright(m.cfg.bold_is_bright);
-    se.term->set_cell_pixels(static_cast<int>(std::lround(m.metrics.cell_w * m.dpi)), static_cast<int>(std::lround(m.metrics.cell_h * m.dpi)));
+    se.term = new_term(m, se.sid, m.metrics.fit_cols, m.metrics.fit_rows);
     if (m.cfg.demo) return se;
     // `-e CMD`: a bare program runs as is; a command line (arguments, pipes)
     // goes through this OS's command runner (sh -c; cmd /c on Windows), the
@@ -524,6 +531,8 @@ App::Cmd App::update(Model& m, PtyWaits w) {
 }
 
 App::Cmd App::update(Model& m, Exited e) {
+    // let go of for a window elsewhere: its reader stopping is no exit (TabGone says one)
+    if (const Session* lent = m.session(e.sid); e.sid != kNoSession && lent != nullptr && lent->lent) return {};
     // ssh's own failure (255: refused, timed out, the link died) on a tab hand
     // connected: keep it and its scrollback, reconnect on a schedule. A
     // logout (the remote shell's status) closes it like any shell.
@@ -737,6 +746,20 @@ App::Cmd App::update(Model& m, Spawned s) {
     if (!found) return s.pty ? Cmd::run(fx::pty_release, std::move(*s.pty)) : Cmd{};   // ...or gone: ended, not left in the keeper
     Session& se = *found;
     se.starting = false;
+    if (!s.refused.empty()) {   // asked back, not had: it is still on the other computer, and the card says so
+        se.lent = true;
+        se.input.clear();
+        m.toast.card = Toast{.title = "the tab did not come back", .body = s.refused + " \u00B7 enter tries again", .kind = Toast::Kind::warning};
+        ++m.toast.serial;
+        return {};
+    }
+    if (s.asked && s.pty) {   // its screen comes whole: onto a clean one, not below what was left here
+        se.term = new_term(m, se.sid, se.term->cols(), se.term->rows());
+        se.scroll_d = se.scroll_goal = 0.0f;
+        se.scroll_applied = 0;
+        se.new_below = 0;
+        se.grid_key = 0;
+    }
     if (!s.pty) {
         (void)se.term->feed("\x1b[31mhand: could not start a shell\x1b[0m\r\n", m.wall_ms);
         se.grid_key = 0;
@@ -822,10 +845,15 @@ App::Cmd App::update(Model& m, KeptTabs k) {
             (void)m.tabs.insert(m.active() + 1 + n, std::move(se));
             ++n;
         }
-        if (n == 0) return {};
+        m.ssh.connected[k.place] = link_clock(m);
+        if (n == 0) {
+            offer_open(m);   // none free: the ones a window there shows can still come
+            return {};
+        }
         fit(m);
         m.toast.card = Toast{.title = n == 1 ? "a tab on " + k.place + " is back" : std::to_string(n) + " tabs on " + k.place + " are back",
                              .body = "they kept running there", .kind = Toast::Kind::info};
+        offer_open(m);
         ++m.toast.serial;
         return {};
     }

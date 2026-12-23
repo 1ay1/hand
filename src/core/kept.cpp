@@ -121,13 +121,14 @@ std::optional<Link> greet(const Want& w, std::string* why) {
     return l;
 }
 
-std::optional<Taken> take(Link l, thp::TabId tab, int cols, int rows, std::uint64_t have, std::string* why) {
+std::optional<Taken> take(Link l, thp::TabId tab, int cols, int rows, std::uint64_t have, std::string* why, bool ask = false) {
     const auto fail = [&](std::string what) -> std::optional<Taken> {
         if (why != nullptr) *why = std::move(what);
         return std::nullopt;
     };
     thp::Attach a{.tab = tab, .cols = static_cast<std::uint16_t>(cols), .rows = static_cast<std::uint16_t>(rows),
                   .have = have, .formats = {std::string{kPack}}, .flags = thp::Attach::kHandoff};
+    if (ask && !send(l.conn, keep::ext::Take{.tab = static_cast<std::uint64_t>(tab)})) return fail("the keeper hung up");
     if (!send(l.conn, a)) return fail("the keeper hung up");
     Taken t;
     t.tab = static_cast<std::uint64_t>(tab);
@@ -216,7 +217,7 @@ std::optional<Taken> open(const PtySpec& spec, const Want& w, std::string* why) 
 std::optional<Taken> attach(std::uint64_t tab, int cols, int rows, std::uint64_t have, const Want& w, std::string* why) {
     auto l = greet(w, why);
     if (!l) return std::nullopt;
-    return take(std::move(*l), thp::TabId{tab}, cols, rows, have == kNothing ? thp::kNothing : have, why);
+    return take(std::move(*l), thp::TabId{tab}, cols, rows, have == kNothing ? thp::kNothing : have, why, w.ask);
 }
 
 std::vector<Row> list(const std::string& address, std::map<std::string, std::string>* layouts) {

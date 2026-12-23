@@ -116,6 +116,8 @@ App::Cmd App::update(Model& m, SelectTab st) {
 }
 
 App::Cmd App::update(Model& m, UndoClose) {
+    if (m.toast.card && m.toast.card->action == "bring here") return update(m, BringOpen{m.ssh.open_offer});   // the offer on screen says this key
+    if (m.toast.card && m.toast.card->action == "take them back") return update(m, TakeBack{});
     // whichever went last: a tab closed, or one put away
     if (!m.away.empty() && (m.closed.empty() || m.away.back().serial > m.closed.back().serial))
         return update(m, BringBack{m.away.back().serial});

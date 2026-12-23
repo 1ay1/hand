@@ -85,6 +85,8 @@ std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
     if (c.node == part_id("toasts", toast_part_action) && m.toast.card && !m.ssh.offer_install.empty() &&
         m.toast.card->action == "install on " + m.ssh.offer_install)
         return InstallHand{m.ssh.offer_install};
+    if (c.node == part_id("toasts", toast_part_action) && m.toast.card && m.toast.card->action == "bring here") return BringOpen{m.ssh.open_offer};
+    if (c.node == part_id("toasts", toast_part_action) && m.toast.card && m.toast.card->action == "take them back") return TakeBack{};
     if (c.node == part_id("toasts", 0) && m.toast.card) return ToastExpired{m.toast.serial};
     if (m.menu.open)   // the right-click menu: its entries (a rule or a tip is no entry)
         for (std::size_t i = 0, n = menu_actions(m).size(); i < n; ++i)

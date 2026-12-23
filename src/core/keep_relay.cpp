@@ -145,6 +145,7 @@ struct Place {
     bool reborn = false;           ///< its hello named a new instance: its `tabs` say which of ours it restored
     // THP §7.1
     bool pings = false;            ///< it answers ping
+    bool yields = false;           ///< it can be asked for a tab a window there has (ext::kYieldCap)
     bool ping_out = false;
     std::uint64_t ping_id = 0;
     Clock::time_point heard{}, ping_sent{};
@@ -217,9 +218,10 @@ struct SavedPlace {
     std::vector<std::uint64_t> ends;
     std::uint8_t pings = 0;
     std::uint32_t rtt_ms = 0, lost = 0;
+    std::uint8_t yields = 0;
     auto fields(this auto& s) {
         return std::tie(s.name, s.argv, s.state, s.detail, s.who, s.instance, s.pid, s.fd, s.err, s.unsent, s.pending, s.errtail,
-                        s.greeted, s.ever_up, s.tries, s.retry_ms, s.tabs, s.opens, s.next_req, s.ends, s.pings, s.rtt_ms, s.lost);
+                        s.greeted, s.ever_up, s.tries, s.retry_ms, s.tabs, s.opens, s.next_req, s.ends, s.pings, s.rtt_ms, s.lost, s.yields);
     }
 };
 struct SavedRelay {
@@ -480,6 +482,9 @@ struct Relay::Impl {
         t.attached = true;
         t.mine = true;
         t.at_attach = t.sent;
+        // a window has it: only the user asking gets here (want, a key), so
+        // that window is asked for it
+        if (t.far_shown && p.yields) p.send(ext::Take{.tab = t.remote});
         p.send(thp::Attach{.tab = TabId{t.remote}, .cols = t.cols, .rows = t.rows, .have = t.fresh || t.anew ? thp::kNothing : t.rat,
                            .formats = {std::string{kVt}}});
     }
@@ -564,6 +569,7 @@ struct Relay::Impl {
         p.detail.clear();
         p.tries = 0;
         p.pings = h.cap("ping").has_value();
+        p.yields = h.cap(ext::kYieldCap).has_value();
         if (p.pings) ping(p);   // the round trip, at once
         if (!p.ever_up) note("place " + p.name + ": up (" + p.who + ")");
         else note("place " + p.name + ": back");
@@ -734,6 +740,12 @@ struct Relay::Impl {
             t->far_shown = true;
             host.relay_changed();
             note("place " + p.name + ": tab " + std::to_string(t->remote) + " taken by another window there");
+        } else if (e.code == 3) {   // the window that has it did not let go: still there, not here
+            t->attached = false;
+            t->mine = false;
+            t->far_shown = true;
+            host.relay_changed();
+            note("place " + p.name + ": tab " + std::to_string(t->remote) + " not had: " + e.text.substr(0, 200));
         } else {
             note("place " + p.name + ": tab " + std::to_string(t->remote) + ": " + e.text.substr(0, 200));
         }
@@ -935,7 +947,11 @@ std::vector<ext::PlaceInfo> Relay::places() const {
                          .tabs = static_cast<std::uint32_t>(std::ranges::count_if(p.tabs, [](const RTab& t) { return !t.ended; })),
                          .who = p.who, .rtt_ms = p.up() ? p.rtt_ms : 0, .lost = p.lost};
         for (const RTab& t : p.tabs)
-            if (t.far_shown && !t.attached && !t.ended) i.elsewhere.push_back(static_cast<std::uint64_t>(t.local));
+            if (t.far_shown && !t.attached && !t.ended) {
+                i.elsewhere.push_back(static_cast<std::uint64_t>(t.local));
+                if (p.up() && p.yields)
+                    i.open.push_back(ext::OpenTab{.tab = static_cast<std::uint64_t>(t.local), .title = t.title, .cwd = t.cwd, .program = t.program});
+            }
         out.push_back(std::move(i));
     }
     return out;
@@ -1089,6 +1105,7 @@ std::string Relay::save(std::vector<std::intptr_t>& carry) const {
         sp.pings = p.pings;
         sp.rtt_ms = p.rtt_ms;
         sp.lost = p.lost;
+        sp.yields = p.yields;
         if (sp.fd >= 0) carry.push_back(sp.fd);
         if (sp.err >= 0) carry.push_back(sp.err);
         s.places.push_back(std::move(sp));
@@ -1151,6 +1168,7 @@ bool Relay::restore(std::string_view blob, std::string* why) {
         p.pings = sp.pings != 0;
         p.rtt_ms = sp.rtt_ms;
         p.lost = sp.lost;
+        p.yields = sp.yields != 0;
         p.heard = now;
         for (SavedRTab& st : sp.tabs) {
             RTab t;

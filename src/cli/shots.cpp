@@ -1618,16 +1618,30 @@ if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept") {   // the h
         }}});
         using S = hand::kept::PlaceNow::State;
         const bool taken = std::getenv("HAND_SHOT_TAKEN") != nullptr;   // instead: another computer's window has it
+        const bool lent = std::getenv("HAND_SHOT_LENT") != nullptr;     // instead: one of this machine's tabs, in a window elsewhere
+        const bool open = std::getenv("HAND_SHOT_OPEN") != nullptr;     // instead: just connected, and tabs are open in a window there
+        if (lent)
+            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
+                hand::Session& se = m.at(0);
+                se.place.clear();
+                se.remote.reset();
+                se.kept = se.lent = true;
+                se.kept_tab = 7;
+            }}});
+        if (open) rt.send(hand::App::Msg{hand::App::KeptTabs{.place = "gpu-box"}});
         if (taken)
             rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.at(0).kept_tab = 7; m.at(0).kept_address.clear(); }}});
-        rt.send(hand::App::Msg{hand::App::PlaceNews{{hand::kept::PlaceNow{.name = "gpu-box", .state = taken ? S::up : S::retrying,
-                                                                          .detail = taken ? "" : "Connection timed out during banner exchange",
-                                                                          .retry_in_ms = taken ? -1 : 8000, .tabs = 3,
-                                                                          .elsewhere = taken ? std::vector<std::uint64_t>{7} : std::vector<std::uint64_t>{}},
+        rt.send(hand::App::Msg{hand::App::PlaceNews{{hand::kept::PlaceNow{.name = "gpu-box", .state = taken || lent || open ? S::up : S::retrying,
+                                                                          .detail = taken || lent || open ? "" : "Connection timed out during banner exchange",
+                                                                          .retry_in_ms = taken || lent || open ? -1 : 8000, .tabs = 3,
+                                                                          .elsewhere = taken ? std::vector<std::uint64_t>{7} : open ? std::vector<std::uint64_t>{11, 12, 13} : std::vector<std::uint64_t>{},
+                                                                          .open = open ? std::vector<hand::kept::PlaceNow::Open>{{.tab = 11, .title = "xibe"}, {.tab = 12, .program = "nvim"}, {.tab = 13, .cwd = "/root/train"}}
+                                                                                       : std::vector<hand::kept::PlaceNow::Open>{}},
                                                     hand::kept::PlaceNow{.name = "prod-db", .state = S::up, .tabs = 2}}}});
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[taken](hand::App::Model& m) {
             m.cfg.motion = false;   // the card, landed
             if (taken) m.toast.card.reset();   // (the corner's word was for the hosts page in front)
+            if (std::getenv("HAND_SHOT_MENU")) m.menu = hand::MenuModel{.open = true, .kind = hand::MenuModel::Kind::pane, .sid = m.at(0).sid, .at = {420.0f, 120.0f}};
         }}});
         if (!std::getenv("HAND_SHOT_PAGE")) rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{0}}});
     } else {
