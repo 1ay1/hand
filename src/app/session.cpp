@@ -922,7 +922,7 @@ App::Cmd App::update(Model& m, Second) {
         if (se.pty && se.kept && se.term && se.bytes != se.kept_saved &&
             (quiet || se.bytes - se.kept_saved > (1u << 20))) {
             const std::uint64_t at = se.kept_origin + (se.bytes - se.kept_base);
-            cmds.push_back(Cmd::run(fx::pty_checkpoint, se.pty.share(), at, se.term->pack()));
+            cmds.push_back(Cmd::task(fx::pty_checkpoint_live, se.pty.share(), at, se.term->pack()));
             se.kept_saved = se.bytes;
         }
         se.activity.push_back(std::clamp(std::log1p(static_cast<float>(se.bytes - se.bytes_sampled)) / 9.0f, 0.0f, 1.0f));

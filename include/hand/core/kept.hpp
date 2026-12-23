@@ -137,6 +137,11 @@ void tee(int slot, std::string_view bytes);
 [[nodiscard]] std::uint64_t origin(int slot);
 void checkpoint(int slot, std::uint64_t at, std::string pack);
 void resize(int slot, int cols, int rows, int px_w, int px_h);
+/// Wait until the keeper has taken all that is queued for it. A checkpoint is
+/// megabytes, a socket holds a fraction of one: the rest, left for the next
+/// post, held up every size behind it (a tab stayed at its old width for
+/// minutes after the window grew). Off the UI thread and the world lane.
+void drain(int slot);
 void end(int slot);
 void claim(int slot);
 /// The program's exit code if the keeper has said, else -1.

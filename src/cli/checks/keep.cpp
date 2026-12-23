@@ -430,6 +430,25 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             ok(seen2.find("handed-1") != std::string::npos, "keep: ...its first bytes are what the last window read (the shared ring)");
             p.write("handed-2\r");
             ok(read_until(p, seen2, "handed-2"), "keep: ...and the same program answers it");
+            {   // a long history's checkpoint is many times what the socket holds: a size posted behind it still arrives
+                toe::term::Model long_one{toe::term::Config{}, toe::Extent{200, 50}};
+                std::string lines;
+                for (int i = 0; i < 40000; ++i) lines += "\x1b[3" + std::to_string(i % 8) + "mline " + std::to_string(i * 7919) + " of a long session's output, " + std::string(120, static_cast<char>('a' + i % 26)) + "\r\n";
+                (void)toe::term::feed_output(long_one, lines, 0);
+                std::string pack = toe::term::pack(long_one);
+                const std::size_t bytes = pack.size();
+                p.checkpoint(p.origin() + seen2.size(), std::move(pack));
+                p.resize(131, 41, 1310, 820);
+                p.drain();   // the checkpoint's task (fx::pty_checkpoint_live)
+                bool told = false;
+                const auto by = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                while (!told && std::chrono::steady_clock::now() < by) {
+                    for (const kept::Row& r : kept::list(addr3)) told = told || (r.id == id && r.cols == 131 && r.rows == 41);
+                    if (!told) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                ok(told && bytes > 600'000, "keep: a resize right behind a big checkpoint reaches the program once that is drained");
+                if (!told || bytes <= 600'000) std::printf("    (told: %d; a checkpoint of %zu bytes)\n", told, bytes);
+            }
             p.end();
         }   // closed, not detached: the program ends
         bool gone = false;

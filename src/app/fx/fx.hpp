@@ -46,6 +46,9 @@ void pty_claim(mayag::CoOwned<Pty> pty);
 /// The screen as of tab offset `at` (a toe pack) to the keeper, so a later
 /// window starts from it (tabs.keep). No-op for a pty of this window's own.
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack);
+/// ...while the window goes on: sent whole, nothing left queued in the way of
+/// a later resize. A Cmd::task.
+void pty_checkpoint_live(Sink out, mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack);
 /// The keeper's tabs no window shows, as KeptTabs (none running: empty). A Cmd::task.
 void kept_tabs(Sink out, std::string address, std::string place);
 /// The window's layout to the keeper (THP layout). A Cmd::run.

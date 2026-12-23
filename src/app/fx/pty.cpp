@@ -139,6 +139,10 @@ void pty_release(mayag::CoOwned<Pty> pty) { pty->end(); }   // closed, not detac
 void pty_let_go(mayag::CoOwned<Pty>) {}   // put away, not closed: the destructor detaches and the program stays in the keeper
 void pty_claim(mayag::CoOwned<Pty> pty) { pty->claim(); }
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) { pty->checkpoint(at, std::move(pack)); }
+void pty_checkpoint_live(Sink, mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) {
+    pty->checkpoint(at, std::move(pack));
+    pty->drain();
+}
 
 void kept_tabs(Sink out, std::string address, std::string place) {
     App::KeptTabs k{.place = place};

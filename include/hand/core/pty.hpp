@@ -109,6 +109,8 @@ class Pty {
     /// The screen as of offset `at` (a toe pack): what a later window
     /// starts from if the ring no longer reaches back that far.
     void checkpoint(std::uint64_t at, std::string pack) const;
+    /// Wait until the keeper has it (and what was posted behind it).
+    void drain() const;
     /// The tab is closed, not just this window: the program ends with this
     /// Pty instead of staying in the keeper.
     void end() const;

@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 namespace hand::kept {
@@ -56,7 +57,7 @@ bool send(ipc::Conn& c, const M& m) { return c.send_all(thp::encode(m)); }
 /// From the world lane (resize, checkpoint, claim): queue it and push what
 /// the socket takes NOW. Never a wait -- a keeper that is busy (or mid
 /// upgrade, or gone) must not freeze the window; what is queued goes with
-/// the next post, or with release().
+/// drain() (a checkpoint's task), the next post, or release().
 template <class M>
 void post(ipc::Conn& c, const M& m) {
     (void)c.flush();
@@ -367,6 +368,28 @@ void resize(int slot, int cols, int rows, int px_w, int px_h) {
                                 .px_w = static_cast<std::uint16_t>(px_w), .px_h = static_cast<std::uint16_t>(px_h)});
 }
 
+void drain(int slot) {
+    using namespace std::chrono_literals;
+    auto nap = 1ms;
+    std::size_t before = 0;
+    // it takes megabytes as fast as it reads them; one that takes nothing
+    // (busy, mid upgrade) is asked less often, and given up on in ~10 s
+    for (auto idle = 0ms; idle < 10s; std::this_thread::sleep_for(nap)) {
+        std::size_t left = 0;
+        {
+            std::lock_guard lk{g_mu};
+            Slot* s = slot_of(slot);
+            if (s == nullptr || !s->conn.flush()) return;
+            left = s->conn.queued();
+        }
+        if (left == 0) return;
+        const bool moved = left != before;
+        before = left;
+        nap = moved ? 1ms : std::min(nap * 2, 64ms);
+        idle = moved ? 0ms : idle + nap;
+    }
+}
+
 void end(int slot) {
     std::lock_guard lk{g_mu};
     if (Slot* s = slot_of(slot)) s->ending = true;
@@ -417,6 +440,9 @@ void Pty::tee(std::string_view bytes) const {
 std::uint64_t Pty::origin() const { return kept >= 0 ? kept::origin(kept) : 0; }
 void Pty::checkpoint(std::uint64_t at, std::string pack) const {
     if (kept >= 0) kept::checkpoint(kept, at, std::move(pack));
+}
+void Pty::drain() const {
+    if (kept >= 0) kept::drain(kept);
 }
 void Pty::end() const {
     if (kept >= 0) kept::end(kept);
