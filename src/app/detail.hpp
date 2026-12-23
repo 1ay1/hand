@@ -47,9 +47,12 @@ inline float mm_reserve(const Config& c) { return !c.minimap ? 0.0f : c.minimap_
 /// band kept clear for the corner buttons). The half-cell left over goes to
 /// the bottom first until the two gaps look even -- the band is not
 /// reserved twice, as band + padding + half the remainder.
+/// `full`: a full-screen program is on (the alternate screen). It has no
+/// marks and no minimap, so the room kept for them is shared evenly too: the
+/// same columns, dead centre (it never resizes on the way in or out).
 struct GridPlace { int cols = 2, rows = 1; float x = 0.0f, y = 0.0f; };
 inline GridPlace grid_place(const Config& c, mayag::Vec2 room, float cw, float ch, float dpi, int cols = 0, int rows = 0,
-                            float above = 0.0f) {
+                            float above = 0.0f, bool full = false) {
     const float pad = std::max(c.padding, 0.0f);
     const float left = pad + (c.shell_marks ? 10.0f : 0.0f), right = pad + mm_reserve(c);
     const float aw = std::max(room.x - left - right, 0.0f), ah = std::max(room.y - 2.0f * pad, 0.0f);
@@ -57,10 +60,12 @@ inline GridPlace grid_place(const Config& c, mayag::Vec2 room, float cw, float c
     g.cols = cols > 0 ? cols : std::max(2, static_cast<int>(aw / std::max(cw, 1.0f)));
     g.rows = rows > 0 ? rows : std::max(1, static_cast<int>(ah / std::max(ch, 1.0f)));
     const auto half = [&](float slack) { return std::round(std::max(slack, 0.0f) * 0.5f * dpi) / std::max(dpi, 0.5f); };
-    g.x = left + half(aw - static_cast<float>(g.cols) * cw);
+    g.x = full ? half(room.x - static_cast<float>(g.cols) * cw) : left + half(aw - static_cast<float>(g.cols) * cw);
     g.y = pad + half(ah - static_cast<float>(g.rows) * ch - std::max(above, 0.0f));
     return g;
 }
+/// A full-screen program is on this session's screen (vim, Emacs, htop).
+inline bool full_screen(const Session& se) { return se.term && se.term->alt_screen(); }
 /// The settings page's widest: past it, a centred column (sidebar + rows).
 /// Wide enough for the Theme page's picker beside its readouts and a
 /// 62-column sample terminal, without stretching a row's title from its control.

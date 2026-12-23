@@ -67,7 +67,8 @@ void App::fit(Model& m) {
     // resize it).
     const float strip = detail::mm_reserve(m.cfg);
     const float band = m.pane.origin.y < 0.5f ? detail::corner_band(m) : 0.0f;   // a pane at the top: the buttons' band is margin too
-    const detail::GridPlace gp = detail::grid_place(m.cfg, m.size, cw, ch, m.dpi, 0, 0, band);
+    const bool full = m.placed_full = detail::full_screen(m.tab());
+    const detail::GridPlace gp = detail::grid_place(m.cfg, m.size, cw, ch, m.dpi, 0, 0, band, full);
     const int cols = gp.cols;
     const bool first = m.origin_goal < 0.0f;
     m.origin_goal = gp.x;
@@ -78,11 +79,11 @@ void App::fit(Model& m) {
     // So the shown origin is kept, clamped into the space, while the size
     // moves, and eases to the centred goal in Tick (frames_wanted_by:
     // "recentre") -- smooth both while dragging and after.
-    const float left = pad + gutter;
+    const float left = full ? pad : pad + gutter;
     m.origin_goal_y = gp.y;
     if (first || !m.cfg.motion || !m.sized_once) { m.metrics.origin_x = m.origin_goal; m.metrics.origin_y = gp.y; }
     else {
-        m.metrics.origin_x = std::clamp(m.metrics.origin_x, left, std::max(left, m.size.x - strip - pad - static_cast<float>(cols) * cw));
+        m.metrics.origin_x = std::clamp(m.metrics.origin_x, left, std::max(left, m.size.x - (full ? 0.0f : strip) - pad - static_cast<float>(cols) * cw));
         m.metrics.origin_y = std::clamp(m.metrics.origin_y, pad, std::max(pad, m.size.y - pad - static_cast<float>(gp.rows) * ch));
     }
     const int rows = gp.rows;
@@ -555,6 +556,12 @@ App::Cmd App::update(Model& m, Msg msg, Time now) {
     const auto toast_before = m.toast.serial;
     auto cmd = step(m, std::move(msg));
     if (m.tab().sid != front) { m.blinks_idle = 0; m.blink_reset = true; }   // another tab in front: its cursor blinks again
+    // a full-screen program came or went (or a tab with one): the grid takes
+    // its place with the new screen, in the same frame -- never a slide
+    if (m.tab().term && detail::full_screen(m.tab()) != m.placed_full) {
+        m.origin_goal = -1.0f;
+        fit(m);
+    }
     // The blink timer, armed afresh whenever its phase restarts (a key, a
     // click, focus, output over an unlit cursor): the cursor then stays lit a
     // whole interval, as in kitty, instead of the next tick of a free-running

@@ -159,6 +159,7 @@ struct Config {
     bool  motion = true;            ///< fades and slides: cursor blink, panels, new lines       ///< a soft light under the cursor
     // window
     float padding = 8.0f;
+    bool  extend = true;            ///< a full-screen program's bars and panels run on through the padding to the edges
     float opacity = 0.68f;
     float blur = 28.0f;             ///< what shows through a translucent window, blurred, px (the compositor's)
     float sheen = 0.7f;             ///< glossy light: a soft glow from the top of the window, and a bright rim

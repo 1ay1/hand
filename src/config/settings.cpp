@@ -171,6 +171,8 @@ const std::vector<Row>& rows() {
 
         {"window", "padding", "space around the grid", Kind::number, 0, 40, 1, 0, "px", 1, none,
          GET(c.padding), SET(c.padding = v)},
+        {"window", "extend", "a full-screen program's bars and panels run on through the padding to the window's edges", Kind::toggle, 0, 1, 1, 0, "", 1, none,
+         GET(c.extend), SET(c.extend = v > 0.5f)},
         {"window", "roundness", "every corner: panels, menus, tabs, controls, the window's own (0 = square)", Kind::number, 0, 2.5f, 0.05f, 2, "\u00D7", 1, none,
          GET(c.roundness), SET(c.roundness = v)},
         {"window", "look", "one choice for the glass below: solid; glass (translucent, blurred, a glossy light); frosted (heavily blurred, nearly solid); clear (see-through) -- then tune any of them", Kind::choice, 0, 4, 1, 0, "", 1,

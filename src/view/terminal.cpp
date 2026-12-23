@@ -95,6 +95,81 @@ TermTheme term_theme(const Model& m, const Session& se) {
 /// The paper the window clear shows isn't this session's: the view paints its own.
 bool own_paper(const Model& m, const Session& se, const TermTheme& th) { return se.term && th.bg != m.palette.bg; }
 
+/// A full-screen program's surfaces, run on from the grid's edge cells to the
+/// edges of its room (window.extend; Ghostty's window-padding-color). A grid
+/// is whole cells, so up to a cell is left over each way, and a menu bar or a
+/// status line that stopped at the last cell showed it as a frame of paper
+/// whose width changed with every size of the window.
+///   left, right  the row's surface at that edge: its first run of 3+ cells.
+///                A shorter one on the edge (a scrollbar, a cursor drawn as a
+///                cell) is a thing ON the surface: looked past, not smeared.
+///   top, bottom  the first / last row, when it is coloured from end to end
+///                (a bar, a panel) -- not a highlighted word on it.
+/// Drawn under the grid, in the margins only; the default paper is left be.
+std::vector<Node> edge_bleed(const Model& m, const Session& se, const TermGrid& g, const TermTheme& th, Vec2 room, float ox, float oy) {
+    std::vector<Node> out;
+    const int rows = std::min(g.rows, static_cast<int>(g.lines.size()));
+    if (!m.cfg.extend || !full_screen(se) || rows <= 0 || g.cols <= 0) return out;
+    const float cw = m.metrics.cell_w, ch = m.metrics.cell_h, dpr = std::max(m.dpi, 0.5f);
+    ox = std::round(ox * dpr) / dpr;   // where terminal_view snaps them
+    oy = std::round(oy * dpr) / dpr;
+    const float right = ox + static_cast<float>(g.cols) * cw, bottom = oy + static_cast<float>(rows) * ch;
+    const auto rect = [&](float x0, float y0, float x1, float y1, std::uint32_t col) {
+        if (x1 > x0 && y1 > y0) out.push_back((box() | size(x1 - x0, y1 - y0) | bg(rgb(col)) | absolute(x0, y0)).build());
+    };
+    using Colour = std::optional<std::uint32_t>;
+    const auto at = [&](int r, int c) -> Colour {   // the cell's own ground; none: the default paper
+        const auto& cells = g.lines[static_cast<std::size_t>(r)].cells;
+        if (c >= static_cast<int>(cells.size())) return {};
+        const TermCell& cell = cells[static_cast<std::size_t>(c)];
+        if ((cell.flags & term_attr::inverse) != 0) return cell.default_fg ? th.fg : cell.fg;
+        return cell.default_bg ? Colour{} : Colour{cell.bg};
+    };
+    constexpr int kSurface = 3;
+    const auto surface = [&](int r, bool from_left) -> Colour {
+        const auto cell = [&](int k) { return at(r, from_left ? k : g.cols - 1 - k); };
+        for (int k = 0; k < std::min(kSurface, g.cols);) {
+            const Colour c = cell(k);
+            if (!c) return {};
+            int n = 1;
+            while (n < kSurface && k + n < g.cols && cell(k + n) == c) ++n;
+            if (n >= kSurface) return c;
+            k += n;
+        }
+        return {};
+    };
+    const auto whole = [&](int r) {
+        for (int c = 0; c < g.cols; ++c) if (!at(r, c)) return false;
+        return true;
+    };
+    const bool up = whole(0), down = whole(rows - 1);
+    for (const bool left : {true, false})
+        for (int r = 0; r < rows;) {   // equal neighbours are one box: no seams, few nodes
+            const Colour c = surface(r, left);
+            int e = r + 1;
+            while (e < rows && surface(e, left) == c) ++e;
+            if (c) {
+                const float y0 = r == 0 && up ? 0.0f : oy + static_cast<float>(r) * ch;
+                const float y1 = e == rows && down ? room.y : oy + static_cast<float>(e) * ch;
+                if (left) rect(0.0f, y0, ox, y1, *c);
+                else rect(right, y0, room.x, y1, *c);
+            }
+            r = e;
+        }
+    const auto across = [&](int r, float y0, float y1) {
+        for (int c = 0; c < g.cols;) {
+            const Colour k = at(r, c);
+            int e = c + 1;
+            while (e < g.cols && at(r, e) == k) ++e;
+            if (k) rect(ox + static_cast<float>(c) * cw, y0, ox + static_cast<float>(e) * cw, y1, *k);
+            c = e;
+        }
+    };
+    if (up) across(0, 0.0f, oy);
+    if (down) across(rows - 1, bottom, room.y);
+    return out;
+}
+
 
 /// The cursor's blink as an opacity: hard (on/off), fade, or a slow breath.
 float cursor_alpha(const Model& m) {
@@ -371,6 +446,9 @@ Node terminal(const Ctx& c, const Model& m) {
                      : se.term->pointer_shape() ? *se.term->pointer_shape()
                      : se.term->mouse_reporting() && !se.term->mouse_passive() ? mayag::CursorShape::arrow : mayag::CursorShape::text;
     std::vector<Node> layers;
+    const TermTheme th = term_theme(m, se);
+    std::vector<Node> bleed;
+    if (!above) bleed = edge_bleed(m, se, grid, th, m.size, m.metrics.origin_x, m.metrics.origin_y);
     // Inline pictures (kitty graphics, sixel, iTerm2), where toe says each
     // lands, in device pixels: under the cell backgrounds (kitty z <
     // INT32_MIN/2), between them and the text (z < 0), or over the text.
@@ -404,10 +482,16 @@ Node terminal(const Ctx& c, const Model& m) {
     const auto pictures = [&](std::vector<Node>&& v) {   // clipped to the terminal: a picture scrolling off stays in it
         if (!v.empty()) layers.push_back((z(std::move(v)) | size(m.size.x, m.size.y) | clip).build());
     };
+    float paper = own_paper(m, se, th) ? 1.0f : o.opacity;   // a program's own paper (OSC 11, ?5): drawn, solid
+    if (!bleed.empty()) {   // under the grid -- and over the program's own paper, which then goes first
+        if (own_paper(m, se, th)) {
+            layers.push_back((box() | size(m.size.x, m.size.y) | bg(rgb(th.bg))).build());
+            paper = o.opacity;
+        }
+        layers.push_back(shake((z(std::move(bleed)) | size(m.size.x, m.size.y) | clip).build()));
+    }
     pictures(std::move(pics[0]));
     const bool split = !pics[1].empty();
-    const TermTheme th = term_theme(m, se);
-    const float paper = own_paper(m, se, th) ? 1.0f : o.opacity;   // a program's own paper (OSC 11, ?5): drawn, solid
     if (split) {   // the grid in two: its backgrounds, those pictures, then its text
         TermViewOptions ob = o;
         ob.layer = TermViewOptions::Layer::backgrounds;
@@ -438,7 +522,7 @@ static Node other_pane(const Ctx& c, const Model& m, const Session& se, Vec2 roo
     const TermGrid& grid = snapshot(m, se, false);
     // placed in its room by the same rule fit() places the focused pane by
     const GridPlace gp = grid_place(cfg, room, m.metrics.cell_w, m.metrics.cell_h, m.dpi,
-                                    se.term ? se.term->cols() : 2, se.term ? se.term->rows() : 1, above);
+                                    se.term ? se.term->cols() : 2, se.term ? se.term->rows() : 1, above, full_screen(se));
     TermViewOptions o{.font_size = m.font_size, .line_height = cfg.line_height, .cell_width = cfg.cell_width, .padding = cfg.padding,
                       .origin_x = gp.x, .origin_y = gp.y, .focused = false, .cursor_on = true, .dim_unfocused = 0.0f,
                       .marks = cfg.shell_marks, .opacity = 0.0f, .family = family_of(cfg)};
@@ -446,8 +530,14 @@ static Node other_pane(const Ctx& c, const Model& m, const Session& se, Vec2 roo
     o.text_blink_on = m.text_blink_on;
     if (m.fonts) o.font_key = m.fonts->generation();
     const TermTheme th = term_theme(m, se);
-    if (own_paper(m, se, th)) o.opacity = 1.0f;
-    return (node(terminal_view(c, "pane." + std::to_string(se.sid.get()), grid, th, o)) | size(room.x, room.y)).build();
+    const bool own = own_paper(m, se, th);
+    std::vector<Node> bleed = edge_bleed(m, se, grid, th, room, gp.x, gp.y);
+    if (own && bleed.empty()) o.opacity = 1.0f;
+    Node pane = (node(terminal_view(c, "pane." + std::to_string(se.sid.get()), grid, th, o)) | size(room.x, room.y)).build();
+    if (bleed.empty()) return pane;
+    if (own) bleed.insert(bleed.begin(), (box() | size(room.x, room.y) | bg(rgb(th.bg))).build());
+    bleed.push_back(std::move(pane));
+    return (z(std::move(bleed)) | size(room.x, room.y) | clip).build();
 }
 
 namespace {

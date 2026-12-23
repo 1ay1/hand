@@ -190,6 +190,40 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
         ok(bold_red == bright_red && plain_red > 0, "...and draws bold in the 8 ANSI colours as their bright twins (31 as 91)");
         rt.send(hand::App::Msg{hand::App::Output{std::string{"\x1b[?25h"}}});
     }
+    {   // window.extend: a full-screen program's bars reach the edges, its margins are even
+        const auto cfg0 = rt.model().cfg;
+        const auto out = [&](std::string s) { rt.send(hand::App::Msg{hand::App::Output{std::move(s)}}); };
+        const auto& mm = rt.model();
+        const int cols0 = mm.metrics.fit_cols, rows0 = mm.metrics.fit_rows;
+        const std::string last = std::to_string(rows0);
+        const std::string bars = "\x1b[?25l\x1b[2J\x1b[1;1H\x1b[48;2;200;10;10m\x1b[K\x1b[0m\x1b[" + last + ";1H\x1b[48;2;10;10;200m\x1b[K\x1b[0m"
+                                 "\x1b[3;1H\x1b[48;2;10;200;10m \x1b[0m";   // and one lone cell on the left edge
+        const float s = rt.window().dpi_scale();
+        const auto rgb_at = [&](float x, float y) {   // logical px in the terminal area
+            const auto p = px_at(x * s, (y + hand::detail::term_top(mm)) * s);
+            return std::array<int, 3>{p[0], p[1], p[2]};
+        };
+        const std::array<int, 3> red{200, 10, 10}, blue{10, 10, 200};
+        const auto row_mid = [&](int r) { return mm.metrics.origin_y + (static_cast<float>(r) + 0.5f) * mm.metrics.cell_h; };
+        out(bars);
+        const auto shell = rgb_at(1.0f, row_mid(0));
+        ok(shell != red, "on the shell's screen colours stay in their cells");
+        out("\x1b[?1049h" + bars);
+        const float l = mm.metrics.origin_x, r = mm.size.x - (l + static_cast<float>(cols0) * mm.metrics.cell_w);
+        ok(mm.metrics.fit_cols == cols0 && mm.metrics.fit_rows == rows0 && std::fabs(l - r) <= 1.0f / s + 1e-3f,
+           "a full-screen program sits dead centre, at the size the shell had");
+        const float w = mm.size.x, h = mm.size.y;
+        ok(rgb_at(1.0f, row_mid(0)) == red && rgb_at(w - 2.0f, row_mid(0)) == red && rgb_at(w * 0.5f, mm.metrics.origin_y - 1.5f) == red &&
+               rgb_at(1.0f, row_mid(rows0 - 1)) == blue && rgb_at(w - 2.0f, row_mid(rows0 - 1)) == blue &&
+               rgb_at(w * 0.5f, mm.metrics.origin_y + static_cast<float>(rows0) * mm.metrics.cell_h + 1.0f) == blue && h > 0.0f,
+           "window.extend: its top and bottom bars run on to every edge");
+        ok(rgb_at(1.0f, row_mid(2)) == rgb_at(1.0f, row_mid(4)), "...a lone coloured cell on the edge does not");
+        rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.cfg.extend = false; }}});
+        ok(rgb_at(1.0f, row_mid(0)) != red, "...and off, the padding is paper");
+        out("\x1b[?1049l\x1b[2J\x1b[H\x1b[?25h");
+        ok(!mm.placed_full && mm.metrics.origin_x != l, "back at the shell the mark gutter returns");
+        rt.send(hand::App::Msg{E{[cfg0](hand::App::Model& m) { m.cfg = cfg0; }}});
+    }
 }
 
 }  // namespace hand::cli::checks

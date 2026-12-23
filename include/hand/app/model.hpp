@@ -109,6 +109,7 @@ struct Model {
     mayag::Vec2             size{800, 500};       ///< the focused pane (the whole terminal area when the tab is not split)
     mayag::Vec2             area{800, 500};       ///< the terminal area: the window below the tab strip, every pane of the tab
     mayag::Rect             pane{0, 0, 800, 500}; ///< where the focused pane sits in `area` (its size is `size`)
+    bool                    placed_full = false;  ///< the grid was last placed for a full-screen program (fit: centred, no gutter)
     /// A divider between panes being dragged: which split (child indices from
     /// the root), its ratio at the press, and the room it divides (px).
     struct PaneDrag { std::vector<int> path; float ratio0 = 0.5f; float span = 1.0f; bool across = true; };
