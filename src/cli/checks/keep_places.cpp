@@ -612,8 +612,13 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)until(step, {&a, &b}, [&] { return has_opened(a, 1); }, 5000);
         const thp::TabId ta = opened(a, 1);
         a.send(thp::Attach{.tab = ta, .cols = 80, .rows = 24, .formats = {"vt"}});
-        const bool listed = until(step, {&a, &b}, [&] { return !b.tabs_at("dev5").empty(); }, 5000);
-        ok(up && ta != thp::TabId::none && listed && b.tabs_at("dev5").front().state == thp::TabInfo::State::shown,
+        // listed as it opens, shown once dev has the attach: two messages,
+        // and a busy machine lets the other keeper see the first alone
+        const bool listed = until(step, {&a, &b}, [&] {
+            const auto tabs = b.tabs_at("dev5");
+            return !tabs.empty() && tabs.front().state == thp::TabInfo::State::shown;
+        }, 5000);
+        ok(up && ta != thp::TabId::none && listed,
            "keep/places: two machines reach dev: the other lists a tab opened on one, as shown (not free to take)");
         bool all = up && ta != thp::TabId::none;
         for (int i = 0; i < 6 && all; ++i) {   // the other machine's relay is up all along: the keys and echoes go on
