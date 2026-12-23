@@ -2,7 +2,8 @@
 """tools/bench/mac.py -- what hand costs on macOS: CPU, instructions, wakeups
 and memory in a real window. (tools/bench/start.py is the Linux one.)
 
-    tools/bench/mac.py BINARY [BINARY...]        (RUNS=3, SECONDS=2.5, CONFIG=a hand.vibe to run with)
+    tools/bench/mac.py BINARY [BINARY...]        (RUNS=3, SECONDS=2.5, CONFIG=a hand.vibe to run with,
+                                                  EACH=1 to print every run)
 
 Give two builds to compare them; their runs alternate, so a busy machine
 weighs on both alike. Per run a window opens for a few seconds, with its own
@@ -212,11 +213,17 @@ def main():
             for _ in range(RUNS):
                 for b in binaries:
                     got[b].append(one(b, load, tmp))
+                    if os.environ.get("EACH"):   # every run, not the medians alone: is one of them odd?
+                        r = got[b][-1]
+                        print(f"  {load:7} {r['minstr']:7.1f} Minstr/s  frames {r['frames']:5.1f}/s  each {r['each']:5.2f}  "
+                              f"cpu {r['cpu']:6.1f}  wakeups {r['wakeups']:4.0f}  {b}", flush=True)
             for b in binaries:
                 m = {k: statistics.median(r[k] for r in got[b]) for k in got[b][0]}
+                blank = sum(r["frames"] < 5 for r in got[b]) if load != "rest" else 0
                 print(f"{load:7} shell {m['shell']:5.0f} ms  cpu {m['cpu']:6.1f} ms/s  {m['minstr']:7.1f} Minstr/s  "
                       f"frames {m['frames']:5.1f}/s  each {m['each']:5.2f} Minstr  "
-                      f"wakeups {m['wakeups']:5.0f}/s  memory {m['memory']:5.0f} MiB  gpu {m['gpu']:5.0f} mW  {b}", flush=True)
+                      f"wakeups {m['wakeups']:5.0f}/s  memory {m['memory']:5.0f} MiB  gpu {m['gpu']:5.0f} mW  {b}"
+                      + (f"  ({blank} of {RUNS} runs drew nothing: covered, or no focus and so no blink)" if blank else ""), flush=True)
 
 
 main()

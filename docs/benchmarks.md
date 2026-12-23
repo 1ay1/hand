@@ -125,11 +125,20 @@ tools/bench/mac.py old/hand build-rel/hand
   same values, and a new line re-reads the row it changed, not the screen.
   The self-test compares the map with one made from nothing, 6,000 random
   steps.
-- **Scrolling hashes no tiles (macOS).** To redraw only what changed, every
+- **Scrolling hardly hashes tiles (macOS).** To redraw only what changed, every
   64-pixel tile was hashed on every frame, and a scroll changes them all: it
   was about a quarter of a scrolling frame's CPU. What differs between two
   frames' lists already bounds the change; hashing is tried now and then,
   and less often while it adds nothing.
+
+  This, the minimap and the glass window's changes together halve what a
+  frame costs the CPU. Instructions per frame, every thread, in the window
+  above (`tools/bench/mac.py`, medians of 3):
+
+  | | 0.5.1 | now |
+  |---|---|---|
+  | one cell changing 60 times a second | 6.7 M | 3.1 M |
+  | scrolling, 60 lines a second | 15.2 M | 7.5 M |
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme
