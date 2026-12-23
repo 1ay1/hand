@@ -17,6 +17,7 @@
 #include <mayag/widget/ssh.hpp>
 #include <mayag/widget/terminal_view.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace hand::view {
@@ -105,19 +106,30 @@ bool own_paper(const Model& m, const Session& se, const TermTheme& th) { return 
 ///   left, right  the row's surface at that edge: its first run of 3+ cells.
 ///                A shorter one on the edge (a scrollbar, a cursor drawn as a
 ///                cell) is a thing ON the surface: looked past, not smeared.
-///   top, bottom  the first / last row, when it is coloured from end to end
-///                (a bar, a panel) -- not a highlighted word on it.
-/// Drawn under the grid, in the margins only; the default paper is left be.
-std::vector<Node> edge_bleed(const Model& m, const Session& se, const TermGrid& g, const TermTheme& th, Vec2 room, float ox, float oy) {
-    std::vector<Node> out;
+///   top, bottom  the first / last row, when it is coloured from end to end:
+///                  a BAR (a menu, a status line: neither the page's colour
+///                  nor its neighbour's) as it is, segment by segment, its
+///                  text centred in the bar the padding made taller;
+///                  a row of the page: the page's colour. A highlighted word
+///                  on it stays in its cells. (Emacs asks for the terminal's
+///                  background and paints every cell in it, so "coloured"
+///                  alone does not tell its echo area from a bar.)
+/// Drawn under the grid; the default paper is left be.
+struct EdgeBleed {
+    std::vector<Node> under;
+    float first_dy = 0.0f, last_dy = 0.0f;   ///< TermViewOptions::first_row_dy, last_row_dy
+};
+EdgeBleed edge_bleed(const Model& m, const Session& se, const TermGrid& g, const TermTheme& th, Vec2 room, float ox, float oy) {
+    EdgeBleed out;
     const int rows = std::min(g.rows, static_cast<int>(g.lines.size()));
     if (!m.cfg.extend || !full_screen(se) || rows <= 0 || g.cols <= 0) return out;
     const float cw = m.metrics.cell_w, ch = m.metrics.cell_h, dpr = std::max(m.dpi, 0.5f);
-    ox = std::round(ox * dpr) / dpr;   // where terminal_view snaps them
-    oy = std::round(oy * dpr) / dpr;
+    const auto snap = [&](float v) { return std::round(v * dpr) / dpr; };
+    ox = snap(ox);   // where terminal_view snaps them
+    oy = snap(oy);
     const float right = ox + static_cast<float>(g.cols) * cw, bottom = oy + static_cast<float>(rows) * ch;
     const auto rect = [&](float x0, float y0, float x1, float y1, std::uint32_t col) {
-        if (x1 > x0 && y1 > y0) out.push_back((box() | size(x1 - x0, y1 - y0) | bg(rgb(col)) | absolute(x0, y0)).build());
+        if (x1 > x0 && y1 > y0) out.under.push_back((box() | size(x1 - x0, y1 - y0) | bg(rgb(col)) | absolute(x0, y0)).build());
     };
     using Colour = std::optional<std::uint32_t>;
     const auto at = [&](int r, int c) -> Colour {   // the cell's own ground; none: the default paper
@@ -140,38 +152,80 @@ std::vector<Node> edge_bleed(const Model& m, const Session& se, const TermGrid& 
         }
         return {};
     };
-    const auto whole = [&](int r) {
-        for (int c = 0; c < g.cols; ++c) if (!at(r, c)) return false;
-        return true;
+    std::vector<Colour> side[2];   // left, right: each row's surface
+    for (int r = 0; r < rows; ++r) { side[0].push_back(surface(r, true)); side[1].push_back(surface(r, false)); }
+    // the page: the surface most rows have at their edges
+    Colour page;
+    {
+        std::vector<std::pair<Colour, int>> votes;
+        for (const auto& s : side)
+            for (const Colour& c : s) {
+                const auto it = std::find_if(votes.begin(), votes.end(), [&](const auto& v) { return v.first == c; });
+                if (it == votes.end()) votes.push_back({c, 1}); else ++it->second;
+            }
+        page = std::max_element(votes.begin(), votes.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+    }
+    struct Edge { bool whole = true, bar = false; };
+    const auto edge = [&](int r, int next) {
+        Edge e;
+        int as_page = 0, as_next = 0;
+        for (int c = 0; c < g.cols; ++c) {
+            const Colour k = at(r, c);
+            if (!k) { e.whole = false; return e; }
+            as_page += k == page ? 1 : 0;
+            as_next += rows > 1 && k == at(next, c) ? 1 : 0;
+        }
+        e.bar = as_page * 2 < g.cols && as_next * 2 < g.cols;
+        return e;
     };
-    const bool up = whole(0), down = whole(rows - 1);
-    for (const bool left : {true, false})
+    const int last = rows - 1;
+    const Edge up = edge(0, 1), down = edge(last, last - 1);
+    for (const bool left : {true, false}) {
+        const auto& s = side[left ? 0 : 1];
         for (int r = 0; r < rows;) {   // equal neighbours are one box: no seams, few nodes
-            const Colour c = surface(r, left);
+            const Colour c = s[static_cast<std::size_t>(r)];
             int e = r + 1;
-            while (e < rows && surface(e, left) == c) ++e;
+            while (e < rows && s[static_cast<std::size_t>(e)] == c) ++e;
             if (c) {
-                const float y0 = r == 0 && up ? 0.0f : oy + static_cast<float>(r) * ch;
-                const float y1 = e == rows && down ? room.y : oy + static_cast<float>(e) * ch;
+                const float y0 = r == 0 && up.whole ? 0.0f : oy + static_cast<float>(r) * ch;
+                const float y1 = e == rows && down.whole ? room.y : oy + static_cast<float>(e) * ch;
                 if (left) rect(0.0f, y0, ox, y1, *c);
                 else rect(right, y0, room.x, y1, *c);
             }
             r = e;
         }
-    const auto across = [&](int r, float y0, float y1) {
-        for (int c = 0; c < g.cols;) {
+    }
+    const auto across = [&](int r, int next, bool bar, float y0, float y1) {
+        const auto ground = [&](int c) -> Colour {
             const Colour k = at(r, c);
+            return bar || !page || k == page || (rows > 1 && k == at(next, c)) ? k : page;   // else: a word on the page
+        };
+        for (int c = 0; c < g.cols;) {
+            const Colour k = ground(c);
             int e = c + 1;
-            while (e < g.cols && at(r, e) == k) ++e;
+            while (e < g.cols && ground(e) == k) ++e;
             if (k) rect(ox + static_cast<float>(c) * cw, y0, ox + static_cast<float>(e) * cw, y1, *k);
             c = e;
         }
     };
-    if (up) across(0, 0.0f, oy);
-    if (down) across(rows - 1, bottom, room.y);
+    // a bar's text moves to its middle, unless something is drawn over the row where its cells are
+    const auto free = [&](int r) {
+        if (g.cursor_visible && g.cursor_row == r) return false;
+        for (const auto& s : g.selection) if (s.row == r) return false;
+        for (const auto& s : g.matches) if (s.row == r) return false;
+        for (const auto& h : g.hints) if (h.at.row == r) return false;
+        return rows > 1;
+    };
+    if (up.whole) {
+        if (up.bar && free(0)) out.first_dy = -snap(oy * 0.5f);
+        across(0, 1, up.bar, 0.0f, out.first_dy != 0.0f ? oy + ch : oy);
+    }
+    if (down.whole) {
+        if (down.bar && free(last)) out.last_dy = snap((room.y - bottom) * 0.5f);
+        across(last, last - 1, down.bar, out.last_dy != 0.0f ? bottom - ch : bottom, room.y);
+    }
     return out;
 }
-
 
 /// The cursor's blink as an opacity: hard (on/off), fade, or a slow breath.
 float cursor_alpha(const Model& m) {
@@ -438,7 +492,7 @@ Node terminal(const Ctx& c, const Model& m) {
     const float frac = draw_frac(m);
     const bool above = frac > 0.001f;
     const TermGrid& grid = snapshot(m, se, above);
-    const TermViewOptions o = term_options(m, frac, above);
+    TermViewOptions o = term_options(m, frac, above);
     const TermBox b = box_of(m, o);
     // The pointer, as kitty decides it: hand's own gestures first (a
     // selection being dragged: the I-beam; a link under it: the hand), then
@@ -452,7 +506,13 @@ Node terminal(const Ctx& c, const Model& m) {
     std::vector<Node> layers;
     const TermTheme th = term_theme(m, se);
     std::vector<Node> bleed;
-    if (!above) bleed = edge_bleed(m, se, grid, th, m.size, m.metrics.origin_x, m.metrics.origin_y);
+    const TermViewOptions plain = o;   // the history's own views have no bars
+    if (!above) {
+        EdgeBleed e = edge_bleed(m, se, grid, th, m.size, m.metrics.origin_x, m.metrics.origin_y);
+        bleed = std::move(e.under);
+        o.first_row_dy = e.first_dy;
+        o.last_row_dy = e.last_dy;
+    }
     // Inline pictures (kitty graphics, sixel, iTerm2), where toe says each
     // lands, in device pixels: under the cell backgrounds (kitty z <
     // INT32_MIN/2), between them and the text (z < 0), or over the text.
@@ -511,10 +571,10 @@ Node terminal(const Ctx& c, const Model& m) {
     cursor_motion(layers, m);
     remote(layers, c, m, b);
     std::vector<Node> history_layers;
-    const float tail_h = history(history_layers, c, m, b, o);
+    const float tail_h = history(history_layers, c, m, b, plain);
     selection(layers, c, m, b, above, tail_h);
     push_all(layers, std::move(history_layers));
-    minimap(layers, c, m, b, o);
+    minimap(layers, c, m, b, plain);
     return (z(std::move(layers)) | size(m.size.x, m.size.y)).build();
 }
 
@@ -535,7 +595,10 @@ static Node other_pane(const Ctx& c, const Model& m, const Session& se, Vec2 roo
     if (m.fonts) o.font_key = m.fonts->generation();
     const TermTheme th = term_theme(m, se);
     const bool own = own_paper(m, se, th);
-    std::vector<Node> bleed = edge_bleed(m, se, grid, th, room, gp.x, gp.y);
+    EdgeBleed edges = edge_bleed(m, se, grid, th, room, gp.x, gp.y);
+    std::vector<Node> bleed = std::move(edges.under);
+    o.first_row_dy = edges.first_dy;
+    o.last_row_dy = edges.last_dy;
     if (own && bleed.empty()) o.opacity = 1.0f;
     Node pane = (node(terminal_view(c, "pane." + std::to_string(se.sid.get()), grid, th, o)) | size(room.x, room.y)).build();
     if (bleed.empty()) return pane;

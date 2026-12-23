@@ -57,7 +57,6 @@ void App::fit(Model& m) {
     const mayag::dsl::TermCellMetrics cm = detail::cell_metrics(m, m.font_size);
     const float cw = cm.cell_w, ch = cm.cell_h;
     const float pad = std::max(m.cfg.padding, 0.0f);
-    const float gutter = m.cfg.shell_marks ? 10.0f : 0.0f;   // terminal_view's mark margin
     m.metrics.cell_w = cw;
     m.metrics.cell_h = ch;
     // Where the grid goes: detail::grid_place, the one rule every pane shares
@@ -65,7 +64,7 @@ void App::fit(Model& m) {
     // twice). The minimap's resting strip is its own (the configured
     // minimap, not whether it shows: entering a full-screen program must not
     // resize it).
-    const float strip = detail::mm_reserve(m.cfg);
+    const detail::GridSides sides = detail::grid_sides(m.cfg);
     const float band = m.pane.origin.y < 0.5f ? detail::corner_band(m) : 0.0f;   // a pane at the top: the buttons' band is margin too
     const bool full = m.placed_full = detail::full_screen(m.tab());
     const detail::GridPlace gp = detail::grid_place(m.cfg, m.size, cw, ch, m.dpi, 0, 0, band, full);
@@ -79,11 +78,11 @@ void App::fit(Model& m) {
     // So the shown origin is kept, clamped into the space, while the size
     // moves, and eases to the centred goal in Tick (frames_wanted_by:
     // "recentre") -- smooth both while dragging and after.
-    const float left = full ? pad : pad + gutter;
+    const float left = full ? pad : sides.left, right = full ? pad : sides.right;
     m.origin_goal_y = gp.y;
     if (first || !m.cfg.motion || !m.sized_once) { m.metrics.origin_x = m.origin_goal; m.metrics.origin_y = gp.y; }
     else {
-        m.metrics.origin_x = std::clamp(m.metrics.origin_x, left, std::max(left, m.size.x - (full ? 0.0f : strip) - pad - static_cast<float>(cols) * cw));
+        m.metrics.origin_x = std::clamp(m.metrics.origin_x, left, std::max(left, m.size.x - right - static_cast<float>(cols) * cw));
         m.metrics.origin_y = std::clamp(m.metrics.origin_y, pad, std::max(pad, m.size.y - pad - static_cast<float>(gp.rows) * ch));
     }
     const int rows = gp.rows;

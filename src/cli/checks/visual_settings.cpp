@@ -221,8 +221,39 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
         rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.cfg.extend = false; }}});
         ok(rgb_at(1.0f, row_mid(0)) != red, "...and off, the padding is paper");
         out("\x1b[?1049l\x1b[2J\x1b[H\x1b[?25h");
-        ok(!mm.placed_full && mm.metrics.origin_x != l, "back at the shell the mark gutter returns");
-        rt.send(hand::App::Msg{E{[cfg0](hand::App::Model& m) { m.cfg = cfg0; }}});
+        ok(!mm.placed_full && mm.metrics.fit_cols == cols0 && mm.metrics.origin_x == mm.origin_goal, "back at the shell the grid is in the shell's place again");
+        {   // the margins of a full-screen program are the padding, give or take what a cell leaves over
+            rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.cfg.extend = true; m.cfg.padding = 8.0f; hand::App::fit(m); }}});
+            const std::string end = std::to_string(mm.metrics.fit_rows), above = std::to_string(mm.metrics.fit_rows - 1);
+            // as Emacs draws: every cell in the page's colour, a menu bar with a mark in it, a status line, and
+            // under it a message line with one highlighted word
+            out("\x1b[?1049h\x1b[?25l\x1b[48;2;20;30;40m\x1b[2J\x1b[1;1H\x1b[48;2;200;10;10m\x1b[K\x1b[1;4H\x1b[38;2;255;255;255m\u2588\x1b[" + above +
+                ";1H\x1b[48;2;10;10;200m\x1b[K\x1b[" + end + ";1H\x1b[48;2;20;30;40m\x1b[K\x1b[" + end + ";5H\x1b[48;2;10;200;10mword\x1b[0m");
+            for (int i = 0; i < 40; ++i) rt.tick();
+            const float cw = mm.metrics.cell_w, chh = mm.metrics.cell_h, x = mm.metrics.origin_x, y = mm.metrics.origin_y;
+            const float rx = mm.size.x - x - static_cast<float>(mm.metrics.fit_cols) * cw, by = mm.size.y - y - static_cast<float>(mm.metrics.fit_rows) * chh;
+            const auto near = [](float v, float cell) { return v >= 7.5f && v <= 12.0f + cell * 0.5f + 1.0f; };
+            ok(near(x, cw) && near(rx, cw) && near(y, chh) && near(by, chh),
+               ("the marks and the minimap's strip sit in the padding, not beside it: margins " + std::to_string(x) + " " + std::to_string(rx) + " " +
+                std::to_string(y) + " " + std::to_string(by)).c_str());
+            // the block in the bar: as much bar above it as below
+            const float bx = x + 3.5f * cw;
+            float top = -1.0f, bot = -1.0f;
+            rt.tick();
+            const auto px = rt.window().read_pixels();
+            const auto W = static_cast<std::size_t>(rt.window().size().x * s);
+            for (float yy = 0.5f / s; yy < y + chh; yy += 1.0f / s) {
+                const auto i = (static_cast<std::size_t>((yy + hand::detail::term_top(mm)) * s) * W + static_cast<std::size_t>(bx * s)) * 4;
+                if (px[i + 1] > 200) { if (top < 0.0f) top = yy; bot = yy; }
+            }
+            ok(top >= 0.0f && std::fabs(top - (y + chh - bot)) <= 1.0f + 1.0f / s, "a bar's text is centred in the bar the padding made taller");
+            const std::array<int, 3> pg{20, 30, 40}, green{10, 200, 10};
+            const float wx = x + 4.2f * cw, ry = y + static_cast<float>(mm.metrics.fit_rows) * chh;
+            ok(rgb_at(wx, ry - chh + 1.5f) == green && rgb_at(wx, ry + 1.5f) == pg && rgb_at(1.0f, mm.size.y - 1.5f) == pg,
+               "a highlighted word on the last row stays in its cells; the page runs on to the edges");
+            out("\x1b[?1049l\x1b[2J\x1b[H\x1b[?25h");
+        }
+        rt.send(hand::App::Msg{E{[cfg0](hand::App::Model& m) { m.cfg = cfg0; hand::App::fit(m); }}});
     }
 }
 

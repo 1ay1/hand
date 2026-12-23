@@ -34,9 +34,12 @@ inline float mm_reserve(const Config& c) { return !c.minimap ? 0.0f : c.minimap_
 
 /// How a room is shared out between the grid and its edges -- the ONE rule,
 /// for the focused pane (fit) and every other pane (the view):
-///   left   padding + the mark gutter (the marks are drawn there)
-///   right  padding + the minimap's resting strip (it never covers text)
-///   top, bottom  padding
+///   left   the padding, or the mark gutter if that is wider
+///   right  the padding, or the minimap's resting strip if that is wider
+///   top, bottom  the padding
+/// The marks and the strip are drawn IN the padding, not beside it: added to
+/// it, the sides of an 8 px padding came to 20 px each and top and bottom to
+/// 10. (A map that is always open is a panel: the padding is kept beside it.)
 /// Every whole cell that fits is the grid's. What is left -- less than one
 /// cell each way -- is split evenly between the two sides, so the grid sits
 /// centred and padding 0 means the text runs to within half a cell of every
@@ -50,11 +53,16 @@ inline float mm_reserve(const Config& c) { return !c.minimap ? 0.0f : c.minimap_
 /// `full`: a full-screen program is on (the alternate screen). It has no
 /// marks and no minimap, so the room kept for them is shared evenly too: the
 /// same columns, dead centre (it never resizes on the way in or out).
+struct GridSides { float left = 0.0f, right = 0.0f; };
+inline GridSides grid_sides(const Config& c) {
+    const float pad = std::max(c.padding, 0.0f), map = mm_reserve(c);
+    return {std::max(pad, c.shell_marks ? 10.0f : 0.0f), c.minimap && c.minimap_open == 1 ? pad + map : std::max(pad, map)};
+}
 struct GridPlace { int cols = 2, rows = 1; float x = 0.0f, y = 0.0f; };
 inline GridPlace grid_place(const Config& c, mayag::Vec2 room, float cw, float ch, float dpi, int cols = 0, int rows = 0,
                             float above = 0.0f, bool full = false) {
     const float pad = std::max(c.padding, 0.0f);
-    const float left = pad + (c.shell_marks ? 10.0f : 0.0f), right = pad + mm_reserve(c);
+    const auto [left, right] = grid_sides(c);
     const float aw = std::max(room.x - left - right, 0.0f), ah = std::max(room.y - 2.0f * pad, 0.0f);
     GridPlace g;
     g.cols = cols > 0 ? cols : std::max(2, static_cast<int>(aw / std::max(cw, 1.0f)));
