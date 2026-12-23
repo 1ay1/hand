@@ -23,7 +23,7 @@ string(JOIN "\n" listing ${srcs})
 string(RANDOM LENGTH 8 tag)
 set(list_file $ENV{TMPDIR}/hand-windows-compile-${tag}.txt)   # never in the source tree
 file(WRITE ${list_file} "${listing}\n")
-set(flags "-std=c++26 -freflection -fsyntax-only -w -DNOMINMAX -DWIN32_LEAN_AND_MEAN -Iinclude -Isrc -Iexternal/mayag/include -Iexternal/mayag/third_party/jaal/include -Iexternal/toe/include -Iexternal/vibe")
+set(flags "-std=c++26 -freflection -fsyntax-only -w -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DHAND_VERSION=\\\"0\\\" -Iinclude -Isrc -Iexternal/mayag/include -Iexternal/mayag/third_party/jaal/include -Iexternal/toe/include -Iexternal/vibe")
 # each failing file prints "FAIL <file>" and its first errors; xargs keeps going
 set(one "out=$(\"$0\" ${flags} \"$1\" 2>&1) || { echo \"FAIL $1\"; printf '%s\\n' \"$out\" | grep -m4 error; }")
 execute_process(COMMAND sh -c "xargs -P ${JOBS} -n 1 sh -c '${one}' '${CXX}' < '${list_file}'"
