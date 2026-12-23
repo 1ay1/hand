@@ -178,15 +178,36 @@ if(HAND_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     endif()
     set(_pch ${CMAKE_CURRENT_BINARY_DIR}/hand_pch/hand.pch)
     set(_code ${CMAKE_CURRENT_BINARY_DIR}/hand_pch/hand_pch_code.o)
+    # -mno-constructor-aliases: the PCH's code is weak_odr, and for that
+    # clang makes each complete constructor an ALIAS of the base one --
+    # which LLVM never inlines through, so every Vec2{x, y} in the
+    # rasteriser was a real call (shape_coverage: 9 of them per pixel)
+    set(_compile ${CMAKE_CXX_COMPILER} ${_opt} -Xclang -mno-constructor-aliases)
+    # On all cores (tools/pch_code.sh) where that pays: it is more work
+    # in total, so not on a small CI machine. Needs the compiler's own LLVM
+    # tools; without them, the one long compile. Release, what ships, always
+    # takes the long one: its code is the best there is. ASan too: its pass
+    # crashes on a start-up list whose functions went to another part.
+    cmake_host_system_information(RESULT _cores QUERY NUMBER_OF_LOGICAL_CORES)
+    get_filename_component(_cxx ${CMAKE_CXX_COMPILER} REALPATH)
+    get_filename_component(_llvm ${_cxx} DIRECTORY)
+    find_program(HAND_LLVM_SPLIT llvm-split HINTS ${_llvm} NO_DEFAULT_PATH)
+    find_program(HAND_LLVM_LLD ld.lld HINTS ${_llvm} NO_DEFAULT_PATH)
+    if(HAND_LLVM_SPLIT AND HAND_LLVM_LLD AND _cores GREATER_EQUAL 8 AND MAYAG_SYSTEM STREQUAL "freedesktop"
+       AND NOT _cfg STREQUAL "RELEASE" AND NOT "${_opt}" MATCHES "sanitize=[a-z,]*address")
+        set(_limit 100)
+        if(_cfg STREQUAL "DEV")
+            set(_limit 10)   # quicker to build, slower to run
+        endif()
+        set(_emit_code sh ${PROJECT_SOURCE_DIR}/tools/pch_code.sh ${_pch} ${_code} ${HAND_LLVM_SPLIT} ${HAND_LLVM_LLD} ${_cores} ${_limit} ${_compile})
+    else()
+        set(_emit_code ${_compile} -c ${_pch} -o ${_code})
+    endif()
     add_custom_command(
         OUTPUT ${_code}
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_OBJECTS:hand_pch> ${_pch}
-        # -mno-constructor-aliases: the PCH's code is weak_odr, and for that
-        # clang makes each complete constructor an ALIAS of the base one --
-        # which LLVM never inlines through, so every Vec2{x, y} in the
-        # rasteriser was a real call (shape_coverage: 9 of them per pixel)
-        COMMAND ${CMAKE_CXX_COMPILER_LAUNCHER} ${CMAKE_CXX_COMPILER} ${_opt} -Xclang -mno-constructor-aliases -c ${_pch} -o ${_code}
-        DEPENDS hand_pch $<TARGET_OBJECTS:hand_pch>
+        COMMAND ${_emit_code}
+        DEPENDS hand_pch $<TARGET_OBJECTS:hand_pch> ${PROJECT_SOURCE_DIR}/tools/pch_code.sh
         COMMENT "hand: compiling the PCH's shared code once"
         VERBATIM)
     # A hand file compiles against the PCH alone; only hand's LINK needs the
