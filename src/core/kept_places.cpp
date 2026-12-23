@@ -53,6 +53,8 @@ struct Watch {
     bool records = true;
     Clock::time_point next_try{};
     std::vector<PlaceNow> list;
+    std::vector<Row> rows;               ///< its tabs, as last told
+    bool rows_said = false;
     std::vector<std::uint32_t> asking;   ///< its questions still open, as told
 
     /// Gone (or never there): its places go with it. True if that changed them.
@@ -66,7 +68,8 @@ struct Watch {
 }  // namespace
 
 void watch_places(const std::string& address, const std::function<bool()>& stop,
-                  const std::function<void(std::vector<PlaceNow>)>& on, const std::function<void(Question)>& asked) {
+                  const std::function<void(std::vector<PlaceNow>)>& on, const std::function<void(Question)>& asked,
+                  const std::function<void(const std::string&, std::vector<Row>)>& listed) {
     std::array<Watch, 2> ws{};
     ws[0].address = address.empty() ? ipc::keep_address() : address;
     ws[0].as = address;
@@ -77,6 +80,8 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
     std::string buf;
     // a keeper gone (or its link): its questions can no longer be answered
     const auto forget = [&](Watch& w) {
+        if (listed && (!std::exchange(w.rows, {}).empty() || !w.rows_said)) listed(w.as, {});
+        w.rows_said = true;
         if (asked)
             for (const std::uint32_t id : std::exchange(w.asking, {})) asked(Question{.address = w.address, .id = id, .done = true});
     };
@@ -111,6 +116,19 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
                     if (!h->cap(ext::kCap)) {
                         changed = w.lost(10s) || changed;
                         break;
+                    }
+                } else if (const auto* ts = std::get_if<thp::Tabs>(&*m); ts && listed) {
+                    std::vector<Row> rows;
+                    for (const thp::TabInfo& i : ts->list)
+                        if (i.state != thp::TabInfo::State::ended)
+                            rows.push_back(Row{.id = i.id, .title = i.title, .cwd = i.cwd, .program = i.program, .cols = i.cols, .rows = i.rows,
+                                               .shown = i.state == thp::TabInfo::State::shown, .at = 0, .place = i.place});
+                    if (!w.rows_said || !std::ranges::equal(rows, w.rows, [](const Row& a, const Row& b) {
+                            return a.id == b.id && a.title == b.title && a.cwd == b.cwd && a.program == b.program && a.shown == b.shown && a.place == b.place;
+                        })) {
+                        w.rows = rows;
+                        w.rows_said = true;
+                        listed(w.as, std::move(rows));
                     }
                 } else if (const auto* p = std::get_if<ext::Places>(&*m)) {
                     std::vector<PlaceNow> l;

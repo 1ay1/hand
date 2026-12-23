@@ -110,7 +110,10 @@ struct Session {
     bool                    settings = false;
     /// This tab is the hosts page (at most one; m.ssh.manager holds its state).
     bool                    hosts = false;
-    [[nodiscard]] bool page() const noexcept { return settings || hosts; }
+    /// This tab is the tabs page (at most one; m.ssh.tabs_page holds its state):
+    /// every tab that runs, here and on the machines this one reaches.
+    bool                    tabs_page = false;
+    [[nodiscard]] bool page() const noexcept { return settings || hosts || tabs_page; }
     // What this tab wants of its pty. update only SAYS it (append bytes, ask
     // for a program, resize the term); App's root update turns the difference
     // into effects after every step (App::drain, src/app/fx/ performs them),

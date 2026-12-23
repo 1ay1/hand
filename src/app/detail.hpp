@@ -213,6 +213,34 @@ std::int64_t unix_now(const Model& m);
 /// only moves with animation frames: an idle or hidden window draws none,
 /// and a dropped tab in it would never come due.
 double link_clock(const Model& m);
+/// A row of the tabs page (ctrl+shift+l): a tab that runs, and where it is shown.
+struct TabRow {
+    enum class Where : std::uint8_t {
+        here,         ///< a pane of this window
+        window,       ///< another window of this computer shows it
+        background,   ///< no window shows it: its program runs on, in its machine's keeper
+        lent,         ///< this computer's, shown only on another (`by`)
+        there,        ///< a window on its own machine shows it, and can be asked for it
+        third,        ///< a window on another computer shows it (`by`)
+        stuck,        ///< a window on its own machine shows it, and that hand cannot be asked
+        offline,      ///< its machine cannot be reached now: it runs on there
+    };
+    std::string   machine;          ///< "": this computer; else where it runs ("dev")
+    std::string   address;          ///< its keeper's, as Session::kept_address has it
+    std::uint64_t tab = 0;          ///< the keeper's id (0: a tab no keeper holds)
+    SessionId     sid = kNoSession; ///< its pane in this window, if it has one
+    std::size_t   index = 0;        ///< ...and that pane's tab in the strip
+    std::string   name, folder, program;
+    Where         where = Where::here;
+    std::string   by;               ///< lent, third: that computer's name ("": not said)
+    bool          head = false;     ///< the first row of its machine
+    [[nodiscard]] std::string state(std::size_t tabs) const;   ///< "in this window · tab 2", "on laptop" ...
+    [[nodiscard]] std::string verb() const;                    ///< what enter does: "go to", "bring here" ... ("": nothing)
+};
+/// Every tab that runs, as far as this window knows: its own, this
+/// computer's keeper's and each place's -- this computer first, narrowed by
+/// what was typed on the page.
+std::vector<TabRow> tab_rows(const Model& m);
 /// The book as the hosts page shows it: every host, with its live tabs,
 /// link and tunnels.
 std::vector<mayag::dsl::SshHost> host_rows(const Model& m);

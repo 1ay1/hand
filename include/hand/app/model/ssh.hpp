@@ -47,6 +47,16 @@ struct SshModel {
         double retry_at = -1.0;   ///< link clock of the keeper's next try (-1: none said)
     };
     std::map<std::string, PlaceLink> places;
+    /// Every tab the keepers hold, as they last said (KeptNews), by keeper
+    /// address ("": this user's): this computer's and, relayed, each
+    /// place's -- shown in a window or not. The tabs page lists them.
+    std::map<std::string, std::vector<kept::Row>> listed;
+    /// The tabs page (ctrl+shift+l): the row the keys are on, what was typed to narrow it.
+    struct TabsPage {
+        int sel = 0;
+        std::string filter;
+    };
+    TabsPage tabs_page;
     /// `ssh dev` typed in a plain tab: once a run per host, a word offers a
     /// tab kept on dev instead (`offer`: the host the toast's action opens).
     std::set<std::string> offered;

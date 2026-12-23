@@ -24,6 +24,7 @@ void overlays(const mayag::Ctx& c, const Model& m);
 /// widgets, so they compile in parallel).
 mayag::Node settings_page(const mayag::Ctx& c, const Model& m);   ///< settings_page.cpp: the settings tab
 mayag::Node hosts_page(const mayag::Ctx& c, const Model& m);      ///< hosts_page.cpp: the hosts tab (ctrl+shift+h)
+mayag::Node tabs_page(const mayag::Ctx& c, const Model& m);       ///< tabs_page.cpp: the tabs tab (ctrl+shift+l)
 void dialog(const mayag::Ctx& c, const Model& m);             ///< dialog.cpp
 /// settings_page's Theme page (theme_editor.cpp).
 [[nodiscard]] mayag::Node theme_editor(const mayag::Ctx& c, const Model& m);

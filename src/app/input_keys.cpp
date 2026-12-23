@@ -87,7 +87,7 @@ static bool window_chord(const App::Model& m, const KeyEvent& k_in) {
     const KeyEvent k = mac && mac->key != Key::unknown ? *mac : k_in;
     const Mods md = k.mods;
     const bool cs = md.ctrl && md.shift && !md.alt && !md.super;
-    if (cs && (k.key == Key::t || k.key == Key::w || k.key == Key::r || k.key == Key::d || k.key == Key::h || k.key == Key::tab || k.key == Key::left ||
+    if (cs && (k.key == Key::t || k.key == Key::w || k.key == Key::r || k.key == Key::d || k.key == Key::h || k.key == Key::l || k.key == Key::tab || k.key == Key::left ||
                k.key == Key::right || k.key == Key::page_up || k.key == Key::page_down))
         return true;
     if (md.ctrl && !md.alt && !md.super && (k.key == Key::tab || k.key == Key::page_up || k.key == Key::page_down)) return true;
@@ -116,6 +116,9 @@ static std::optional<KeyEvent> mac_chord(const KeyEvent& k) {
         case Key::t: return as(Key::t, cs);                       // new tab
         case Key::w: return as(Key::w, cs);                       // close tab
         case Key::f: return as(Key::f, cs);                       // find
+        case Key::l:
+            if (md.shift) return as(Key::l, cs);                  // ⌘⇧L: the tabs page
+            break;
         case Key::g: return as(md.shift ? Key::up : Key::enter, {});   // find next / previous (in the find bar)
         case Key::comma: return as(Key::comma, c);                // settings
         case Key::equal: case Key::minus: case Key::n0:
@@ -217,6 +220,28 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         if (auto op = ssh_manager_key(m.ssh.manager.ui, host_rows(m), unix_now(m), kk, k_in.mods)) return Manager{std::move(*op)};
         return Swallow{};
     }
+    // the tabs tab: arrows, enter, esc -- the window's own chords pass, nothing reaches a shell
+    if (se.tabs_page && !m.dialog.ask && !window_chord(m, k_in)) {
+        const Key kk = k_in.key;
+        const Mods md0 = k_in.mods;
+        if (kk == Key::ctrl || kk == Key::shift || kk == Key::alt || kk == Key::super) return std::nullopt;
+        const int page = 10;
+        if (kk == Key::up || (kk == Key::p && md0.ctrl) || (kk == Key::tab && md0.shift)) return TabsNav{.by = -1};
+        if (kk == Key::down || (kk == Key::n && md0.ctrl) || kk == Key::tab) return TabsNav{.by = 1};
+        if (kk == Key::page_up) return TabsNav{.by = -page};
+        if (kk == Key::page_down) return TabsNav{.by = page};
+        if (kk == Key::home) return TabsNav{.to = 0};
+        if (kk == Key::end) return TabsNav{.by = 1 << 20};
+        if (kk == Key::enter) return TabsNav{.go = true};
+        if (kk == Key::backspace) return (md0.ctrl || md0.alt || md0.super) ? TabsNav{.clear = true} : TabsNav{.erase = true};
+        if (kk == Key::u && md0.ctrl && !md0.shift) return TabsNav{.clear = true};
+        if (kk == Key::escape) {
+            if (!m.ssh.tabs_page.filter.empty()) return TabsNav{.clear = true};
+            return ToggleTabs{};   // on it: done
+        }
+        if (md0.ctrl || md0.super || md0.alt) return Swallow{};
+        return std::nullopt;   // a letter: its text narrows the list (TextEvent)
+    }
     if (k_in.mods.super && !k_in.mods.ctrl && !k_in.mods.alt && !m.settings.open && !m.dialog.ask) {
         // ⌘K: clear screen and history (Terminal.app, iTerm), and the shell redraws its prompt
         if (k_in.key == Key::k)
@@ -245,6 +270,8 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
     const bool cs = md.ctrl && md.shift && !md.alt;
     // ctrl+shift+h: the hosts, from any tab (on the hosts tab: done with it)
     if (cs && k.key == Key::h && !m.dialog.ask) return ToggleHosts{};
+    // ctrl+shift+l: every tab that runs, from any tab (on the tabs tab: done with it)
+    if (cs && k.key == Key::l && !m.dialog.ask) return ToggleTabs{};
     if (m.dialog.ask.has_value()) {   // the dialog has the keyboard
         const bool paste = m.dialog.ask->kind == Ask::Kind::paste;
         if (k.key == Key::escape) return Answer::dismiss();
@@ -382,7 +409,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
 std::optional<App::Msg> App::on(const Model& m, const ComposeEvent& c) {
     // the input method is composing (こん…, ´ before its e): shown at the
     // cursor, sent to the shell only when committed (a TextEvent)
-    if (m.settings.open || m.ssh.manager.open || c.text == m.preedit) return std::nullopt;
+    if (m.settings.open || m.ssh.manager.open || m.tab().tabs_page || c.text == m.preedit) return std::nullopt;
     return Compose{c.text};
 }
 
@@ -419,6 +446,10 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
     if (m.ssh.manager.open) {   // the hosts tab: its filter, its editor's fields
         if (auto op = ssh_manager_text(m.ssh.manager.ui, host_rows(m), unix_now(m), t.text)) return Manager{std::move(*op)};
         return Swallow{};
+    }
+    if (m.tab().tabs_page) {   // the tabs tab: what is typed narrows it
+        if (t.mods.ctrl || t.mods.super || t.mods.alt || t.text.empty() || static_cast<unsigned char>(t.text[0]) < 0x20 || t.text[0] == 0x7f) return Swallow{};
+        return TabsNav{.type = t.text};
     }
     if (lent_free(m, se)) return TakeBack{se.sid};   // the other computer let go: any key carries on here
     if (se.link.dropped || place_down(m, se) != nullptr || taken_elsewhere(m, se)) return Swallow{};

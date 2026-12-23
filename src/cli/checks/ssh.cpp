@@ -526,6 +526,64 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.tick();
         ok(rt.model().tab_count() == tabs0, "...(its tabs closed again)");
     }
+    // ── the tabs page (ctrl+shift+l): every tab that runs, wherever it is shown ──
+    {
+        using R = kept::Row;
+        using O = kept::PlaceNow::Open;
+        using W = hand::detail::TabRow::Where;
+        const Mods cs{.shift = true, .ctrl = true};
+        const std::size_t tabs0 = rt.model().tab_count();
+        const SessionId from = rt.model().tab().sid;
+        rt.send(A::Msg{A::KeptNews{"", {R{.id = 901, .title = "build", .cwd = "/src", .shown = true}, R{.id = 902, .program = "htop"},
+                                        R{.id = 903, .program = "nvim", .shown = true}, R{.id = 911, .title = "train", .place = "dev"},
+                                        R{.id = 912, .title = "logs", .place = "dev"}}}});
+        rt.send(A::Msg{A::LentNews{"", {O{.tab = 903, .program = "nvim", .by = "laptop"}}}});
+        rt.send(A::Msg{A::PlaceNews{{kept::PlaceNow{.name = "dev", .state = kept::PlaceNow::State::up, .tabs = 2, .elsewhere = {911}, .open = {O{.tab = 911, .title = "train"}}}}}});
+        rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});
+        rt.press_key(K::l, cs);
+        rt.tick();
+        const auto rows = hand::detail::tab_rows(rt.model());
+        const auto where = [&](std::uint64_t id) -> std::optional<W> {
+            for (const auto& r : rows)
+                if (r.tab == id && r.sid == hand::kNoSession) return r.where;
+            return std::nullopt;
+        };
+        ok(rt.model().tab().tabs_page && rt.model().tab_count() == tabs0 + 1 && has_text(rt, "THIS COMPUTER") && has_text(rt, "DEV"),
+           "ctrl+shift+l: the tabs page, a tab of its own: this computer and each machine it reaches");
+        ok(where(901) == W::window && where(902) == W::background && where(903) == W::lent && where(911) == W::there && where(912) == W::background &&
+               has_text(rt, "in another window") && has_text(rt, "on laptop") && has_text(rt, "in a window there") && has_text(rt, "in the background there"),
+           "...every tab that runs, with where it is shown: this window, another, the background, another computer, a window there");
+        const int sel = rt.model().ssh.tabs_page.sel;
+        ok(sel >= 0 && sel < static_cast<int>(rows.size()) && rows[static_cast<std::size_t>(sel)].sid == from, "...it starts on the tab you came from");
+        rt.type("htop");
+        rt.tick();
+        const auto narrowed = hand::detail::tab_rows(rt.model());
+        ok(narrowed.size() == 1 && narrowed.front().tab == 902 && rt.model().ssh.tabs_page.filter == "htop" && !has_text(rt, "DEV"),
+           "...typing narrows it to what matches");
+        rt.press_key(K::escape);
+        rt.tick();
+        ok(rt.model().tab().tabs_page && rt.model().ssh.tabs_page.filter.empty() && hand::detail::tab_rows(rt.model()).size() == rows.size(),
+           "...esc clears what was typed, and stays");
+        rt.press_key(K::down);
+        rt.press_key(K::up);
+        rt.press_key(K::enter);
+        rt.tick();
+        const auto first = hand::detail::tab_rows(rt.model()).front().sid;
+        ok(!rt.model().tab().tabs_page && rt.model().tab_of(first) == rt.model().active(), "...enter on a tab of this window goes to it");
+        rt.press_key(K::l, cs);
+        rt.tick();
+        const bool back = rt.model().tab().tabs_page && rt.model().tab_count() == tabs0 + 1;
+        rt.press_key(K::l, cs);
+        rt.tick();
+        ok(back && !rt.model().tab().tabs_page && rt.model().tab_count() == tabs0, "...ctrl+shift+l again brings the page back; on it, closes it");
+        rt.send(A::Msg{E{[](A::Model& mm) {
+            mm.ssh.listed.clear();
+            mm.ssh.out.clear();
+            mm.ssh.places.clear();
+            mm.toast.card.reset();
+        }}});
+        rt.tick();
+    }
     rt.send(A::Msg{E{[demo_was](A::Model& mm) { mm.cfg.demo = demo_was; }}});
 }
 

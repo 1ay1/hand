@@ -74,6 +74,21 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         ti.hue = scheme_hue(m, "settings");
         return ti;
     }
+    if (se.tabs_page) {   // the tabs page: how many run
+        ti.title = "Tabs";
+        std::size_t n = 0;
+        m.each_session([&](const Session& s) { n += s.page() ? 0 : 1; });
+        for (const auto& [address, rows] : m.ssh.listed)
+            for (const kept::Row& k : rows) {
+                bool mine = false;
+                m.each_session([&](const Session& s) { mine = mine || (s.kept_tab == k.id && s.kept_address == address); });
+                n += mine ? 0 : 1;
+            }
+        ti.cwd = std::to_string(n) + " running";
+        ti.process = "tabs";
+        ti.hue = scheme_hue(m, "tabs");
+        return ti;
+    }
     if (se.hosts) {   // the hosts page: ⇄, and where the hosts come from
         ti.title = "Hosts";
         ti.cwd = m.ssh.book.config_label.empty() ? "~/.ssh/config" : m.ssh.book.config_label;

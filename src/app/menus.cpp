@@ -157,6 +157,7 @@ std::vector<Action> detail::menu_actions(const Model& m) {
         if (out.empty()) nt.section = tab_name(m, i);
         out.push_back(std::move(nt));
         out.push_back(item("Hosts\u2026", chord(m, "ctrl+shift+H", "\u2303\u21e7H"), App::ToggleHosts{}));
+        out.push_back(item("All tabs\u2026", chord(m, "ctrl+shift+L", "\u2318\u21e7L"), App::ToggleTabs{}));
         if (!m.closed.empty()) out.push_back(item("Bring back the tab just closed", chord(m, "ctrl+shift+R", "\u2303\u21e7R"), App::UndoClose{}));
         if (front && m.split()) out.push_back(item("Arrange panes\u2026", chord(m, "ctrl+shift+A", "\u2318\u21e7A"), App::ToggleArrange{}));
         out.push_back(rule());
@@ -244,6 +245,7 @@ std::vector<Action> detail::menu_actions(const Model& m) {
     out.push_back(item("Paste", chord(m, "ctrl+shift+V", "\u2318V"), App::PasteReq{}));
     out.push_back(rule());
     out.push_back(item("Hosts\u2026", chord(m, "ctrl+shift+H", "\u2303\u21e7H"), App::ToggleHosts{}));
+    out.push_back(item("All tabs\u2026", chord(m, "ctrl+shift+L", "\u2318\u21e7L"), App::ToggleTabs{}));
     out.push_back(rule());
     open_items(m, out);
     out_items(m, out);

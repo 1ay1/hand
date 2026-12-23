@@ -17,7 +17,8 @@ namespace hand::fx {
 void watch_places(Sink out, std::stop_token st, std::string address) {
     kept::watch_places(address, [&] { return st.stop_requested(); },
                        [&](std::vector<kept::PlaceNow> list) { (void)out.send(App::PlaceNews{std::move(list)}); },
-                       [&](kept::Question q) { (void)out.send(App::PlaceAsks{std::move(q)}); });
+                       [&](kept::Question q) { (void)out.send(App::PlaceAsks{std::move(q)}); },
+                       [&](const std::string& at, std::vector<kept::Row> rows) { (void)out.send(App::KeptNews{at, std::move(rows)}); });
 }
 
 void watch_wanted(Sink out, std::stop_token st, std::string address) {

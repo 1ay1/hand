@@ -103,7 +103,8 @@ bool taken_elsewhere(const Model& m, const Session& se) {
 }
 
 std::string shown_where(const Model& m, const Session& se) {
-    if (se.lent) return se.lent_to.empty() ? std::string{"on another computer"} : "on " + se.lent_to;
+    // (only a keeper on another computer names itself: asked for with no name, a window here has it)
+    if (se.lent) return se.lent_to.empty() ? std::string{"in another window"} : "on " + se.lent_to;
     if (const auto it = m.ssh.places.find(se.place); it != m.ssh.places.end())
         for (const kept::PlaceNow::Open& t : it->second.now.open)
             if (t.tab == se.kept_tab) return t.by.empty() ? std::string{"in a window there"} : "on " + t.by;

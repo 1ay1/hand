@@ -1581,7 +1581,7 @@ if (shot == "select" || shot == "copymode" || shot == "paste" || shot == "quit")
 }
 if (shot == "resize")
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.hud_up = true; }}});
-if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept") {   // the hosts page (a tab), on a fixture book; hosts-ssh: an ssh tab beside it; hosts-kept: a tab kept on a host whose link is down
+if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept" || shot == "all-tabs") {   // the hosts page (a tab), on a fixture book; hosts-ssh: an ssh tab beside it; hosts-kept: a tab kept on a host whose link is down; all-tabs: the tabs page
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
         m.ssh.book = hand::HostBook{};
         const auto add = [&](const char* a, const char* host, const char* user, const char* folder, hand::HostEnv env, bool pin, int uses) {
@@ -1606,6 +1606,26 @@ if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept") {   // the h
         rt.send(hand::App::Msg{hand::App::ConnectHost{rt.model().ssh.book.hosts[3]}});
         rt.send(hand::App::Msg{hand::App::Exited{255, rt.model().tab().sid}});
         rt.send(hand::App::Msg{hand::App::SelectTab{hand::TabIndex{1}}});
+    } else if (shot == "all-tabs") {        // every tab that runs: this window's, another window's, the background's, another computer's, a place's
+        using S = hand::kept::PlaceNow::State;
+        using O = hand::kept::PlaceNow::Open;
+        using R = hand::kept::Row;
+        rt.send(hand::App::Msg{hand::App::KeptNews{"", {R{.id = 3, .title = "xibe", .cwd = "/home/you/Projects/hand", .shown = true},
+                                                        R{.id = 4, .program = "nvim", .cwd = "/home/you/notes", .shown = true},
+                                                        R{.id = 5, .title = "cargo watch", .cwd = "/home/you/Projects/api"},
+                                                        R{.id = 6, .program = "htop", .cwd = "/home/you"},
+                                                        R{.id = 21, .title = "train.py", .cwd = "/root/train", .shown = false, .place = "gpu-box"},
+                                                        R{.id = 22, .program = "nvtop", .cwd = "/root", .place = "gpu-box"},
+                                                        R{.id = 23, .title = "logs", .cwd = "/var/log", .place = "gpu-box"},
+                                                        R{.id = 31, .program = "psql", .cwd = "/srv", .place = "prod-db"}}}});
+        rt.send(hand::App::Msg{hand::App::LentNews{"", {O{.tab = 4, .program = "nvim", .by = "laptop"}}}});
+        rt.send(hand::App::Msg{hand::App::PlaceNews{{hand::kept::PlaceNow{.name = "gpu-box", .state = S::up, .tabs = 3, .elsewhere = {21, 22}, .rtt_ms = 12,
+                                                                          .open = {O{.tab = 21, .title = "train.py"}, O{.tab = 22, .program = "nvtop", .by = "laptop"}}},
+                                                    hand::kept::PlaceNow{.name = "prod-db", .state = S::retrying, .tabs = 1}}}});
+        rt.send(hand::App::Msg{hand::App::ToggleTabs{}});
+        if (const char* f = std::getenv("HAND_SHOT_FILTER")) rt.send(hand::App::Msg{hand::App::TabsNav{.type = f}});
+        if (const char* d = std::getenv("HAND_SHOT_DOWN")) rt.send(hand::App::Msg{hand::App::TabsNav{.by = std::atoi(d)}});
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.toast.card.reset(); }}});
     } else if (shot == "hosts-kept") {
         rt.send(hand::App::Msg{hand::App::ToggleHosts{}});
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {

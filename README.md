@@ -199,6 +199,12 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
   has let go of since (it slept, its window closed) carries on by itself as
   soon as you are at the window. Nothing is taken from a window that does
   not answer.
+- **Every tab, on one page.** `ctrl+shift+l` opens a tab that lists every
+  tab that runs: this window's, another window's, the ones in the
+  background, the ones another computer shows, and the tabs on each machine
+  you reach -- each with where it is shown now. `enter` goes to one or has
+  it here (a window that has it is asked, and lets go); type to narrow it.
+  The other computer's page says the same of the same tabs, from its side.
 - **Even a reboot.** The keeper keeps every tab on disk (owner-only, in
   `~/.local/state/hand/keep`; `HAND_KEEP_DISK=0` turns it off). After a
   reboot each tab comes back with its whole screen and history, a dim line
@@ -241,6 +247,7 @@ you're running.
 | copy last output | `⌃⇧G` | `ctrl+shift+g` |
 | font size | `⌘=` / `⌘-` / `⌘0` | `ctrl+=` / `-` / `0` |
 | hosts | `⌃⇧H` | `ctrl+shift+h` |
+| every tab that runs | `⌘⇧L` | `ctrl+shift+l` |
 | settings | `⌘,` | `ctrl+,` |
 
 ## Settings

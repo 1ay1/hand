@@ -126,10 +126,13 @@ struct Question {
 /// goes takes its places with it. Returns once `stop()` says so (checked
 /// every ~100 ms). With `asked`, the link also hears ssh's questions (each
 /// open one at first word, then as they come and go; a keeper that goes
-/// takes its questions with it, said as done).
+/// takes its questions with it, said as done). With `listed`, each keeper's
+/// tabs as it lists them (its address as a tab's kept_address has it), at
+/// first word and whenever they change; a keeper that goes lists none.
 void watch_places(const std::string& address, const std::function<bool()>& stop,
                   const std::function<void(std::vector<PlaceNow>)>& on,
-                  const std::function<void(Question)>& asked = {});
+                  const std::function<void(Question)>& asked = {},
+                  const std::function<void(const std::string&, std::vector<Row>)>& listed = {});
 /// Answer question `id` of the keeper at `address` (`cancel`: ssh hears
 /// no). The first answer wins; a late one is dropped. False: not sent.
 bool answer(const std::string& address, std::uint32_t id, const std::string& text, bool cancel);

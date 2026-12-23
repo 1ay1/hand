@@ -23,7 +23,7 @@ using namespace mayag::dsl;
 Node App::view(const Model& m) {
     const Ctx& c = ctx();
     view::overlays(c, m);
-    Node body = m.tab().settings ? view::settings_page(c, m) : m.tab().hosts ? view::hosts_page(c, m) : view::panes(c, m);
+    Node body = m.tab().settings ? view::settings_page(c, m) : m.tab().hosts ? view::hosts_page(c, m) : m.tab().tabs_page ? view::tabs_page(c, m) : view::panes(c, m);
     const float full = std::clamp(m.cfg.tab_height, Config::kTabHeightMin, Config::kTabHeightMax);
     TabbedWindowProps wp{.size = m.win, .strip_full = full, .strip_t = m.strip.t, .bottom = m.cfg.tab_bottom,
                          .switch_t = m.strip.switch_t, .switch_dir = m.strip.switch_dir};

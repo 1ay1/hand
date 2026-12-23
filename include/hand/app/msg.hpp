@@ -18,6 +18,7 @@
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
 //        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack TabWanted TabGone BringOpen LentNews TakeHome
+//        │               ToggleTabs TabsNav KeptNews
 //        │               InstallHand HandInstalled PlaceAsks QuestionAct   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
@@ -371,6 +372,23 @@ struct BringOpen { std::string place; std::uint64_t tab = 0; };
 struct LentNews { std::string address; std::vector<kept::PlaceNow::Open> tabs; };
 /// ...one of them (or all: 0) that this window has no pane for, back here.
 struct TakeHome { std::string address; std::uint64_t tab = 0; };
+/// ctrl+shift+l: the tabs page (a tab like the hosts) -- every tab that
+/// runs, on this computer and on the machines it reaches, wherever each is
+/// shown; on it: done with it.
+struct ToggleTabs {};
+/// A key or a click on it: the selection moves `by` rows (`to` >= 0: onto
+/// that row), `type` narrows the list (`erase`: a character back, `clear`:
+/// all of it), `go` acts on the row -- to the tab, or the tab here.
+struct TabsNav {
+    int by = 0;
+    int to = -1;
+    bool go = false;
+    std::string type;
+    bool erase = false, clear = false;
+};
+/// A keeper's tabs, as it lists them now (each change): `address` as a
+/// tab's Session::kept_address has it.
+struct KeptNews { std::string address; std::vector<kept::Row> rows; };
 /// A host without hand: this machine's hand goes to ~/.local/bin there
 /// (same OS and CPU only), so tabs on it can be kept there.
 struct InstallHand { std::string alias; };
@@ -385,7 +403,8 @@ struct QuestionAct {
     std::string text;   ///< type: what was typed or pasted
 };
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
-                            TabLinkProbe, PlaceNews, RetryPlace, TakeBack, TabWanted, TabGone, BringOpen, LentNews, TakeHome, InstallHand, HandInstalled, PlaceAsks, QuestionAct>;
+                            TabLinkProbe, PlaceNews, RetryPlace, TakeBack, TabWanted, TabGone, BringOpen, LentNews, TakeHome, InstallHand, HandInstalled, PlaceAsks, QuestionAct,
+                            ToggleTabs, TabsNav, KeptNews>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app
