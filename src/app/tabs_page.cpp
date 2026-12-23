@@ -256,7 +256,8 @@ App::Cmd App::update(Model& m, TabsNav n) {
         case W::window:
         case W::background: {
             Session se = spawn_session(m, "");
-            se.kept = true;   // (not had after all: the pane stays with its card, to ask again)
+            se.kept = true;   // (not had after all: the pane goes, and a word says why)
+            se.brought = true;
             se.kept_tab = r.tab;
             se.kept_address = r.address;
             // a window has it: asked, and it lets go within moments (its screen replaces this line)

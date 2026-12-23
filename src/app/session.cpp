@@ -747,6 +747,13 @@ App::Cmd App::update(Model& m, Spawned s) {
     Session& se = *found;
     se.starting = false;
     if (!s.refused.empty()) {   // asked back, not had: it is still on the other computer, and the card says so
+        if (se.brought) {   // a pane made for it: gone with the ask, and the reason said where you are
+            const SessionId sid = se.sid;
+            const std::string name = !se.name.empty() ? se.name : !se.title.empty() ? se.title : std::string{"the tab"};
+            m.toast.card = Toast{.title = name + " stays where it is", .body = s.refused, .kind = Toast::Kind::warning};
+            ++m.toast.serial;
+            return update(m, ClosePane{sid, Confirm::given, true});
+        }
         se.lent = true;
         const auto out = m.ssh.out.find(se.kept_address);
         se.lent_seen = out != m.ssh.out.end() && std::ranges::any_of(out->second, [&](const kept::PlaceNow::Open& t) { return t.tab == se.kept_tab; });
@@ -756,6 +763,7 @@ App::Cmd App::update(Model& m, Spawned s) {
         return {};
     }
     if (s.asked && s.pty) {   // its screen comes whole: onto a clean one, not below what was left here
+        se.brought = false;   // had: a pane like any other now
         se.term = new_term(m, se.sid, se.term->cols(), se.term->rows());
         se.scroll_d = se.scroll_goal = 0.0f;
         se.scroll_applied = 0;

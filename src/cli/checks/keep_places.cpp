@@ -728,6 +728,32 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         ok(b && home.find("from-here") != std::string::npos && until(step, {&w, &y}, [&] { return open().size() == 1 && open().front().by.empty(); }, 5000),
            "keep/places: the window there takes it back: what was typed here is on its screen, and here it is listed as open in a window there again");
         if (!b) std::printf("    (%s)\n", why.c_str());
+        if (b) {   // who asks, as dev's window hears it -- and a window that keeps its tab is said to have kept it
+            const auto last_by = [&] {
+                std::string by = "?";
+                for (const ext::Down& m : y.got)
+                    if (const auto* yl = std::get_if<ext::Yield>(&m)) by = yl->by;
+                return by;
+            };
+            const auto asks = [&](std::vector<std::string> caps, bool wait_no) {
+                y.got.clear();
+                Win a = hello(raddr, std::move(caps));
+                a.send(ext::Take{.tab = static_cast<std::uint64_t>(t->tab)});
+                a.send(thp::Attach{.tab = thp::TabId{t->tab}, .cols = 80, .rows = 24, .formats = {"vt"}});
+                std::pair<std::string, std::string> said{"?", ""};
+                if (until(step, {&a, &y}, [&] { return last_by() != "?"; }, 3000)) said.first = last_by();
+                if (wait_no && until(step, {&a, &y}, [&] { return a.last<thp::Error>() != nullptr; }, 6000)) said.second = a.last<thp::Error>()->text;
+                a.send(thp::Bye{});
+                (void)until(step, {&a, &y}, [] { return false; }, 50);
+                return said;
+            };
+            const auto near = asks({"handoff"}, true);          // a window of dev's own: the tab would move, nobody is named
+            const auto far = asks({"window=1048576"}, false);   // a keeper elsewhere that does not say its name
+            ok(near.first.empty() && far.first == "another computer",
+               "keep/places: a window of the same computer asks with no name (the tab moves); a nameless keeper elsewhere is still another computer");
+            ok(near.second.find("did not let go") != std::string::npos, "keep/places: ...a window that keeps its tab: the one that asked is told so, in words");
+            if (near.second.find("did not let go") == std::string::npos) std::printf("    (by \"%s\" / \"%s\", said \"%s\")\n", near.first.c_str(), far.first.c_str(), near.second.c_str());
+        }
         if (p) p->end();
         p.reset();
         w.send(ext::Leave{.name = "dev6"});

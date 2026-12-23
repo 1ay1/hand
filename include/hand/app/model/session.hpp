@@ -113,6 +113,10 @@ struct Session {
     /// This tab is the tabs page (at most one; m.ssh.tabs_page holds its state):
     /// every tab that runs, here and on the machines this one reaches.
     bool                    tabs_page = false;
+    /// This pane was made to have a tab here that another window shows (the
+    /// tabs page, the menu): the tab not had, the pane goes -- an empty pane
+    /// with a card that asks again for what was just refused helps no one.
+    bool                    brought = false;
     [[nodiscard]] bool page() const noexcept { return settings || hosts || tabs_page; }
     // What this tab wants of its pty. update only SAYS it (append bytes, ask
     // for a program, resize the term); App's root update turns the difference
@@ -195,6 +199,7 @@ struct Session {
     bool                    lent = false;         ///< a window on another computer has this kept tab (TabWanted): no pty here until taken back
     bool                    lent_seen = false;    ///< ...and the keeper has said so since (LentNews): once it stops saying so, that computer let go
     std::string             lent_to;              ///< ...that computer, as it names itself ("": not said)
+    bool                    lent_far = false;     ///< ...it is another computer (not a window of this one)
     bool                    flush_due = false;    ///< its pty is flushed again in a moment (PtyWaits)
     std::vector<float>      activity;             ///< output rate, one sample a second
     // what runs in it, as the last probe found (Probe / Probed)

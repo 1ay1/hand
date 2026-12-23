@@ -103,8 +103,8 @@ bool taken_elsewhere(const Model& m, const Session& se) {
 }
 
 std::string shown_where(const Model& m, const Session& se) {
-    // (only a keeper on another computer names itself: asked for with no name, a window here has it)
-    if (se.lent) return se.lent_to.empty() ? std::string{"in another window"} : "on " + se.lent_to;
+    // (asked for with no name at all: a window of this computer has it)
+    if (se.lent) return !se.lent_to.empty() ? "on " + se.lent_to : se.lent_far ? std::string{"on another computer"} : std::string{"in another window"};
     if (const auto it = m.ssh.places.find(se.place); it != m.ssh.places.end())
         for (const kept::PlaceNow::Open& t : it->second.now.open)
             if (t.tab == se.kept_tab) return t.by.empty() ? std::string{"in a window there"} : "on " + t.by;
@@ -821,9 +821,24 @@ App::Cmd App::update(Model& m, TabWanted w) {
     cmds.push_back(Cmd::run(fx::pty_let_go, std::exchange(se->pty, PtyRef{}).share()));
     se->lent = true;
     se->lent_seen = false;
-    se->lent_to = w.by;
+    se->lent_to = w.by == "another computer" ? std::string{} : w.by;
+    se->lent_far = !w.by.empty();
     se->input.clear();
     se->grid_key = 0;
+    // To a window of this same computer (only a keeper elsewhere names
+    // itself): the tab MOVED, as a tab dragged between two windows does --
+    // a still of it left behind here would be a second place to look for
+    // one thing on one desk. The window's last tab stays, with its card: a
+    // window is not closed from under you.
+    const auto its_tab = m.tab_of(se->sid);
+    if (w.by.empty() && (m.tab_count() > 1 || (its_tab && !m.at(*its_tab).panes.empty())) && !m.cfg.demo) {
+        const std::string name = !se->name.empty() ? se->name : !se->title.empty() ? se->title : fg_process(*se);
+        const SessionId sid = se->sid;
+        cmds.push_back(update(m, ClosePane{sid, Confirm::given, true}));   // (its pty is let go: nothing ends)
+        say(m, (name.empty() ? std::string{"a tab"} : name) + " moved to another window",
+            chord(m, "ctrl+shift+L", "\u2318\u21e7L") + " lists every tab, and where it is", Toast::Kind::info);
+        return Cmd::batch(std::move(cmds));
+    }
     if (se->sid != m.tab().sid) {
         int n = 0;
         m.each_session([&](const Session& s) { n += s.lent ? 1 : 0; });
@@ -906,6 +921,7 @@ App::Cmd App::update(Model& m, LentNews n) {
         if (it != m.ssh.out.end())
             if (const auto t = std::ranges::find_if(it->second, [&](const kept::PlaceNow::Open& o) { return o.tab == se.kept_tab; }); t != it->second.end()) {
                 se.lent_seen = true;
+                se.lent_far = true;   // (listed as out: only another computer shows it)
                 if (!t->by.empty()) se.lent_to = t->by;   // (who has it now: it may have moved on to a third computer)
             }
         se.grid_key = 0;
@@ -934,7 +950,8 @@ App::Cmd App::update(Model& m, TakeHome h) {
     for (const auto& [address, t] : out_there(m)) {
         if (h.tab != 0 && (t.tab != h.tab || address != h.address)) continue;
         Session se = spawn_session(m, "");
-        se.kept = true;   // (not had after all: the pane stays with its card, to ask again)
+        se.kept = true;   // (not had after all: the pane goes, and a word says why)
+        se.brought = true;
         se.kept_tab = t.tab;
         se.kept_address = address;
         (void)se.term->feed("\x1b[2m\u21C4 asking " + (t.by.empty() ? std::string{"the other computer"} : t.by) + " for " + open_name(t) + "\u2026\x1b[0m\r\n");

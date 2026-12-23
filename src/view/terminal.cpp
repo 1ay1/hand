@@ -250,6 +250,13 @@ TermViewOptions term_options(const Model& m, float frac, bool above) {
                       .cursor_on = cfg.blink_style != BlinkStyle::hard ? true : cursor_lit(m),
                       .dim_unfocused = m.focused ? 0.0f : cfg.dim_unfocused, .bell = bell, .marks = cfg.shell_marks,
                       .opacity = 0.0f, .family = family_of(cfg)};   // the window clear is the paper
+    // a still of a tab another window shows: no live cursor -- it reads as
+    // where the tab was, not as a screen that takes keys (its card says the rest)
+    if (detail::taken_elsewhere(m, se)) {
+        o.focused = false;
+        o.cursor_on = false;
+        o.dim_unfocused = 0.0f;
+    }
     if (cfg.cursor_anim != CursorAnim::none && cfg.cursor_anim != CursorAnim::smear && se.cur_known) {
         const auto cur = se.term->cursor();
         o.cursor_dx = se.cur_x - static_cast<float>(cur.col);
@@ -314,7 +321,7 @@ void remote(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermB
         return;
     }
     if (detail::taken_elsewhere(m, se)) {   // a window on another computer follows it now
-        layers.push_back(mayag::dsl::taken_elsewhere(c, "place", b, {.alias = se.place, .since = 1.0, .motion = m.cfg.motion, .free = detail::lent_free(m, se), .where = detail::shown_where(m, se)}));
+        layers.push_back(mayag::dsl::taken_elsewhere(c, "place", b, {.alias = se.place, .since = 1.0, .motion = m.cfg.motion, .free = detail::lent_free(m, se), .where = detail::shown_where(m, se), .all_key = chord(m, "ctrl+shift+L", "\u2318\u21e7L")}));
         return;
     }
     if (!se.remote) return;

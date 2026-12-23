@@ -205,6 +205,7 @@ struct Link {
     bool yields = false;  ///< it lists x-hand-yield: a window that lets go of a tab wanted elsewhere
     bool held = false;    ///< it lists x-hand-held: the tabs it holds can be asked for (its window hears yield)
     bool lent = false;    ///< it lists x-hand-lent: told which tabs only another computer shows, and which
+    bool local = false;   ///< it lists handoff: a window of this computer (a pty is handed to no other)
     std::string from;     ///< its hello's place: the computer it comes from, as it names itself ("": a window here)
     std::string who;
     std::uint64_t window = kWindow;
@@ -1252,6 +1253,7 @@ struct Keeper::Impl final : Relay::Host {
         l.yields = h.cap(ext::kYieldCap).has_value();
         l.held = h.cap(ext::kHeldCap).has_value();
         l.lent = h.cap(ext::kLentCap).has_value();
+        l.local = h.cap("handoff").has_value();
         l.from = h.place.substr(0, 64);
         l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
         // the windows' layouts first: a window reading up to the listing has them
@@ -1324,12 +1326,12 @@ struct Keeper::Impl final : Relay::Host {
             const bool lets_go = std::ranges::any_of(links, [&](const Link& w) { return w.id == *t->handed && w.held && !w.closed; });
             if (asked && lets_go) {
                 for (Link& w : links)
-                    if (w.yields) w.send(ext::Yield{.tab = static_cast<std::uint64_t>(a.tab), .by = l.from});
+                    if (w.yields) w.send(ext::Yield{.tab = static_cast<std::uint64_t>(a.tab), .by = by_of(l)});
                 waiting.push_back(Waiting{.link = l.id, .attach = a, .by = Clock::now() + kYieldWait});
                 return;
             }
-            l.send(Error{.tab = a.tab, .code = 3, .text = asked && !lets_go ? "the window that has it is from an older hand: it cannot be asked to let go"
-                                                                            : "the tab is open in another window"});
+            l.send(Error{.tab = a.tab, .code = 3, .text = asked && !lets_go ? "the window that has it runs an older hand and cannot let go of it \u00B7 restart that window"
+                                                                            : "another window has it"});
             return;
         }
         // the window that showed it until now is told (a relay there -- another
@@ -1620,9 +1622,15 @@ struct Keeper::Impl final : Relay::Host {
 
     /// The attaches waiting for a window to let go: served once it has,
     /// refused when it does not in time.
+    /// Who asks, as the window asked hears it: that computer's own name;
+    /// "": a window of this computer (the tab moves, it is not lent). A
+    /// keeper elsewhere that does not name itself is still elsewhere.
+    [[nodiscard]] static std::string by_of(const Link& l) {
+        return !l.from.empty() ? l.from : l.local ? std::string{} : std::string{"another computer"};
+    }
     [[nodiscard]] std::string from_of(LinkId id) const {
         for (const Link& l : links)
-            if (l.id == id) return l.from;
+            if (l.id == id) return by_of(l);
         return {};
     }
     void settle_waiting() {
@@ -1637,7 +1645,11 @@ struct Keeper::Impl final : Relay::Host {
             const Waiting w = std::move(waiting[i]);
             waiting.erase(waiting.begin() + static_cast<std::ptrdiff_t>(i));
             for (Link& l : links)
-                if (l.id == w.link && !l.closed) on(l, w.attach);   // still not free: refused there, as nobody asked
+                if (l.id == w.link && !l.closed) {
+                    if (free) on(l, w.attach);
+                    else      // asked, and it kept the tab: said as that (nothing is taken from a window)
+                        l.send(Error{.tab = w.attach.tab, .code = 3, .text = "the window that has it did not let go \u00B7 it may be busy, or asleep"});
+                }
         }
     }
 
