@@ -234,14 +234,22 @@ App::Cmd App::update(Model& m, TabLook l) {
             l.why = "its screen could not be read";
         } else if (l.cols > kWide || l.rows > kTall) {
             l.why = "its screen is too big to preview";
-        } else if (Term t(l.cols, l.rows, m.palette, 0); t.unpack(l.pack)) {
-            mayag::dsl::TermGrid g = t.snapshot();
-            // its rows' versions are this short-lived Term's: the next look's Term may count
-            // the same ones for other cells, so the view hashes the cells instead
-            for (auto& line : g.lines) line.version = 0;
-            grid = std::make_shared<const mayag::dsl::TermGrid>(std::move(g));
         } else {
-            l.why = "its screen could not be read";
+            try {   // (another machine's bytes: whatever is wrong with them costs this preview, not the window)
+                Term t(l.cols, l.rows, m.palette, 0);
+                if (t.unpack(l.pack)) {
+                    mayag::dsl::TermGrid g = t.snapshot();
+                    // its rows' versions are this short-lived Term's: the next look's Term may count
+                    // the same ones for other cells, so the view hashes the cells instead
+                    for (auto& line : g.lines) line.version = 0;
+                    grid = std::make_shared<const mayag::dsl::TermGrid>(std::move(g));
+                } else {
+                    l.why = "its screen could not be read";
+                }
+            } catch (const std::exception&) {
+                grid.reset();
+                l.why = "its screen could not be read";
+            }
         }
     }
     const auto was = std::ranges::find_if(looks, [&](const auto& k) { return k.tab == l.tab && k.address == l.address; });
