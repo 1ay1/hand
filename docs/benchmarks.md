@@ -68,6 +68,16 @@ The numbers move with the machine: the other terminals' scrolling ones by up
 to ±15% from run to run (they are mostly the kernel's scheduler), the rest by
 a millisecond or two. Run it on yours.
 
+On a Mac, `tools/bench/mac.py` measures what hand costs in a real window:
+CPU, instructions, wakeups, memory and GPU power, idle, with one cell
+changing 60 times a second, and scrolling. Give it two builds and it compares them, their runs
+alternating:
+
+```sh
+tools/bench/mac.py build-rel/hand
+tools/bench/mac.py old/hand build-rel/hand
+```
+
 ## What made the difference
 
 - **hand does the kernel's line-ending work itself during a flood** (Linux).
@@ -84,6 +94,27 @@ a millisecond or two. Run it on yours.
   line crosses a mode change untranslated. The same megabyte of `y\n` now
   leaves the writer in ~1.3 ms instead of ~120. `scrolling`: 132 ms → 25.
   (`HAND_KERNEL_ONLCR=1` leaves it to the kernel.)
+  Not on macOS: there, changing the mode from the terminal's end of the pty
+  throws away the output the kernel still holds, so lines would be lost, and
+  its line endings cost far less to begin with.
+- **A glass window's frames cost half the GPU power or less on macOS.** Most of
+  what a see-through window costs is not in the terminal's process: the
+  window server put it together again, all of it, on every frame, a
+  spinner's one cell as much as a new screen. Two things made that dear. It
+  works the window's shadow out from its pixels each time, so hand draws the
+  same shadow once, into a still window underneath (`MAYAG_SHADOW=system`
+  for the system's); and the usual call for blurring what is behind blurs
+  everything again, so the blur is a backdrop layer now
+  (`MAYAG_BLUR=window` for that call). The whole GPU's power on an M1, a
+  960×600 pt window at opacity 0.9 and blur 28, nothing else moving:
+
+  | | 0.5.1 | now |
+  |---|---|---|
+  | one cell changing 60 times a second | 717 mW | 265 mW |
+  | scrolling, 60 lines a second | 1275 mW | 662 mW |
+
+  A frame is on the glass sooner too, 6.4 ms after it is handed over
+  instead of 8.7 (median, scrolling).
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme

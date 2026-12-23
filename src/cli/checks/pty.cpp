@@ -88,7 +88,10 @@ void pty([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         {
             hand::LineFeeds lf{fl.fd()};
             int quiet = 0;
-            for (int i = 0; i < 4000 && alive && buf.find("a\nb") == std::string::npos; ++i) {
+            // bounded by time: a Mac's pty hands a flood over ~50 bytes a read, ten thousand reads and more
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            while (alive && buf.find("a\nb", buf.size() - std::min<std::size_t>(buf.size(), 64)) == std::string::npos &&
+                   std::chrono::steady_clock::now() < end) {
                 const std::size_t was = buf.size();
                 alive = lf.read(buf);
                 if (buf.size() != was) { quiet = 0; continue; }

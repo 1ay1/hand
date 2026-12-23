@@ -241,9 +241,11 @@ if (shot == "gpu") {   // the frame replayed on the real GPU (offscreen, where m
         for (int i = 0; i < 30; ++i) rt.tick();
         const auto ms = rt.window().gpu_replay(runs);
         if (ms.empty()) { std::printf("  %-34s (no GPU backend here)\n", what); return; }
-        // min: what the frame costs; the median also carries whatever else shares the GPU
-        std::printf("  %-34s min %6.2f  median %6.2f ms  (p90 %6.2f)  %zu instances\n", what, ms.front(), ms[ms.size() / 2],
-                    ms[ms.size() * 9 / 10], rt.window().last_frame_instances());
+        // min: what the frame costs; the median also carries whatever else shares the GPU;
+        // at 60 Hz: the same frame at the clocks a window's pace gets it
+        const auto paced = rt.window().gpu_replay(runs, std::chrono::milliseconds(14));
+        std::printf("  %-34s min %6.2f  median %6.2f ms  (p90 %6.2f)  at 60 Hz: min %6.2f  median %6.2f  %zu instances\n", what, ms.front(),
+                    ms[ms.size() / 2], ms[ms.size() * 9 / 10], paced.front(), paced[paced.size() / 2], rt.window().last_frame_instances());
     };
     using M = hand::App::Model;
     measure("solid", [](M& m) { m.cfg.opacity = 1.0f; m.cfg.sheen = 0.0f; m.cfg.blur = 0.0f; });
