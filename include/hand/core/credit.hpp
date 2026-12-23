@@ -45,13 +45,16 @@ class OutputCredit {
         out.store(false, std::memory_order_release);
         wake.signal();
     }
-    /// Reader: sleep until the pty has bytes, the credit comes back, or the
-    /// timeout passes. pty = -1 watches only the credit (back-pressured).
+    /// Reader: sleep until the pty has bytes, the credit comes back, someone
+    /// nudges, or the timeout passes (< 0: none). pty = -1 watches only the
+    /// credit (back-pressured).
     [[nodiscard]] plat::Ready wait(std::intptr_t pty, int timeout_ms) const {
         return plat::wait_readable(wake, pty, timeout_ms);
     }
     /// Reader: consume the wakeups that were collected.
     void settle() const noexcept { wake.drain(); }
+    /// Any thread: end the reader's sleep (it is asked to stop).
+    void nudge() const noexcept { wake.signal(); }
 
     // Public on purpose: the state jaal checks.
     const plat::Waker wake;

@@ -115,6 +115,21 @@ tools/bench/mac.py old/hand build-rel/hand
 
   A frame is on the glass sooner too, 6.4 ms after it is handed over
   instead of 8.7 (median, scrolling).
+- **A quiet tab sleeps.** Each tab's reader woke 20 times a second to see
+  whether it should stop. A stop wakes it now, so a tab with nothing to say
+  costs no wakeup at all, however many are open (not on Windows, where only
+  asking tells that a shell has ended).
+- **The minimap draws in bulk.** A screen of coloured words is thousands of
+  bars, and each was pushed on its own, its colour converted with three
+  `pow()`s. They are filled in one go, byte colours come from a table of the
+  same values, and a new line re-reads the row it changed, not the screen.
+  The self-test compares the map with one made from nothing, 6,000 random
+  steps.
+- **Scrolling hashes no tiles (macOS).** To redraw only what changed, every
+  64-pixel tile was hashed on every frame, and a scroll changes them all: it
+  was about a quarter of a scrolling frame's CPU. What differs between two
+  frames' lists already bounds the change; hashing is tried now and then,
+  and less often while it adds nothing.
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme

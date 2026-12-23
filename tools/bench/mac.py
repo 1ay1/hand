@@ -15,7 +15,10 @@ config, runtime directory and no tab keeper (never the user's hand):
 
 Columns: `shell`, ms from exec to the program inside starting; `cpu`, ms of
 CPU a second, every thread; `Minstr`, millions of instructions a second (the
-steadiest number of the lot: hardly moved by what else runs); `wakeups` a
+steadiest number of the lot: hardly moved by what else runs); `frames` drawn a
+second, and `each`, millions of instructions per frame drawn -- two builds that
+drew at different rates (a busy machine, a covered window) are only to be
+compared by that; `wakeups` a
 second; `memory`, the footprint Activity Monitor shows, MiB; `gpu`, the power
 the whole GPU draws, mW. That one is the machine's, not hand's alone, and it
 is there because most of a window's cost is not in its own process: the
@@ -24,7 +27,7 @@ only while nothing else on the screen moves.
 
 The window must stay visible: a covered one draws nothing.
 """
-import ctypes, os, shutil, signal, statistics, subprocess, sys, tempfile, time
+import ctypes, os, re, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
 
 RUNS = int(os.environ.get("RUNS", "3"))
 SECONDS = float(os.environ.get("SECONDS", "2.5"))
@@ -134,15 +137,29 @@ while True:
 '''
 
 
+def frame_rate(reports, start):
+    """Frames a second from mayag's once-a-second counts, [(when, frames)]:
+    each count covers the time since the one before it."""
+    r = [x for x in reports if x[0] >= start - 1.2]
+    return sum(n for _, n in r[1:]) / (r[-1][0] - r[0][0]) if len(r) > 1 else 0.0
+
+
 def one(binary, load, tmp):
     ready = os.path.join(tmp, "ready")
     if os.path.exists(ready):
         os.unlink(ready)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HAND_", "MAYAG_"))}
-    env.update(HAND_CONFIG=os.path.join(tmp, "hand.vibe"), HAND_KEEP="0", XDG_RUNTIME_DIR=tmp)
+    env.update(HAND_CONFIG=os.path.join(tmp, "hand.vibe"), HAND_KEEP="0", XDG_RUNTIME_DIR=tmp, MAYAG_FRAMESTATS="1")
     t0 = time.time_ns()
     p = subprocess.Popen([binary, "-e", f"/usr/bin/python3 {tmp}/program.py {ready} {load}"], env=env,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+    reports = []
+
+    def listen():
+        for text in p.stderr:
+            if m := re.search(r"mayag: (\d+) frames ", text):
+                reports.append((time.monotonic(), int(m[1])))
+    threading.Thread(target=listen, daemon=True).start()
     try:
         end = time.monotonic() + 10
         while time.monotonic() < end and not (os.path.exists(ready) and os.path.getsize(ready)):
@@ -164,10 +181,14 @@ def one(binary, load, tmp):
             p.kill()
             p.wait()
     ms = tb.numer / tb.denom / 1e6
+    minstr = (b.instructions - a.instructions) / 1e6 / dt
+    frames = frame_rate(list(reports), ta)
     return {
         "shell": shell,
         "cpu": (b.user_time + b.system_time - a.user_time - a.system_time) * ms / dt,
-        "minstr": (b.instructions - a.instructions) / 1e6 / dt,
+        "minstr": minstr,
+        "frames": frames,
+        "each": minstr / frames if frames >= 5 else float("nan"),
         "wakeups": (b.pkg_idle_wkups + b.interrupt_wkups - a.pkg_idle_wkups - a.interrupt_wkups) / dt,
         "memory": b.footprint / 1048576,
         "gpu": (jb - ja) * 1e3 / dt if ja is not None and jb is not None else float("nan"),
@@ -194,6 +215,7 @@ def main():
             for b in binaries:
                 m = {k: statistics.median(r[k] for r in got[b]) for k in got[b][0]}
                 print(f"{load:7} shell {m['shell']:5.0f} ms  cpu {m['cpu']:6.1f} ms/s  {m['minstr']:7.1f} Minstr/s  "
+                      f"frames {m['frames']:5.1f}/s  each {m['each']:5.2f} Minstr  "
                       f"wakeups {m['wakeups']:5.0f}/s  memory {m['memory']:5.0f} MiB  gpu {m['gpu']:5.0f} mW  {b}", flush=True)
 
 

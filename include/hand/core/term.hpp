@@ -245,6 +245,8 @@ class Term {
     /// The scrollback binned into `buckets` minimap rows: one sampled line per
     /// bucket, as coloured runs (cached until the content changes).
     [[nodiscard]] const std::vector<mayag::dsl::ScrollbackRun>& minimap(int buckets) const;
+    /// The same, from nothing it kept (tests: what it kept must give this).
+    [[nodiscard]] std::vector<mayag::dsl::ScrollbackRun> minimap_afresh(int buckets) const;
     /// Identifies what the last minimap() returned (changes with it).
     [[nodiscard]] std::uint64_t minimap_version() const noexcept { return ((mm_version_ << 1) | 1u) ^ (id_ << 1); }
 
@@ -344,6 +346,10 @@ class Term {
     mutable std::uint64_t mm_version_ = 0;      ///< bumps when the runs change
     mutable std::uint64_t mm_shape_key_ = 0;    ///< history's shape at the last full bin (size, width, palette, rewrites)
     mutable std::uint64_t mm_pushed_ = 0;       ///< toe's pushed_rows() the bins stand for
+    /// The live buckets, from mm_live_bucket_ on: the tokens of the rows each
+    /// sampled (0: none) and its runs, counted from mm_hist_runs_.
+    struct MinimapBin { std::uint64_t name = 0; std::uint32_t first = 0, count = 0; };
+    mutable std::vector<MinimapBin> mm_bins_;
     // commands(), built once per change of the command log (the view asks
     // several times a frame: tabs, minimap, busy state)
     mutable std::vector<Command> cmds_;

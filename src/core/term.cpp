@@ -802,7 +802,11 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
                               (static_cast<std::uint64_t>(s.total_rows()) << 20) ^ static_cast<std::uint64_t>(buckets);
     if (key == mm_key_) return mm_;
     const std::int64_t total = s.total_rows();
-    if (total <= 0 || buckets <= 0) { mm_.clear(); mm_key_ = key; mm_hist_key_ = 0; ++mm_version_; return mm_; }
+    if (total <= 0 || buckets <= 0) {
+        mm_.clear(); mm_bins_.clear();
+        mm_key_ = key; mm_hist_key_ = 0; mm_hist_runs_ = 0; ++mm_version_;
+        return mm_;
+    }
     // Typing changes the live rows, never the history (toe's history_epoch
     // holds still until a line scrolls in -- property-tested in toe's
     // damage_test). So only the buckets that sample a live row are re-binned;
@@ -819,9 +823,20 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
     const std::uint64_t shape_key = (palette_epoch_ << 48) ^ (s.palette_epoch() << 32) ^ (static_cast<std::uint64_t>(total) << 8) ^
                                     static_cast<std::uint64_t>(buckets) ^ (static_cast<std::uint64_t>(s.size().cols) << 40) ^
                                     (s.history_rewrites() * 0xD6E8FEB86659FD93ull);
+    // A line a bucket (a history shorter than the strip): a new line is one
+    // more bucket, and every bin of a history row stands wherever it was.
+    const bool line_each = buckets == total;
+    const std::uint64_t grow_key = (palette_epoch_ << 48) ^ (s.palette_epoch() << 32) ^ static_cast<std::uint64_t>(line_each ? 0 : buckets) ^
+                                   (static_cast<std::uint64_t>(s.size().cols) << 40) ^ (s.history_rewrites() * 0xD6E8FEB86659FD93ull);
     int from = 0;
     bool slid = false;
-    std::vector<dsl::ScrollbackRun> old_tail;
+    bool grew = false;
+    // the live tail as it was: its bins are taken again by their rows' tokens,
+    // and an identical one keeps the version
+    std::vector<dsl::ScrollbackRun> old_tail(mm_.begin() + static_cast<std::ptrdiff_t>(std::min(mm_hist_runs_, mm_.size())), mm_.end());
+    std::vector<MinimapBin> old_bins;
+    old_bins.swap(mm_bins_);
+    mm_bins_.reserve(old_bins.size() + 1);
     if (hist_key != mm_hist_key_ && shape_key == mm_shape_key_ && mm_live_bucket_ < buckets + 1) {
         // whole buckets slid off the top: drop their runs, renumber the rest,
         // and bin only what moved into history since. Under a bucket's worth
@@ -829,7 +844,6 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
         const std::int64_t d = static_cast<std::int64_t>(s.pushed_rows() - mm_pushed_);
         const int k = static_cast<int>(std::min<std::int64_t>(d * buckets / std::max<std::int64_t>(total, 1), buckets));
         if (k < mm_live_bucket_) {
-            old_tail.assign(mm_.begin() + static_cast<std::ptrdiff_t>(mm_hist_runs_), mm_.end());
             mm_.resize(mm_hist_runs_);
             if (k > 0) {
                 const auto keep = std::find_if(mm_.begin(), mm_.end(), [k](const dsl::ScrollbackRun& r) { return r.row >= k; });
@@ -847,16 +861,15 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
         // set above: shifted, or nothing to shift yet
     } else if (hist_key == mm_hist_key_) {
         from = mm_live_bucket_;
-        old_tail.assign(mm_.begin() + static_cast<std::ptrdiff_t>(mm_hist_runs_), mm_.end());
         mm_.resize(mm_hist_runs_);
-    } else if (const std::uint64_t grow_key = (palette_epoch_ << 48) ^ (s.palette_epoch() << 32) ^ static_cast<std::uint64_t>(buckets) ^
-                                              (static_cast<std::uint64_t>(s.size().cols) << 40) ^ (s.history_rewrites() * 0xD6E8FEB86659FD93ull);
-               grow_key == p_->mm_grow_key && total > p_->mm_full_total && (total - p_->mm_full_total) * buckets < total &&
+    } else if (grow_key == p_->mm_grow_key && total > p_->mm_full_total && (line_each || (total - p_->mm_full_total) * buckets < total) &&
                static_cast<std::uint64_t>(total - p_->mm_full_total) == s.pushed_rows() - p_->mm_full_pushed && mm_live_bucket_ <= buckets) {
         // history only grew (every pushed row kept), by under a bucket's
-        // worth since the last full bin: its bins stand; the live tail, and
-        // the buckets the new history rows fell into, are binned afresh
+        // worth since the last full bin (or a line each: by any number): its
+        // bins stand; the live tail, and the buckets the new history rows
+        // fell into, are binned afresh
         from = mm_live_bucket_;
+        grew = true;
         mm_.resize(mm_hist_runs_);
         mm_hist_key_ = hist_key;
         mm_shape_key_ = shape_key;
@@ -872,8 +885,7 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
         mm_hist_key_ = hist_key;
         mm_shape_key_ = shape_key;
         mm_pushed_ = s.pushed_rows();
-        p_->mm_grow_key = (palette_epoch_ << 48) ^ (s.palette_epoch() << 32) ^ static_cast<std::uint64_t>(buckets) ^
-                          (static_cast<std::uint64_t>(s.size().cols) << 40) ^ (s.history_rewrites() * 0xD6E8FEB86659FD93ull);
+        p_->mm_grow_key = grow_key;
         p_->mm_full_total = total;
         p_->mm_full_pushed = s.pushed_rows();
         // the first bucket whose sampled lines (up to three from its start) reach a live row
@@ -887,14 +899,53 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
     const auto& pal = s.palette();
     const std::uint32_t def = u32(pal.default_fg());
     const float cols = static_cast<float>(std::max(s.size().cols, 1));
+    // A bin of live rows is named by their tokens (toe's row_version: equal
+    // tokens, equal cells, and a row that scrolls takes its own along), so a
+    // keystroke re-reads the row it is on, not the whole screen.
+    const auto mix = [](std::uint64_t z) { z = (z ^ (z >> 31)) * 0x7FB5D329728EA185ull; return z ^ (z >> 27); };
+    const std::uint64_t seed = mix(mix(mix(mix(palette_epoch_) + s.palette_epoch()) + p_->gen) + static_cast<std::uint64_t>(s.size().cols));
+    const auto name_of = [&](std::int64_t l0, std::int64_t l1) -> std::uint64_t {   // 0: a history row, or no token to go by
+        if (l0 < hist || s.scroll_offset() != 0) return 0;
+        std::uint64_t z = seed;
+        for (std::int64_t l = l0; l < l1; ++l) {
+            const std::uint64_t v = s.row_version(static_cast<std::int32_t>(l - hist));
+            if (v == 0) return 0;
+            z = mix(z + v * 0x9E3779B97F4A7C15ull);
+        }
+        return z | 1u;
+    };
+    std::ptrdiff_t moved = 0;   // where the last bin found was, from its place now (rows scroll together)
+    const auto known = [&](std::size_t i, std::uint64_t name) -> const MinimapBin* {
+        for (const std::ptrdiff_t by : {moved, std::ptrdiff_t{0}, std::ptrdiff_t{1}, std::ptrdiff_t{-1}}) {
+            const std::ptrdiff_t k = static_cast<std::ptrdiff_t>(i) + by;
+            if (k >= 0 && k < static_cast<std::ptrdiff_t>(old_bins.size()) && old_bins[static_cast<std::size_t>(k)].name == name) {
+                moved = by;
+                return &old_bins[static_cast<std::size_t>(k)];
+            }
+        }
+        return nullptr;
+    };
     for (int b = from; b < buckets; ++b) {
         if (b == mm_live_bucket_) mm_hist_runs_ = mm_.size();
         // the densest of up to three lines in the bucket stands for it
-        const std::int64_t l0 = total * b / buckets, l1 = std::max(total * (b + 1) / buckets, l0 + 1);
+        const std::int64_t l0 = total * b / buckets, l1 = std::min(std::max(total * (b + 1) / buckets, l0 + 1), l0 + 3);
+        const std::size_t runs0 = mm_.size();
+        const std::uint64_t name = b >= mm_live_bucket_ ? name_of(l0, l1) : 0;
+        if (name != 0) {
+            if (const MinimapBin* was = known(mm_bins_.size(), name)) {
+                for (std::uint32_t r = 0; r < was->count; ++r) {
+                    mm_.push_back(old_tail[was->first + r]);
+                    mm_.back().row = b;
+                }
+                mm_bins_.push_back({name, static_cast<std::uint32_t>(runs0 - mm_hist_runs_), was->count});
+                continue;
+            }
+        }
         std::span<const toe::term::Cell> best;
         int best_n = -1;
-        for (std::int64_t l = l0; l < l1 && l < l0 + 3; ++l) {
+        for (std::int64_t l = l0; l < l1; ++l) {
             const auto row = s.abs_row_cells(l);
+            if (l1 - l0 == 1) { best = row; break; }   // the only one: nothing to compare
             int n = 0;
             for (const auto& cell : row) n += (!cell.spacer() && cell.cp != U' ' && cell.cp != 0) ? 1 : 0;
             if (n > best_n) { best_n = n; best = row; }
@@ -908,24 +959,33 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
         };
         for (int c = 0; c < static_cast<int>(best.size()); ++c) {
             const auto& cell = best[static_cast<std::size_t>(c)];
-            const bool ink = !cell.spacer() && cell.cp != U' ' && cell.cp != 0;
+            if (cell.spacer() || cell.cp == U' ' || cell.cp == 0) { flush(c); continue; }
             const auto& pen = cell.pen;
             const std::uint32_t fg = pen.fg.is<toe::term::DefaultColor>() ? def : u32(pal.resolve(pen.fg, true));
-            if (!ink) { flush(c); continue; }
             if (start >= 0 && fg != col) flush(c);
             if (start < 0) { start = c; col = fg; }
         }
         flush(static_cast<int>(best.size()));
+        if (b >= mm_live_bucket_)
+            mm_bins_.push_back({name, static_cast<std::uint32_t>(runs0 - mm_hist_runs_), static_cast<std::uint32_t>(mm_.size() - runs0)});
     }
-    if (from == 0 && mm_live_bucket_ >= buckets) mm_hist_runs_ = mm_.size();
+    if (mm_live_bucket_ >= buckets) mm_hist_runs_ = mm_.size();   // no live row sampled
     // the live tail drew the same runs as before (a keystroke on a row the
     // minimap doesn't sample): same version, so the bar's run layer is reused
-    const bool same_tail = !slid && from > 0 && std::equal(mm_.begin() + static_cast<std::ptrdiff_t>(mm_hist_runs_), mm_.end(), old_tail.begin(), old_tail.end(),
+    const bool same_tail = !slid && !grew && from > 0 && std::equal(mm_.begin() + static_cast<std::ptrdiff_t>(mm_hist_runs_), mm_.end(), old_tail.begin(), old_tail.end(),
                                [](const dsl::ScrollbackRun& a, const dsl::ScrollbackRun& b) {
                                    return a.row == b.row && a.x0 == b.x0 && a.x1 == b.x1 && a.rgb == b.rgb;
                                });
     if (!same_tail) ++mm_version_;
     return mm_;
+}
+
+std::vector<dsl::ScrollbackRun> Term::minimap_afresh(int buckets) const {
+    mm_.clear(); mm_bins_.clear();
+    mm_key_ = mm_hist_key_ = mm_shape_key_ = 0;
+    mm_hist_runs_ = 0; mm_live_bucket_ = 0;
+    p_->mm_grow_key = 0; p_->mm_full_total = 0;
+    return minimap(buckets);
 }
 
 Term::Cursor Term::cursor() const {

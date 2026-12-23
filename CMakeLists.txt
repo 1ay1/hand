@@ -189,13 +189,28 @@ if(HAND_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         DEPENDS hand_pch $<TARGET_OBJECTS:hand_pch>
         COMMENT "hand: compiling the PCH's shared code once"
         VERBATIM)
-    add_custom_target(hand_pch_code DEPENDS ${_code})
-    set_source_files_properties(${_code} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+    # A hand file compiles against the PCH alone; only hand's LINK needs the
+    # shared code. So the code is a link input, not a dependency of the
+    # targets: that made every file wait for the one long optimise (~65 s of
+    # idle cores after each mayag change). hand_pch_ready names the PCH FILE:
+    # depending on an object library orders its dependencies, not its object.
+    add_custom_target(hand_pch_ready DEPENDS hand_pch $<TARGET_OBJECTS:hand_pch>)
     foreach(t hand_app hand)
-        add_dependencies(${t} hand_pch_code)
+        add_dependencies(${t} hand_pch_ready)
         target_compile_options(${t} PRIVATE "SHELL:-include-pch $<TARGET_OBJECTS:hand_pch>")
     endforeach()
-    target_sources(hand PRIVATE ${_code})
+    target_link_libraries(hand PRIVATE ${_code})
+    # ninja starts first what heads the longest chain of steps, a step's time
+    # not counted: one step from the link, the longest job of all began last
+    # and the other cores waited for it. Two empty steps after it put its
+    # chain ahead of a source file's (object, archive, link).
+    add_custom_command(OUTPUT ${_code}.1 COMMAND ${CMAKE_COMMAND} -E touch ${_code}.1 DEPENDS ${_code} COMMENT "" VERBATIM)
+    add_custom_command(OUTPUT ${_code}.2 COMMAND ${CMAKE_COMMAND} -E touch ${_code}.2 DEPENDS ${_code}.1 COMMENT "" VERBATIM)
+    add_custom_target(hand_pch_code DEPENDS ${_code} ${_code}.1 ${_code}.2)
+    set_property(TARGET hand APPEND PROPERTY LINK_DEPENDS ${_code} ${_code}.2)   # ninja finds their rules by the file
+    if(NOT CMAKE_GENERATOR MATCHES "Ninja")
+        add_dependencies(hand hand_pch_code)   # make orders by target alone
+    endif()
     # -fpch-codegen emits EVERY inline in the PCH's headers, used or not, so
     # the object links what those inlines import: on Windows, libstdc++'s
     # std::print terminal hooks (stdc++exp). GNU ld let unused references

@@ -73,6 +73,13 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
     };
     LineFeeds lines{fd};   // (core/pty.hpp: LF -> CR LF taken over from the kernel during a flood)
     bool held = false;     // stopped at kCap (and the kernel's ONLCR handed back for it)
+    // A quiet pty is slept on until it has something to say: a stop wakes the
+    // reader itself, so there is nothing to look up 20 times a second, in
+    // every tab, all day. Not a ConPTY's: only asking tells that its child
+    // is gone (below).
+    const std::stop_callback on_stop{st, [&credit] { credit->nudge(); }};
+    constexpr int kQuiet = MAYAG_OS_WINDOWS ? 50 : -1;
+    bool quiet = false;    // a whole wait passed with nothing read, and the flood's end was seen to
     while (!st.stop_requested()) {
         const bool busy = !credit->free();
         if (!busy && pending() > 0) {
@@ -109,11 +116,12 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
             continue;
         }
         if (room) held = false;
-        // 50 ms: stop is always prompt. pty = -1 while back-pressured, so a
-        // stalled reader waits only on the credit, never on the pty.
+        // pty = -1 while back-pressured, so a stalled reader waits only on
+        // the credit, never on the pty.
         // gathering: back within the gather window to ship what came
         const bool gather = gather_since != clock::time_point{};
-        const plat::Ready r = credit->wait(room ? pty_handle(fd) : -1, gather ? 1 : 50);
+        const plat::Ready r = credit->wait(room ? pty_handle(fd) : -1, gather ? 1 : quiet && room ? kQuiet : 50);
+        quiet = false;
         if (r.error) { alive = false; continue; }
         if (r.woke) credit->settle();
         if (room && r.data) {
@@ -132,6 +140,7 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
             const std::size_t was = buf.size();
             alive = gather ? lines.read(buf) : lines.rest(buf);
             if (kept) pty->tee(std::string_view{buf}.substr(was));
+            quiet = !gather && buf.size() == was;
         }
     }
 }

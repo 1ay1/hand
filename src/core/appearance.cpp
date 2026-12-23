@@ -18,7 +18,6 @@
 #include <winreg.h>
 #elif MAYAG_OS_APPLE
 #include <CoreFoundation/CoreFoundation.h>
-#include <poll.h>
 #else
 #include <poll.h>
 #include <sys/socket.h>
@@ -97,11 +96,14 @@ Appearance desktop_now(std::chrono::milliseconds) {
 void desktop_watch(std::stop_token& stop, const std::function<void(Appearance)>& seen) {
     Appearance last = desktop_now({});
     seen(last);
-    // a preference read is microseconds; once a second is plenty (stop is heard within a quarter)
-    for (int tick = 1; !stop.stop_requested(); ++tick) {
-        (void)::poll(nullptr, 0, 250);
-        if (tick % 4 == 0)
-            if (const Appearance a = desktop_now({}); a != last) seen(last = a);
+    // a preference read is microseconds; once a second is plenty. A stop is
+    // heard at once: it ends the sleep.
+    const plat::Waker wake;
+    const std::stop_callback on_stop{stop, [&wake] { wake.signal(); }};
+    while (!stop.stop_requested()) {
+        (void)plat::wait_readable(wake, -1, 1000);
+        if (stop.stop_requested()) break;
+        if (const Appearance a = desktop_now({}); a != last) seen(last = a);
     }
 }
 

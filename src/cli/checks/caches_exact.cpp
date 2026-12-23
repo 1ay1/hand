@@ -13,11 +13,15 @@
 
 #include <hand/app.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace hand::cli::checks {
 
@@ -181,6 +185,62 @@ void caches_exact([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
         for (int t = 0; t < 4; ++t) rt.tick();
         ok(bad == 0 && changed > steps / 3, ("random output, drags and scrolls: every cached frame == a fresh frame (" + std::to_string(steps) + " steps, " +
                                        std::to_string(changed) + " frames changed)").c_str());
+    }
+    {   // the minimap keeps its bins across output: history's as they stand or
+        // slide, live rows' by toe's row tokens. Two terminals read the same
+        // random stream; one bins from nothing at every step. A line a bucket
+        // is the same map; binned coarser, the history may lag under a pixel
+        // by design, the live rows never.
+        static const char* kOps[] = {
+            "\r\n", "\r\n", "\r\n", "\x1bM", "\x1b[2S", "\x1b[3T", "\x1b[3;8r", "\x1b[r", "\x1b[2J", "\x1b[J", "\x1b[K", "\x1b[3X", "\x1b[2P",
+            "\x1b[2L", "\x1b[2M", "\x1b[?1049h", "\x1b[?1049l", "\x1b[?1049l", "\x1b[H", "\x1b[5;3H", "\x1b[31m", "\x1b[0m",
+            "\x1b[38;2;40;30;50m", "\xe4\xb8\xad", "\x1b[999;1H", "\x1b[60G", "\x1b[3J", "\x1b]4;1;rgb:00/ff/00\x1b\\", "\x1b]104\x1b\\", " ", " ",
+        };
+        std::uint32_t seed = 4242;
+        const auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+        int bad = 0, steps = 0, reused = 0;
+        for (const int scrollback : {40, 10000}) {
+            for (const bool line_each : {true, false}) {
+                Term kept{70, 12, palette_of(reference_config()), scrollback}, afresh{70, 12, palette_of(reference_config()), scrollback};
+                for (int step = 0; step < 1500 && bad < 3; ++step, ++steps) {
+                    std::string s;
+                    for (int i = 0, n = 1 + static_cast<int>(rnd() % 5); i < n; ++i) {
+                        // "clear the scrollback" and the alternate screen now and then only: a history has to grow
+                        const char* op = kOps[rnd() % (sizeof kOps / sizeof *kOps)];
+                        if (rnd() % 2 != 0) s.append(1 + rnd() % 12, static_cast<char>('a' + rnd() % 26));
+                        else if ((std::string_view{op} != "\x1b[3J" && std::string_view{op} != "\x1b[?1049h") || rnd() % 8 == 0) s += op;
+                    }
+                    if (step % 211 == 100) { const int c = 50 + static_cast<int>(rnd() % 40); kept.resize(c, 12); afresh.resize(c, 12); }
+                    if (step % 97 == 50) { const int up = static_cast<int>(rnd() % 5); kept.set_scroll_offset(up); afresh.set_scroll_offset(up); }
+                    (void)kept.feed(s);
+                    (void)afresh.feed(s);
+                    const auto at = kept.scroll_info();
+                    const int buckets = line_each ? at.total : std::max(1, at.total * 2 / 5);
+                    const auto v0 = kept.minimap_version();
+                    const auto& a = kept.minimap(buckets);
+                    reused += kept.minimap_version() == v0 ? 1 : 0;
+                    const auto b = afresh.minimap_afresh(buckets);
+                    // the first bucket that samples live rows only
+                    const std::int64_t hist = at.total - at.visible;
+                    int live = 0;
+                    if (!line_each) while (live < buckets && static_cast<std::int64_t>(at.total) * live / buckets < hist) ++live;
+                    const auto from = [&](const std::vector<dsl::ScrollbackRun>& runs) {
+                        std::vector<dsl::ScrollbackRun> v;
+                        std::ranges::copy_if(runs, std::back_inserter(v), [&](const dsl::ScrollbackRun& r) { return r.row >= live; });
+                        return v;
+                    };
+                    if (!std::ranges::equal(from(a), from(b), [](const dsl::ScrollbackRun& x, const dsl::ScrollbackRun& y) {
+                            return x.row == y.row && x.x0 == y.x0 && x.x1 == y.x1 && x.rgb == y.rgb;
+                        })) {
+                        ++bad;
+                        std::printf("    minimap step %d (%s, scrollback %d, %d rows in %d buckets): the kept map differs from one binned afresh\n", step,
+                                    line_each ? "a line each" : "binned", scrollback, at.total, buckets);
+                    }
+                }
+            }
+        }
+        ok(bad == 0 && reused > 0, ("random output: the minimap it kept == one binned afresh (" + std::to_string(steps) + " steps, " +
+                                    std::to_string(reused) + " drew the same)").c_str());
     }
 }
 
