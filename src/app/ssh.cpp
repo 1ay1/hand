@@ -157,6 +157,23 @@ std::vector<std::pair<std::string, kept::PlaceNow::Open>> out_there(const Model&
     return out;
 }
 
+bool lent_free(const Model& m, const Session& se) {
+    if (!se.lent || !se.lent_seen) return false;
+    const auto it = m.ssh.out.find(se.kept_address);
+    return it == m.ssh.out.end() ||
+           std::ranges::none_of(it->second, [&](const kept::PlaceNow::Open& t) { return t.tab == se.kept_tab; });
+}
+
+void come_home(Model& m) {
+    if (m.cfg.demo) return;
+    m.each_session([&](Session& se) {
+        if (!lent_free(m, se)) return;
+        se.lent = se.lent_seen = false;
+        // (attached as a card's enter would: its screen comes whole from the keeper)
+        adopt_kept(m, se, msg::KeptTab{.id = se.kept_tab, .place = se.place, .address = se.kept_address}, Launch{.keep = true, .ask = true});
+    });
+}
+
 const kept::Question* asking(const Model& m) { return m.ssh.questions.empty() ? nullptr : &m.ssh.questions.front(); }
 bool takes_answer(const Model& m) { return asking(m) != nullptr && !m.dialog.ask; }
 
@@ -187,6 +204,17 @@ std::vector<SshHost> host_rows(const Model& m) {
             s.kept = static_cast<int>(p->second.now.tabs);
             s.kept_down = p->second.now.state != kept::PlaceNow::State::up;
         }
+        // its tabs one by one: this window's, the ones put away, the ones a window there shows
+        m.each_session([&](const Session& se) {
+            if (se.place != h.alias || se.kept_tab == 0) return;
+            using W = SshHost::Tab::Where;
+            s.tabs.push_back({.id = se.kept_tab, .name = !se.name.empty() ? se.name : !se.title.empty() ? se.title : fg_process(se),
+                              .folder = se.term ? se.term->cwd() : std::string{}, .where = taken_elsewhere(m, se) ? W::elsewhere : W::here});
+        });
+        for (const auto& a : m.away)
+            if (a.place == h.alias) s.tabs.push_back({.id = a.id, .name = a.title, .folder = {}, .where = SshHost::Tab::Where::away});
+        for (const auto& t : open_there(m, h.alias))
+            s.tabs.push_back({.id = t.tab, .name = open_name(t), .folder = t.cwd, .where = SshHost::Tab::Where::open_there});
         if (const auto it = m.ssh.manager.links.find(h.alias); it != m.ssh.manager.links.end()) {
             s.link = it->second.state;
             s.rtt_ms = it->second.rtt_ms;
@@ -309,7 +337,7 @@ App::Cmd probe_selected(Model& m) {
 /// again, that window asked to let go.
 App::Cmd have_back(Model& m, Session& se) {
     if (m.cfg.demo) return {};
-    se.lent = false;
+    se.lent = se.lent_seen = false;
     adopt_kept(m, se, msg::KeptTab{.id = se.kept_tab, .place = se.place, .address = se.kept_address},
                Launch{.keep = true, .ask = true});
     return {};   // the drain starts it
@@ -492,6 +520,27 @@ App::Cmd App::update(Model& m, Manager p) {
             }
             case A::Kind::open_url:
                 cmds.push_back(update(m, OpenUrl{a.path}));
+                break;
+            case A::Kind::tab_show: {   // one of this window's: to the front, its pane focused
+                if (!known) break;
+                std::optional<std::pair<std::size_t, SessionId>> at;
+                for (std::size_t i = 0; i < m.tab_count() && !at; ++i) {
+                    if (m.at(i).place == host().alias && m.at(i).kept_tab == a.tab) at = std::pair{i, m.at(i).sid};
+                    for (const Session& p : m.at(i).panes)
+                        if (p.place == host().alias && p.kept_tab == a.tab) at = std::pair{i, p.sid};
+                }
+                if (!at) break;
+                m.strip.switch_dir = at->first > m.active() ? 1 : -1;
+                activate(m, at->first);
+                focus_in_tab(m, at->first, at->second);
+                m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+                m.ssh.manager.open = m.tab().hosts;
+                fit(m);
+                cmds.push_back(SetTitle{m.tab().title});
+                break;
+            }
+            case A::Kind::tab_bring:
+                if (known) cmds.push_back(update(m, BringOpen{host().alias, a.tab}));
                 break;
             case A::Kind::files_open: case A::Kind::files_get: case A::Kind::files_put: case A::Kind::files_mkdir:
             case A::Kind::files_terminal: case A::Kind::files_copy_path:
@@ -702,6 +751,7 @@ App::Cmd App::update(Model& m, RetryPlace r) {
 }
 
 App::Cmd App::update(Model& m, TakeBack t) {
+    come_home(m);   // you are here: the ones nobody shows any more need no asking
     std::vector<SessionId> panes;
     m.each_session([&](const Session& s) {
         if (s.sid != t.sid && taken_elsewhere(m, s)) panes.push_back(s.sid);
@@ -750,6 +800,7 @@ App::Cmd App::update(Model& m, TabWanted w) {
         cmds.push_back(Cmd::run(fx::pty_checkpoint, se->pty.share(), se->kept_origin + (se->bytes - se->kept_base), se->term->pack()));
     cmds.push_back(Cmd::run(fx::pty_let_go, std::exchange(se->pty, PtyRef{}).share()));
     se->lent = true;
+    se->lent_seen = false;
     se->input.clear();
     se->grid_key = 0;
     if (se->sid != m.tab().sid) {
@@ -770,12 +821,27 @@ App::Cmd App::update(Model& m, TabGone g) {
 }
 
 /// Tabs open at a place, into this window: attaching is asking (the keepers
-/// pass it on), and the window there lets go.
+/// pass it on), and the window there lets go. With them, the place's tabs
+/// this window had and does not show: taken by a third computer, put away.
 App::Cmd App::update(Model& m, BringOpen b) {
     const auto it = m.ssh.places.find(b.place);
     if (it == m.ssh.places.end()) return {};
     if (m.toast.card && m.toast.card->action == "bring here") m.toast.card.reset();
     if (m.cfg.demo) return {};
+    std::vector<Cmd> cmds;
+    std::vector<SessionId> taken;
+    m.each_session([&](const Session& se) {
+        if (se.place == b.place && (b.tab == 0 || se.kept_tab == b.tab) && taken_elsewhere(m, se)) taken.push_back(se.sid);
+    });
+    for (const SessionId sid : taken) {
+        Session* s = m.session(sid);
+        std::erase(m.ssh.places[s->place].now.elsewhere, s->kept_tab);
+        cmds.push_back(Cmd::task(fx::take_back, s->kept_address, s->kept_tab));
+    }
+    std::vector<std::uint64_t> away;
+    for (const auto& a : m.away)
+        if (a.place == b.place && (b.tab == 0 || a.id == b.tab)) away.push_back(a.serial);
+    for (const std::uint64_t serial : away) cmds.push_back(update(m, BringBack{serial}));
     std::size_t n = 0;
     for (const kept::PlaceNow::Open& t : open_there(m, b.place)) {
         if (b.tab != 0 && t.tab != b.tab) continue;
@@ -785,7 +851,22 @@ App::Cmd App::update(Model& m, BringOpen b) {
         (void)m.tabs.insert(m.active() + 1 + n, std::move(se));
         ++n;
     }
-    return front_new(m, n);
+    if (n > 0) cmds.push_back(front_new(m, n));
+    else if (taken.size() == 1 && away.empty()) {   // the one asked for is a pane here: to it
+        for (std::size_t i = 0; i < m.tab_count(); ++i) {
+            const bool in = m.at(i).sid == taken.front() || std::ranges::any_of(m.at(i).panes, [&](const Session& p) { return p.sid == taken.front(); });
+            if (!in || i == m.active()) continue;
+            m.strip.switch_dir = i > m.active() ? 1 : -1;
+            activate(m, i);
+            focus_in_tab(m, i, taken.front());
+            m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+            m.ssh.manager.open = m.tab().hosts;
+            fit(m);
+            cmds.push_back(SetTitle{m.tab().title});
+            break;
+        }
+    }
+    return Cmd::batch(std::move(cmds));
 }
 
 /// The keeper's word on which of this machine's tabs only another computer
@@ -794,6 +875,15 @@ App::Cmd App::update(Model& m, BringOpen b) {
 App::Cmd App::update(Model& m, LentNews n) {
     if (n.tabs.empty()) m.ssh.out.erase(n.address);
     else m.ssh.out[n.address] = std::move(n.tabs);
+    // a pane lent out that the keeper names: once it names it no more, that
+    // computer let go (lent_free) -- and the pane carries on when you are here
+    m.each_session([&](Session& se) {
+        if (!se.lent || se.kept_address != n.address) return;
+        const auto it = m.ssh.out.find(n.address);
+        if (it != m.ssh.out.end() && std::ranges::any_of(it->second, [&](const kept::PlaceNow::Open& t) { return t.tab == se.kept_tab; }))
+            se.lent_seen = true;
+        se.grid_key = 0;
+    });
     const auto out = out_there(m);
     if (out.empty() || m.ssh.out_offered) return {};
     m.ssh.out_offered = true;

@@ -239,6 +239,12 @@ void offer_open(Model& m);
 /// This machine's tabs that only another computer shows and this window has
 /// no pane for, each with its keeper's address.
 std::vector<std::pair<std::string, kept::PlaceNow::Open>> out_there(const Model& m);
+/// A pane whose tab went to another computer (Session::lent) that no
+/// computer shows any more: that one slept, or closed its window.
+bool lent_free(const Model& m, const Session& se);
+/// You are at this window (it got the focus, a tab came to the front, a key
+/// in such a pane): every such pane carries on here, unasked.
+void come_home(Model& m);
 /// ssh's question the window shows now (the oldest still open), or null.
 const kept::Question* asking(const Model& m);
 /// ...and it has the keyboard: no dialog over it.

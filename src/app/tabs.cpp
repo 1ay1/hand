@@ -118,10 +118,24 @@ App::Cmd App::update(Model& m, SelectTab st) {
 App::Cmd App::update(Model& m, UndoClose) {
     if (m.toast.card && m.toast.card->action == "bring here") return update(m, BringOpen{m.ssh.open_offer});   // the offer on screen says this key
     if (m.toast.card && m.toast.card->action == "take them back") return update(m, TakeBack{});
+    // on the hosts page: the selected machine's tabs, as its button says
+    if (m.tab().hosts && m.ssh.manager.ui.sel >= 0 && m.ssh.manager.ui.sel < static_cast<int>(m.ssh.book.hosts.size())) {
+        const std::string& alias = m.ssh.book.hosts[static_cast<std::size_t>(m.ssh.manager.ui.sel)].alias;
+        bool some = !open_there(m, alias).empty() || std::ranges::any_of(m.away, [&](const Model::AwayTab& a) { return a.place == alias; });
+        m.each_session([&](const Session& se) { some = some || (se.place == alias && taken_elsewhere(m, se)); });
+        if (some) return update(m, BringOpen{alias});
+    }
     // whichever went last: a tab closed, or one put away
     if (!m.away.empty() && (m.closed.empty() || m.away.back().serial > m.closed.back().serial))
         return update(m, BringBack{m.away.back().serial});
     if (m.closed.empty()) {
+        // nothing closed or put away: the tabs that are somewhere else, then --
+        // this computer's on another one first, then the ones open at a place
+        bool lent = !out_there(m).empty();
+        m.each_session([&](const Session& se) { lent = lent || taken_elsewhere(m, se); });
+        if (lent) return update(m, TakeBack{});
+        for (const auto& [place, link] : m.ssh.places)
+            if (!open_there(m, place).empty()) return update(m, BringOpen{place});
         m.toast.card = Toast{.title = "nothing to bring back", .body = "a closed tab can be had back for " + std::to_string(Model::kUndoMs / 1000) + " s",
                              .kind = Toast::Kind::info};
         ++m.toast.serial;

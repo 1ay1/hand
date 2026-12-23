@@ -241,6 +241,7 @@ void activate(Model& m, std::size_t i) {
         m.origin_goal = -1.0f;
         App::fit(m);
     }
+    if (lent_free(m, m.tab())) come_home(m);   // you came to it, and no other computer shows it any more
 }
 
 std::optional<App::Msg> send(std::string bytes) {

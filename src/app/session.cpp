@@ -748,6 +748,8 @@ App::Cmd App::update(Model& m, Spawned s) {
     se.starting = false;
     if (!s.refused.empty()) {   // asked back, not had: it is still on the other computer, and the card says so
         se.lent = true;
+        const auto out = m.ssh.out.find(se.kept_address);
+        se.lent_seen = out != m.ssh.out.end() && std::ranges::any_of(out->second, [&](const kept::PlaceNow::Open& t) { return t.tab == se.kept_tab; });
         se.input.clear();
         m.toast.card = Toast{.title = "the tab did not come back", .body = s.refused + " \u00B7 enter tries again", .kind = Toast::Kind::warning};
         ++m.toast.serial;

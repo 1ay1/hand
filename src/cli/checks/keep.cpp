@@ -639,6 +639,26 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "home-again\r"; }}});
             ok(back && pump_until(5000, [&] { return text().find("home-again") != std::string::npos; }) && text().find("lost?") == std::string::npos,
                "keep: ...and it answers here again");
+            {   // the other computer lets go without a word (it slept, its window closed): the tab carries on here, unasked
+                Window far3;
+                const bool lent3 = back && lend(far3, id);
+                const bool named = lent3 && pump_until(5000, [&] {
+                    far3.take();
+                    return rt.model().tab().lent_seen;
+                });
+                far3 = Window{};   // its link is gone
+                const bool free = named && pump_until(8000, [&] { return hand::detail::lent_free(rt.model(), rt.model().tab()); });
+                rt.tick();
+                const bool says = free && hand::view::tab_info(rt.model(), rt.model().active()).host == "the other computer let go";
+                rt.type("x");   // any key: you are here
+                const bool home3 = free && pump_until(10000, [&] {
+                    const auto& t = rt.model().tab();
+                    return t.pty && !t.lent && t.kept_tab == id;
+                });
+                ok(named && free && says && home3 && text().find("home-again") != std::string::npos,
+                   "keep: the other computer lets go of a tab without a word: the card says so, and any key carries on here with its screen");
+                if (!home3) std::printf("    (lent %d, named %d, free %d, says %d)\n", lent3 ? 1 : 0, named ? 1 : 0, free ? 1 : 0, says ? 1 : 0);
+            }
             // one that ends over there closes here, as if it had ended here
             rt.send(A::Msg{A::NewTab{}});
             const bool second = pump_until(10000, [&] { return rt.model().tab().pty && rt.model().tab().kept && rt.model().tab().kept_tab != id; });

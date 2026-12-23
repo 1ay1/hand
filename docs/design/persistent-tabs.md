@@ -409,6 +409,19 @@ there, not free, so nothing came over. Now they do, when asked for:
   back**; the menu keeps them under **ON ANOTHER COMPUTER**.
 - A window's spare shell (started ahead for the next tab) is nobody's tab
   yet and is not listed.
+- **One list per machine.** The hosts page shows, under **TABS RUNNING
+  THERE**, every tab of the selected host this window knows: its own (**go
+  to**), the ones put away (**bring back**), the ones a window there shows
+  and the ones a third computer follows (**bring here**), and **bring all N
+  here** beside the heading (ctrl+shift+r on the page). ctrl+shift+r with
+  nothing closed or put away brings what is elsewhere: this computer's tabs
+  first, then the ones open at a place.
+- **Coming home needs no asking.** The other computer lets go without a
+  word when it sleeps or its window closes: the keeper stops naming the tab
+  in `lent`, and the pane's card turns to **the other computer let go of
+  this tab · any key carries on here**. It carries on by itself when the
+  window gets the focus or the tab comes to the front (`come_home`); a
+  window nobody is at takes nothing, so two computers never pull at a tab.
 
 *Built:* `kept::watch_wanted` (a window's ear at each keeper it has tabs
 in), `TabWanted`/`TabGone`/`BringOpen`/`TakeBack`/`LentNews`/`TakeHome` (src/app/ssh.cpp), the

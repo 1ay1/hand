@@ -31,6 +31,7 @@ Node hosts_page(const Ctx& c, const Model& m) {
     mp.tunnels_known = m.ssh.manager.ports_known;
     mp.files_tab = false;   // a host's files are a terminal's there: connect and look
     mp.windowed = true;
+    mp.bring_key = chord(m, "ctrl+shift+R", "\u2303\u21e7R");
     return (node(ssh_manager(c, "mgr", host_rows(m), m.ssh.manager.ui, mp,
                              [](SshManagerOp op) -> App::Msg { return App::Manager{std::move(op)}; }))
             | size(m.size.x, m.size.y) | clip).build();

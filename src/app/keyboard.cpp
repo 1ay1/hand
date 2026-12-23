@@ -72,8 +72,9 @@ App::Cmd App::update(Model& m, ComposeEnd) {
 }
 
 App::Cmd App::update(Model& m, Focused f) {
-    Session& se = m.tab();
     m.focused = f.focused;
+    if (f.focused) detail::come_home(m);   // back at this computer: what the other one let go of carries on
+    Session& se = m.tab();
     detail::wake_blink(m);
     se.cur_a = 1.0f;
     if (!f.report.empty() && se.pty) se.input += f.report;

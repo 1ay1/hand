@@ -192,9 +192,13 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
 - **Tabs you left open come with you.** Connect to a machine where hand is
   still open and it names the tabs in that window and offers them:
   `ctrl+shift+r` brings them here, screens and history included (the menu
-  has each one, too). The window there lets go and says where they went;
-  back at it, `enter` takes a tab back. Nothing is taken from a window that
-  does not answer.
+  has each one, too). The hosts page lists every tab that runs on a machine
+  -- in this window, put away, open in a window there -- and a click goes
+  to one or brings it here. The window there lets go and says where they
+  went; back at it, `enter` takes a tab back, and a tab the other computer
+  has let go of since (it slept, its window closed) carries on by itself as
+  soon as you are at the window. Nothing is taken from a window that does
+  not answer.
 - **Even a reboot.** The keeper keeps every tab on disk (owner-only, in
   `~/.local/state/hand/keep`; `HAND_KEEP_DISK=0` turns it off). After a
   reboot each tab comes back with its whole screen and history, a dim line

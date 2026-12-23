@@ -420,6 +420,7 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
         if (auto op = ssh_manager_text(m.ssh.manager.ui, host_rows(m), unix_now(m), t.text)) return Manager{std::move(*op)};
         return Swallow{};
     }
+    if (lent_free(m, se)) return TakeBack{se.sid};   // the other computer let go: any key carries on here
     if (se.link.dropped || place_down(m, se) != nullptr || taken_elsewhere(m, se)) return Swallow{};
     if (se.search_open)
         return SearchText{t.text};

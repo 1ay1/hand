@@ -428,6 +428,17 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             }
             rt.send(A::Msg{E{[](A::Model& mm) { mm.menu.open = false; }}});
             ok(listed == 2 && all && !own, "...the menu lists each under OPEN ON dev, and all of them; not the one this window has");
+            {
+                using W = mayag::dsl::SshHost::Tab::Where;
+                rt.send(A::Msg{E{[](A::Model& mm) { hand::Host h; h.alias = h.hostname = "dev"; mm.ssh.book.hosts.push_back(h); }}});   // (the page lists the book's hosts)
+                int there_n = 0, mine_n = 0;
+                for (const auto& row : hand::detail::host_rows(rt.model()))
+                    if (row.alias == "dev")
+                        for (const auto& t : row.tabs) (t.where == W::open_there ? there_n : mine_n) += 1;
+                rt.send(A::Msg{E{[](A::Model& mm) { mm.ssh.book.hosts.pop_back(); }}});
+                ok(there_n == 2 && mine_n >= 1, "...the hosts page lists dev's tabs one by one: this window's, and the ones a window there shows");
+                if (there_n != 2 || mine_n < 1) std::printf("    (there %d, mine %d)\n", there_n, mine_n);
+            }
             rt.press_key(K::r, cs);
             ok(!rt.model().toast.card, "...ctrl+shift+r takes the offer up");
             rt.send(A::Msg{A::KeptTabs{.place = "dev"}});
