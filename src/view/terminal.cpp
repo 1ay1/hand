@@ -124,7 +124,7 @@ TermViewOptions term_options(const Model& m, float frac, bool above) {
         o.cursor_dx = se.cur_x - static_cast<float>(cur.col);
         o.cursor_dy = se.cur_y - static_cast<float>(cur.row);
     }
-    if (se.trail.moving && se.trail.opacity > 0.0f && !above) {   // kitty's trail, mid-flight
+    if (se.trail.moving && se.trail.opacity > 0.0f && !above) {   // the cursor's comet, mid-flight
         for (int i = 0; i < 4; ++i) { o.cursor_trail_x[i] = se.trail.x[i]; o.cursor_trail_y[i] = se.trail.y[i]; }
         o.cursor_trail_a = se.trail.opacity;
     }

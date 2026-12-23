@@ -146,19 +146,41 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
         for (int i = 0; i < 60; ++i) { rt.tick(); peak = std::max(peak, rt.model().tab().cur_x); }
         const float goal = static_cast<float>(rt.model().tab().term->cursor().col);
         ok(peak > goal + 0.3f && std::fabs(rt.model().tab().cur_x - goal) < 0.02f, "the spring cursor overshoots, then settles");
-        {   // kitty's trail: one quad, the corners leading the move arrive first
+        {   // the comet: its head on the cursor, the tail chasing, tapering, never folded
             rt.send(hand::App::Msg{E2{[](hand::App::Model& m) {
                 m.cfg.cursor_anim = hand::CursorAnim::smear; m.cfg.cursor_trail = 1.0f; m.focused = true; }}});
             feed("\x1b[?1049h\x1b[5;1H");   // an editor's screen: its motions trail
             for (int i = 0; i < 60; ++i) rt.tick();
             feed("\x1b[5;31H");               // jump 30 cells right
-            for (int i = 0; i < 3; ++i) rt.tick();
+            bool attached = true, simple = true;
+            const float cw = rt.model().metrics.cell_w, chh = rt.model().metrics.cell_h;
+            const auto look = [&] {   // every frame of the flight: the head on the cursor's box, the body one convex shape
+                const auto& t = rt.model().tab().trail;
+                if (!t.moving) return;
+                attached = attached && std::fabs(t.x[1] - t.to.r) < 1e-3f && std::fabs(t.x[2] - t.to.r) < 1e-3f;
+                float sign = 0.0f;
+                for (int i = 0; i < 4; ++i) {
+                    const int j = (i + 1) % 4, k = (i + 2) % 4;
+                    const float cr = ((t.x[j] - t.x[i]) * cw) * ((t.y[k] - t.y[j]) * chh) - ((t.y[j] - t.y[i]) * chh) * ((t.x[k] - t.x[j]) * cw);
+                    if (std::fabs(cr) < 1e-2f) continue;
+                    if (sign == 0.0f) sign = cr;
+                    else if ((cr > 0.0f) != (sign > 0.0f)) simple = false;
+                }
+            };
+            for (int i = 0; i < 3; ++i) { rt.tick(); look(); }
             const auto& tr = rt.model().tab().trail;
-            const float lead = std::fabs(tr.to.r - tr.x[1]), tail = std::fabs(tr.to.l - tr.x[0]);
-            ok(tr.moving && tr.x[0] < tr.to.l - 3.0f && lead < tail * 0.5f,
-               "a 30-cell jump trails: the leading edge is nearly there, the trailing one far behind");
+            ok(tr.moving && tr.tx < tr.to.l - 3.0f && attached,
+               "a 30-cell jump trails: the head is on the cursor at once, the tail far behind");
+            ok(std::fabs(tr.y[0] - tr.y[3]) < 0.5f * std::fabs(tr.y[1] - tr.y[2]), "...tapering to a comet on a long jump");
             ok(rt.model().tab().cur_x == static_cast<float>(rt.model().tab().term->cursor().col),
-               "...while the cursor itself is already at its cell (kitty: the trail travels, not the cursor)");
+               "...while the cursor itself is already at its cell (the trail travels, not the cursor)");
+            const float tail0 = tr.tx;
+            feed("\x1b[5;41H");               // on again, mid-flight (a held motion key)
+            rt.tick(); look();
+            ok(rt.model().tab().trail.moving && rt.model().tab().trail.tx > tail0 && rt.model().tab().trail.tx < rt.model().tab().trail.to.l,
+               "a move mid-flight: the tail chases on from where it is, no restart");
+            for (int i = 0; i < 40; ++i) { rt.tick(); look(); }
+            ok(attached && simple, "...every frame: the head on the cursor's box, the body never folds");
             const auto spread = [&](float len) {
                 rt.send(hand::App::Msg{E2{[len](hand::App::Model& m) { m.cfg.cursor_trail = len; }}});
                 for (int i = 0; i < 120; ++i) rt.tick();
@@ -166,7 +188,7 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
                 feed("\x1b[" + std::to_string(c1 > 20 ? 1 : c1 + 31) + "G");
                 for (int i = 0; i < 6; ++i) rt.tick();
                 const auto& t2 = rt.model().tab().trail;
-                return std::max(std::fabs(t2.to.l - t2.x[0]), std::fabs(t2.to.l - t2.x[3]));
+                return t2.moving ? std::fabs((t2.to.l + t2.to.r) * 0.5f - t2.tx) : 0.0f;
             };
             const float short_ = spread(0.3f), long_ = spread(4.0f);
             ok(long_ > short_ * 3.0f && long_ > 4.0f, "motion.trail sets how long the trail lingers");

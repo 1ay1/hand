@@ -199,7 +199,7 @@ const std::vector<Row>& rows() {
         {"motion", "effect", "a little show at the cursor as you type (fireworks: on Enter)", Kind::cycle, 0, 0, 0, 0, "", 1,
          [](const Config&) { return std::vector<std::string>{"none", "ripple", "sonicboom", "wireframe", "pixiedust", "railgun", "torpedo", "fireworks"}; },
          GET(static_cast<int>(c.cursor_fx)), SET(c.cursor_fx = static_cast<CursorFx>(std::clamp(static_cast<int>(v), 0, 7)))},
-        {"motion", "trail", "how long the cursor's trail lingers on a jump -- 0 none, 1 kitty's, 4 a long streak", Kind::number, 0.0f, 4.0f, 0.1f, 1, "\u00D7", 1, none,
+        {"motion", "trail", "how long the cursor's comet lingers on a jump -- 0 none, 1 quick, 2 a comet, 4 a long streak", Kind::number, 0.0f, 4.0f, 0.1f, 1, "\u00D7", 1, none,
          GET(c.cursor_trail), SET(c.cursor_trail = v)},
         {"motion", "blink", "how the cursor blinks", Kind::choice, 0, 2, 1, 0, "", 1,
          [](const Config&) { return std::vector<std::string>{"hard", "fade", "breathe"}; },

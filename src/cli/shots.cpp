@@ -1444,10 +1444,10 @@ if (shot.rfind("fx-", 0) == 0) {
     for (int i = 0; i < 8; ++i) if (shot == std::string{"fx-"} + fxn[i]) k = i;
     const bool smear = shot == "fx-smear" || shot == "fx-comet";
     const bool comet = shot == "fx-comet";
-    if (smear) {   // kitty's trail, caught mid-flight on a real jump at the prompt (comet: a long one)
+    if (smear) {   // the cursor's comet, caught mid-flight on a real jump at the prompt (comet: a long one)
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[comet](hand::App::Model& m) {
             m.cfg.cursor_anim = hand::CursorAnim::smear;
-            m.cfg.cursor_trail = comet ? 4.0f : 1.0f;
+            m.cfg.cursor_trail = std::getenv("HAND_FX_TRAIL") ? std::strtof(std::getenv("HAND_FX_TRAIL"), nullptr) : comet ? 4.0f : 1.0f;
             m.cfg.cursor_blink = false;
             m.focused = true; }}});
         rt.window().drive_frames(true);   // the frame clock runs, as on screen: Tick steps the trail
@@ -1458,7 +1458,7 @@ if (shot.rfind("fx-", 0) == 0) {
         for (int i = 0; i < 40; ++i) rt.tick();
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.tab().fx.typed_at = m.time; }}});   // a key moved it
         rt.send(hand::App::Msg{hand::App::Output{home}});         // ...this one, back at the prompt, trails
-        for (int i = 0; i < (comet ? 5 : 2); ++i) rt.tick();
+        for (int i = 0, n = std::getenv("HAND_FX_TICKS") ? std::atoi(std::getenv("HAND_FX_TICKS")) : (comet ? 5 : 2); i < n; ++i) rt.tick();
         rt.window().drive_frames(false);   // frozen mid-flight for the capture
     }
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[k, smear](hand::App::Model& m) {

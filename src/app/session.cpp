@@ -269,13 +269,14 @@ motion::TrailBox cursor_box(const Model& m, const Session& se) {
     return {l, t, l + 1.0f, t + 1.0f};
 }
 
-/// kitty's cursor trail, frame by frame. It plays on a jump of 2+ cells --
-/// an editor's motions, a mouse click, a TUI moving focus -- and snaps where
-/// kitty snaps it (cursor_trail_only_at_prompt and its other rules): output
-/// of a command that is running, the jump to the next prompt when one
-/// finishes, a resize or reflow, a scrolled-back view, a hidden cursor.
-/// Typing moves a cell at a time, so it never trails (and never costs the
-/// echo a frame).
+/// The cursor's trail, frame by frame: a comet from where it was (see
+/// mayag's Trail). It plays on a jump of 2+ cells -- an editor's motions, a
+/// mouse click, a TUI moving focus -- and snaps where kitty snaps it
+/// (cursor_trail_only_at_prompt and its other rules): output of a command
+/// that is running, the jump to the next prompt when one finishes, a resize
+/// or reflow, a scrolled-back view, a hidden cursor. Typing moves a cell at
+/// a time, so it never trails (and never costs the echo a frame). A cursor
+/// that glides or springs itself keeps the comet's head on it.
 void step_trail(Model& m, Session& se, float mdt) {
     const motion::TrailBox to = cursor_box(m, se);
     const auto cur = se.term->cursor();
@@ -304,7 +305,10 @@ void step_trail(Model& m, Session& se, float mdt) {
         animate = false;
     }
     motion::trail_aim(se.trail, to, animate);
-    motion::trail_step(se.trail, mdt, m.metrics.cell_w, m.metrics.cell_h, 0.1f * len, 0.4f * len, cur.visible);
+    // the tail lands in about 0.22 s per unit of motion.trail (2: a ~200 ms comet)
+    const bool own = m.cfg.cursor_anim == CursorAnim::glide || m.cfg.cursor_anim == CursorAnim::spring;
+    motion::trail_step(se.trail, mdt, m.metrics.cell_w, m.metrics.cell_h, 0.22f * len, cur.visible,
+                       own ? se.cur_x - static_cast<float>(cur.col) : 0.0f, own ? se.cur_y - static_cast<float>(cur.row) : 0.0f);
 }
 
 /// A synchronized frame the last feed opened: its timeout, as kitty and
@@ -1128,12 +1132,13 @@ App::Cmd App::update(Model& m, Tick t) {
         se.fx.last_row = cur.row;
     }
     motion::step(se.fx, mdt);
-    step_trail(m, se, mdt);
     if (m.cfg.cursor_anim == CursorAnim::none || !se.cur_known) {
         se.cur_x = tx; se.cur_y = ty; se.cur_known = true;
+        step_trail(m, se, mdt);
         return {};
     }
     motion::move_cursor(se.fx, m.cfg.cursor_anim, se.cur_x, se.cur_y, tx, ty, mdt);
+    step_trail(m, se, mdt);   // after the cursor: a gliding one carries the comet's head
     if (!motion::cursor_settled(se.fx, m.cfg.cursor_anim, se.cur_x, se.cur_y, tx, ty) && se.term->scroll_offset() == 0)
         motion::travel(se.fx, m.cfg.cursor_fx, m.metrics.origin_x + (se.cur_x + 0.5f) * cw, m.metrics.origin_y + (se.cur_y + 0.5f) * chh,
                        chh, m.palette);
