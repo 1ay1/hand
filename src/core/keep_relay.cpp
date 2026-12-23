@@ -148,6 +148,7 @@ struct Place {
     // THP §7.1
     bool pings = false;            ///< it answers ping
     bool yields = false;           ///< it can be asked for a tab a window there has (ext::kYieldCap)
+    bool names = false;            ///< it takes a tab's title from here (ext::kTitleCap); not carried over an upgrade: its next hello says
     std::string gen;               ///< its keeper's generation, as its last hello said: another one is a new binary there
     bool ping_out = false;
     std::uint64_t ping_id = 0;
@@ -570,6 +571,7 @@ struct Relay::Impl {
             // again after our own upgrade) -- what it can do is what it says now
             p.who = h.who.substr(0, 128);
             p.pings = h.cap("ping").has_value();
+            p.names = h.cap(ext::kTitleCap).has_value();
             if (const bool y = h.cap(ext::kYieldCap).has_value(); y != p.yields) {
                 p.yields = y;
                 note("place " + p.name + (y ? ": its tabs can be asked for now (" : ": its tabs cannot be asked for any more (") + p.who + ")");
@@ -601,6 +603,7 @@ struct Relay::Impl {
         p.tries = 0;
         p.pings = h.cap("ping").has_value();
         p.yields = h.cap(ext::kYieldCap).has_value();
+        p.names = h.cap(ext::kTitleCap).has_value();
         if (p.pings) ping(p);   // the round trip, at once
         if (!p.ever_up) note("place " + p.name + ": up (" + p.who + ")");
         else note("place " + p.name + ": back");
@@ -953,6 +956,13 @@ void Relay::want(TabId tab) {
         t->mine = true;   // asked for here: shown again here after a drop too
         if (was) p_->host.relay_changed();
     }
+}
+
+void Relay::name(TabId tab, const std::string& title) {
+    auto [p, t] = p_->find(tab);
+    if (t == nullptr || t->ended || t->title == title) return;
+    t->title = title;
+    if (p->up() && p->names && t->attached) p->send(ext::Named{.tab = t->remote, .title = title});
 }
 
 bool Relay::elsewhere(TabId tab) const {

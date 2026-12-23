@@ -18,7 +18,7 @@
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
 //        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack TabWanted TabGone BringOpen LentNews TakeHome
-//        │               ToggleTabs TabsNav KeptNews
+//        │               ToggleTabs TabsNav KeptNews LinkPlace PlaceLinked
 //        │               InstallHand HandInstalled PlaceAsks QuestionAct   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
@@ -378,14 +378,21 @@ struct TakeHome { std::string address; std::uint64_t tab = 0; };
 struct ToggleTabs {};
 /// A key or a click on it: the selection moves `by` rows (`to` >= 0: onto
 /// that row), `type` narrows the list (`erase`: a character back, `clear`:
-/// all of it), `go` acts on the row -- to the tab, or the tab here.
+/// all of it), `go` acts on the row -- to the tab, or the tab here; `all`:
+/// every tab of the row's machine that is not in this window, here.
 struct TabsNav {
     int by = 0;
     int to = -1;
     bool go = false;
     std::string type;
     bool erase = false, clear = false;
+    bool all = false;
 };
+/// A machine this one has been to, linked again without opening a tab on it:
+/// its keeper is reached (ssh), and its tabs are listed on the tabs page.
+struct LinkPlace { std::string alias; };
+/// ...done (`ok`), or why not.
+struct PlaceLinked { std::string alias; bool ok = false; std::string why; };
 /// A keeper's tabs, as it lists them now (each change): `address` as a
 /// tab's Session::kept_address has it.
 struct KeptNews { std::string address; std::vector<kept::Row> rows; };
@@ -404,7 +411,7 @@ struct QuestionAct {
 };
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
                             TabLinkProbe, PlaceNews, RetryPlace, TakeBack, TabWanted, TabGone, BringOpen, LentNews, TakeHome, InstallHand, HandInstalled, PlaceAsks, QuestionAct,
-                            ToggleTabs, TabsNav, KeptNews>;
+                            ToggleTabs, TabsNav, KeptNews, LinkPlace, PlaceLinked>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

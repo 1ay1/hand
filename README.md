@@ -202,8 +202,13 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
 - **Every tab, on one page.** `ctrl+shift+l` opens a tab that lists every
   tab that runs: this window's, another window's, the ones in the
   background, the ones another computer shows, and the tabs on each machine
-  you reach -- each with where it is shown now. `enter` goes to one or has
-  it here (a window that has it is asked, and lets go); type to narrow it.
+  you reach -- each by its title, with where it is shown now. `enter` goes
+  to one or has it here (a window that has it is asked, and lets go) and
+  the page goes; `shift+enter`, or the button on a machine's line, has every
+  tab of that machine here at once. Type to narrow it -- or a host's name:
+  a machine with no link yet gets a row that links it (no tab is opened
+  there), and its tabs are listed. A machine whose hand is too old to hand
+  a tab over says so, with a button that puts this hand there.
   The other computer's page says the same of the same tabs, from its side.
 - **Even a reboot.** The keeper keeps every tab on disk (owner-only, in
   `~/.local/state/hand/keep`; `HAND_KEEP_DISK=0` turns it off). After a

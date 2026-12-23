@@ -87,6 +87,9 @@ class Relay {
     /// A window here shows it: show it on our link to its place too -- taken
     /// from another machine's window there, if one had it.
     void want(TabId tab);
+    /// What a window here read as its title: its place's keeper lists it by
+    /// that name too (if it takes one, ext::kTitleCap).
+    void name(TabId tab, const std::string& title);
     /// Another machine's window shows it at its place now: listed here as
     /// shown, so a window here does not take it unasked.
     [[nodiscard]] bool elsewhere(TabId tab) const;

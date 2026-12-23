@@ -224,6 +224,7 @@ struct TabRow {
         third,        ///< a window on another computer shows it (`by`)
         stuck,        ///< a window on its own machine shows it, and that hand cannot be asked
         offline,      ///< its machine cannot be reached now: it runs on there
+        unlinked,     ///< not a tab: a machine this one has been to and is not linked to now (`by`: what is under way)
     };
     std::string   machine;          ///< "": this computer; else where it runs ("dev")
     std::string   address;          ///< its keeper's, as Session::kept_address has it

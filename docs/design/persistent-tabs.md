@@ -480,6 +480,12 @@ below is appended under THP's evolution rules, so either side may be older):
   `tabs` on every change, the relayed ones with their place: with `places`
   and `lent` that is every tab that runs and where each is shown, which is
   the tabs page (ctrl+shift+l) -- the same facts from either computer.
+- **A tab is listed by its name.** A tab handed to a window is read by that
+  window alone, so the keeper never sees the title its program sets. The
+  window says it (`named`, to a keeper that lists `x-hand-title`); the keeper
+  lists the tab by it at its next probe (a title that spins costs one
+  listing a second), and passes it to the tab's place if the tab is kept on
+  another machine. Without it the listing falls back to program and folder.
 
 *Built:* `kept::watch_wanted` (a window's ear at each keeper it has tabs
 in), `TabWanted`/`TabGone`/`BringOpen`/`TakeBack`/`LentNews`/`TakeHome` (src/app/ssh.cpp), the

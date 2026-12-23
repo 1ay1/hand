@@ -37,6 +37,9 @@ struct Slot {
     std::uint64_t origin = 0;
     bool ending = false;
     int code = -1;
+    bool names = false;      ///< the keeper takes this tab's title (ext::kTitleCap)
+    bool named = false;      ///< ...and was told one
+    std::string title;       ///< the last one it was told
 };
 
 }  // namespace
@@ -103,6 +106,7 @@ bool until(ipc::Conn& c, thp::Decoder<thp::Down>& in, Done&& done, const bool* r
 struct Link {
     ipc::Conn conn;
     thp::Decoder<thp::Down> in;
+    bool names = false;   ///< the keeper's hello lists ext::kTitleCap
 };
 
 std::optional<Link> greet(const Want& w, std::string* why) {
@@ -116,7 +120,11 @@ std::optional<Link> greet(const Want& w, std::string* why) {
     if (!send(l.conn, thp::Hello{.who = "hand", .caps = {"handoff", "checkpoint", "snap=" + std::string{kPack} + ",vt", std::string{keep::ext::kHeldCap}}}))
         return fail("the keeper hung up");
     bool greeted = false;
-    if (!until(l.conn, l.in, [&](const thp::Down& m) { return greeted = std::holds_alternative<thp::Hello>(m); }))
+    if (!until(l.conn, l.in, [&](const thp::Down& m) {
+            const auto* h = std::get_if<thp::Hello>(&m);
+            if (h != nullptr) l.names = h->cap(keep::ext::kTitleCap).has_value();
+            return greeted = h != nullptr;
+        }))
         return fail("the keeper did not say hello");
     return l;
 }
@@ -176,6 +184,7 @@ std::optional<Taken> take(Link l, thp::TabId tab, int cols, int rows, std::uint6
     s->ring = std::move(ring);
     s->conn = std::move(l.conn);
     s->in = std::move(l.in);
+    s->names = l.names;
     t.pty.handles = std::move(hs);
     t.pty.pid = static_cast<pid_t>(h->pid);
     t.pty.kept = g_links.with([](Links& l, std::unique_ptr<Slot> made) {
@@ -376,6 +385,16 @@ bool checkpoint(int slot, std::uint64_t at, std::string pack) {
     }, slot, at, std::move(pack));
 }
 
+void name(int slot, std::string title) {
+    g_links.with([](Links& l, int n, std::string t) {
+        Slot* s = l.of(n);
+        if (s == nullptr || !s->names || (s->named && s->title == t)) return;
+        if (!post(s->conn, keep::ext::Named{.tab = static_cast<std::uint64_t>(s->tab), .title = t})) return;
+        s->named = true;
+        s->title = std::move(t);
+    }, slot, std::move(title));
+}
+
 bool resize(int slot, int cols, int rows, int px_w, int px_h) {
     return g_links.with([](Links& l, int n, int c, int r, int w, int h) {
         Slot* s = l.of(n);
@@ -464,6 +483,9 @@ void Pty::tee(std::string_view bytes) const {
 std::uint64_t Pty::origin() const { return kept >= 0 ? kept::origin(kept) : 0; }
 bool Pty::checkpoint(std::uint64_t at, std::string pack) const {
     return kept < 0 || kept::checkpoint(kept, at, std::move(pack));
+}
+void Pty::name(std::string title) const {
+    if (kept >= 0) kept::name(kept, std::move(title));
 }
 void Pty::drain(std::chrono::milliseconds patience) const {
     if (kept >= 0) kept::drain(kept, patience);

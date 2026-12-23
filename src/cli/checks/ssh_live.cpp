@@ -371,6 +371,20 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                     if (rt.model().at(i).place == dest && rt.model().at(i).pty) r.push_back(rt.model().at(i).sid);
                 return r;
             };
+            {   // the tabs page links it first: its keeper reached, its tabs listed, no tab opened
+                rt.send(A::Msg{E{[h0](A::Model& mm) {
+                    if (mm.ssh.book.find(h0.alias) == nullptr) mm.ssh.book.hosts.push_back(h0);
+                }}});
+                const std::size_t tabs_was = rt.model().tab_count();
+                const auto t_l = Clock::now();
+                rt.send(A::Msg{A::LinkPlace{h0.alias}});
+                const bool asked = rt.model().ssh.linking.contains(h0.alias);
+                const bool linked = pump_until(25000, [&] { return !rt.model().ssh.linking.contains(h0.alias); }) && !rt.model().ssh.not_there.contains(h0.alias);
+                const auto st = keep::status(kaddr);
+                const bool up = st && std::ranges::any_of(st->places, [&](const auto& p) { return p.name == h0.alias && p.state == 1; });
+                ok(asked && linked && up && rt.model().tab_count() == tabs_was, "keep there: the tabs page links " + dest + ": its keeper reached, no tab opened");
+                std::printf("    (linked in %lld ms)\n", ms_since(t_l));
+            }
             const auto t_k = Clock::now();
             rt.send(A::Msg{A::ConnectHost{h0}});
             const bool kept_there = pump_until(25000, [&] { return rt.model().tab().place == dest && rt.model().tab().pty; });

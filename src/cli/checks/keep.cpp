@@ -530,6 +530,13 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
            "keep: ...typing reaches it and its echo the screen, straight through the window's own reader");
         const auto rows = kept::list(addr4);
         ok(rows.size() == 1 && rows.front().shown, "keep: ...the keeper lists it, shown by this window");
+        // its title: only this window reads the tab's output, so it tells the keeper (ext named)
+        rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "\x1b]2;named-here\x07\r"; }}});
+        ok(kept && pump_until(5000, [&] {
+               const auto r = kept::list(addr4);
+               return r.size() == 1 && r.front().title == "named-here";
+           }),
+           "keep: ...and by the title its program set: another window's tabs page names it");
         const std::size_t tabs_open = rt.model().tab_count();
         rt.send(A::Msg{A::CloseTab{hand::TabIndex{rt.model().active()}, hand::Confirm::given}});
         ok(rt.model().tab_count() == tabs_open - 1 && rt.model().closed.size() == 1 && rt.model().toast.card &&

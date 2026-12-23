@@ -25,6 +25,11 @@
 //                 shows (another computer's keeper), by name, so a window
 //                 here can have them back: after hello and on change, to
 //                 links listing x-hand-yield
+//   named   T->H  the title of `tab`, from the window that reads its output (a
+//                 tab handed to a window is read by nobody else): the keeper
+//                 lists it by that name, for every other window and computer.
+//                 To a keeper that lists x-hand-title; of a relayed tab it is
+//                 passed on to the tab's place
 //
 // Kept in hand, not toe: a THP host that is not hand never sees them.
 
@@ -55,8 +60,10 @@ inline constexpr std::string_view kHeldCap = "x-hand-held";
 /// extension: another machine's keeper, which says by it where a tab it
 /// lists as shown is shown.
 inline constexpr std::string_view kLentCap = "x-hand-lent";
+/// A keeper that lists it takes `named`.
+inline constexpr std::string_view kTitleCap = "x-hand-title";
 
-enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86, yield = 0x87, lent = 0x88 };
+enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86, yield = 0x87, lent = 0x88, named = 0x89 };
 constexpr thp::Type type_of(Ext e) { return static_cast<thp::Type>(e); }
 
 struct Reach {
@@ -159,6 +166,13 @@ struct Lent {
     auto fields(this auto& s) { return std::tie(s.list); }
     friend bool operator==(const Lent&, const Lent&) = default;
 };
+struct Named {
+    static constexpr thp::Type type = type_of(Ext::named);
+    std::uint64_t tab = 0;           ///< the keeper's id of it
+    std::string title;
+    auto fields(this auto& s) { return std::tie(s.tab, s.title); }
+    friend bool operator==(const Named&, const Named&) = default;
+};
 
 // ── the keeper's message sets: THP's own, then the extension ───────────────
 
@@ -169,7 +183,7 @@ struct cat<std::variant<A...>, B...> {
 };
 
 /// Terminal -> keeper.
-using Up = cat<thp::Up, Reach, Leave, Ask, Answer, Take>::type;
+using Up = cat<thp::Up, Reach, Leave, Ask, Answer, Take, Named>::type;
 /// Keeper -> terminal.
 using Down = cat<thp::Down, Places, Prompt, Answer, Yield, Lent>::type;
 

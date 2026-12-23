@@ -159,6 +159,10 @@ void tee(int slot, std::string_view bytes);
 [[nodiscard]] std::uint64_t origin(int slot);
 /// False: skipped, an earlier one is still on its way (send it again later).
 [[nodiscard]] bool checkpoint(int slot, std::uint64_t at, std::string pack);
+/// What the tab's program calls it now: the keeper lists it by that name for
+/// every other window (it reads none of a handed tab's output itself). Queued,
+/// never a wait; nothing to a keeper that takes no titles, or one told the same.
+void name(int slot, std::string title);
 /// False: the keeper is gone, nobody was told.
 [[nodiscard]] bool resize(int slot, int cols, int rows, int px_w, int px_h);
 /// What is queued for the keeper, as far as its socket takes it now. False: some still waits.

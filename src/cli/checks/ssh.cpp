@@ -569,9 +569,69 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.press_key(K::enter);
         rt.tick();
         const auto first = hand::detail::tab_rows(rt.model()).front().sid;
-        ok(!rt.model().tab().tabs_page && rt.model().tab_of(first) == rt.model().active(), "...enter on a tab of this window goes to it");
+        ok(!rt.model().tab().tabs_page && rt.model().tab_of(first) == rt.model().active() && rt.model().tab_count() == tabs0,
+           "...enter on a tab of this window goes to it, and the page, its work done, goes");
         rt.press_key(K::l, cs);
         rt.tick();
+        {   // a machine's head: all of its tabs here in one go; a machine been to and not linked: a row that links it
+            const auto all = hand::detail::tab_rows(rt.model());
+            std::size_t dev_at = all.size();
+            for (std::size_t i = all.size(); i-- > 0;)
+                if (all[i].machine == "dev") dev_at = i;
+            rt.type("dev");   // (narrowed to it: in view whatever else this window has open)
+            rt.tick();
+            ok(dev_at < all.size() && has_text(rt, "open all 2 here") && rt.node_rect(dsl::part_id("tabsall", 0)).has_value(),
+               "...each machine's head has all of its tabs here in one go (shift+enter)");
+            rt.press_key(K::escape);
+            rt.tick();
+            const hand::Config cfg0 = rt.model().cfg;
+            const bool keeper0 = rt.model().env.keeper;
+            rt.send(A::Msg{E{[](A::Model& mm) {
+                mm.cfg.tabs_keep = mm.cfg.ssh_keep_there = true;
+                mm.cfg.demo = true;   // (no watch on a real keeper from here)
+                mm.env.keeper = true;
+                mm.ssh.book.hosts.push_back(hand::Host{.alias = "linkbox", .hostname = "far.example", .user = "me", .uses = 2});
+                mm.ssh.book.hosts.push_back(hand::Host{.alias = "neverbeen", .hostname = "never.example"});
+            }}});
+            rt.tick();
+            const auto with = hand::detail::tab_rows(rt.model());
+            const auto far = std::ranges::find_if(with, [](const auto& r) { return r.machine == "linkbox"; });
+            const bool last = far != with.end() && std::all_of(far, with.end(), [](const auto& r) { return r.where == W::unlinked; });
+            const bool unseen = std::ranges::none_of(with, [](const auto& r) { return r.machine == "neverbeen"; });
+            rt.type("neverb");
+            rt.tick();
+            const auto typed = hand::detail::tab_rows(rt.model());
+            ok(unseen && typed.size() == 1 && typed.front().machine == "neverbeen" && typed.front().where == W::unlinked,
+               "...a host never connected to from hand is not listed, until its name is typed");
+            rt.press_key(K::escape);
+            rt.tick();
+            rt.type("linkbox");
+            rt.tick();
+            ok(far != with.end() && far->where == W::unlinked && far->verb() == "link" && last && has_text(rt, "LINKBOX") &&
+                   has_text(rt, "not linked") && std::ranges::none_of(with, [](const auto& r) { return r.machine == "neverbeen"; }),
+               "...a machine this one has been to and is not linked to: listed after the tabs, with a row that links it (its tabs are then listed)");
+            if (!(far != with.end() && last && has_text(rt, "LINKBOX") && has_text(rt, "not linked")))
+                std::printf("    (found %d last %d LINKBOX %d notlinked %d filter '%s' rows %zu page %d where %d by '%s')\n", far != with.end() ? 1 : 0, last ? 1 : 0, has_text(rt, "LINKBOX") ? 1 : 0,
+                            has_text(rt, "not linked") ? 1 : 0, rt.model().ssh.tabs_page.filter.c_str(), hand::detail::tab_rows(rt.model()).size(), rt.model().tab().tabs_page ? 1 : 0,
+                            far != with.end() ? static_cast<int>(far->where) : -1, far != with.end() ? far->by.c_str() : "");
+            rt.send(A::Msg{A::PlaceLinked{.alias = "linkbox", .ok = false, .why = "hand is not installed there"}});
+            rt.tick();
+            const auto after = hand::detail::tab_rows(rt.model());
+            const auto far2 = std::ranges::find_if(after, [](const auto& r) { return r.machine == "linkbox"; });
+            ok(far2 != after.end() && far2->verb().empty() && rt.model().toast.card && rt.model().toast.card->action == "install on linkbox" &&
+                   has_text(rt, "not installed there"),
+               "...it has no hand: its row says so, and a word offers to put this one there");
+            rt.send(A::Msg{E{[cfg0, keeper0](A::Model& mm) {
+                mm.cfg = cfg0;
+                mm.env.keeper = keeper0;
+                std::erase_if(mm.ssh.book.hosts, [](const hand::Host& h) { return h.alias == "linkbox" || h.alias == "neverbeen"; });
+                mm.ssh.not_there.erase("linkbox");
+                mm.ssh.offer_install.clear();
+                mm.ssh.tabs_page.filter.clear();
+                mm.toast.card.reset();
+            }}});
+            rt.tick();
+        }
         const bool back = rt.model().tab().tabs_page && rt.model().tab_count() == tabs0 + 1;
         rt.press_key(K::l, cs);
         rt.tick();

@@ -152,6 +152,7 @@ std::optional<App::Msg> pty_write(mayag::CoOwned<Pty> pty, std::string bytes, Se
 void pty_release(mayag::CoOwned<Pty> pty) { pty->end(); }   // closed, not detached; the parameter's destructor is the work
 void pty_let_go(mayag::CoOwned<Pty>) {}   // put away, not closed: the destructor detaches and the program stays in the keeper
 void pty_claim(mayag::CoOwned<Pty> pty) { pty->claim(); }
+void pty_name(mayag::CoOwned<Pty> pty, std::string title) { pty->name(std::move(title)); }
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack) {
     // the window is leaving: this one goes even if another is on its way, but
     // a keeper that takes nothing does not hold the window open

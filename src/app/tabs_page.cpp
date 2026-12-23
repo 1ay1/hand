@@ -22,6 +22,7 @@ namespace hand {
 
 using namespace mayag;
 using namespace hand::detail;
+using mayag::dsl::Toast;
 
 namespace detail {
 
@@ -35,6 +36,7 @@ std::string TabRow::state(std::size_t tabs) const {
         case Where::there: return "in a window there";
         case Where::stuck: return "in a window there \u00B7 hand there is older, it cannot hand it over";
         case Where::offline: return "runs on there";
+        case Where::unlinked: return by.empty() ? std::string{"not linked \u00B7 its tabs are not listed"} : by;
     }
     return {};
 }
@@ -47,6 +49,7 @@ std::string TabRow::verb() const {
         case Where::window:
         case Where::there:
         case Where::third: return "bring here";
+        case Where::unlinked: return by.empty() ? std::string{"link"} : std::string{};
         case Where::stuck:
         case Where::offline: return {};
     }
@@ -121,6 +124,24 @@ std::vector<TabRow> tab_rows(const Model& m) {
             }
             out.push_back(std::move(r));
         }
+    // machines this one has been to and has no link to now: one row each, which links it
+    // (its keeper is reached, and its tabs are listed here). One never connected to from
+    // hand is listed once its name is typed: a book is mostly machines with no tabs to show
+    if (m.cfg.tabs_keep && m.cfg.ssh_keep_there && m.env.keeper)
+        for (const Host& h : m.ssh.book.hosts) {
+            if (!h.command.empty() || !h.forwards.empty() || h.user == "git" || h.alias.find_first_of("*?!") != std::string::npos) continue;
+            if (const std::string& f = m.ssh.tabs_page.filter; h.uses <= 0 && !h.pinned && (f.size() < 2 || !has(h.alias, f))) continue;
+            if (m.ssh.places.contains(h.alias) && !m.ssh.linking.contains(h.alias)) continue;   // linked: its tabs are its rows (none: nothing runs there)
+            if (std::ranges::any_of(out, [&](const TabRow& r) { return r.machine == h.alias; })) continue;
+            const auto no = m.ssh.not_there.find(h.alias);
+            out.push_back(TabRow{.machine = h.alias, .name = h.alias,
+                                 .folder = (h.user.empty() ? std::string{} : h.user + "@") + (h.hostname.empty() ? h.alias : h.hostname),
+                                 .where = W::unlinked,
+                                 .by = m.ssh.linking.contains(h.alias)      ? std::string{"linking\u2026"}
+                                       : m.ssh.installing.contains(h.alias) ? std::string{"putting hand there\u2026"}
+                                       : no != m.ssh.not_there.end()        ? "no tabs there \u00B7 " + no->second
+                                                                            : std::string{}});
+        }
     // narrowed by what was typed: a name, a folder, a machine, a state
     if (const std::string& f = m.ssh.tabs_page.filter; !f.empty())
         std::erase_if(out, [&](const TabRow& r) {
@@ -137,10 +158,13 @@ std::vector<TabRow> tab_rows(const Model& m) {
             case W::background: return 4;
             case W::stuck:
             case W::offline: return 5;
+            case W::unlinked: return 6;
         }
         return 6;
     };
     std::ranges::stable_sort(out, [&](const TabRow& a, const TabRow& b) {
+        // (machines with nothing but a link to make: after those with tabs)
+        if ((a.where == W::unlinked) != (b.where == W::unlinked) && a.machine != b.machine) return b.where == W::unlinked;
         if (a.machine != b.machine) return a.machine.empty() || (!b.machine.empty() && a.machine < b.machine);
         const bool am = a.sid != kNoSession, bm = b.sid != kNoSession;
         if (am != bm) return am;
@@ -158,16 +182,6 @@ std::optional<std::size_t> tabs_tab(const Model& m) {
     for (std::size_t i = 0; i < m.tab_count(); ++i)
         if (m.at(i).tabs_page) return i;
     return std::nullopt;
-}
-
-/// A tab put after the one in front, and in front.
-App::Cmd front_new(Model& m, Session se) {
-    (void)m.tabs.insert(m.active() + 1, std::move(se));
-    m.strip.switch_dir = 1;
-    activate(m, m.active() + 1);
-    m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
-    App::fit(m);
-    return SetTitle{m.tab().title};
 }
 
 }  // namespace
@@ -231,9 +245,66 @@ App::Cmd App::update(Model& m, TabsNav n) {
     if (n.clear || n.erase || !n.type.empty()) pg.sel = 0;
     if (n.to >= 0) pg.sel = n.to;
     pg.sel = last < 0 ? 0 : std::clamp(pg.sel + n.by, 0, last);
-    if (!n.go || last < 0) return {};
+    if (!(n.go || n.all) || last < 0) return {};
     const TabRow r = rows[static_cast<std::size_t>(pg.sel)];
     using W = TabRow::Where;
+    // chosen: the page has done its work and goes (ctrl+shift+l has it back) --
+    // unless the choice left you on it (asked of another computer: its answer comes here)
+    const auto done = [&](Cmd c) {
+        const auto page = tabs_tab(m);
+        if (!page || *page == m.active()) return c;
+        return Cmd::batch(update(m, CloseTab{TabIndex{*page}, Confirm::given}), std::move(c));
+    };
+    if (r.where == W::unlinked) return r.by.empty() ? update(m, LinkPlace{r.machine}) : Cmd{};
+    // a tab of a keeper's that no pane here has: a pane for it, `at` tabs after the one in front
+    const auto pane_for = [&](const TabRow& k, std::size_t at) {
+        Session se = spawn_session(m, "");
+        se.kept = true;   // (not had after all: the pane goes, and a word says why)
+        se.brought = true;
+        se.kept_tab = k.tab;
+        se.kept_address = k.address;
+        // a window has it: asked, and it lets go within moments (its screen replaces this line)
+        if (k.where == W::window) (void)se.term->feed("\x1b[2m\u21C4 asking the other window for " + k.name + "\u2026\x1b[0m\r\n");
+        adopt_kept(m, se, msg::KeptTab{.id = k.tab, .title = k.name, .cwd = k.machine.empty() ? std::string{} : k.folder, .program = k.program, .place = k.machine, .address = k.address},
+                   Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true,
+                          .keep_address = k.machine.empty() ? std::string{} : m.env.keep_address, .ask = k.where == W::window});
+        (void)m.tabs.insert(m.active() + 1 + at, std::move(se));
+    };
+    const auto front = [&] {   // the tab after the one in front, in front
+        m.strip.switch_dir = 1;
+        activate(m, m.active() + 1);
+        m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
+        fit(m);
+        return Cmd{SetTitle{m.tab().title}};
+    };
+    if (n.all) {   // every tab of that machine that is not in this window: each as its own row would
+        if (m.cfg.demo) return {};
+        std::vector<Cmd> cmds;
+        std::size_t made = 0;
+        bool there = false;
+        for (const TabRow& k : rows) {
+            if (k.machine != r.machine) continue;
+            if (k.sid != kNoSession) {
+                if (k.where != W::here) cmds.push_back(update(m, TakeBack{k.sid}));
+                continue;
+            }
+            switch (k.where) {
+                case W::lent: cmds.push_back(update(m, TakeHome{k.address, k.tab})); break;
+                case W::there:
+                case W::third: there = true; break;
+                case W::window:
+                case W::background: pane_for(k, made++); break;
+                case W::here:
+                case W::stuck:
+                case W::offline:
+                case W::unlinked: break;
+            }
+        }
+        const std::size_t page = m.active();
+        if (there) cmds.push_back(update(m, BringOpen{r.machine, 0}));   // (its first comes to the front)
+        if (made > 0 && m.active() == page) cmds.push_back(front());
+        return done(Cmd::batch(std::move(cmds)));
+    }
     if (r.sid != kNoSession) {   // a pane of this window: to the front -- and, shown elsewhere, asked back
         const auto at = m.tab_of(r.sid);
         if (!at) return {};
@@ -242,32 +313,52 @@ App::Cmd App::update(Model& m, TabsNav n) {
         focus_in_tab(m, *at, r.sid);
         m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;
         fit(m);
-        Cmd title = SetTitle{m.tab().title};
-        return r.where == W::here ? std::move(title) : Cmd::batch(std::move(title), update(m, TakeBack{r.sid}));
+        const bool here = r.where == W::here;
+        Cmd back = here ? Cmd{} : update(m, TakeBack{r.sid});
+        Cmd closed = done({});   // (the strip is one shorter: the title is read after)
+        return Cmd::batch(std::move(closed), SetTitle{m.tab().title}, std::move(back));
     }
     if (m.cfg.demo) return {};
     switch (r.where) {
         case W::here:
         case W::offline:
+        case W::unlinked:
         case W::stuck: return {};   // (said on its row: nothing here can have it)
-        case W::lent: return update(m, TakeHome{r.address, r.tab});
+        case W::lent: return done(update(m, TakeHome{r.address, r.tab}));
         case W::there:
-        case W::third: return update(m, BringOpen{r.machine, r.tab});
+        case W::third: return done(update(m, BringOpen{r.machine, r.tab}));
         case W::window:
-        case W::background: {
-            Session se = spawn_session(m, "");
-            se.kept = true;   // (not had after all: the pane goes, and a word says why)
-            se.brought = true;
-            se.kept_tab = r.tab;
-            se.kept_address = r.address;
-            // a window has it: asked, and it lets go within moments (its screen replaces this line)
-            if (r.where == W::window) (void)se.term->feed("\x1b[2m\u21C4 asking the other window for " + r.name + "\u2026\x1b[0m\r\n");
-            adopt_kept(m, se, msg::KeptTab{.id = r.tab, .title = r.name, .cwd = r.machine.empty() ? std::string{} : r.folder, .program = r.program, .place = r.machine, .address = r.address},
-                       Launch{.spec = {.cols = m.metrics.fit_cols, .rows = m.metrics.fit_rows}, .keep = true,
-                              .keep_address = r.machine.empty() ? std::string{} : m.env.keep_address, .ask = r.where == W::window});
-            return front_new(m, std::move(se));
-        }
+        case W::background:
+            pane_for(r, 0);
+            return done(front());
     }
+    return {};
+}
+
+/// The tabs page links a machine: its keeper is reached as a tab kept there
+/// would reach it, and no tab is opened -- its tabs are listed, to be chosen.
+App::Cmd App::update(Model& m, LinkPlace l) {
+    const Host* h = m.ssh.book.find(l.alias);
+    if (h == nullptr || m.cfg.demo || !m.ssh.linking.insert(l.alias).second) return {};
+    m.ssh.not_there.erase(l.alias);   // asked again: tried again
+    return Cmd::task(fx::link_place, effective_host(*h, m.ssh.book), m.ssh.book, m.env.keep_address);
+}
+
+App::Cmd App::update(Model& m, PlaceLinked d) {
+    m.ssh.linking.erase(d.alias);
+    if (d.ok) return {};   // (its tabs are its rows now: the keeper says them)
+    m.ssh.not_there[d.alias] = d.why;
+    if (d.why.find("not installed") != std::string::npos && !m.ssh.installing.contains(d.alias)) {
+        // the one thing missing is hand there: offer to put this one there
+        m.ssh.offer_install = d.alias;
+        m.toast.card = Toast{.title = d.alias + " has no hand",
+                             .body = "with hand there, its tabs are listed here and outlive every window",
+                             .kind = Toast::Kind::info, .action = "install on " + d.alias};
+        ++m.toast.serial;
+        return {};
+    }
+    m.toast.card = Toast{.title = d.alias + " could not be linked", .body = d.why, .kind = Toast::Kind::warning};
+    ++m.toast.serial;
     return {};
 }
 

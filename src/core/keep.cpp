@@ -407,6 +407,7 @@ struct Keeper::Impl final : Relay::Host {
     }();
     Clock::time_point idle_since = Clock::now();
     Clock::time_point probe_at = Clock::now() + kProbe;
+    bool titled = false;   ///< a tab was named since the last listing (ext named)
     std::string scratch;
     std::FILE* log = nullptr;
     std::string refused;   ///< the last upgrade this keeper refused, and why
@@ -623,6 +624,7 @@ struct Keeper::Impl final : Relay::Host {
         c.emplace_back(ext::kCap);
 #endif
         c.emplace_back(ext::kYieldCap);
+        c.emplace_back(ext::kTitleCap);
         if (!refused.empty()) c.push_back("x-hand-refused=" + refused);
         return c;
     }
@@ -702,7 +704,8 @@ struct Keeper::Impl final : Relay::Host {
     void relay_meta(TabId id, const TabInfo& info) override {
         Tab* t = tab(id);
         if (t == nullptr) return;
-        t->title = info.title;
+        // (a place that keeps no titles says none: the one a window here read stays)
+        if (!info.title.empty()) t->title = info.title;
         t->cwd = info.cwd;
         t->program = info.program;
         for (Link& l : links)
@@ -1495,6 +1498,19 @@ struct Keeper::Impl final : Relay::Host {
         t->wanted = l.id;
         if (!t->place.empty()) relay->want(t->id);
     }
+    /// The window that reads this tab says what its program called it. Only
+    /// that window knows (a tab handed off is read by nobody else); listed for
+    /// the others at the next probe, so a title that spins costs one listing a second.
+    void on(Link& l, const ext::Named& n) {
+        Tab* t = tab(TabId{n.tab});
+        if (t == nullptr || l.showing(t->id) == nullptr) return;
+        std::string title = n.title.substr(0, 256);
+        std::erase_if(title, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; });
+        if (title == t->title) return;
+        t->title = std::move(title);
+        if (!t->place.empty()) relay->name(t->id, t->title);   // its own keeper lists it too
+        titled = true;
+    }
     void on(Link& l, const ext::Ask& a) {
         if (questions.size() >= kMaxQuestions) {
             l.send(ext::Answer{.id = a.id, .cancel = 1});
@@ -1544,7 +1560,8 @@ struct Keeper::Impl final : Relay::Host {
                 // nothing that wants an answer is served.
                 const bool said = std::holds_alternative<Layout>(*m) || std::holds_alternative<Detach>(*m) || std::holds_alternative<End>(*m) ||
                                   std::holds_alternative<Checkpoint>(*m) || std::holds_alternative<Claim>(*m) ||
-                                  std::holds_alternative<ext::Take>(*m) || std::holds_alternative<ext::Leave>(*m);
+                                  std::holds_alternative<ext::Take>(*m) || std::holds_alternative<ext::Leave>(*m) ||
+                                  std::holds_alternative<ext::Named>(*m);
                 if (!said || std::string_view{l.why == nullptr ? "" : l.why} != "its socket broke") return;
             }
             std::visit([&](const auto& msg) { on(l, msg); }, *m);
@@ -2028,6 +2045,7 @@ struct Keeper::Impl final : Relay::Host {
         settle_waiting();
         if (Clock::now() >= probe_at) {
             probe();
+            if (std::exchange(titled, false)) announce();
             probe_at = Clock::now() + kProbe;
         }
         if (g_upgrade_asked.take()) {
@@ -2214,9 +2232,9 @@ int print_status(const std::string& address) {
     std::printf("tabs    %zu\n", s->tabs.size());
     static constexpr const char* kState[] = {"free", "shown", "ended"};
     for (const Status::Tab& t : s->tabs)
-        std::printf("  %4llu  %-12s %3u×%-3u  %-5s  %s%s%s\n", static_cast<unsigned long long>(t.id), t.program.empty() ? "-" : t.program.c_str(),
+        std::printf("  %4llu  %-12s %3u×%-3u  %-5s  %s%s%s%s%s\n", static_cast<unsigned long long>(t.id), t.program.empty() ? "-" : t.program.c_str(),
                     t.cols, t.rows, t.state < 3 ? kState[t.state] : "?", t.place.empty() ? "" : t.place.c_str(), t.place.empty() ? "" : ": ",
-                    t.cwd.c_str());
+                    t.cwd.c_str(), t.title.empty() ? "" : "  \u00B7 ", t.title.c_str());
     if (!s->places.empty()) {
         static constexpr const char* kPlace[] = {"connecting", "up", "retrying", "failed"};
         std::printf("places  %zu\n", s->places.size());

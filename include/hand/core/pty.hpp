@@ -123,6 +123,8 @@ class Pty {
     /// starts from if the ring no longer reaches back that far.
     /// False: skipped, an earlier one is still on its way (send it again later).
     [[nodiscard]] bool checkpoint(std::uint64_t at, std::string pack) const;
+    /// What its program calls the tab now, for the keeper's listing (kept::name).
+    void name(std::string title) const;
     /// Wait until the keeper has it (and what was posted behind it), or has
     /// taken nothing for `patience`.
     void drain(std::chrono::milliseconds patience = std::chrono::seconds(10)) const;

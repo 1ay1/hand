@@ -232,7 +232,7 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         if (kk == Key::page_down) return TabsNav{.by = page};
         if (kk == Key::home) return TabsNav{.to = 0};
         if (kk == Key::end) return TabsNav{.by = 1 << 20};
-        if (kk == Key::enter) return TabsNav{.go = true};
+        if (kk == Key::enter) return md0.shift ? TabsNav{.all = true} : TabsNav{.go = true};
         if (kk == Key::backspace) return (md0.ctrl || md0.alt || md0.super) ? TabsNav{.clear = true} : TabsNav{.erase = true};
         if (kk == Key::u && md0.ctrl && !md0.shift) return TabsNav{.clear = true};
         if (kk == Key::escape) {

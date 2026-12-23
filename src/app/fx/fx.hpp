@@ -46,6 +46,8 @@ void pty_release(mayag::CoOwned<Pty> pty);
 void pty_let_go(mayag::CoOwned<Pty> pty);
 /// A spare shell became a tab: a keeper's no longer ends it with this window.
 void pty_claim(mayag::CoOwned<Pty> pty);
+/// What the tab's program calls it now, to the keeper that lists it (Pty::name).
+void pty_name(mayag::CoOwned<Pty> pty, std::string title);
 /// The screen as of tab offset `at` (a toe pack) to the keeper, so a later
 /// window starts from it (tabs.keep). No-op for a pty of this window's own.
 void pty_checkpoint(mayag::CoOwned<Pty> pty, std::uint64_t at, std::string pack);
@@ -121,6 +123,10 @@ void answer_question(Sink out, std::string address, std::uint32_t id, std::strin
 /// This hand to `h`'s ~/.local/bin, when it is the same OS and CPU (uname
 /// -sm), over ssh (BatchMode); HandInstalled. A Cmd::task.
 void install_hand(Sink out, Host h, HostBook book);
+/// This machine's keeper reaches `h`'s (ssh, as a tab kept there would), and
+/// lists its tabs from then on; PlaceLinked. ssh's questions go to the window
+/// (PlaceAsks). A Cmd::task.
+void link_place(Sink out, Host h, HostBook book, std::string keep_address);
 
 // ── the desktop (src/app/fx/os.cpp) ────────────────────────────────────────
 /// A desktop notification (proc::notify), off the UI thread.

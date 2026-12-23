@@ -28,20 +28,22 @@ Node tabs_page(const Ctx& c, const Model& m) {
     using W = TabRow::Where;
 
     // ── the head: what this is, how much of it, what narrows it ──────────────
-    std::size_t machines = 0, shown_here = 0;
+    std::size_t machines = 0, shown_here = 0, tabs = 0;
     for (const TabRow& r : rows) {
+        if (r.where == W::unlinked) continue;   // (a machine to link, not a tab)
         machines += r.head ? 1 : 0;
         shown_here += r.where == W::here ? 1 : 0;
+        ++tabs;
     }
-    std::string count = std::to_string(rows.size()) + (rows.size() == 1 ? " tab" : " tabs");
+    std::string count = std::to_string(tabs) + (tabs == 1 ? " tab" : " tabs");
     if (machines > 1) count += " \u00B7 " + std::to_string(machines) + " machines";
-    if (shown_here < rows.size() && shown_here > 0) count += " \u00B7 " + std::to_string(shown_here) + " in this window";
+    if (shown_here < tabs && shown_here > 0) count += " \u00B7 " + std::to_string(shown_here) + " in this window";
     std::vector<Node> col;
     col.push_back((h(text_owned("Tabs") | font(fs * 1.55f) | semibold | fg(ink), spacer(),
                      text_owned(std::move(count)) | font(fs) | fg(muted))
                    | align(Align::end) | width(pct(100)) | pad(fs * 1.6f, 0, fs * 0.35f, 0)).build());
     if (pg.filter.empty())
-        col.push_back((text_owned("every tab that runs, here and on the machines this one reaches, wherever it is shown \u00B7 type to narrow")
+        col.push_back((text_owned("every tab that runs, here and on the machines this one reaches \u00B7 type to narrow, or a host's name to link it")
                        | font(fs) | fg(faint) | ellipsis | width(pct(100)) | pad(0, 0, fs * 0.5f, 0)).build());
     else
         col.push_back((h(text_owned("narrowed to") | font(fs) | fg(faint),
@@ -64,10 +66,33 @@ Node tabs_page(const Ctx& c, const Model& m) {
     for (float hgt = 0.0f; end < rows.size() && hgt + row_h <= room; ++end) hgt += row_h + (rows[end].head || end == first ? head_h : 0.0f);
     end = std::max(end, std::min(first + 1, rows.size()));
 
-    const auto machine_head = [&](const TabRow& r, std::size_t from) {
-        std::size_t n = 0;
-        for (std::size_t i = from; i < rows.size() && rows[i].machine == r.machine; ++i) ++n;
-        for (std::size_t i = from; i-- > 0 && rows[i].machine == r.machine;) ++n;   // (its rows scrolled off above)
+    // a machine's rows, as listed: where they start, how many are tabs, how many of those
+    // could come here, and whether its hand is too old to hand one over
+    struct Of { std::size_t first = 0, tabs = 0, can = 0; bool stuck = false; };
+    const auto of = [&](const std::string& machine) {
+        Of o;
+        bool seen = false;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const TabRow& k = rows[i];
+            if (k.machine != machine) continue;
+            if (!seen) o.first = i;
+            seen = true;
+            if (k.where == W::unlinked) continue;
+            ++o.tabs;
+            o.can += k.where != W::here && !k.verb().empty() ? 1 : 0;
+            o.stuck = o.stuck || k.where == W::stuck;
+        }
+        return o;
+    };
+    const auto head_chip = [&](std::uint64_t id, std::string label_) {
+        const bool hot = c.hovered(id);
+        return (h(text_owned(std::move(label_)) | font(fs * 0.88f) | fg(hot ? readable_on(accent) : accent))
+                | center | height(fs * 1.55f) | pad(0, fs * 0.7f) | radius(t.rounded(5.0f)) | bg(hot ? accent : accent.fade(0.12f))
+                | pointer_cursor | role(a11y::Role::button) | id_of_raw(id)).build();
+    };
+    const auto machine_head = [&](const TabRow& r, std::size_t) {
+        const Of o = of(r.machine);
+        const std::size_t n = o.tabs;
         std::string name = r.machine.empty() ? std::string{"THIS COMPUTER"} : r.machine;
         std::ranges::transform(name, name.begin(), [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
         std::string note = r.machine.empty() ? m.env.host_name : std::string{};
@@ -81,11 +106,18 @@ Node tabs_page(const Ctx& c, const Model& m) {
                 tone = amber;
             }
         } else if (!r.machine.empty()) {
-            note = "over ssh from this window";   // a plain ssh tab: no keeper there holds it
+            note = r.where == W::unlinked ? std::string{} : "over ssh from this window";   // a plain ssh tab: no keeper there holds it
         }
-        return (h(text_owned(std::move(name)) | font(fs * 0.82f) | semibold | tracking(1.0f) | fg(muted),
-                  text_owned(std::move(note)) | font(fs * 0.9f) | fg(tone) | ellipsis | min_size(0, 0), spacer(),
-                  text_owned(std::to_string(n) + (n == 1 ? " tab" : " tabs")) | font(fs * 0.9f) | fg(faint))
+        std::vector<Node> cells;
+        cells.push_back((text_owned(std::move(name)) | font(fs * 0.82f) | semibold | tracking(1.0f) | fg(muted)).build());
+        cells.push_back((text_owned(std::move(note)) | font(fs * 0.9f) | fg(tone) | ellipsis | min_size(0, 0)).build());
+        cells.push_back(spacer().build());
+        // its hand is from before tabs could be asked for: this one goes there (its keeper takes it up by itself)
+        if (o.stuck && m.ssh.book.find(r.machine) != nullptr)
+            cells.push_back(head_chip(part_id("tabsup", o.first), m.ssh.installing.contains(r.machine) ? "updating hand there\u2026" : "update hand there"));
+        if (o.can > 1) cells.push_back(head_chip(part_id("tabsall", o.first), (r.machine.empty() ? "bring all " : "open all ") + std::to_string(o.can) + " here"));
+        if (n > 0) cells.push_back((text_owned(std::to_string(n) + (n == 1 ? " tab" : " tabs")) | font(fs * 0.9f) | fg(faint)).build());
+        return (h(std::move(cells))
                 | gap(fs * 0.7f) | align(Align::end) | width(pct(100)) | height(head_h) | pad(0, fs * 0.6f, fs * 0.45f, fs * 0.6f)).build();
     };
 
@@ -107,10 +139,10 @@ Node tabs_page(const Ctx& c, const Model& m) {
         }
         const std::uint64_t id = part_id("tabsp", i);
         const bool on = static_cast<int>(i) == sel, hot = c.hovered(id);
-        const auto tone = r.where == W::here ? green : r.where == W::background || r.where == W::offline ? muted : r.where == W::lent || r.where == W::third ? amber : accent;
+        const auto tone = r.where == W::here ? green : r.where == W::background || r.where == W::offline || r.where == W::unlinked ? muted : r.where == W::lent || r.where == W::third ? amber : accent;
         const std::string verb = r.verb();
         std::vector<Node> cells;
-        cells.push_back((text_owned(r.where == W::background || r.where == W::offline ? "\u25CB" : "\u25CF") | font(fs * 0.8f) | fg(tone)).build());
+        cells.push_back((text_owned(r.where == W::background || r.where == W::offline || r.where == W::unlinked ? "\u25CB" : "\u25CF") | font(fs * 0.8f) | fg(tone)).build());
         cells.push_back((text_owned(r.name) | font(fs) | monospace | fg(ink) | ellipsis | min_size(0, 0) | max_size(fs * 20.0f, 1e4f)).build());
         cells.push_back((text_owned(r.folder) | font(fs * 0.9f) | monospace | fg(faint) | ellipsis | min_size(0, 0) | grow()).build());
         cells.push_back((text_owned(r.state(m.tab_count())) | font(fs * 0.9f) | fg(r.where == W::stuck ? faint : tone) | ellipsis | min_size(0, 0)).build());
@@ -148,8 +180,11 @@ Node tabs_page(const Ctx& c, const Model& m) {
     keys.push_back(key("\u2191\u2193", "move"));
     if (sel >= 0 && !rows[static_cast<std::size_t>(sel)].verb().empty()) {
         const TabRow& r = rows[static_cast<std::size_t>(sel)];
-        keys.push_back(key("\u23CE", r.sid != kNoSession && r.where != W::here ? std::string{"take it back"} : r.verb()));
+        keys.push_back(key("\u23CE", r.sid != kNoSession && r.where != W::here ? std::string{"take it back"} : r.where == W::unlinked ? "link " + r.machine + ": list its tabs" : r.verb()));
     }
+    if (sel >= 0)
+        if (const TabRow& r = rows[static_cast<std::size_t>(sel)]; of(r.machine).can > 1)
+            keys.push_back(key("\u21E7\u23CE", "all of " + (r.machine.empty() ? std::string{"this computer's"} : r.machine + "'s") + " here"));
     keys.push_back(key("esc", pg.filter.empty() ? "done" : "clear"));
     col.push_back(spacer().build());
     col.push_back((h(std::move(keys)) | gap(fs * 1.3f) | align(Align::center) | mayag::dsl::wrap | width(pct(100)) | pad(fs * 0.6f, 0, fs * 1.0f, 0)).build());

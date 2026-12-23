@@ -75,6 +75,7 @@ struct SshModel {
     /// A host found without hand: the toast's action installs it there.
     std::string offer_install;
     std::set<std::string> installing;   ///< under way now
+    std::set<std::string> linking;      ///< machines being linked from the tabs page (LinkPlace), until PlaceLinked
     /// ssh's questions for places (PlaceAsks), oldest first: the first is
     /// the one shown. `draft`: what is typed for it (never shown if secret).
     std::vector<kept::Question> questions;

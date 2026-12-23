@@ -3,10 +3,12 @@
 
 #include "fx.hpp"
 
+#include <hand/core/keep.hpp>
 #include <hand/core/kept.hpp>
 #include <hand/core/platform.hpp>
 #include <hand/core/proc.hpp>
 #include <hand/ssh/hosts.hpp>
+#include <hand/ssh/remote.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -74,6 +76,25 @@ void install_hand(Sink out, Host h, HostBook book) {
         done.ok = put.started && put.code == 0;
         done.what = done.ok ? trim(put.out) : "it did not take (" + trim(put.err.empty() ? put.out : put.err) + ")";
     }
+    out.send(std::move(done));
+}
+
+void link_place(Sink out, Host h, HostBook book, std::string keep_address) {
+    App::PlaceLinked done{.alias = h.alias};
+    std::vector<std::string> dest;
+    ssh_destination(h, book, dest);
+    // this machine's keeper, or the newer one beside it when it is too old
+    const std::optional<std::string> keeper = kept::places_address(keep_address, &done.why);
+    if (!dest.empty() && keeper) {
+        const std::string to = dest.back();
+        dest.pop_back();
+        const auto fast = remote::latency_opts(book);
+        dest.insert(dest.end(), fast.begin(), fast.end());
+        const auto bulk = remote::bulk_opts(book);
+        dest.insert(dest.end(), bulk.begin(), bulk.end());
+        done.ok = kept::reach(h.alias, keep::ssh_recipe(to, dest), kept::Want{.address = *keeper}, &done.why);
+    }
+    if (!done.ok && done.why.empty()) done.why = "it could not be reached";
     out.send(std::move(done));
 }
 

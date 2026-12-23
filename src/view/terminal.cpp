@@ -250,12 +250,13 @@ TermViewOptions term_options(const Model& m, float frac, bool above) {
                       .cursor_on = cfg.blink_style != BlinkStyle::hard ? true : cursor_lit(m),
                       .dim_unfocused = m.focused ? 0.0f : cfg.dim_unfocused, .bell = bell, .marks = cfg.shell_marks,
                       .opacity = 0.0f, .family = family_of(cfg)};   // the window clear is the paper
-    // a still of a tab another window shows: no live cursor -- it reads as
-    // where the tab was, not as a screen that takes keys (its card says the rest)
+    // a still of a tab another window shows: no live cursor, and washed out --
+    // it reads as where the tab was, not as a screen that takes keys (its card says the rest)
     if (detail::taken_elsewhere(m, se)) {
         o.focused = false;
         o.cursor_on = false;
         o.dim_unfocused = 0.0f;
+        o.veil = 0.5f;
     }
     if (cfg.cursor_anim != CursorAnim::none && cfg.cursor_anim != CursorAnim::smear && se.cur_known) {
         const auto cur = se.term->cursor();

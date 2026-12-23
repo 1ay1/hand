@@ -366,6 +366,7 @@ App::Cmd feed_background(Model& m, std::size_t i, Session& se, const std::string
     se.input += fx.reply;   // query answers go back to the program
     App::Cmd clip = fx.clip_asks.empty() && fx.clip_puts.empty() ? App::Cmd{} : clipboard_effects(m, se, fx, false);
     if (fx.title_set) se.title = fx.title.empty() ? "hand" : fx.title;
+    App::Cmd named = fx.title_set && se.kept && se.pty ? App::Cmd::run(fx::pty_name, se.pty.share(), fx.title) : App::Cmd{};
     if (fx.bell) se.bell = true;
     if (i != m.active()) se.unread = true;
     se.bytes += bytes.size();
@@ -382,7 +383,7 @@ App::Cmd feed_background(Model& m, std::size_t i, Session& se, const std::string
                         .kind = c.exit_code == 0 ? Toast::Kind::success : Toast::Kind::error};
         ++m.toast.serial;
     }
-    return App::Cmd::batch(std::move(notes), std::move(clip));
+    return App::Cmd::batch(std::move(notes), std::move(clip), std::move(named));
 }
 }  // namespace
 
@@ -471,7 +472,12 @@ App::Cmd App::update(Model& m, Output o) {
     m.tab().active_at = m.time;
     std::vector<Cmd> cmds;
     if (first_word && m.cfg.ssh_multiplex) cmds.push_back(update(m, TabLinkProbe{}));   // connected: its round trip, on the tab, now
-    if (fx.title_set) { m.tab().title = fx.title.empty() ? "hand" : fx.title; cmds.push_back(SetTitle{m.tab().title}); }
+    if (fx.title_set) {
+        m.tab().title = fx.title.empty() ? "hand" : fx.title;
+        cmds.push_back(SetTitle{m.tab().title});
+        // the keeper lists it by that name: for the tabs page of every other window
+        if (m.tab().kept && m.tab().pty) cmds.push_back(Cmd::run(fx::pty_name, m.tab().pty.share(), fx.title));
+    }
     if (fx.bell) m.tab().bell = false;   // seen: it is the tab you are looking at
     if (fx.clipboard_set) cmds.push_back(WriteClipboard{fx.clipboard});
     if (!fx.clip_asks.empty() || !fx.clip_puts.empty()) cmds.push_back(clipboard_effects(m, m.tab(), fx, true));
