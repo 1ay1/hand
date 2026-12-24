@@ -83,7 +83,7 @@ constexpr auto kSettle = 3s;                     ///< a changed binary must sit 
 constexpr auto kVerify = 10s;                    ///< the new binary's dry run, at most
 #endif
 constexpr std::uint32_t kStateMagic = 0x504b4e48u;   // "HNKP"
-constexpr std::uint32_t kStateFormat = 2;            ///< 2: records length-prefixed (THP `rec`), places
+constexpr std::uint32_t kStateFormat = 3;            ///< 2: records length-prefixed (THP `rec`), places; 3: ends in its length and checksum
 constexpr std::size_t kMaxQuestions = 16;            ///< ssh's questions waiting for a window at once
 constexpr std::size_t kMaxSecrets = 32;              ///< ssh's secrets kept in memory at once (the oldest goes)
 constexpr std::size_t kMaxCommand = 1u << 20;        ///< a tab's argv, and its environment, in bytes
@@ -338,23 +338,39 @@ std::optional<Saved> load_state(int fd, std::string* why) {
         blob.append(buf, static_cast<std::size_t>(n));
         at += n;
     }
-    Saved s;
-    wire::Reader r{blob};
-    r.get_fields(s);
+    std::string_view body{blob};
+    std::uint32_t magic = 0, format = 0;
+    wire::Reader head{body};
+    head.get(magic);
+    head.get(format);
     // a shorter state (an older image's) reads its missing tail as defaults:
     // only the magic says whether this is a state at all
-    if (s.magic != kStateMagic) {
+    if (magic != kStateMagic) {
         if (why != nullptr) *why = "not a keeper's state";
         return std::nullopt;
     }
-    if (s.format > kStateFormat) {
-        if (why != nullptr) *why = "a newer keeper's state (format " + std::to_string(s.format) + ")";
+    if (format > kStateFormat) {
+        if (why != nullptr) *why = "a newer keeper's state (format " + std::to_string(format) + ")";
         return std::nullopt;
     }
-    if (s.format < 2) {   // records were not length-prefixed then: not readable field by field
-        if (why != nullptr) *why = "an older keeper's state (format " + std::to_string(s.format) + "): it upgrades once its tabs are closed";
+    if (format < 2) {   // records were not length-prefixed then: not readable field by field
+        if (why != nullptr) *why = "an older keeper's state (format " + std::to_string(format) + "): it upgrades once its tabs are closed";
         return std::nullopt;
     }
+    // Since format 3 a state ends in its length and checksum (disk::seal):
+    // one cut short or damaged would resume as a shorter state. Format 2 (a
+    // running older keeper's) has no end and is taken as it is -- unless it
+    // has one all the same: a newer state with a damaged header.
+    const disk::End end = disk::end_of(body);
+    if (format >= 3 ? end != disk::End::whole : end != disk::End::none) {
+        if (why != nullptr) *why = "the state is cut short or damaged";
+        return std::nullopt;
+    }
+    // the fields only: a state with fewer of them must not read its end as more
+    if (end == disk::End::whole) body.remove_suffix(disk::kEndSize);
+    Saved s;
+    wire::Reader r{body};
+    r.get_fields(s);
     return s;
 #endif
 }
@@ -2087,6 +2103,7 @@ struct Keeper::Impl final : Relay::Host {
         relay_fds.clear();
         try {
             wire::put_fields(blob, save());
+            disk::seal(blob);   // its length and checksum: the next image resumes a whole state or none
         } catch (const std::exception& e) {
             return fail(std::string{"the state could not be written: "} + e.what());
         }

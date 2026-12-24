@@ -384,6 +384,65 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                    fs::path{here}.parent_path().filename() != "keep",
                "keep/disk: a session with a runtime folder of its own never shares the login session's tabs");
         }
+        {   // a file cut short or damaged is no file: never a shorter state
+            namespace d = keep::disk;
+            const fs::path at = fs::temp_directory_path() / ("hand-keep-cut-" + std::to_string(self_pid()));
+            fs::remove_all(at, ec);
+            fs::create_directories(at, ec);
+            const std::string dir = at.string();
+            const auto put = [&](const char* name, std::string_view bytes) {
+                std::ofstream o{at / name, std::ios::binary | std::ios::trunc};
+                o.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            };
+            d::Tab t{.id = 7, .cols = 100, .rows = 30, .title = "kept", .cwd = "/somewhere", .pack = std::string(300, 'p'),
+                     .tail = std::string(200, 't'), .argv = {"/bin/sh"}};
+            d::Index i{.instance = "run", .next_tab = 8, .tabs = {7}, .layouts = {d::Layout{.who = "w", .data = "layout"}}};
+            const auto same_tab = [&] {
+                const auto r = d::read_tab(dir, 7);
+                return r && r->cols == 100 && r->rows == 30 && r->title == t.title && r->pack == t.pack && r->tail == t.tail && r->argv == t.argv;
+            };
+            const auto same_index = [&] {
+                const auto r = d::read_index(dir);
+                return r && r->instance == i.instance && r->next_tab == 8 && r->tabs == i.tabs && r->layouts.size() == 1 && r->layouts[0].data == "layout";
+            };
+            ok(d::write(dir, t) && d::write(dir, i) && same_tab() && same_index(), "keep/disk: what was written reads back");
+            const std::string tab_file = d::encode(t), index = d::encode(i);
+            // every length: among them the fields whole and only the end gone
+            bool refused = true;
+            for (std::size_t n = 0; n < tab_file.size(); ++n) {
+                put("7.tab", std::string_view{tab_file}.substr(0, n));
+                refused = refused && !d::read_tab(dir, 7);
+            }
+            for (std::size_t n = 0; n < index.size(); ++n) {
+                put("index", std::string_view{index}.substr(0, n));
+                refused = refused && !d::read_index(dir);
+            }
+            ok(refused, "keep/disk: a file cut short is refused, at any length (never read as a shorter state)");
+            // (4: the format, which then says 1, a file with no end)
+            const auto bent = [](std::string s, std::size_t byte) {
+                s[byte] = static_cast<char>(s[byte] ^ 0x03);
+                return s;
+            };
+            refused = true;
+            for (const std::size_t byte : {std::size_t{4}, tab_file.size() / 2, tab_file.size() - 1}) {
+                put("7.tab", bent(tab_file, byte));
+                refused = refused && !d::read_tab(dir, 7);
+            }
+            for (const std::size_t byte : {std::size_t{4}, index.size() / 2, index.size() - 1}) {
+                put("index", bent(index, byte));
+                refused = refused && !d::read_index(dir);
+            }
+            ok(refused, "keep/disk: a file with one byte changed is refused (the header, the middle, the end)");
+            // what a keeper before the end wrote: format 1, the fields and nothing after
+            t.format = 1;
+            i.format = 1;
+            const std::string old_tab = d::encode(t), old_index = d::encode(i);
+            put("7.tab", old_tab);
+            put("index", old_index);
+            ok(old_tab.size() + d::kEndSize == tab_file.size() && old_index.size() + d::kEndSize == index.size() && same_tab() && same_index(),
+               "keep/disk: an older keeper's files (format 1, no length or checksum) still read");
+            fs::remove_all(at, ec);
+        }
     }
 
     // ── handoff (THP §2.3): a real keeper process hands the window its pty ──
@@ -627,13 +686,14 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             if (lent && hand::view::tab_info(rt.model(), rt.model().active()).host != "open on laptop")
                 std::printf("    (its tab says \"%s\")\n", hand::view::tab_info(rt.model(), rt.model().active()).host.c_str());
             const std::string in0 = rt.model().tab().input;
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.cfg.tabs_type_takes = false; }}});
             rt.type("lost?");
             far.send(thp::In{.tab = thp::TabId{id}, .data = {"typed-there\r"}});
             const bool typed = lent && pump_until(5000, [&] {
                 far.take();
                 return far.out.find("typed-there") != std::string::npos;
             });
-            ok(typed && rt.model().tab().input == in0, "keep: ...what is typed there reaches it; what is typed here goes nowhere");
+            ok(typed && rt.model().tab().input == in0, "keep: ...what is typed there reaches it; what is typed here goes nowhere (tabs.type_takes off)");
             rt.press_key(mayag::Key::enter);
             const bool back = lent && pump_until(10000, [&] {
                 far.take();
@@ -649,6 +709,44 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "home-again\r"; }}});
             ok(back && pump_until(5000, [&] { return text().find("home-again") != std::string::npos; }) && text().find("lost?") == std::string::npos,
                "keep: ...and it answers here again");
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.cfg.tabs_type_takes = true; }}});
+            {   // live at both places (tabs.mirror): what is typed there shows here as it is typed, the tab still there
+                Window far2;
+                const bool lent2 = back && lend(far2, id);
+                const auto mirrored = [&] {
+                    std::string s;
+                    if (const auto& g = rt.model().tab().mirror)
+                        for (const auto& l : g->lines)
+                            for (const auto& c : l.cells) s += c.text;
+                    return s;
+                };
+                if (lent2) far2.send(thp::In{.tab = thp::TabId{id}, .data = {"seen-live\r"}});
+                const auto t_live = std::chrono::steady_clock::now();
+                const bool live = lent2 && pump_until(8000, [&] {
+                    far2.take();
+                    return mirrored().find("seen-live") != std::string::npos;
+                });
+                const auto live_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t_live).count();
+                rt.tick();
+                ok(live && rt.model().tab().lent && !rt.model().tab().pty && rt.node_rect(mayag::dsl::node_id("place.take")).has_value(),
+                   "keep: a tab another computer has is live here too (tabs.mirror): what is typed there shows here, and the tab stays there");
+                if (live) std::printf("    (typed there, on the screen here %lld ms later)\n", static_cast<long long>(live_ms));
+                else std::printf("    (lent %d, mirror %d: \"%s\")\n", lent2 ? 1 : 0, rt.model().tab().mirror ? 1 : 0, mirrored().substr(0, 80).c_str());
+                // the tab follows the keyboard (tabs.type_takes): typed in here, it is here, and what was typed is its program's
+                rt.type("typed-here");
+                rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "\r"; }}});
+                const bool mine = live && pump_until(10000, [&] {
+                    far2.take();
+                    const auto& t = rt.model().tab();
+                    return t.pty && !t.lent && t.kept_tab == id && text().find("typed-here") != std::string::npos;
+                });
+                const auto* told2 = far2.last<thp::Error>();
+                ok(mine && told2 != nullptr && told2->code == 5 && text().find("seen-live") != std::string::npos,
+                   "keep: ...typing in it here takes it back, what was typed reaches its program, and the other computer is told it went (tabs.type_takes)");
+                if (!mine)
+                    std::printf("    (pty %d lent %d starting %d, screen \"%s\")\n", rt.model().tab().pty ? 1 : 0, rt.model().tab().lent ? 1 : 0, rt.model().tab().starting ? 1 : 0,
+                                text().substr(0, 120).c_str());
+            }
             {   // the other computer lets go without a word (it slept, its window closed): the tab carries on here, unasked
                 Window far3;
                 const bool lent3 = back && lend(far3, id);

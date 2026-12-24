@@ -872,6 +872,12 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const auto t0 = Clock::now();
         const bool stays = tried && until(step, {&w, &y}, [&] { return open().size() == 1; }, 8000);
         const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
+        {   // why, across the machines: dev's keeper's words, on the place, counted (a window here says each once)
+            const auto pl6 = w.place("dev6");
+            ok(stays && pl6 && pl6->refusals == 1 && pl6->refused_tab == static_cast<std::uint64_t>(lt) && pl6->refused.find("did not let go") != std::string::npos,
+               "keep/places: ...and why is said here, in dev's words: the window that has it did not let go");
+            if (pl6 && pl6->refusals != 1) std::printf("    (refusals %u, tab %llu, said \"%s\")\n", pl6->refusals, static_cast<unsigned long long>(pl6->refused_tab), pl6->refused.c_str());
+        }
         w.send(ext::Take{.tab = static_cast<std::uint64_t>(lt)});
         const bool again = stays && until(step, {&w, &y}, [&] { return yields() >= 2; }, 5000);
         ok(again && waited < 5000, "keep/places: ...a window that never answers is not waited on for long: the tab stays there, and can be asked for again");

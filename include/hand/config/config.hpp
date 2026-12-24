@@ -198,6 +198,10 @@ struct Config {
     // behaviour
     bool  tabs_always = false;      ///< show the tab strip with one tab too (else: from the second)
     bool  tabs_keep = true;         ///< tabs live in the keeper (`hand keep`): they outlive the window
+    bool  tabs_mirror = true;       ///< a tab another window or computer shows is followed live here (off: a still of it as it left)
+    bool  tabs_type_takes = true;   ///< typing in such a tab takes it back, and what was typed goes to it (off: enter takes it back, nothing typed reaches it)
+    bool  tabs_glance = true;       ///< the tabs page's rows say what each tab shows, and what is typed there searches their screens
+    bool  tabs_preview = true;      ///< the tabs page shows the selected tab's screen beside the list
     bool  decorations = false;      ///< the system title bar; off: the tab strip is the title area (restart to apply)
     bool  option_as_alt = false;    ///< macOS: ⌥ is Alt/Meta for the shell, not a character key (restart to apply)
     /// The strip shows with one tab too. Off on an undecorated window, the

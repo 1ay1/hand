@@ -452,6 +452,10 @@ std::optional<App::Msg> App::on(const Model& m, const TextEvent& t) {
         return TabsNav{.type = t.text};
     }
     if (lent_free(m, se)) return TakeBack{se.sid};   // the other computer let go: any key carries on here
+    // open elsewhere, and typed in here: the tab follows the keyboard you are at (tabs.type_takes)
+    if (m.cfg.tabs_type_takes && taken_elsewhere(m, se) && place_down(m, se) == nullptr && !se.search_open && !t.mods.ctrl && !t.mods.super && !t.mods.alt &&
+        !t.text.empty() && static_cast<unsigned char>(t.text[0]) >= 0x20 && t.text[0] != 0x7f)
+        return TakeBack{se.sid, se.term->encode_text(t.text, {})};
     if (se.link.dropped || place_down(m, se) != nullptr || taken_elsewhere(m, se)) return Swallow{};
     if (se.search_open)
         return SearchText{t.text};

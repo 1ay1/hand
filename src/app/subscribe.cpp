@@ -56,11 +56,15 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
     // and ssh's questions for them; the hosts page too, which counts the tabs
     // kept on each host; and a question still open (its answer settles it)
     if ((elsewhere || m.ssh.manager.open || m.tab().tabs_page || !m.ssh.questions.empty() || !m.ssh.gather.empty()) && m.env.keeper && !m.cfg.demo) s.push_back(Sub::stream("places." + m.env.keep_address, fx::watch_places, m.env.keep_address));
-    // the tabs page's preview: the selected tab's screen, from the keeper that holds it
-    if (const auto at = look_target(m))
-        s.push_back(Sub::stream("look." + at->address + "#" + std::to_string(at->tab), fx::watch_look, at->address, at->tab));
+    // the tabs page's preview: the selected tab's screen, from the keeper that holds it;
+    // and a tab in view here that another window shows, followed live (tabs.mirror)
+    {
+        std::vector<LookAt> looks = mirror_targets(m);
+        if (const auto at = look_target(m); at && std::ranges::find(looks, *at) == looks.end()) looks.push_back(*at);
+        for (const LookAt& at : looks) s.push_back(Sub::stream("look." + at.address + "#" + std::to_string(at.tab), fx::watch_look, at.address, at.tab));
+    }
     // ...and its rows: what every listed tab shows now, from each keeper that lists some
-    if (m.tab().tabs_page && m.env.keeper && !m.cfg.demo)
+    if (m.tab().tabs_page && m.cfg.tabs_glance && m.env.keeper && !m.cfg.demo)
         for (const auto& [address, rows] : m.ssh.listed)
             if (!rows.empty()) s.push_back(Sub::stream("glance." + address, fx::watch_glances, address));
     // a kept tab may be wanted by a window on another computer: its keeper asks here

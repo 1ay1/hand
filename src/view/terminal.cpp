@@ -43,6 +43,9 @@ namespace {
 /// `se` is the focused pane (hints and the input method's text are its) or
 /// another pane of the tab.
 const TermGrid& snapshot(const Model& m, const Session& se, bool above) {
+    // a tab another window shows, followed live (tabs.mirror): its screen as it is there
+    // now. Scrolled back, this pane's own history is what is asked for.
+    if (se.mirror && !above && m.cfg.tabs_mirror && se.term->scroll_offset() == 0 && detail::taken_elsewhere(m, se) && !detail::lent_free(m, se)) return *se.mirror;
     const bool front = &se == &m.tab();
     const Config& cfg = m.cfg;
     // DEC 2026: the program is mid-frame (a multiplexer's bar, an inline TUI's
@@ -257,6 +260,12 @@ TermViewOptions term_options(const Model& m, float frac, bool above) {
         o.cursor_on = false;
         o.dim_unfocused = 0.0f;
         o.veil = 0.5f;
+        // ...followed live (tabs.mirror): the screen as it is there, to be read -- its cursor
+        // shown where the other one types, hollow: the keys here are not its
+        if (se.mirror && m.cfg.tabs_mirror && !detail::lent_free(m, se)) {
+            o.cursor_on = true;
+            o.veil = 0.0f;
+        }
     }
     if (cfg.cursor_anim != CursorAnim::none && cfg.cursor_anim != CursorAnim::smear && se.cur_known) {
         const auto cur = se.term->cursor();
@@ -322,7 +331,11 @@ void remote(std::vector<Node>& layers, const Ctx& c, const Model& m, const TermB
         return;
     }
     if (detail::taken_elsewhere(m, se)) {   // a window on another computer follows it now
-        layers.push_back(mayag::dsl::taken_elsewhere(c, "place", b, {.alias = se.place, .since = 1.0, .motion = m.cfg.motion, .free = detail::lent_free(m, se), .where = detail::shown_where(m, se), .all_key = chord(m, "ctrl+shift+L", "\u2318\u21e7L")}));
+        const bool live = se.mirror && m.cfg.tabs_mirror && !detail::lent_free(m, se);
+        const bool part = live && (se.mirror->cols < se.mirror_cols || se.mirror->rows < se.mirror_rows);
+        layers.push_back(mayag::dsl::taken_elsewhere(c, "place", b, {.alias = se.place, .since = 1.0, .motion = m.cfg.motion, .free = detail::lent_free(m, se), .where = detail::shown_where(m, se), .all_key = chord(m, "ctrl+shift+L", "\u2318\u21e7L"),
+                                                                     .live = live, .sized = part ? std::to_string(se.mirror_cols) + "\u00D7" + std::to_string(se.mirror_rows) : std::string{},
+                                                                     .type_takes = m.cfg.tabs_type_takes}));
         return;
     }
     if (!se.remote) return;

@@ -6,9 +6,12 @@
 // A folder per keeper: `index` (the tab list, layouts, places) and one file
 // per tab (`<id>.tab`), so a busy tab rewrites only itself. Every write is
 // a new file renamed over the old one (fsync'd first): a power cut leaves
-// the last whole state, never half of one. Owner-only. THP's own codec, so a
-// newer keeper reads an older folder field by field.
+// the last whole state, never half of one. Each file ends in its length and
+// a checksum (format 2): one cut short or damaged reads as no file, never as
+// a shorter state. Owner-only. THP's own codec, so a newer keeper reads an
+// older folder field by field.
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -20,7 +23,9 @@
 namespace hand::keep::disk {
 
 inline constexpr std::uint32_t kMagic = 0x44504b48u;   // "HKPD"
-inline constexpr std::uint32_t kFormat = 1;
+inline constexpr std::uint32_t kFormat = 2;            ///< 2: a file ends in its length and checksum (seal)
+inline constexpr std::uint32_t kEnd = 0x45504b48u;     // "HKPE"
+inline constexpr std::size_t kEndSize = 4 + 8 + 8;     ///< kEnd, the length before it, that much's FNV-1a 64
 
 struct Tab {
     std::uint32_t magic = kMagic, format = kFormat;
@@ -61,6 +66,20 @@ struct Index {
 /// session with a runtime folder of its own (nested, a test's) has its own.
 [[nodiscard]] std::string folder_for(const std::string& address, const std::string& default_address);
 
+/// What says a file is whole, after its last field: kEnd, the length of what
+/// is before it and its checksum (little-endian, as THP's fields are). The
+/// rename keeps a power cut from leaving half a file; this catches what it
+/// cannot: a disk that lost or changed bytes, a copy cut short. An upgrade's
+/// state (keep.cpp) ends the same way.
+void seal(std::string& bytes);
+enum class End : std::uint8_t {
+    none,      ///< it does not end in one: written before there was one, or cut short
+    damaged,   ///< it does, and the bytes before it are not the ones it was made for
+    whole,
+};
+[[nodiscard]] End end_of(std::string_view bytes);
+
+/// As `format` says: 1 (what older keepers wrote) has no end.
 [[nodiscard]] std::string encode(const Index& i);
 [[nodiscard]] std::string encode(const Tab& t);
 bool write(const std::string& folder, const Index& i);

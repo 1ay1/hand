@@ -284,13 +284,26 @@ KeepSelected::~KeepSelected() {
 }
 
 std::optional<LookAt> look_target(const Model& m) {
-    if (!m.tab().tabs_page || !m.env.keeper || m.cfg.demo) return std::nullopt;
+    if (!m.tab().tabs_page || !m.env.keeper || m.cfg.demo || !m.cfg.tabs_preview) return std::nullopt;
     const std::vector<TabRow> rows = tab_rows(m);
     if (rows.empty()) return std::nullopt;
     const TabRow& r = rows[static_cast<std::size_t>(std::clamp(m.ssh.tabs_page.sel, 0, static_cast<int>(rows.size()) - 1))];
     using W = TabRow::Where;
     if (r.tab == 0 || r.where == W::here || r.where == W::unlinked || r.where == W::offline) return std::nullopt;
     return LookAt{r.address, r.tab};
+}
+
+std::vector<LookAt> mirror_targets(const Model& m) {
+    std::vector<LookAt> out;
+    if (!m.cfg.tabs_mirror || !m.env.keeper || m.cfg.demo) return out;
+    const auto add = [&](const Session& se) {
+        // (a place whose link is down has nothing to say of it: its own card is up)
+        if (se.page() || se.kept_tab == 0 || !taken_elsewhere(m, se) || lent_free(m, se) || place_down(m, se) != nullptr) return;
+        if (LookAt at{se.kept_address, se.kept_tab}; std::ranges::find(out, at) == out.end()) out.push_back(std::move(at));
+    };
+    add(m.tab());
+    for (const Session& p : m.tab().panes) add(p);
+    return out;
 }
 
 }  // namespace detail
@@ -315,14 +328,38 @@ App::Cmd App::update(Model& m, TabGlance g) {
     return {};
 }
 
-/// The selected tab's screen, from its keeper: the preview's. One for a row
-/// the keys have left since is dropped.
+namespace detail {
+
+mayag::dsl::TermGrid cut_grid(const mayag::dsl::TermGrid& g, int vc, int vr) {
+    mayag::dsl::TermGrid cut;
+    const int nrows = std::min(g.rows, static_cast<int>(g.lines.size()));
+    vc = std::clamp(vc, 1, std::max(g.cols, 1));
+    vr = std::clamp(vr, 1, std::max(g.rows, 1));
+    const int r0 = g.cursor_visible && g.cursor_row >= vr ? std::min(g.cursor_row - vr + 1, std::max(nrows - vr, 0)) : 0;
+    cut.cols = vc;
+    cut.rows = vr;
+    cut.cursor_shape = g.cursor_shape;
+    cut.cursor_row = g.cursor_row - r0;
+    cut.cursor_col = g.cursor_col;
+    cut.cursor_visible = g.cursor_visible && cut.cursor_row >= 0 && cut.cursor_row < vr && cut.cursor_col < vc;
+    cut.lines.resize(static_cast<std::size_t>(vr));
+    for (int i = 0; i < vr && r0 + i < nrows; ++i) {
+        const auto& from = g.lines[static_cast<std::size_t>(r0 + i)];
+        auto& to = cut.lines[static_cast<std::size_t>(i)];
+        to.cells.assign(from.cells.begin(), from.cells.begin() + std::min<std::ptrdiff_t>(vc, static_cast<std::ptrdiff_t>(from.cells.size())));
+        to.version = from.version;
+        to.blinks = from.blinks;
+    }
+    return cut;
+}
+
+}  // namespace detail
+
+/// A tab's screen, from its keeper (a look: nothing is taken). The tabs page's
+/// preview, when it is the selected row's -- one for a row the keys have left
+/// since is dropped -- and the live picture of a tab of this window that
+/// another window shows now (tabs.mirror).
 App::Cmd App::update(Model& m, TabLook l) {
-    const std::vector<TabRow> rows = tab_rows(m);
-    if (rows.empty()) return {};
-    const TabRow& r = rows[static_cast<std::size_t>(std::clamp(m.ssh.tabs_page.sel, 0, static_cast<int>(rows.size()) - 1))];
-    if (r.tab != l.tab || r.address != l.address) return {};
-    auto& looks = m.ssh.tabs_page.looks;
     std::shared_ptr<const mayag::dsl::TermGrid> grid;
     if (!l.pack.empty()) {
         // its own word on its size first: unpacking sizes a screen to it, and it came from
@@ -350,6 +387,22 @@ App::Cmd App::update(Model& m, TabLook l) {
             }
         }
     }
+    // a pane here whose tab another window shows: this is what it shows there now, cut to
+    // the pane around its cursor (none to show: the last one stays)
+    if (grid && m.cfg.tabs_mirror)
+        m.each_session([&](Session& se) {
+            if (se.kept_tab != l.tab || se.kept_address != l.address || !se.term || !taken_elsewhere(m, se)) return;
+            const int vc = std::min(se.term->cols(), grid->cols), vr = std::min(se.term->rows(), grid->rows);
+            se.mirror = vc < grid->cols || vr < grid->rows ? std::make_shared<const mayag::dsl::TermGrid>(cut_grid(*grid, vc, vr)) : grid;
+            se.mirror_cols = grid->cols;
+            se.mirror_rows = grid->rows;
+        });
+    if (!m.tab().tabs_page) return {};
+    const std::vector<TabRow> rows = tab_rows(m);
+    if (rows.empty()) return {};
+    const TabRow& r = rows[static_cast<std::size_t>(std::clamp(m.ssh.tabs_page.sel, 0, static_cast<int>(rows.size()) - 1))];
+    if (r.tab != l.tab || r.address != l.address) return {};
+    auto& looks = m.ssh.tabs_page.looks;
     const auto was = std::ranges::find_if(looks, [&](const auto& k) { return k.tab == l.tab && k.address == l.address; });
     // (why there is none now: the last screen stays under the word, a still)
     if (!grid && was != looks.end() && was->grid) {

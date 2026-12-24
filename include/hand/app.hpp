@@ -300,6 +300,7 @@ struct App {
     static std::optional<Msg> on(const Model& m, const mayag::MouseUp& e_win);
     static std::optional<Msg> on(const Model& m, const mayag::Clicked& c);
     static std::optional<Msg> on(const Model& m, const mayag::Left& l);
+    static std::optional<Msg> on(const Model& m, const mayag::Entered& e);
     static std::optional<Msg> on(const Model&, const mayag::CloseRequest&) { return RequestQuit{}; }
     static std::optional<Msg> on(const Model& m, const mayag::DropEvent& d);
     static std::optional<Msg> on(const Model& m, const mayag::Pressed& p);

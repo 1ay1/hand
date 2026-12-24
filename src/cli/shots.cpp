@@ -1679,6 +1679,14 @@ if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept" || shot == "a
                 se.lent_seen = std::getenv("HAND_SHOT_FREE") != nullptr;   // ...that the other computer let go of since
             }}});
         if (open) rt.send(hand::App::Msg{hand::App::KeptTabs{.place = "gpu-box"}});
+        if (lent && std::getenv("HAND_SHOT_LIVE") != nullptr) {   // ...followed live here (tabs.mirror): its screen as its keeper says it is there now
+            hand::Term t(132, 40, rt.model().palette, 0);
+            (void)t.feed("\x1b[1;32myou@linux00\x1b[0m:\x1b[1;34m~/src/hand\x1b[0m$ cargo test --workspace\r\n"
+                         "   Compiling hand-core v0.5.1\r\n    Finished test [unoptimized + debuginfo] target(s) in 12.40s\r\n     Running unittests src/lib.rs\r\n\r\n"
+                         "running 214 tests\r\n\x1b[32m....................................................................................\x1b[0m 84/214\r\n"
+                         "\x1b[32m....................................................................................\x1b[0m 168/214\r\n\x1b[32m...........................\x1b[0m");
+            rt.send(hand::App::Msg{hand::App::TabLook{.address = rt.model().at(0).kept_address, .tab = 7, .cols = 132, .rows = 40, .pack = t.pack()}});
+        }
         if (taken)
             rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { m.at(0).kept_tab = 7; m.at(0).kept_address.clear(); }}});
         rt.send(hand::App::Msg{hand::App::PlaceNews{{hand::kept::PlaceNow{.name = "gpu-box", .state = taken || lent || open ? S::up : S::retrying,

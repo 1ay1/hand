@@ -47,6 +47,12 @@ fs::path state_home() {
 
 std::string tab_name(std::uint64_t id) { return std::to_string(id) + ".tab"; }
 
+std::uint64_t fnv(std::string_view s) {
+    std::uint64_t h = 0xcbf29ce484222325ull;   // FNV-1a: one changed byte always changes it
+    for (const char c : s) h = (h ^ static_cast<unsigned char>(c)) * 0x100000001b3ull;
+    return h;
+}
+
 /// A whole file, or nothing: a new file renamed over the old one.
 bool put(const std::string& folder, const std::string& name, const std::string& bytes) {
     std::error_code ec;
@@ -103,11 +109,24 @@ std::optional<std::string> get(const std::string& folder, const std::string& nam
 template <class R>
 std::optional<R> decode(const std::optional<std::string>& blob) {
     if (!blob) return std::nullopt;
-    R r;
-    wire::Reader in{*blob};
-    in.get_fields(r);
+    std::string_view body{*blob};
+    std::uint32_t magic = 0, format = 0;
+    wire::Reader head{body};
+    head.get(magic);
+    head.get(format);
     // a newer keeper's folder is not this one's to guess at
-    if (r.magic != kMagic || r.format == 0 || r.format > kFormat) return std::nullopt;
+    if (magic != kMagic || format == 0 || format > kFormat) return std::nullopt;
+    // Since format 2 a file ends in its length and checksum: cut short or
+    // damaged, it is no file (its missing tail would read as defaults, a
+    // shorter state). Format 1 had no end, and nothing to check -- one that
+    // has an end all the same is a newer file with a damaged header.
+    const End end = end_of(body);
+    if (format >= 2 ? end != End::whole : end != End::none) return std::nullopt;
+    // the fields only: a file with fewer of them must not read its end as more
+    if (end == End::whole) body.remove_suffix(kEndSize);
+    R r;
+    wire::Reader in{body};
+    in.get_fields(r);
     return r;
 }
 
@@ -140,14 +159,37 @@ std::string folder_for(const std::string& address, const std::string& default_ad
     return (home / "hand" / keep / a.stem()).string();
 }
 
+void seal(std::string& bytes) {
+    const std::uint64_t size = bytes.size(), sum = fnv(bytes);
+    wire::put(bytes, kEnd);
+    wire::put(bytes, size);
+    wire::put(bytes, sum);
+}
+
+End end_of(std::string_view bytes) {
+    if (bytes.size() < kEndSize) return End::none;
+    const std::string_view body = bytes.substr(0, bytes.size() - kEndSize);
+    std::uint32_t magic = 0;
+    std::uint64_t size = 0, sum = 0;
+    wire::Reader in{bytes.substr(body.size())};
+    in.get(magic);
+    in.get(size);
+    in.get(sum);
+    // the length too: twenty bytes are an end only where one belongs
+    if (magic != kEnd || size != body.size()) return End::none;
+    return sum == fnv(body) ? End::whole : End::damaged;
+}
+
 std::string encode(const Index& i) {
     std::string o;
     wire::put_fields(o, i);
+    if (i.format >= 2) seal(o);
     return o;
 }
 std::string encode(const Tab& t) {
     std::string o;
     wire::put_fields(o, t);
+    if (t.format >= 2) seal(o);
     return o;
 }
 

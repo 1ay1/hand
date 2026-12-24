@@ -180,6 +180,7 @@ void come_home(Model& m) {
     m.each_session([&](Session& se) {
         if (!lent_free(m, se)) return;
         se.lent = se.lent_seen = false;
+        se.mirror.reset();
         // (attached as a card's enter would: its screen comes whole from the keeper)
         adopt_kept(m, se, msg::KeptTab{.id = se.kept_tab, .place = se.place, .address = se.kept_address}, Launch{.keep = true, .ask = true});
     });
@@ -360,6 +361,7 @@ App::Cmd probe_selected(Model& m) {
 App::Cmd have_back(Model& m, Session& se) {
     if (m.cfg.demo) return {};
     se.lent = se.lent_seen = false;
+    se.mirror.reset();
     adopt_kept(m, se, msg::KeptTab{.id = se.kept_tab, .place = se.place, .address = se.kept_address},
                Launch{.keep = true, .ask = true});
     return {};   // the drain starts it
@@ -719,6 +721,15 @@ App::Cmd App::update(Model& m, PlaceNews n) {
                 std::to_string(k) + (k == 1 ? " key" : " keys") + " typed as the link dropped never arrived \u00B7 type again if needed",
                 Toast::Kind::warning);
         }
+        // a tab asked for there that the window showing it kept: why, in that machine's words
+        if (had && p.refusals > was->second.now.refusals && p.address == was->second.now.address && !p.refused.empty()) {
+            std::string name;
+            m.each_session([&](const Session& se) {
+                if (se.kept_tab == p.refused_tab && se.kept_address == p.address && se.place == p.name)
+                    name = !se.name.empty() ? se.name : !se.title.empty() ? se.title : std::string{};
+            });
+            say(m, (name.empty() ? std::string{"the tab"} : name) + " stays on " + p.name, p.refused, Toast::Kind::warning);
+        }
         SshModel::PlaceLink l;
         if (p.state != S::up) l.down_at = had && was->second.down_at >= 0.0 ? was->second.down_at : now;
         // the keeper says when only as it changes: the same word keeps its deadline
@@ -802,9 +813,15 @@ App::Cmd App::update(Model& m, TakeBack t) {
                              .kind = Toast::Kind::info, .action = "take them back"};
         ++m.toast.serial;
     }
-    if (se->lent) return have_back(m, *se);
+    if (se->lent) {
+        Cmd back = have_back(m, *se);
+        if (!se->lent) se->input += t.type;   // (it waits for the tab: asked for and not had, it goes nowhere)
+        return back;
+    }
     // what the keeper will say next anyway: it follows the tab here again
     std::erase(m.ssh.places[se->place].now.elsewhere, se->kept_tab);
+    se->mirror.reset();
+    se->input += t.type;   // (a key into a tab at a place takes it back there too, key included)
     if (m.cfg.demo) return {};
     return Cmd::task(fx::take_back, se->kept_address, se->kept_tab);
 }
@@ -824,6 +841,7 @@ App::Cmd App::update(Model& m, TabWanted w) {
     cmds.push_back(Cmd::run(fx::pty_let_go, std::exchange(se->pty, PtyRef{}).share()));
     se->lent = true;
     se->lent_seen = false;
+    se->mirror.reset();
     se->lent_to = w.by == "another computer" ? std::string{} : w.by;
     se->lent_far = !w.by.empty();
     se->input.clear();

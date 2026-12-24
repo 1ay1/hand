@@ -221,6 +221,9 @@ struct Place {
     std::map<std::uint32_t, Pending> opens;   ///< by the req we sent dev
     Clock::time_point hello_by{};             ///< reached: its hello is due by then (extended while ssh asks the user)
     bool refused_tabs = false;                ///< it lists more tabs than are relayed (said once)
+    std::uint64_t refused_tab = 0;            ///< the tab last asked for there and not had (ours), why in its keeper's words, and how many so far
+    std::string refused;
+    std::uint32_t refusals = 0;
     std::uint32_t next_req = 1;
     std::vector<std::uint64_t> ends;          ///< tabs to end at dev once the link is up
 
@@ -864,6 +867,10 @@ struct Relay::Impl {
             t->attached = false;
             t->mine = false;
             t->far_shown = true;
+            // why, in its keeper's words: the window here that asked says so (PlaceInfo::refused)
+            p.refused_tab = static_cast<std::uint64_t>(t->local);
+            p.refused = tidy(e.text, 200);
+            ++p.refusals;
             host.relay_changed();
             note("place " + p.name + ": tab " + std::to_string(t->remote) + " not had: " + e.text.substr(0, 200));
         } else {
@@ -1199,6 +1206,9 @@ std::vector<ext::PlaceInfo> Relay::places() const {
                     break;
                 }
             }
+        i.refused_tab = p.refused_tab;
+        i.refused = p.refused;
+        i.refusals = p.refusals;
         out.push_back(std::move(i));
     }
     return out;

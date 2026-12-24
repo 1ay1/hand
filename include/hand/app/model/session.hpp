@@ -212,6 +212,11 @@ struct Session {
     // snapshot cache: a pure function of the term and the decorations, keyed
     mutable std::shared_ptr<mayag::dsl::TermGrid> grid;         // memo: equals recomputing it (its rows move into the next one)
     mutable std::uint64_t   grid_key = 0;                       // memo: what `grid` was made from
+    /// A tab another window shows, followed live here (tabs.mirror): its screen
+    /// as its keeper has it now, cut to this pane around its cursor (TabLook).
+    /// Drawn in place of this pane's own still while it is shown elsewhere.
+    std::shared_ptr<const mayag::dsl::TermGrid> mirror;
+    int                     mirror_cols = 0, mirror_rows = 0;   ///< ...the size it has there
     /// Inline pictures (kitty graphics, sixel) on the GPU: toe's image id ->
     /// the texture `image(tex)` draws, and the pixels' version it holds.
     struct PicTex { std::uint32_t tex = 0; std::uint64_t version = 0; };

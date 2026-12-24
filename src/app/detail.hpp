@@ -263,6 +263,12 @@ struct LookAt {
     friend bool operator==(const LookAt&, const LookAt&) = default;
 };
 std::optional<LookAt> look_target(const Model& m);
+/// The tabs in view in this window that another window shows now, to follow
+/// live through their keepers (tabs.mirror): the front tab's panes.
+std::vector<LookAt> mirror_targets(const Model& m);
+/// The part of a screen `vc` x `vr` cells big that has its cursor: the top-left
+/// when the cursor is in it, else the rows that end at the cursor's.
+mayag::dsl::TermGrid cut_grid(const mayag::dsl::TermGrid& g, int vc, int vr);
 /// The tabs page's selection stays on its tab while the rows move under it: a
 /// keeper's news re-sorts them (a tab another window just took goes up its
 /// machine's list), and the keys are on a tab, not on a line number. Made

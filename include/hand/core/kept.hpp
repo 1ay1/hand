@@ -107,6 +107,9 @@ struct PlaceNow {
     };
     std::vector<Open> open;
     std::string same;   ///< the place linked before it that is this same machine ("": none): its tabs are listed there
+    std::uint64_t refused_tab = 0;   ///< a tab asked for there and not had (the window that shows it kept it)...
+    std::string refused;             ///< ...why, in that machine's words...
+    std::uint32_t refusals = 0;      ///< ...and how many times so far
     friend bool operator==(const PlaceNow&, const PlaceNow&) = default;
 };
 /// ssh asking something on a place's behalf (its askpass, through the

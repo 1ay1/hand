@@ -116,7 +116,13 @@ struct PlaceInfo {
     std::uint32_t lost = 0;     ///< key bytes that never arrived across drops, so far (THP took): a window says each rise
     std::vector<OpenTab> open;  ///< the tabs of `elsewhere`, by name -- empty when that keeper cannot be asked for them (no x-hand-yield)
     std::string same;           ///< the place reached before it that is this very keeper (one machine, two names): its tabs are listed there
-    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who, s.elsewhere, s.rtt_ms, s.lost, s.open, s.same); }
+    /// A tab asked for there and not had: the window that shows it kept it. Which (this
+    /// keeper's id), in that keeper's words why, and how many times so far (it rises with
+    /// each: a window says each one once).
+    std::uint64_t refused_tab = 0;
+    std::string refused;
+    std::uint32_t refusals = 0;
+    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who, s.elsewhere, s.rtt_ms, s.lost, s.open, s.same, s.refused_tab, s.refused, s.refusals); }
     friend bool operator==(const PlaceInfo&, const PlaceInfo&) = default;
 };
 struct Places {

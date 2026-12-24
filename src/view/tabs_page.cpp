@@ -20,13 +20,16 @@ Node tabs_page(const Ctx& c, const Model& m) {
     const auto muted = ink.fade(0.62f), faint = ink.fade(0.42f), line = mix(paper, ink, 0.12f);
     const float fs = t.type_at(t.font_size, Tier::small);
     const float row_h = std::round(fs * 2.5f), head_h = std::round(fs * 3.1f);
-    // wide enough: the list, and beside it the selected tab's screen, live
+    // wide enough: the list, and beside it the selected tab's screen, live. Narrow and
+    // tall: the screen under the list (tabs.preview off: the list alone)
     const float full = std::max(m.size.x - fs * 3.0f, 120.0f);
-    const bool wide = full >= fs * 98.0f && m.size.y >= fs * 30.0f;
+    const bool wide = m.cfg.tabs_preview && full >= fs * 98.0f && m.size.y >= fs * 30.0f;
+    const bool stacked = m.cfg.tabs_preview && !wide && full >= fs * 40.0f && m.size.y >= fs * 58.0f;
+    const float stack_h = stacked ? std::round(std::clamp(m.size.y * 0.36f, fs * 14.0f, fs * 36.0f)) : 0.0f;
     const float gutter = wide ? fs * 1.8f : 0.0f;
     const float cw = wide ? std::clamp(full * 0.45f, fs * 52.0f, fs * 70.0f) : std::min(full, fs * 78.0f);
-    const float pw = wide ? std::min(full - cw - gutter, fs * 92.0f) : 0.0f;
-    const float side = std::max((m.size.x - cw - gutter - pw) * 0.5f, 0.0f);
+    const float pw = wide ? std::min(full - cw - gutter, fs * 92.0f) : stacked ? cw : 0.0f;
+    const float side = std::max((m.size.x - cw - gutter - (wide ? pw : 0.0f)) * 0.5f, 0.0f);
 
     const std::vector<TabRow> rows = tab_rows(m);
     const auto& pg = m.ssh.tabs_page;
@@ -60,7 +63,7 @@ Node tabs_page(const Ctx& c, const Model& m) {
 
     // ── the rows: as many as fit, the selected one among them ────────────────
     const float used = fs * (1.6f + 1.55f * 1.3f + 0.35f + 1.3f + 0.5f) + fs * 3.2f;   // head above, the keys below
-    const float room = std::max(m.size.y - used, row_h * 3.0f);
+    const float room = std::max(m.size.y - used - stack_h, row_h * 3.0f);
     const auto tall = [&](std::size_t i) { return row_h + (rows[i].head ? head_h : 0.0f); };
     std::size_t first = 0;
     if (sel >= 0) {
@@ -254,7 +257,7 @@ Node tabs_page(const Ctx& c, const Model& m) {
 
         const TermTheme th = term_theme_of(m.palette, m.cfg);
         const float inset = fs * 0.75f;
-        const float avail_w = pw - 2.0f - inset * 2.0f, avail_h = std::max(m.size.y - fs * 24.0f, fs * 9.0f);
+        const float avail_w = pw - 2.0f - inset * 2.0f, avail_h = stacked ? std::max(stack_h - fs * 6.4f, fs * 6.0f) : std::max(m.size.y - fs * 24.0f, fs * 9.0f);
         Node screen;
         std::string showing;   // the part of it shown, when not all of it is
         if (grid != nullptr && grid->cols > 0 && grid->rows > 0) {
@@ -273,22 +276,7 @@ Node tabs_page(const Ctx& c, const Model& m) {
             const int vc = std::clamp(static_cast<int>(avail_w / cm.cell_w), 1, grid->cols), vr = std::clamp(static_cast<int>(avail_h / cm.cell_h), 1, grid->rows);
             mayag::dsl::TermGrid cut;
             if (vc < grid->cols || vr < grid->rows) {
-                const int nrows = std::min(grid->rows, static_cast<int>(grid->lines.size()));
-                const int r0 = grid->cursor_visible && grid->cursor_row >= vr ? std::min(grid->cursor_row - vr + 1, std::max(nrows - vr, 0)) : 0;
-                cut.cols = vc;
-                cut.rows = vr;
-                cut.cursor_shape = grid->cursor_shape;
-                cut.cursor_row = grid->cursor_row - r0;
-                cut.cursor_col = grid->cursor_col;
-                cut.cursor_visible = grid->cursor_visible && cut.cursor_row >= 0 && cut.cursor_row < vr && cut.cursor_col < vc;
-                cut.lines.resize(static_cast<std::size_t>(vr));
-                for (int i = 0; i < vr && r0 + i < nrows; ++i) {
-                    const auto& from = grid->lines[static_cast<std::size_t>(r0 + i)];
-                    auto& to = cut.lines[static_cast<std::size_t>(i)];
-                    to.cells.assign(from.cells.begin(), from.cells.begin() + std::min<std::ptrdiff_t>(vc, static_cast<std::ptrdiff_t>(from.cells.size())));
-                    to.version = from.version;
-                    to.blinks = from.blinks;
-                }
+                cut = detail::cut_grid(*grid, vc, vr);
                 showing = std::to_string(vc) + "\u00D7" + std::to_string(vr) + " of it shown";
                 grid_cols = grid->cols;
                 grid_rows = grid->rows;
@@ -342,6 +330,9 @@ Node tabs_page(const Ctx& c, const Model& m) {
         card.push_back((h(std::move(headc)) | gap(fs * 0.7f) | align(Align::center) | width(pct(100)) | height(fs * 2.9f) | pad(0, fs * 0.95f)).build());
         card.push_back((box() | width(pct(100)) | height(1.0f) | bg(line)).build());
         card.push_back(std::move(screen));
+        if (stacked)   // under the list: the screen and whose it is; enter does the rest
+            return (v(v(std::move(card)) | width(pct(100)) | radius(t.rounded(10.0f)) | bg(mix(paper, ink, 0.035f)) | border(1.0f, line) | clip)
+                    | width(pw) | height(stack_h) | pad(fs * 0.6f, 0, 0, 0)).build();
         card.push_back((box() | width(pct(100)) | height(1.0f) | bg(line)).build());
         card.push_back((v(std::move(facts)) | width(pct(100)) | pad(fs * 0.55f, fs * 0.95f, fs * 0.35f, fs * 0.95f)).build());
         if (!verb.empty())
@@ -353,6 +344,7 @@ Node tabs_page(const Ctx& c, const Model& m) {
                 | width(pw) | height(m.size.y) | pad(fs * 1.75f, 0, 0, 0)).build();
     };
 
+    if (stacked) return (h(v(v(std::move(col)) | width(cw) | height(m.size.y - stack_h), preview()) | width(cw) | height(m.size.y)) | pad(0, side) | size(m.size.x, m.size.y) | bg(paper) | clip).build();
     if (!wide) return (h(v(std::move(col)) | width(cw) | height(m.size.y)) | pad(0, side) | size(m.size.x, m.size.y) | bg(paper) | clip).build();
     return (h(v(std::move(col)) | width(cw) | height(m.size.y), preview()) | gap(gutter) | pad(0, side) | size(m.size.x, m.size.y) | bg(paper) | clip).build();
 }

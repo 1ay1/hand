@@ -203,6 +203,16 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
   has let go of since (it slept, its window closed) carries on by itself as
   soon as you are at the window. Nothing is taken from a window that does
   not answer.
+- **Live at both places.** A tab that another window or another computer
+  shows is not a dead still here: the window you left keeps following it,
+  its screen moving as you type over there, with one line at its foot --
+  **live · open on laptop · take back**. Sit down at it and type: the tab
+  comes to the keyboard you are at, and what you typed goes with it; `enter`
+  takes it back without typing anything. Looking costs the window that has
+  it nothing. All of it is yours to set (Settings → Tabs, or `tabs { }`):
+  `mirror` (off: a still and a card, as before), `type_takes` (off: only
+  `enter` takes a tab back, and nothing typed reaches a tab someone else
+  has), `glance` and `preview` for the page below.
 - **Every tab, on one page.** `ctrl+shift+l` opens a tab that lists every
   tab that runs: this window's, another window's, the ones in the
   background, the ones another computer shows, and the tabs on each machine

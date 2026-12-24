@@ -187,10 +187,13 @@ plus the ring, which recreates the screen exactly.
   they were reached) and a file per tab (its checkpoint pack, the output
   after it, size, title, the folder its program is in *now*, what started
   it). Each write is a new file, fsync'd, renamed over the old: a power cut
-  leaves the last whole state. A tab that opened, moved or was renamed is
-  written within 2 s; one that only prints, every 30 s; everything on
-  `SIGTERM` (logout, shutdown). `HAND_KEEP_DISK=<folder>` moves it, `=0`
-  turns it off; keepers at other addresses (tests) keep nothing.
+  leaves the last whole state. Each file ends in its length and a checksum
+  (FNV-1a 64): one cut short or damaged is read as no file, never as a
+  shorter state; files written before that (format 1) are read as they are.
+  A tab that opened, moved or was renamed is written within 2 s; one that
+  only prints, every 30 s; everything on `SIGTERM` (logout, shutdown).
+  `HAND_KEEP_DISK=<folder>` moves it, `=0` turns it off; keepers at other
+  addresses (tests) keep nothing.
 - **Reboot:** the programs are gone and the screens are not. The next keeper
   lists each tab `restored`, same id; a window attaching one starts it
   again: its screen and history as they were, the old program's modes let
@@ -406,6 +409,22 @@ everything that made the remote tabs work, exactly as it was:
   words on those screens: a tab is found by what it shows.
 
 ### 7.5 Two computers on one tab
+
+*Live at both places (`tabs.mirror`, on).* One window has a tab; every
+other window that had it follows it: a pane whose tab is shown elsewhere
+watches it through the keeper (the tabs page's `peek`, held until the
+screen changes -- nothing attached, the window that has it never asked)
+and draws that screen in place of its own still, cut to the pane around
+the cursor, with one line at its foot: **● live · open on laptop · 212×58
+there · take back ⏎**. Only the front tab's panes are followed. Off: the
+still and the card. *The tab follows the keyboard (`tabs.type_takes`,
+on).* Text typed into such a pane asks for the tab and goes to its
+program once it is here (a refusal drops it, and says why); `enter` asks
+without typing. Off: only `enter`, and nothing typed reaches a tab
+someone else has. A take refused on another machine says why here: the
+relay keeps that keeper's words on the place (`PlaceInfo::refused`,
+`refused_tab`, counted in `refusals`), and the window says each once --
+**build stays on dev · the window that has it did not let go**.
 
 The tab has one size. The window you last typed in sets it. Other windows
 show the tab cropped, with a chip **sized for laptop · Fit here**.

@@ -357,7 +357,9 @@ struct PlaceNews { std::vector<kept::PlaceNow> list; };
 struct RetryPlace { std::string place; };
 /// A window on another machine took this pane's tab (PlaceNow::elsewhere):
 /// follow it here again, and that window is told. (kNoSession: every such pane.)
-struct TakeBack { SessionId sid = kNoSession; };
+/// `type`: what was typed to ask for it (tabs.type_takes), for its program
+/// once it is here.
+struct TakeBack { SessionId sid = kNoSession; std::string type; };
 /// A window on another computer asks for this keeper tab (kept::watch_wanted):
 /// whoever shows it lets go, and shows a card in its place. `by`: that
 /// computer's name for itself ("": not said).

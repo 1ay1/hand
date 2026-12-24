@@ -37,6 +37,16 @@ std::optional<App::Msg> App::on(const Model& m, const Left& l) {
     return std::nullopt;
 }
 
+/// The tabs page: the pointer on a row is on that tab, as the arrow keys would be --
+/// its screen is the one beside the list.
+std::optional<App::Msg> App::on(const Model& m, const Entered& e) {
+    if (!m.tab().tabs_page || m.menu.open || m.dialog.ask.has_value()) return std::nullopt;
+    const auto rows = tab_rows(m);
+    for (std::size_t i = 0, n = rows.size(); i < n; ++i)
+        if (e.node == part_id("tabsp", i)) return static_cast<int>(i) == m.ssh.tabs_page.sel ? std::nullopt : std::optional<Msg>{TabsNav{.to = static_cast<int>(i)}};
+    return std::nullopt;
+}
+
 /// The tab strip: press selects (instantly, like a browser), drag reorders.
 std::optional<App::Msg> App::on(const Model& m, const Pressed& p) {
     // no system title bar: the strip's empty space is the title bar. Decided on

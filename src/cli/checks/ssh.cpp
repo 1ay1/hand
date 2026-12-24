@@ -397,9 +397,56 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.tick();
         ok(rt.node_rect(dsl::node_id("place.take")).has_value() && has_text(rt, "open on another computer") && has_text(rt, "nothing is lost"),
            "...in front: a card says a window there follows it now, and offers it back");
+        {   // tabs.mirror: what it shows there now, live, in place of the still -- one line at its foot, the screen left to read
+            hand::Term far(60, 12, rt.model().palette, 0);
+            (void)far.feed("typed-over-there\r\n");
+            rt.send(A::Msg{A::TabLook{.address = rt.model().tab().kept_address, .tab = 77, .cols = 60, .rows = 12, .pack = far.pack()}});
+            rt.tick();
+            const auto& se = rt.model().tab();
+            const bool live = se.mirror != nullptr && se.mirror_cols == 60 && !se.mirror->lines.empty() && !se.mirror->lines.front().cells.empty() &&
+                              se.mirror->lines.front().cells.front().text == "t" && &hand::view::screen_grid(rt.model(), se) == se.mirror.get() &&
+                              has_text(rt, "live") && !has_text(rt, "nothing is lost") && rt.node_rect(dsl::node_id("place.take")).has_value();
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.cfg.tabs_mirror = false; }}});
+            rt.tick();
+            const bool still = has_text(rt, "nothing is lost") && &hand::view::screen_grid(rt.model(), rt.model().tab()) != rt.model().tab().mirror.get();
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.cfg.tabs_mirror = true; }}});
+            rt.tick();
+            ok(live && still, "...tabs.mirror: the tab is followed live here while it is open there (its screen now, take back at its foot); off, a still of it and the card");
+            if (!(live && still)) std::printf("    (live %d, still %d, mirror %d)\n", live, still, se.mirror != nullptr);
+            // asked back and not had: why, in that machine's words
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});
+            rt.send(A::Msg{A::PlaceNews{{kept::PlaceNow{.name = "dev", .state = S::up, .tabs = 1, .elsewhere = {77}, .refused_tab = 77,
+                                                        .refused = "the window that has it did not let go", .refusals = 1}}}});
+            const bool said = rt.model().toast.card && rt.model().toast.card->title.find("stays on dev") != std::string::npos &&
+                              rt.model().toast.card->body.find("did not let go") != std::string::npos;
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});
+            rt.send(A::Msg{A::PlaceNews{{kept::PlaceNow{.name = "dev", .state = S::up, .tabs = 1, .elsewhere = {77}, .rtt_ms = 3, .refused_tab = 77,
+                                                        .refused = "the window that has it did not let go", .refusals = 1}}}});
+            ok(said && !rt.model().toast.card, "...a tab asked back from dev and not had: why is said here, in dev's words, once");
+            rt.tick();
+        }
         const std::string in1 = rt.model().tab().input;
+        rt.send(A::Msg{E{[](A::Model& mm) { mm.cfg.tabs_type_takes = false; }}});
         rt.type("ls");
-        ok(rt.model().tab().input == in1, "...nothing typed goes to a tab someone else is looking at");
+        ok(rt.model().tab().input == in1 && hand::detail::taken_elsewhere(rt.model(), rt.model().tab()), "...tabs.type_takes off: nothing typed goes to a tab someone else is looking at");
+        {   // on (the default): the tab follows the keyboard you are at -- typed in, it is here again, and what was typed is its program's
+            const auto dev_was = rt.model().ssh.places.at("dev").now;
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.cfg.tabs_type_takes = true; }}});
+            rt.tick();
+            const bool says = has_text(rt, "type to have it here");
+            const auto asked = A::on(rt.model(), mayag::TextEvent{.text = "l"});
+            const auto* group = asked ? std::get_if<hand::msg::SshMsg>(&*asked) : nullptr;
+            const auto* take = group != nullptr ? std::get_if<A::TakeBack>(group) : nullptr;
+            const bool wants = take != nullptr && take->sid == rt.model().tab().sid && take->type == "l";
+            rt.type("ls");
+            const bool here = !hand::detail::taken_elsewhere(rt.model(), rt.model().tab());   // (no program in this tab: what was typed has nowhere to wait)
+            ok(says && wants && here, "...tabs.type_takes: typing in it asks for it back, with what was typed for its program");
+            if (!(says && wants && here)) std::printf("    (says %d, wants %d, here %d)\n", says, wants, here);
+            rt.send(A::Msg{E{[in1](A::Model& mm) { mm.tab().input = in1; }}});
+            rt.send(A::Msg{A::PlaceNews{{dev_was}}});   // (taken there again, for the next check)
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});
+            rt.tick();
+        }
         rt.press_key(K::enter);
         rt.tick();
         ok(!hand::detail::taken_elsewhere(rt.model(), rt.model().tab()) && !rt.node_rect(dsl::node_id("place.take")).has_value(),
@@ -642,6 +689,56 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             rt.send(A::Msg{A::KeptNews{"", first}});
             rt.tick();
             ok(forgot && hand::detail::tab_rows(rt.model()).size() == all && row(911) && row(911)->tail.empty(), "...a tab that ended takes what it showed with it");
+        }
+        {   // the pointer on a row is on that tab (its screen beside the list); the keys go on from there, the pointer at rest
+            const int n = static_cast<int>(hand::detail::tab_rows(rt.model()).size());
+            const int was = rt.model().ssh.tabs_page.sel;
+            const int to = was == 1 ? 2 : 1;
+            rt.window().move_to(rt.host().center_of(dsl::part_id("tabsp", static_cast<std::size_t>(to))));
+            rt.tick();
+            const bool on = rt.model().ssh.tabs_page.sel == to;
+            rt.press_key(K::down);
+            rt.tick();
+            rt.tick();
+            ok(on && rt.model().ssh.tabs_page.sel == std::min(to + 1, n - 1), "...the pointer on a row selects its tab, as the arrows would; a key then moves on, the pointer at rest");
+            if (!on) std::printf("    (sel %d, wanted %d of %d)\n", rt.model().ssh.tabs_page.sel, to, n);
+            rt.window().move_to(mayag::Vec2{3.0f, 3.0f});
+            rt.send(A::Msg{A::TabsNav{.to = was}});
+            rt.tick();
+        }
+        {   // a machine whose hand is from before tabs could be asked for: its tab in a window there is stuck, and its line offers this hand
+            const auto dev_now = rt.model().ssh.places.at("dev").now;
+            const auto book0 = rt.model().ssh.book;
+            rt.send(A::Msg{E{[](A::Model& mm) {
+                if (mm.ssh.book.find("dev") == nullptr) {
+                    hand::Host h;
+                    h.alias = h.hostname = "dev";
+                    mm.ssh.book.hosts.push_back(h);
+                }
+            }}});
+            kept::PlaceNow old = dev_now;
+            old.open.clear();   // (it lists none by name: it cannot be asked for them)
+            rt.send(A::Msg{A::PlaceNews{{old}}});
+            rt.tick();
+            const auto all = hand::detail::tab_rows(rt.model());
+            const auto first = std::ranges::find_if(all, [](const auto& r) { return r.machine == "dev"; });
+            const bool stuck = std::ranges::any_of(all, [](const auto& r) { return r.tab == 911 && r.where == W::stuck && r.verb().empty(); });
+            const std::uint64_t chip = dsl::part_id("tabsup", static_cast<std::size_t>(first - all.begin()));
+            const auto asks = first != all.end() ? A::on(rt.model(), mayag::Clicked{.node = chip}) : std::nullopt;
+            const auto* group = asks ? std::get_if<hand::msg::SshMsg>(&*asks) : nullptr;
+            const auto* inst = group != nullptr ? std::get_if<A::InstallHand>(group) : nullptr;
+            const bool offered = stuck && has_text(rt, "update hand there") && rt.node_rect(chip).has_value() && inst != nullptr && inst->alias == "dev";
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.ssh.installing.insert("dev"); }}});
+            rt.tick();
+            const bool busy = has_text(rt, "updating hand there\u2026");
+            rt.send(A::Msg{A::HandInstalled{.alias = "dev", .ok = true, .what = "hand 9.9"}});
+            rt.tick();
+            ok(offered && busy && !rt.model().ssh.installing.contains("dev") && has_text(rt, "update hand there"),
+               "...a machine whose hand cannot be asked for a tab: the tab says so, and its line puts this hand there (update hand there)");
+            if (!(offered && busy)) std::printf("    (stuck %d, offered %d, busy %d)\n", stuck, offered, busy);
+            rt.send(A::Msg{A::PlaceNews{{dev_now}}});
+            rt.send(A::Msg{E{[book0](A::Model& mm) { mm.ssh.book = book0; mm.toast.card.reset(); }}});
+            rt.tick();
         }
         rt.type("htop");
         rt.tick();
