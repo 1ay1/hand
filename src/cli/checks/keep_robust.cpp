@@ -267,6 +267,49 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)until(k, n, [&] { return n.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);
     }
 
+#if !MAYAG_OS_WINDOWS
+    // ── what a tab printed is read at the size it was printed for ─────────────
+    if (std::filesystem::exists("/bin/sh")) {
+        const std::string addr = address("sz");
+        keep::Keeper k{keep::Options{.address = addr, .linger_ms = -1}};
+        Win a = connect(k, addr), b = connect(k, addr);
+        // a program that draws by its screen's size: each word it reads goes on its tty's last row
+        const std::string script = "stty -echo; echo ready; while read -r w; do printf '\\033[%s;1H%s\\033[K' \"$(stty size | cut -d' ' -f1)\" \"$w\"; done";
+        const thp::TabId t = open(&k, a, {"/bin/sh", "-c", script}, 1);
+        a.send(thp::Attach{.tab = t, .cols = 80, .rows = 24, .formats = {"vt"}});
+        (void)until(k, a, [&] { return a.out.find("ready") != std::string::npos; }, 5000);
+        a.send(thp::In{.tab = t, .data = {"one\r"}});
+        const bool one = until(k, a, [&] { return a.out.find("\x1b[24;1Hone") != std::string::npos; }, 5000) && a.snapshots == 0;
+        const std::uint64_t have = a.out.size();   // (all of it came as `out`, from the tab's start)
+        // a window of another size takes it, and the program draws for that one
+        b.send(thp::Attach{.tab = t, .cols = 100, .rows = 40, .formats = {"vt"}});
+        b.send(thp::In{.tab = t, .data = {"two\r"}});
+        const bool two = until(k, b, [&] { return b.out.find("\x1b[40;1Htwo") != std::string::npos; }, 5000);
+        (void)until(k, a, [] { return false; }, 30);
+        // the first window again, from where it was: the bytes since were drawn for 100x40 -- on its 80x24
+        // they put "two" over "one". It gets the screen instead, as its own size makes it.
+        const int before = a.snapshots;
+        a.send(thp::Attach{.tab = t, .cols = 80, .rows = 24, .have = have, .formats = {"vt"}});
+        const bool whole = until(k, a, [&] { return a.snapshots > before; }, 3000);
+        const std::string txt = whole ? text(shown(a.snap.data.data + a.after, a.snap.cols, a.snap.rows)) : std::string{};
+        ok(one && two && whole && a.snap.cols == 80 && a.snap.rows == 24 && txt.find("one") != std::string::npos && txt.find("two") != std::string::npos,
+           "keep: a window back for a tab another showed at another size gets its screen, not the bytes since (drawn for that size)");
+        if (!(one && two && whole)) std::printf("    (one %d two %d whole %d, %zu bytes since)\n", one ? 1 : 0, two ? 1 : 0, whole ? 1 : 0, a.out.size() - static_cast<std::size_t>(have));
+        // ...and one that comes back at the size everything since was drawn for goes on at the byte
+        a.send(thp::In{.tab = t, .data = {"three\r"}});
+        (void)until(k, a, [&] { return a.after.find("three") != std::string::npos; }, 5000);
+        const std::uint64_t at = a.snap.at + a.after.size();
+        a.send(thp::Detach{.tab = t});
+        const int before2 = a.snapshots;
+        a.send(thp::Attach{.tab = t, .cols = 80, .rows = 24, .have = at, .formats = {"vt"}});
+        a.send(thp::In{.tab = t, .data = {"four\r"}});
+        ok(whole && until(k, a, [&] { return a.after.find("four") != std::string::npos; }, 5000) && a.snapshots == before2,
+           "keep: ...back at the same size, it resumes at the byte: no snapshot, no redraw");
+        a.send(thp::End{.tab = t});
+        (void)until(k, a, [&] { return k.tabs() == 0; }, 5000);
+    }
+#endif
+
     // ── hostile and broken peers cost only themselves ─────────────────────
     {
         const std::string addr = address("rb");

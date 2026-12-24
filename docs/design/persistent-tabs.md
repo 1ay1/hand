@@ -799,6 +799,18 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   keeper keeps its own copy. A hand restart needs no network. A dropped
   link costs no redraw. When dev skips ahead, its `vt` snapshot arrives as
   `RIS`, `CSI 3 J`, then the snapshot: the stream stays one stream.
+- **Bytes mean what they say at one size only.** What a program printed was
+  drawn for the size its tab had then; read by a screen of another size it
+  is a scrambled screen (a box redrawn in place, a cursor addressed by
+  row). So the stream never crosses a size change unread: the keeper reads
+  what a tab printed into its own screen before the tab's grid changes, an
+  `attach.have` from before the last change is answered with a snapshot at
+  the size asked (a keeper that does this lists `x-hand-sized`; an older
+  one is asked for a snapshot whenever another window had the tab), a
+  `vt` snapshot made at another size is rewrapped by the relay before a
+  window here reads it, a `size` said while an attach waits for a window
+  to let go is the size the attach is granted at, and the relay says its
+  window's size again once dev grants the tab.
 - **Flow.** dev's window is 4 MiB, acked every 1 MiB, and only for bytes
   the tab's socket has taken: a window that reads slowly slows dev's sends,
   never the keeper. A peer that sends past its window is dropped.

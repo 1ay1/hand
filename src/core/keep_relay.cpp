@@ -11,6 +11,8 @@
 #include <mayag/core/target.hpp>
 
 #include <toe/term/pack.hpp>
+#include <toe/term/snapshot.hpp>
+#include <toe/term/update.hpp>
 
 #include <algorithm>
 #include <cerrno>
@@ -65,6 +67,22 @@ constexpr auto kPeekWait = 5s;             ///< ...one not answered by then is g
 constexpr std::size_t kMaxPeekData = 1u << 20;
 constexpr std::string_view kVt = "vt";
 constexpr std::string_view kReset = "\x1b" "c" "\x1b[3J";   ///< before a mid-stream snapshot: RIS, then the history too
+constexpr std::uint16_t kMaxSnapCols = 2000, kMaxSnapRows = 1000;   ///< a snapshot's size we will rewrap from
+
+/// dev's `vt` snapshot, made at `from`, for a window that is `to`: a `vt`
+/// snapshot means what it says only at the size it was made at (its screen is
+/// painted cell for cell), so it is read at that size, rewrapped as a resize
+/// rewraps, and written again. Unreadable: as it came.
+std::string fit(const std::string& vt, toe::Extent from, toe::Extent to) {
+    try {
+        toe::term::Model m{toe::term::Config{}, from};
+        (void)toe::term::feed_output(m, vt);
+        toe::term::resize(m, to);
+        return toe::term::vt_snapshot(m);
+    } catch (const std::exception&) {
+        return vt;
+    }
+}
 
 #if !MAYAG_OS_WINDOWS
 /// socketpair / pipe, close-on-exec (and non-blocking if asked), the portable
@@ -127,6 +145,10 @@ struct RTab {
     bool ended = false;            ///< dev said so: close k once kq is out
     bool shut = false;             ///< the keeper closed its end: nothing more to read
     bool anew = false;             ///< attach with no `have`: dev restarted and restored it (THP §6.1)
+    /// Another window had it since we did: what dev printed meanwhile was drawn
+    /// for that window's size. A dev that knows (ext::kSizedCap) answers our
+    /// `have` with a snapshot when it must; an older one is asked for one.
+    bool lost = false;
     // THP §5.2: our keys in dev's count (from its `took`), and the ones sent lately
     bool counted = false;          ///< `sent` is in dev's count
     std::uint64_t sent = 0;
@@ -139,6 +161,7 @@ struct RTab {
     std::vector<Key> recent;
     std::int32_t code = -1;
     std::uint16_t cols = 80, rows = 24;
+    std::uint16_t px_w = 0, px_h = 0;   ///< the grid's pixels, as the window here last said (0: not said)
     std::uint16_t look_cols = 0, look_rows = 0;   ///< the size of the last screen of it passed on to a look here (0: none yet)
     std::string title, cwd, program;
     [[nodiscard]] std::uint64_t written() const noexcept { return rat > kq.size() ? rat - kq.size() : 0; }
@@ -193,6 +216,7 @@ struct Place {
     bool yields = false;           ///< it can be asked for a tab a window there has (ext::kYieldCap)
     bool names = false;            ///< it takes a tab's title from here (ext::kTitleCap); not carried over an upgrade: its next hello says
     bool peeks = false;            ///< it answers a look at a tab (ext::kPeekCap); as `names`
+    bool sizes = false;            ///< it never resumes a tab across a size change (ext::kSizedCap); as `names`
     /// A look asked of dev and not answered yet: ONE per tab, for every asker here. dev
     /// knows this keeper as one link, and a link's next look at a tab takes the place of
     /// the one it held -- two windows here (or the page's preview and its rows' glances)
@@ -575,7 +599,8 @@ struct Relay::Impl {
         // a window has it: only the user asking gets here (want, a key), so
         // that window is asked for it
         if (t.far_shown && p.yields) p.send(ext::Take{.tab = t.remote});
-        p.send(thp::Attach{.tab = TabId{t.remote}, .cols = t.cols, .rows = t.rows, .have = t.fresh || t.anew ? thp::kNothing : t.rat,
+        const bool whole = t.fresh || t.anew || (t.lost && !p.sizes);
+        p.send(thp::Attach{.tab = TabId{t.remote}, .cols = t.cols, .rows = t.rows, .have = whole ? thp::kNothing : t.rat,
                            .formats = {std::string{kVt}}});
     }
 
@@ -649,6 +674,7 @@ struct Relay::Impl {
             p.pings = h.cap("ping").has_value();
             p.names = h.cap(ext::kTitleCap).has_value();
             p.peeks = h.cap(ext::kPeekCap).has_value();
+            p.sizes = h.cap(ext::kSizedCap).has_value();
             if (const bool y = h.cap(ext::kYieldCap).has_value(); y != p.yields) {
                 p.yields = y;
                 note("place " + p.name + (y ? ": its tabs can be asked for now (" : ": its tabs cannot be asked for any more (") + p.who + ")");
@@ -682,6 +708,7 @@ struct Relay::Impl {
         p.yields = h.cap(ext::kYieldCap).has_value();
         p.names = h.cap(ext::kTitleCap).has_value();
         p.peeks = h.cap(ext::kPeekCap).has_value();
+        p.sizes = h.cap(ext::kSizedCap).has_value();
         if (p.pings) ping(p);   // the round trip, at once
         if (!p.ever_up) note("place " + p.name + ": up (" + p.who + ")");
         else note("place " + p.name + ": back");
@@ -747,6 +774,7 @@ struct Relay::Impl {
             const bool elsewhere = i.state == thp::TabInfo::State::shown && !t->attached;
             if (elsewhere != t->far_shown) {
                 t->far_shown = elsewhere;
+                if (elsewhere) t->lost = true;
                 changed = true;
             }
         }
@@ -796,9 +824,15 @@ struct Relay::Impl {
             if (t->kq.size() > kQueueCap) t->kq.clear();
             t->kq += kReset;
         }
-        t->kq += s.data.data;
+        // made at another size than the window here has (a size said while the
+        // attach waited for a window there, an older hand there): rewrapped to ours
+        if (s.cols >= 2 && s.rows >= 1 && s.cols <= kMaxSnapCols && s.rows <= kMaxSnapRows && (s.cols != t->cols || s.rows != t->rows))
+            t->kq += fit(s.data.data, toe::Extent{s.cols, s.rows}, toe::Extent{t->cols, t->rows});
+        else
+            t->kq += s.data.data;
         t->fresh = false;
         t->anew = false;
+        t->lost = false;
         t->rat = s.at;
         t->acked = s.at;   // dev counts its window from here
         push(p, *t);
@@ -861,6 +895,7 @@ struct Relay::Impl {
             t->attached = false;
             t->mine = false;
             t->far_shown = true;
+            t->lost = true;
             host.relay_changed();
             note("place " + p.name + ": tab " + std::to_string(t->remote) + " taken by another window there");
         } else if (e.code == 3) {   // the window that has it did not let go: still there, not here
@@ -894,6 +929,11 @@ struct Relay::Impl {
     void on(Place& p, const thp::Took& k) {
         RTab* t = p.remote(static_cast<std::uint64_t>(k.tab));
         if (t == nullptr) return;
+        // the attach is granted (it may have waited for a window there to let
+        // go): the size the window here has now, in case it changed meanwhile
+        // -- a size said while an attach waits is not heard by an older hand
+        if (t->attached)
+            p.send(thp::Size{.tab = k.tab, .cols = t->cols, .rows = t->rows, .px_w = t->px_w, .px_h = t->px_h});
         // keys sent since the attach went on the new link, after it: they arrive
         const std::uint64_t since = t->counted ? t->sent - t->at_attach : 0;
         if (!t->counted || k.upto >= t->at_attach) {   // all of it arrived (or another window typed too)
@@ -1165,6 +1205,8 @@ void Relay::resize(TabId tab, std::uint16_t cols, std::uint16_t rows, std::uint1
     if (t == nullptr) return;
     t->cols = cols;
     t->rows = rows;
+    if (px_w > 0) t->px_w = px_w;
+    if (px_h > 0) t->px_h = px_h;
     if (t->attached && p->up()) p->send(toe::thp::Size{.tab = TabId{t->remote}, .cols = cols, .rows = rows, .px_w = px_w, .px_h = px_h});
 }
 

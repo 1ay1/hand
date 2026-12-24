@@ -141,6 +141,9 @@ struct Tab {
     std::int32_t code = -1;
     std::uint16_t cols = 80, rows = 24;
     std::uint16_t px_w = 0, px_h = 0;   ///< the grid's pixels, as the window last said (0: not said)
+    /// Where its grid last changed: output before it was drawn for another
+    /// size, and means what it says only to a screen of that size.
+    std::uint64_t sized_at = 0;
     std::string program, title, cwd;
     // output: the shared ring holds [ring.first(), ring.end()); the keeper
     // vouches for [base, end) -- `base` moves only once what leaves is covered
@@ -530,6 +533,7 @@ struct Keeper::Impl final : Relay::Host {
                 (void)ipc::set_inherit(st.ring_fd, false);
             }
             t.base = st.base;
+            t.sized_at = t.end();   // (not carried: nobody resumes from before this binary)
             if (st.handed != 0) t.handed = st.handed;
             t.at = st.at;
             t.pack = std::move(st.pack);
@@ -679,6 +683,7 @@ struct Keeper::Impl final : Relay::Host {
         c.emplace_back(ext::kYieldCap);
         c.emplace_back(ext::kTitleCap);
         c.emplace_back(ext::kPeekCap);
+        c.emplace_back(ext::kSizedCap);
         if (!refused.empty()) c.push_back("x-hand-refused=" + refused);
         return c;
     }
@@ -1217,6 +1222,9 @@ struct Keeper::Impl final : Relay::Host {
         } else {
             toe::term::Model m{toe::term::Config{}, toe::Extent{t.cols, t.rows}};
             if (!t.pack.empty()) (void)toe::term::unpack(m, t.pack);
+            // a window's pack is the size of that window: `vt` means what it says
+            // only at its own size, so it is made at the tab's (rewrapped first)
+            if (m.screen.size().cols != t.cols || m.screen.size().rows != t.rows) toe::term::resize(m, toe::Extent{t.cols, t.rows});
             s.cols = static_cast<std::uint16_t>(m.screen.size().cols);
             s.rows = static_cast<std::uint16_t>(m.screen.size().rows);
             s.data.data = toe::term::vt_snapshot(m);
@@ -1530,19 +1538,23 @@ struct Keeper::Impl final : Relay::Host {
             if (gone > 0 && other.id != l.id) other.send(Error{.tab = a.tab, .code = 5, .text = "taken by another window"});
         }
         t->handed.reset();
-        if (!t->place.empty()) relay->want(t->id);   // dev's tab: our link to dev shows it too
         // §6.1: back from disk -- its program starts again, below its old screen
         if (t->restored && !revive(*t, a.cols, a.rows)) {
             l.send(Error{.tab = a.tab, .code = 6, .text = "its program could not be started again"});
             return;
         }
         if (a.cols > 0 && a.rows > 0) resize(*t, a.cols, a.rows);
+        // dev's tab: our link to dev shows it too -- at this window's size (asked
+        // for after it is known: dev's snapshot is made at the size it is asked at)
+        if (!t->place.empty()) relay->want(t->id);
         const bool packs = std::ranges::find(a.formats, std::string{kPack}) != a.formats.end();
         // §5.2: how much input it took, before anything else of the tab's
         l.send(Took{.tab = a.tab, .upto = t->took});
-        // §6: resume where the window is, if the ring still holds it
+        // §6: resume where the window is, if the ring still holds it -- and all
+        // of it was drawn for this size: what was drawn for another window's is
+        // a scrambled screen in this one, so that comes as a snapshot
         std::uint64_t from = 0;
-        if (a.have != kNothing && a.have >= t->held() && a.have <= t->end()) {
+        if (a.have != kNothing && a.have >= t->held() && a.have <= t->end() && a.have >= t->sized_at) {
             from = a.have;
         } else if (t->at == 0 && t->pack.empty() && !t->model && t->held() == 0) {
             from = 0;   // nothing to rebuild: all of it is here
@@ -1596,6 +1608,13 @@ struct Keeper::Impl final : Relay::Host {
         // draw pictures (kitty, sixel) size them by pixels, so that is news too
         if (cols == t.cols && rows == t.rows && (px_w == 0 || px_w == t.px_w) && (px_h == 0 || px_h == t.px_h)) return;
         const bool grid = cols != t.cols || rows != t.rows;
+        if (grid) {
+            // what it printed until now was drawn for the old size: read as
+            // that, before the screen becomes the new one (a window that has
+            // it reads it itself, and its checkpoints say the same)
+            if (!t.handed && t.at < t.end()) cover(t, t.end());
+            t.sized_at = t.end();
+        }
         t.cols = cols;
         t.rows = rows;
         if (px_w > 0) t.px_w = px_w;
@@ -1618,7 +1637,16 @@ struct Keeper::Impl final : Relay::Host {
         feed_input(*t);
     }
     void on(Link& l, const Size& s) {
-        if (l.showing(s.tab) == nullptr) return;
+        if (l.showing(s.tab) == nullptr) {
+            // its attach waits for the window that has the tab: the size it gets it at is this one
+            if (s.cols > 0 && s.rows > 0)
+                for (Waiting& w : waiting)
+                    if (w.link == l.id && w.attach.tab == s.tab) {
+                        w.attach.cols = s.cols;
+                        w.attach.rows = s.rows;
+                    }
+            return;
+        }
         if (Tab* t = tab(s.tab); t && s.cols > 0 && s.rows > 0) resize(*t, s.cols, s.rows, s.px_w, s.px_h);
     }
     void on(Link& l, const Ack& a) {

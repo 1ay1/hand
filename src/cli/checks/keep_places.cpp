@@ -28,6 +28,7 @@
 #include <hand/core/pty.hpp>
 
 #include <toe/term/pack.hpp>
+#include <toe/term/snapshot.hpp>
 #include <toe/term/update.hpp>
 #include <toe/thp/thp.hpp>
 
@@ -895,11 +896,19 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             if (!(by == me && heard)) std::printf("    (asked by \"%s\", this is \"%s\", heard late %d)\n", by.c_str(), me.c_str(), heard ? 1 : 0);
             late.send(thp::Bye{});
         }
+        w.send(thp::Size{.tab = lt, .cols = 91, .rows = 33});   // the window here is resized while its ask waits
+        (void)until(step, {&w, &y}, [] { return false; }, 100);
         p.reset();   // it lets go (hand's window: its screen to the keeper, then the pty)
         const bool came = again && until(step, {&w, &y}, [&] { return text_of(w.seen(lt)).find("still-mine") != std::string::npos; }, 8000);
         w.send(thp::In{.tab = lt, .data = {"from-here\r"}});
         const bool echo = came && until(step, {&w, &y}, [&] { return text_of(w.seen(lt)).find("from-here") != std::string::npos; }, 5000);
         ok(came && echo, "keep/places: ...let go, it is here: its screen, and what is typed here");
+        {
+            const auto st = keep::status(raddr);
+            const bool sized = echo && st && st->tabs.size() == 1 && st->tabs.front().cols == 91 && st->tabs.front().rows == 33;
+            ok(sized, "keep/places: ...at the size the window here has by then: one said while the ask waited is the size its program draws for");
+            if (!sized && st && !st->tabs.empty()) std::printf("    (%ux%u there, 91x33 here)\n", st->tabs.front().cols, st->tabs.front().rows);
+        }
         ok(echo && until(step, {&w, &y}, [&] { return open().empty(); }, 3000), "keep/places: ...and is no longer listed as open there");
         {   // dev's windows are told its tab is on this computer, by name
             const std::string me = proc::host_name().substr(0, 64);
@@ -918,7 +927,8 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         std::string home;
         if (b) {
             p.emplace(b->pty);
-            home = p->prelude();
+            // its screen: the keeper's (read at the size the window here had, then made this window's), and what came after
+            home = pack_text(b->pack, 80, 24) + p->prelude();
         }
         ok(b && home.find("from-here") != std::string::npos && until(step, {&w, &y}, [&] { return open().size() == 1 && open().front().by.empty(); }, 5000),
            "keep/places: the window there takes it back: what was typed here is on its screen, and here it is listed as open in a window there again");
@@ -954,6 +964,105 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         w.send(ext::Leave{.name = "dev6"});
         w.send(thp::Bye{});
         (void)until(step, {&w, &y}, [] { return false; }, 200);
+    }
+
+    // ── the size a tab is drawn for: dev's keeper from an older hand, its screen made at its own window's size ──
+    {
+        const std::string faddr = address("dev8"), laddr = address("here8");
+        ipc::Listener lis = ipc::Listener::listen(faddr);
+        struct Peer {
+            ipc::Conn conn;
+            thp::Decoder<ext::Up> in;
+        };
+        std::vector<std::unique_ptr<Peer>> peers;
+        Peer* far = nullptr;
+        std::vector<thp::Attach> attaches;
+        std::vector<thp::Size> sizes;
+        bool knows_sizes = false;
+        // its tab's screen as a window there (120x30) left it: lines, a mark far to the right, the cursor behind it
+        std::string drawn;
+        for (int i = 1; i <= 40; ++i) drawn += "row " + std::to_string(i) + "\r\n";
+        drawn += "\x1b[25;100Hmark@";
+        toe::term::Model there{toe::term::Config{}, toe::Extent{120, 30}};
+        (void)toe::term::feed_output(there, drawn);
+        const auto say = [&](Peer& to) {
+            std::vector<std::string> caps{"x-hand-gen=1", "instance=dev8"};
+            if (knows_sizes) caps.emplace_back(ext::kSizedCap);
+            (void)to.conn.send(thp::encode(thp::Hello{.who = "hand (dev8)", .caps = std::move(caps)}) +
+                               thp::encode(thp::Tabs{.list = {thp::TabInfo{.id = 5, .title = "work", .cols = 120, .rows = 30}}}));
+        };
+        Keeper here{Options{.address = laddr, .ring = 64u << 10, .linger_ms = -1}};
+        const Step step = [&] {
+            (void)here.step(1);
+            while (auto c = lis.accept()) peers.push_back(std::make_unique<Peer>(Peer{std::move(*c), {}}));
+            for (auto& p : peers) {
+                std::string buf;
+                if (p->conn.read(buf) > 0) p->in.feed(buf);
+                while (auto m = p->in.next())
+                    if (const auto* h = std::get_if<thp::Hello>(&*m)) {
+                        if (h->cap("window")) far = p.get();
+                        say(*p);
+                    } else if (const auto* a = std::get_if<thp::Attach>(&*m)) {
+                        // as an older hand answers: the screen at the size its own window had, whatever is asked
+                        attaches.push_back(*a);
+                        thp::Snapshot s{.tab = a->tab, .at = 1000, .format = "vt", .cols = 120, .rows = 30};
+                        s.data.data = toe::term::vt_snapshot(there);
+                        (void)p->conn.send(thp::encode(thp::Took{.tab = a->tab, .upto = 0}) + thp::encode(s));
+                    } else if (const auto* z = std::get_if<thp::Size>(&*m)) {
+                        sizes.push_back(*z);
+                    }
+                (void)p->conn.flush();
+            }
+        };
+        Win w = hello(laddr);
+        w.send(ext::Reach{.name = "dev8", .argv = stdio_to(faddr)});
+        const bool up = lis.ok() && until(step, {&w}, [&] { return !w.tabs_at("dev8").empty(); }, 10000);
+        const thp::TabId lt = up ? thp::TabId{w.tabs_at("dev8").front().id} : thp::TabId::none;
+        // a window here, 50x20, asks for it as hand's does: take, then attach
+        w.send(ext::Take{.tab = static_cast<std::uint64_t>(lt)});
+        w.send(thp::Attach{.tab = lt, .cols = 50, .rows = 20, .formats = {"vt"}});
+        const bool came = up && until(step, {&w}, [&] { return !w.seen(lt).empty() && sizes.size() >= 2; }, 8000);
+        ok(came && sizes.back().cols == 50 && sizes.back().rows == 20,
+           "keep/places: the size of the window here is said again once dev grants the tab (an older hand does not hear one said while the attach waits)");
+        if (!came) std::printf("    (up %d, %zu attaches, %zu sizes, %zu bytes here)\n", up ? 1 : 0, attaches.size(), sizes.size(), w.seen(lt).size());
+        (void)until(step, {&w}, [] { return false; }, 100);
+        toe::term::Model truth{toe::term::Config{}, toe::Extent{120, 30}};
+        (void)toe::term::feed_output(truth, drawn);
+        toe::term::resize(truth, toe::Extent{50, 20});
+        toe::term::Model got{toe::term::Config{}, toe::Extent{50, 20}};
+        (void)toe::term::feed_output(got, w.seen(lt));
+        const bool as_is_differs = text_of(toe::term::vt_snapshot(there), 50, 20) != text_of(truth);   // (what the window got before: dev's bytes as they came)
+        const bool same = came && text_of(got) == text_of(truth) && got.screen.cursor().row.get() == truth.screen.cursor().row.get() &&
+                          got.screen.cursor().col.get() == truth.screen.cursor().col.get();
+        ok(same && as_is_differs, "keep/places: a screen dev made at 120x30 reaches a 50x20 window here as a resize would leave it: its lines, its history, its cursor");
+        if (!same || !as_is_differs)
+            std::printf("    (as it came differs %d; cursor %d,%d want %d,%d)\n--- got\n%s--- want\n%s", as_is_differs ? 1 : 0, got.screen.cursor().row.get(),
+                        got.screen.cursor().col.get(), truth.screen.cursor().row.get(), truth.screen.cursor().col.get(), text_of(got).c_str(), text_of(truth).c_str());
+        // another machine's window takes it there, then the window here types: asked for whole -- what dev
+        // printed meanwhile was drawn for that window, and an older hand would send it from where we were
+        const auto taken_there = [&] {
+            if (far != nullptr) (void)far->conn.send(thp::encode(thp::Error{.tab = thp::TabId{5}, .code = 5, .text = "taken by another window"}));
+            return until(step, {&w}, [&] { return w.place("dev8") && !w.place("dev8")->elsewhere.empty(); }, 3000);
+        };
+        const auto typed = [&](const char* key) {
+            const std::size_t n = attaches.size();
+            w.send(thp::In{.tab = lt, .data = {key}});
+            return until(step, {&w}, [&] { return attaches.size() > n; }, 5000);
+        };
+        const bool whole = came && taken_there() && typed("x") && attaches.back().have == thp::kNothing && attaches.back().cols == 50;
+        ok(whole, "keep/places: taken by a window elsewhere and asked back: an older hand there is asked for its screen, not for the bytes since (drawn for that window)");
+        // ...a keeper there that knows what size each byte was drawn for is asked from where we are: it decides
+        knows_sizes = true;
+        if (far != nullptr) say(*far);
+        (void)until(step, {&w}, [] { return false; }, 100);
+        const bool from = whole && taken_there() && typed("y") && attaches.back().have == 1000;
+        ok(from, "keep/places: ...one that knows the size each byte was drawn for (x-hand-sized) is asked from where we are, and decides");
+        if (!whole || !from) std::printf("    (%zu attaches, the last from %llu at %ux%u)\n", attaches.size(),
+                                         attaches.empty() ? 0ull : static_cast<unsigned long long>(attaches.back().have),
+                                         attaches.empty() ? 0u : attaches.back().cols, attaches.empty() ? 0u : attaches.back().rows);
+        w.send(ext::Leave{.name = "dev8"});
+        w.send(thp::Bye{});
+        (void)until(step, {&w}, [] { return false; }, 100);
     }
 
     // ── a link older than the binaries at its ends: what each can do is what it says now ──

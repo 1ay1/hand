@@ -112,10 +112,8 @@ inline bool has_opened(const Win& w, std::uint32_t req) {
     });
 }
 
-/// The screen and history `bytes` draw on an 80x24 terminal, as plain text.
-inline std::string text_of(std::string_view bytes, int cols = 80, int rows = 24) {
-    toe::term::Model m{toe::term::Config{}, toe::Extent{cols, rows}};
-    (void)toe::term::feed_output(m, bytes);
+/// The screen and history of `m`, as plain text.
+inline std::string text_of(const toe::term::Model& m) {
     const auto& s = m.screen;
     std::string t;
     const std::int64_t n = s.viewport_to_abs(0) + s.scroll_offset() + s.size().rows;
@@ -127,6 +125,12 @@ inline std::string text_of(std::string_view bytes, int cols = 80, int rows = 24)
         t += '\n';
     }
     return t;
+}
+/// The screen and history `bytes` draw on an 80x24 terminal, as plain text.
+inline std::string text_of(std::string_view bytes, int cols = 80, int rows = 24) {
+    toe::term::Model m{toe::term::Config{}, toe::Extent{cols, rows}};
+    (void)toe::term::feed_output(m, bytes);
+    return text_of(m);
 }
 
 }  // namespace hand::cli::checks::thpw

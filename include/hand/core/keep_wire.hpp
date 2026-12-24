@@ -71,6 +71,12 @@ inline constexpr std::string_view kTitleCap = "x-hand-title";
 /// window that only looks (the tabs page's preview). Nothing is attached,
 /// taken, resized or asked of the window that shows it.
 inline constexpr std::string_view kPeekCap = "x-hand-peek";
+/// A keeper that lists it knows what size each byte of a tab was drawn for:
+/// an attach resumes by offset (attach.have) only when nothing since was
+/// drawn for another size, and gets a snapshot at the size it asked otherwise.
+/// One that does not list it is asked for a snapshot whenever another window
+/// had the tab meanwhile.
+inline constexpr std::string_view kSizedCap = "x-hand-sized";
 
 enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86, yield = 0x87, lent = 0x88, named = 0x89, peek = 0x8a, peeked = 0x8b };
 constexpr thp::Type type_of(Ext e) { return static_cast<thp::Type>(e); }
