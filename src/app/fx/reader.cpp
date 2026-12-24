@@ -93,8 +93,12 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
         }
         if (!alive) {
             if (busy) {   // the last output lands before the exit
-                (void)credit->wait(-1, 50);
-                credit->settle();
+                credit->wanting(true);
+                if (!credit->free()) {
+                    (void)credit->wait(-1, 50);
+                    credit->settle();
+                }
+                credit->wanting(false);
                 continue;
             }
             int code = -1;
@@ -122,7 +126,21 @@ void read_pty(Sink out, std::stop_token st, mayag::CoOwned<Pty> pty, SessionId s
         // the credit, never on the pty.
         // gathering: back within the gather window to ship what came
         const bool gather = gather_since != clock::time_point{};
-        const plat::Ready r = credit->wait(room ? pty_handle(fd) : -1, gather ? 1 : quiet && room ? kQuiet : 50);
+        // The credit's return is asked for only with bytes to send for it:
+        // a reader that holds none sleeps on its pty, and is not woken to
+        // be told that a chunk nothing follows was fed (a spinner: sixty
+        // wakes a second, each a write by the UI and a read here).
+        const bool owed = busy && pending() > 0;
+        if (owed) {
+            credit->wanting(true);
+            if (credit->free()) {   // given back meanwhile
+                credit->wanting(false);
+                continue;
+            }
+        }
+        // (never without an end while the credit is owed: were its return ever missed, 50 ms is the worst of it)
+        const plat::Ready r = credit->wait(room ? pty_handle(fd) : -1, gather ? 1 : quiet && room && !owed ? kQuiet : 50);
+        if (owed) credit->wanting(false);
         quiet = false;
         if (r.error) { alive = false; continue; }
         if (r.woke) credit->settle();

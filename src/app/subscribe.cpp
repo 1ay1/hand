@@ -149,7 +149,8 @@ App::Sub App::subscribe(const Model& m) {
     // again each time the map is held anew); this is for when it stops
     bool map_held = false;
     m.each_session([&](const Session& se) { map_held = map_held || se.map_held; });
-    if (map_held) s.push_back(Sub::every(std::chrono::milliseconds(200), Msg{MapDue{}}));
+    // (longer than detail::pace_minimap's pace, or it would be the pace)
+    if (map_held) s.push_back(Sub::every(std::chrono::milliseconds(350), Msg{MapDue{}}));
     // A blink alone needs no frame per refresh: one cell's slow fade is as
     // smooth in 33 ms steps, and at 100 Hz that is a third of the wakeups for
     // as long as the cursor blinks. Anything else moving runs on the display's clock.

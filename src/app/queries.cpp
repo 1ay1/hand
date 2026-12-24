@@ -150,7 +150,9 @@ void pace_minimap(Model& m, Session& se) {
     // date at most every kMapEvery ms, and what arrives between is drawn
     // with the map as it was; MapDue (App::subscribe) draws it once the
     // output has stopped. A lone key's echo still carries its own.
-    constexpr std::int64_t kMapEvery = 100;
+    // (A quarter of a second: a map of text that flies by is read no finer,
+    // and at a tenth the map alone was a third of what a stream cost.)
+    constexpr std::int64_t kMapEvery = 250;
     const bool due = se.map_ms < 0 || m.wall_ms - se.map_ms >= kMapEvery;
     se.map_held = !due && m.env.real_time && &se == &m.tab() && minimap_on(m);
     if (due) se.map_ms = m.wall_ms;

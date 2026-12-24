@@ -37,11 +37,19 @@ class OutputCredit {
     void spend() noexcept { out.raise(); }
     /// Reader: the loop is gone, so the chunk never left.
     void refund() noexcept { out.lower(); }
-    /// UI: the chunk is fed; the reader may send the next one.
+    /// UI: the chunk is fed; the reader may send the next one. It is woken
+    /// only if it said it waits for that (wanting()): a reader with nothing
+    /// to send sleeps on its pty, and a spinner's sixty chunks a second were
+    /// sixty wakes to tell it so.
     void give_back() noexcept {
-        out.lower();
-        wake.signal();
+        (void)out.take();   // (an exchange, as wanting()'s is: of the two that cross, one sees the other)
+        if (wants.up()) wake.signal();
     }
+    /// Reader: it has bytes to send and waits for the credit (true), or has
+    /// it or needs none (false). After wanting(true) the reader looks at
+    /// free() once more before it sleeps: a give_back() between the two is
+    /// then seen by one side or the other.
+    void wanting(bool on) noexcept { if (on) (void)wants.raise_first(); else wants.lower(); }
     /// Reader: sleep until the pty has bytes, the credit comes back, someone
     /// nudges, or the timeout passes (< 0: none). pty = -1 watches only the
     /// credit (back-pressured).
@@ -56,6 +64,7 @@ class OutputCredit {
     // Public on purpose: the state jaal checks.
     const plat::Waker wake;
     mayag::Flag out;   ///< a chunk is with the UI
+    mayag::Flag wants; ///< the reader sleeps until the credit is back
 };
 static_assert(mayag::Sync<OutputCredit>, "OutputCredit must be safe to share between a reader and the UI");
 
