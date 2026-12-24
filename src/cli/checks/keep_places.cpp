@@ -601,6 +601,35 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             w.send(ext::Leave{.name = "dev2"});
             (void)until(step, {&w}, [&] { return !w.place("dev2"); }, 3000);
         });
+        // ...and a keeper that has no places to tell (an older one; Windows, where nothing
+        // relays) still tells the watch its tabs: the tabs page's only word of what runs
+        // in the background there
+        mayag::scope([&](mayag::Nursery& n) {
+            struct Said {
+                mayag::Flag told, enough;
+            };
+            const auto said = mayag::CoOwned<Said>::make();
+            const std::string plain = address("plain");
+            ipc::Listener door = ipc::Listener::listen(plain);
+            auto watcher = n.spawn([](std::string at, mayag::CoOwned<Said> s) {
+                kept::watch_places(at, [&] { return s->enough.up(); }, [](const std::vector<kept::PlaceNow>&) {}, {},
+                                   [&](const std::string&, std::vector<kept::Row> rows) {
+                                       if (rows.size() == 1 && rows.front().id == 7) s->told.raise();
+                                   });
+            }, plain, said);
+            std::optional<ipc::Conn> in;
+            const bool told = until(step, {&w}, [&] {
+                if (!in && (in = door.accept())) {
+                    std::string out = thp::encode(thp::Hello{.who = "a keeper with no places", .caps = {"instance=plain"}});
+                    out += thp::encode(thp::Tabs{.list = {thp::TabInfo{.id = 7, .title = "kept"}}});
+                    (void)in->send_all(out, 1000);
+                }
+                return said->told.up();
+            }, 5000);
+            said->enough.raise();
+            watcher.join();
+            ok(told, "keep/places: a keeper with no places to tell (no relay there) still tells a window's watch its tabs");
+        });
     }
 
     // ── a keeper process: handoff to a window, and an upgrade in place ────

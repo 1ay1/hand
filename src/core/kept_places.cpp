@@ -116,8 +116,11 @@ void watch_places(const std::string& address, const std::function<bool()>& stop,
                 if (const auto* h = std::get_if<thp::Hello>(&*m)) {
                     w.records = ext::writes_records(*h);
                     // a keeper from before places has none to tell: ask again
-                    // now and then (it is replaced once its tabs are closed)
-                    if (!h->cap(ext::kCap)) {
+                    // now and then (it is replaced once its tabs are closed).
+                    // Its tabs it tells all the same -- and a keeper that never
+                    // has places (Windows: no relay) is the only word the tabs
+                    // page gets of what runs in the background there
+                    if (!h->cap(ext::kCap) && !listed) {
                         changed = w.lost(10s) || changed;
                         break;
                     }
