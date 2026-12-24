@@ -825,6 +825,13 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
 - **Held to the spec.** `ctest -R thp_conformance` runs toe's `thp-check`
   against `hand keep --stdio` (a scratch keeper): THP's rules as a
   terminal with no window sees them, byte for byte (THP §12.3).
+  `ctest -R thp_terminal` is the other way round: the relay reaches
+  `thp-check --terminal` as a place, and a terminal written in Python from
+  the document alone (toe's `tools/thp_term.py`) shows that tab through
+  the keeper, so the hello, the attach, the size said again after a
+  screen made for another (THP §8 rule 3), the acks (never more than half
+  the window behind, §7), the reconnect with `have` and a tab taken away
+  are the relay's own. Then the keeper is that Python terminal's host.
 - **The link drops.** Tabs stay. Keys typed meanwhile are dropped. A link
   that was up retries with backoff (¼ s, then 1, 2, 4 … 30 s); one that never came up
   is `failed` until reached again (a wrong password must not loop). The

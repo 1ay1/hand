@@ -128,10 +128,19 @@ set_tests_properties(resize_drag PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
 # spec as it would any host -- over its stdio entry point, a terminal with no
 # window: offsets, resume, the window, one terminal per tab, sizes.
 if(MAYAG_SYSTEM STREQUAL "freedesktop")
-    add_executable(thp-check ${PROJECT_SOURCE_DIR}/external/toe/tools/thp_check.cpp)
+    add_executable(thp-check ${PROJECT_SOURCE_DIR}/external/toe/tools/thp_check.cpp ${PROJECT_SOURCE_DIR}/external/toe/tools/thp_check_terminal.cpp)
     target_link_libraries(thp-check PRIVATE toe::toe)
     add_test(NAME thp_conformance COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/thp_check.sh $<TARGET_FILE:thp-check> $<TARGET_FILE:hand>)
     set_tests_properties(thp_conformance PROPERTIES TIMEOUT 240 ENVIRONMENT THP_CHECK_PATIENCE=4)
+    # ...and the other way round: hand's relay is a THP terminal, held to the spec by
+    # thp-check --terminal, with toe's Python terminal (written from the document) as
+    # the window; then `hand keep` as that terminal's host.
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME thp_terminal COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/thp_terminal.py
+                 ${PROJECT_SOURCE_DIR}/external/toe $<TARGET_FILE:thp-check> $<TARGET_FILE:hand>)
+        set_tests_properties(thp_terminal PROPERTIES TIMEOUT 240 ENVIRONMENT THP_CHECK_PATIENCE=4)
+    endif()
 endif()
 if(MAYAG_SYSTEM STREQUAL "windows")
     # The fallback rung: the system conhost, started by hand with --resizeQuirk.

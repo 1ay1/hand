@@ -619,8 +619,9 @@ struct Relay::Impl {
             break;
         }
 #endif
-        // keep dev's window open -- acks only as what it sent is truly taken
-        if (t.attached && p.up() && t.written() - t.acked >= kAckEvery) {
+        // keep dev's window open -- acks only as what it sent is truly taken (a screen
+        // still queued is before the offset it stands for: nothing to ack yet)
+        if (t.attached && p.up() && t.written() >= t.acked + kAckEvery) {
             t.acked = t.written();
             p.send(thp::Ack{.tab = TabId{t.remote}, .upto = t.acked});
         }
@@ -825,11 +826,15 @@ struct Relay::Impl {
             t->kq += kReset;
         }
         // made at another size than the window here has (a size said while the
-        // attach waited for a window there, an older hand there): rewrapped to ours
-        if (s.cols >= 2 && s.rows >= 1 && s.cols <= kMaxSnapCols && s.rows <= kMaxSnapRows && (s.cols != t->cols || s.rows != t->rows))
+        // attach waited for a window there, an older hand there): rewrapped to ours,
+        // and ours said again -- the tab there may still be the size its screen says
+        // (THP §8 rule 3; a host that sends no `took` is told here alone)
+        if (s.cols >= 2 && s.rows >= 1 && s.cols <= kMaxSnapCols && s.rows <= kMaxSnapRows && (s.cols != t->cols || s.rows != t->rows)) {
             t->kq += fit(s.data.data, toe::Extent{s.cols, s.rows}, toe::Extent{t->cols, t->rows});
-        else
+            p.send(thp::Size{.tab = s.tab, .cols = t->cols, .rows = t->rows, .px_w = t->px_w, .px_h = t->px_h});
+        } else {
             t->kq += s.data.data;
+        }
         t->fresh = false;
         t->anew = false;
         t->lost = false;
