@@ -25,7 +25,9 @@ Per run a window fills the output and a program inside it makes the load:
 
 Columns: `cpu`, ms of CPU a second, every thread of the terminal (not the
 program inside it); `Minstr`, millions of instructions a second (the steadiest
-of the lot, hardly moved by what else runs; needs perf); `frames` drawn a
+of the lot, hardly moved by what else runs; needs perf) and `Mcycles`, the
+same of CPU cycles (what the instructions cost: memory they wait for counts,
+the clock speed of the moment does not); `frames` drawn a
 second and `each`, CPU ms per frame drawn (hand only: mayag counts its
 frames); `wakeups` a second; `sway`, ms of CPU a second the compositor spent
 putting those frames on the output; `memory`, PSS in MiB.
@@ -164,18 +166,22 @@ def one(what, load, env, sway):
         pids = terminal_pids(p.pid)
         stat = None
         if shutil.which("perf"):   # counts every thread there is and every one started meanwhile
-            stat = subprocess.Popen(["perf", "stat", "-x,", "-e", "instructions:u", "-p", ",".join(map(str, pids))],
+            stat = subprocess.Popen(["perf", "stat", "-x,", "-e", "instructions:u,cycles:u", "-p", ",".join(map(str, pids))],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
             time.sleep(0.1)
         a, sa, ta = threads(pids), threads([sway]), time.monotonic()
         time.sleep(SECONDS)
         b, sb, dt = threads(pids), threads([sway]), time.monotonic() - ta
-        instr = float("nan")
+        instr = cycles = float("nan")
         if stat:
             stat.send_signal(signal.SIGINT)
-            counts = [x.split(",")[0] for x in stat.communicate(timeout=5)[1].splitlines()]   # one line per PMU (P and E cores)
-            if any(c.isdigit() for c in counts):
-                instr = sum(int(c) for c in counts if c.isdigit()) / 1e6 / dt
+            counts = [x.split(",") for x in stat.communicate(timeout=5)[1].splitlines()]
+            # one line per PMU (P and E cores); a PMU that counts no instructions is no CPU of its own, and its cycles are the other's again
+            pmu = lambda c: c[2].split("/")[0] if "/" in c[2] else ""
+            real = {pmu(c) for c in counts if len(c) > 2 and c[0].isdigit() and "instructions" in c[2]}
+            total = lambda name: sum(int(c[0]) for c in counts if len(c) > 2 and c[0].isdigit() and name in c[2] and pmu(c) in real) / 1e6 / dt
+            if any(c[0].isdigit() for c in counts):
+                instr, cycles = total("instructions"), total("cycles")
         memory = pss_mib(pids)
     finally:
         for q in tree(p.pid)[::-1]:
@@ -199,7 +205,7 @@ def one(what, load, env, sway):
     fps = sum(n for _, n in seen[1:]) / (seen[-1][0] - seen[0][0]) if len(seen) > 1 else float("nan")
     cpu = used(a, b)
     return {
-        "cpu": cpu, "minstr": instr, "frames": fps, "each": cpu / fps if fps >= 5 else float("nan"),
+        "cpu": cpu, "minstr": instr, "mcycles": cycles, "frames": fps, "each": cpu / fps if fps >= 5 else float("nan"),
         "wakeups": sum(v[2] - a.get(k, ("", 0, 0))[2] for k, v in b.items()) / dt,
         "sway": used(sa, sb), "memory": memory, "threads": by_thread,
         "stages": [statistics.mean(s[k] for s in stages[-3:]) for k in range(5)] if stages else None,
@@ -236,8 +242,8 @@ def main():
                 for x in whats:
                     got[x].append(one(x, load, env, sway))
             for x in whats:
-                m = {k: statistics.median(r[k] for r in got[x]) for k in ("cpu", "minstr", "frames", "each", "wakeups", "sway", "memory")}
-                print(f"{load:6} cpu {m['cpu']:6.1f} ms/s  {m['minstr']:7.1f} Minstr/s  frames {m['frames']:5.1f}/s  each {m['each']:5.2f} ms  "
+                m = {k: statistics.median(r[k] for r in got[x]) for k in ("cpu", "minstr", "mcycles", "frames", "each", "wakeups", "sway", "memory")}
+                print(f"{load:6} cpu {m['cpu']:6.1f} ms/s  {m['minstr']:7.1f} Minstr/s  {m['mcycles']:7.1f} Mcycles/s  frames {m['frames']:5.1f}/s  each {m['each']:5.2f} ms  "
                       f"wakeups {m['wakeups']:5.0f}/s  sway {m['sway']:5.1f} ms/s  memory {m['memory']:5.0f} MiB  {x}", flush=True)
                 mid = sorted(got[x], key=lambda r: r["cpu"])[len(got[x]) // 2]
                 if os.environ.get("STAGES") and mid["stages"]:

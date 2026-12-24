@@ -174,6 +174,46 @@ tools/bench/mac.py old/hand build-rel/hand
   come from the two frames' lists, and a test draws 400 random pairs of
   frames with the reference rasteriser to check that no pixel outside them
   differs. (`MAYAG_GPU_DAMAGE=0` damages the whole window, as before.)
+- **A line of output moves the screen, and builds one row (Linux).** After
+  the above, a scrolling frame still did most of its work for nothing. A
+  row is kept by what it shows, but its place among its siblings was part
+  of what it was compared by, and a line of output moves every row one
+  place up: each was styled, laid out and painted again. A row that holds
+  nothing the pointer can be over is now the same row wherever it sits. A
+  build log at a line a frame slid one line in and snapped the next, by
+  turns, and every sliding frame drew the screen at an offset nothing was
+  kept for: a stream snaps, and only the first line after a rest glides.
+  The minimap was rebuilt for every line, thousands of bars; while output
+  streams it follows a tenth of a second behind, and is exact the moment the
+  output stops. A typed character put one more glyph into the frame's list
+  and moved everything after it, megabytes under a long minimap, to be
+  copied and sent to the GPU again; a row's glyphs now come in blocks of
+  sixteen, so fifteen keys of sixteen move nothing. A blinking cursor's
+  fade ran on a timer of its own beside the output's frames (a spinner's 60
+  frames a second were 78); it takes the same frames now. And putting the
+  passes in order looked into every one of the ninety tiles a line of text
+  crosses: a wide box is kept by its band of tiles, once (37 → 2 µs for a
+  screen of text).
+
+  A 1600×1000 window of coloured text with a few hundred
+  lines of history, the stock look, 60 changes a second, medians of 3 on a
+  machine busy with other work (`tools/bench/frames.py`). Instructions are
+  hand's own, millions a second; the CPU time is every thread of each
+  terminal, the GPU driver's and the kernel's share included:
+
+  | | instructions, M a second | | CPU, ms a second | | | | |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | | before | now | before | now | alacritty | kitty | foot |
+  | one cell changing (a spinner) | 113 | 63 | 36 | 34 | 34 | 27 | 19 |
+  | typing, a character a frame | 173 | 90 | 50 | 43 | 33 | 35 | 19 |
+  | scrolling, 60 lines a second | 518 | 150 | 87 | 62 | 33 | 28 | 36 |
+
+  hand runs fewer instructions than alacritty does (210 M a second in all
+  three) and still takes longer over a scrolling frame: what is left is
+  memory, not work. Every glyph on the screen is 128 bytes in the frame's list with its
+  place in the window written into it, so a screen that moves is written
+  again and sent to the GPU again, 700 kB a line here. That is the next
+  thing to go.
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme

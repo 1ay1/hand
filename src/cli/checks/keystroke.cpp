@@ -72,7 +72,8 @@ void keystroke([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
         rt.send(App::Msg{App::Typed{"z"}});
         // in a window: a blink alone steps on a timer (~30 a second), the display's clock stays off
         for (int i = 0; i < 60; ++i) rt.send(App::Msg{App::Tick{1.0 / 60.0}});   // the key's own motion at rest
-        rt.send(App::Msg{E{[](App::Model& m) { m.env.blink_timer = true; }}});
+        // (alone: no output of late either -- while output streams the fade takes the display's frames, one with the output's)
+        rt.send(App::Msg{E{[](App::Model& m) { m.env.blink_timer = true; m.tab().out_ms = -1; }}});
         rt.send(App::Msg{App::Blink{rt.model().blink_serial}});
         const bool lone = hand::frames_wanted_by(rt.model()) == "blink fade" && !rt.host().frames_on();
         for (int i = 0; i < 8; ++i) rt.send(App::Msg{App::Tick{0.033}});

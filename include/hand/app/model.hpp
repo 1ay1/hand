@@ -59,6 +59,13 @@ struct Env {
     /// the display's clock. Off in scripted runs: their frames are driven
     /// faster than real time, and a real timer would land anywhere.
     bool          blink_timer = true;
+    /// The run is in real time, and what is paced by the real clock is: the
+    /// minimap follows streaming output a tenth of a second behind
+    /// (detail::pace_minimap), and a line of output glides in only when none
+    /// came just before it (App::update(Output)). Off in scripted runs, as
+    /// the blink's timer is: there every output's frame shows the map as it
+    /// then is, and whether a line glides is the model's alone to say.
+    bool          real_time = true;
     /// Keep one shell started and waiting for the next tab or pane (where a
     /// shell is slow to come up: PowerShell, ~600 ms). See Model::spare.
     bool          spare_shell = false;

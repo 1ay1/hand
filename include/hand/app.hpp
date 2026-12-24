@@ -42,7 +42,7 @@ struct App {
     using StepTab = msg::StepTab;       using MoveTab = msg::MoveTab;
     using Blink = msg::Blink;           using Tick = msg::Tick;             using Second = msg::Clock;
     using TextBlink = msg::TextBlink;   using PictureFrame = msg::PictureFrame;
-    using ToastExpired = msg::ToastExpired; using HudExpired = msg::HudExpired;
+    using ToastExpired = msg::ToastExpired; using HudExpired = msg::HudExpired; using MapDue = msg::MapDue;
     using Copy = msg::Copy;             using PasteReq = msg::PasteReq;     using Pasted = msg::Pasted;
     using PasteGot = msg::PasteGot;     using ClipboardGot = msg::ClipboardGot;
     using CopyOutput = msg::CopyOutput; using CopyKey = msg::CopyKey;       using OpenUrl = msg::OpenUrl;
@@ -145,6 +145,7 @@ struct App {
     static Cmd update(Model& m, Second);
     static Cmd update(Model& m, ToastExpired e);
     static Cmd update(Model& m, HudExpired e);
+    static Cmd update(Model& m, MapDue);
     // DialogMsg (src/app/dialog.cpp)
     static Cmd update(Model& m, Answer a);
     static Cmd update(Model& m, RememberToggle);

@@ -144,11 +144,22 @@ std::string frames_wanted_by(const Model& m) {
 App::Sub App::subscribe(const Model& m) {
     std::vector<Sub> s;
     subscribe_rest(m, s);
+    // a minimap held behind streaming output: while it streams, the output
+    // itself brings the map up to date (and this never fires: it starts
+    // again each time the map is held anew); this is for when it stops
+    bool map_held = false;
+    m.each_session([&](const Session& se) { map_held = map_held || se.map_held; });
+    if (map_held) s.push_back(Sub::every(std::chrono::milliseconds(200), Msg{MapDue{}}));
     // A blink alone needs no frame per refresh: one cell's slow fade is as
     // smooth in 33 ms steps, and at 100 Hz that is a third of the wakeups for
     // as long as the cursor blinks. Anything else moving runs on the display's clock.
+    // So does a blink while output streams: on a timer of its own every step
+    // of the fade was a frame beside the output's (a spinner's 60 frames a
+    // second were 90 while the cursor faded); on the display's clock the
+    // output rides the fade's frame, and it is one.
     const std::string why = frames_wanted_by(m);
-    if (m.env.blink_timer && (why == "blink fade" || why == "cursor breathe"))
+    const bool streaming = m.tab().out_ms >= 0 && m.wall_ms - m.tab().out_ms < 50;
+    if (m.env.blink_timer && !streaming && (why == "blink fade" || why == "cursor breathe"))
         s.push_back(Sub::every(std::chrono::milliseconds(33), Msg{Tick{0.033}}));
     else if (!why.empty())
         s.push_back(Sub::on_frame([](double dt) -> Msg { return Tick{dt}; }));

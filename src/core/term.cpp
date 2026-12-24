@@ -818,6 +818,7 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
     const std::uint64_t key = (static_cast<std::uint64_t>(content_epoch_) * 1000003u) ^
                               (static_cast<std::uint64_t>(s.total_rows()) << 20) ^ static_cast<std::uint64_t>(buckets);
     if (key == mm_key_) return mm_;
+    mm_buckets_ = buckets;
     const std::int64_t total = s.total_rows();
     if (total <= 0 || buckets <= 0) {
         mm_.clear(); mm_bins_.clear();
@@ -1048,6 +1049,15 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
                                });
     if (!same_tail) ++mm_version_;
     return mm_;
+}
+
+Term::Map Term::minimap_shown(int buckets, bool held) const {
+    if (!held || mm_buckets_ <= 0) {
+        (void)minimap(buckets);
+        const ScrollInfo at = scroll_info();
+        mm_first_ = at.first; mm_total_ = at.total;
+    }
+    return {mm_, mm_buckets_, minimap_version(), mm_first_, mm_total_};
 }
 
 std::vector<dsl::ScrollbackRun> Term::minimap_afresh(int buckets) const {

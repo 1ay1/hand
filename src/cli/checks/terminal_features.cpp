@@ -81,6 +81,19 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
     ok(rt.model().tab().out_shift > 0.0f, "Enter at the live prompt glides the screen up a line");
     for (int i = 0; i < 40; ++i) rt.tick();
     ok(rt.model().tab().out_shift == 0.0f, "...and settles");
+    {   // in a window (the real clock): a line right behind another snaps, one from rest glides
+        using E = mayag::Edit<hand::App::Model>;
+        rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.env.real_time = true; m.tab().grew_ms = m.wall_ms + 60'000; }}});   // one came this instant
+        feed("\r\n");
+        const bool snapped = rt.model().tab().out_shift == 0.0f;
+        rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.tab().grew_ms = m.wall_ms - 1000; }}});   // the last a second ago
+        feed("\r\n");
+        const bool glided = rt.model().tab().out_shift > 0.0f;
+        rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.env.real_time = false; }}});
+        for (int i = 0; i < 40; ++i) rt.tick();
+        ok(snapped && glided && rt.model().tab().out_shift == 0.0f,
+           "a stream of lines snaps (none slides in right behind another), and the first line after a rest glides");
+    }
     {
         // ── a multiplexer (zero, tmux) or a TUI keeps a bar below a scroll
         // region: a line feed scrolls the region only, so nothing may glide
@@ -258,6 +271,23 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
     for (int i = 0; i < 200; ++i) many += "\x1b]133;A\a$ \x1b]133;B\aecho " + std::to_string(i) + "\r\n\x1b]133;C\a" + std::to_string(i) + "\r\n\x1b]133;D;0\a";
     feed(many);
     ok(rt.node_rect(dsl::node_id("minimap")).has_value(), "the minimap is on screen");
+    {   // output streaming: the map is not rebuilt for every line of it (in a window: by the real clock, so the times are set here)
+        using E = mayag::Edit<hand::App::Model>;
+        rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.env.real_time = true; m.tab().map_ms = -1; }}});   // no map drawn of late
+        feed("a line the map shows\r\n");
+        const bool own = !rt.model().tab().map_held;
+        const auto v0 = rt.model().tab().term->minimap_version();
+        rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.tab().map_ms = m.wall_ms + 60'000; }}});   // ...and one drawn this instant (and no stall of the run makes it old)
+        feed("and one right behind it, a good deal longer than the first\r\n");
+        const bool held = rt.model().tab().map_held && rt.model().tab().term->minimap_version() == v0;
+        rt.send(hand::App::Msg{hand::App::MapDue{}});   // the output stopped: what the timer sends
+        rt.tick();
+        const bool caught_up = !rt.model().tab().map_held && rt.model().tab().term->minimap_version() != v0;
+        rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.env.real_time = false; }}});
+        ok(own && held && caught_up,
+           ("output streaming: the minimap is drawn as it was a moment before, and as it is once the output stops (" +
+            std::string{own ? "own" : "no own"} + ", " + (held ? "held" : "not held") + ", " + (caught_up ? "caught up" : "not caught up") + ")").c_str());
+    }
     rt.window().drive_frames(true);
     const auto settle = [&] { for (int i = 0; i < 60; ++i) rt.tick(); };
     rt.press_key(K::z, Mods{.shift = true, .ctrl = true});

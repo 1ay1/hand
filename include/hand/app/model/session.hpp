@@ -164,6 +164,14 @@ struct Session {
     std::uint64_t           trail_cmd = 0;        ///< the newest command it last saw finish (a prompt jump)
     std::uint64_t           trail_shape = 0;      ///< cols, rows it last saw (a resize: no trail)
     double                  active_at = -10.0;    ///< last keystroke / output
+    std::int64_t            out_ms = -1;          ///< wall ms of its last output (is it streaming?)
+    std::int64_t            grew_ms = -1;         ///< wall ms a line last scrolled in at the live screen (a stream snaps, a lone line glides)
+    /// The minimap while output streams (detail::pace_minimap): the wall ms it
+    /// was last brought up to date, and whether the view shows it as it was
+    /// then. Thousands of bars are not rebuilt for every line of a build log:
+    /// the map follows a tenth of a second behind, and is exact once it stops.
+    std::int64_t            map_ms = -1;
+    bool                    map_held = false;
     float                   out_shift = 0.0f;     ///< a new line at the live prompt: rows still to glide up
     float                   cur_x = 0.0f, cur_y = 0.0f;   ///< the smooth cursor, in cells
     bool                    cur_known = false;

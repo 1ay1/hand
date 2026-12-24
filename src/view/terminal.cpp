@@ -469,9 +469,13 @@ void minimap(std::vector<Node>& layers, const Ctx& c, const Model& m, const Term
     sb.shade = std::clamp(m.cfg.minimap_shade, 0.0f, 0.8f);
     sb.opacity = std::clamp(m.cfg.minimap_opacity, 0.3f, 1.0f);
     const float used = std::min(hgt, scrollback_scale(sb, hgt) * static_cast<float>(std::max(info.total, 1)));
-    sb.buckets = scrollback_buckets(info.total, used, 2.0f);
-    sb.runs = se.term->minimap(sb.buckets);
-    sb.runs_version = se.term->minimap_version();
+    // (held: as it was when output last brought it up to date -- detail::pace_minimap)
+    const Term::Map map = se.term->minimap_shown(scrollback_buckets(info.total, used, 2.0f), se.map_held);
+    sb.buckets = map.buckets;
+    sb.runs = map.runs;
+    sb.runs_version = map.version;
+    sb.lit_first = map.first;
+    sb.lit_total = map.total;
     // the handlers need the scale alone, not a copy (two each) of every run of the map a frame
     const ScrollbackInfo scale{.total = sb.total, .first = sb.first, .visible = sb.visible};
     layers.push_back((node(scrollback_dock(c, "minimap", sb, m.size))

@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -253,6 +254,14 @@ class Term {
     [[nodiscard]] std::vector<mayag::dsl::ScrollbackRun> minimap_afresh(int buckets) const;
     /// Identifies what the last minimap() returned (changes with it).
     [[nodiscard]] std::uint64_t minimap_version() const noexcept { return ((mm_version_ << 1) | 1u) ^ (id_ << 1); }
+    /// The minimap as a window shows it: minimap(buckets) -- or, `held`, what
+    /// the last minimap() returned, whatever the screen holds since (nothing
+    /// is read: the app holds it while output streams, and says when it is
+    /// due again). `buckets` is what those runs were binned into; `first`
+    /// and `total` are scroll_info()'s as the last call not held saw them
+    /// (the rows a map lights as in view).
+    struct Map { std::span<const mayag::dsl::ScrollbackRun> runs; int buckets = 0; std::uint64_t version = 0; int first = 0, total = 0; };
+    [[nodiscard]] Map minimap_shown(int buckets, bool held) const;
 
     // ── cursor (viewport cell; visible = false when off screen / hidden) ──
     struct Cursor { int col = 0, row = 0; bool visible = false; };
@@ -332,6 +341,8 @@ class Term {
     bool                  pty_repaints_ = false;
     mutable std::vector<mayag::dsl::ScrollbackRun> mm_;
     mutable std::uint64_t mm_key_ = 0;
+    mutable int           mm_buckets_ = 0;   ///< what mm_ was binned into (0: nothing yet)
+    mutable int           mm_first_ = 0, mm_total_ = 0;   ///< see Map
     mutable bool          blinks_ = false;   ///< see blinks()
     std::uint64_t         epoch_ = 1;
     std::uint64_t         content_epoch_ = 1;   ///< output / resize / palette only (not scrolling)

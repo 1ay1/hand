@@ -415,6 +415,7 @@ App::Cmd App::update(Model& m, Output o) {
         Cmd due, notes;
         if (const auto i = m.tab_of(o.sid)) {
             Session& bg = *m.session(o.sid);
+            bg.map_held = false;   // nobody sees its minimap: in front again, it is drawn as it then is
             if (bg.link.launched && !o.bytes.empty()) bg.link.answered = true;   // the server spoke: connected
             const std::uint64_t opened = bg.term->frames_opened();
             notes = feed_background(m, *i, bg, o.bytes);
@@ -466,10 +467,17 @@ App::Cmd App::update(Model& m, Output o) {
                 m.tab().scroll_applied = 0;
                 // Enter at a prompt: the screen glides up a line instead of jumping.
                 // Only a lone line from rest -- a stream of output snaps, so it never lags.
+                // (From rest: no line came just before it -- a key's echo is none. A
+                // glide still running said as much, but the line after a snapped one
+                // found none running and glided: a build log at a line a frame slid
+                // and snapped by turns, and every other frame drew the whole screen
+                // anew for it.)
                 // Only when the WHOLE screen scrolls: under a region (zero's or
                 // tmux's bar below it, a TUI's status line) the rows outside it
                 // stay put, and a glide would slide them up and snap them back.
-                if (m.cfg.motion && m.cfg.smooth_scroll && grew == 1 && m.tab().out_shift < 0.05f && !m.tab().term->alt_screen() &&
+                const bool from_rest = !m.env.real_time || m.tab().grew_ms < 0 || m.wall_ms - m.tab().grew_ms >= 120;
+                if (grew > 0) m.tab().grew_ms = m.wall_ms;
+                if (m.cfg.motion && m.cfg.smooth_scroll && grew == 1 && from_rest && m.tab().out_shift < 0.05f && !m.tab().term->alt_screen() &&
                     m.tab().term->scrolls_whole_screen())
                     m.tab().out_shift = 1.0f;
                 else if (grew > 0)
@@ -488,6 +496,8 @@ App::Cmd App::update(Model& m, Output o) {
     if (blink_woke) wake_blink(m);
     if (m.cursor_on && m.cfg.blink_style != BlinkStyle::fade) m.tab().cur_a = 1.0f;
     m.tab().active_at = m.time;
+    m.tab().out_ms = m.wall_ms;
+    pace_minimap(m, m.tab());
     std::vector<Cmd> cmds;
     if (first_word && m.cfg.ssh_multiplex) cmds.push_back(update(m, TabLinkProbe{}));   // connected: its round trip, on the tab, now
     if (fx.title_set) {
@@ -1157,6 +1167,13 @@ App::Cmd App::update(Model& m, ToastExpired e) {
 
 App::Cmd App::update(Model& m, HudExpired e) {
     if (e.serial == m.hud_serial) m.hud_up = false;   // a later resize keeps it up
+    return {};
+}
+
+App::Cmd App::update(Model& m, MapDue) {
+    // the output it was held behind has stopped: this frame draws the map as it is
+    m.each_session([&](Session& se) { se.map_held = false; });
+    m.tab().map_ms = m.wall_ms;
     return {};
 }
 

@@ -6,7 +6,7 @@
 //        │               UndoClose ClosedDue PutAway BringBack AwayBack
 //        ├─ PaneMsg      SplitPane ClosePane FocusPane FocusDir ResizePane ZoomPane Divider*
 //        │               JoinTab MovePane SendPane BringTab BreakPane SwapPane RotatePanes EqualizePanes FlipSplit
-//        ├─ ClockMsg     Blink TextBlink PictureFrame Tick Clock ToastExpired HudExpired
+//        ├─ ClockMsg     Blink TextBlink PictureFrame Tick Clock ToastExpired HudExpired MapDue
 //        ├─ TextMsg      Copy PasteReq Pasted CopyOutput CopyKey OpenUrl HintPick Dropped
 //        ├─ SearchMsg    SearchToggle SearchStep SearchKey SearchText
 //        ├─ ScrollMsg    ScrollBy ScrollLive ScrollTop ScrollToPrompt ScrollToLine JumpPrompt ClearScrollback
@@ -166,7 +166,10 @@ struct Clock {};                                                   ///< 1 Hz: li
 struct ToastExpired { std::uint64_t serial = 0; };
 /// The size HUD numbered `serial` has been up its time.
 struct HudExpired { std::uint64_t serial = 0; };
-using ClockMsg = std::variant<Blink, TextBlink, PictureFrame, Tick, Clock, ToastExpired, HudExpired>;
+/// A minimap held behind streaming output (detail::pace_minimap) is due: the
+/// output stopped, and nothing else would draw the map as it now is.
+struct MapDue {};
+using ClockMsg = std::variant<Blink, TextBlink, PictureFrame, Tick, Clock, ToastExpired, HudExpired, MapDue>;
 
 // ── text in and out ────────────────────────────────────────────────────────
 /// How a hint is used: copied / opened, or typed at the prompt.

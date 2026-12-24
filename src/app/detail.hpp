@@ -140,6 +140,9 @@ bool is_shell(const std::string& p);
 /// What a tab is busy with ("" = just a prompt), and for how long.
 std::string busy_of(const Model& m, const Session& se, std::string* elapsed);
 bool minimap_on(const Model& m);
+/// `se` took output: does the frame that shows it bring the minimap up to
+/// date, or draw it as it was (Session::map_held)?
+void pace_minimap(Model& m, Session& se);
 /// The width the minimap (scrollbar) owns at the right edge right now (0 = none).
 float minimap_w(const Model& m);
 /// No strip and no system title bar: the window's buttons float in the

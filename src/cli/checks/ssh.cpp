@@ -753,6 +753,7 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             rt.press_key(K::down);
             rt.press_key(K::up);
             const bool moved_off = !row(912).armed;
+            rt.send(A::Msg{A::TabsNav{.to = idx(912)}});   // (were it listed last, down stayed on it and up then left it: the del below must be its own)
             rt.press_key(K::del);
             rt.press_key(K::del);
             rt.tick();

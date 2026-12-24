@@ -143,6 +143,19 @@ std::string busy_of(const Model& m, const Session& se, std::string* elapsed) {
 
 bool minimap_on(const Model& m) { return m.cfg.minimap && m.tab().term && !m.tab().term->alt_screen(); }
 
+void pace_minimap(Model& m, Session& se) {
+    // A map of a long history is thousands of bars, and every line of output
+    // moves them all: rebuilt for each, it was a quarter of a scrolling
+    // frame and a seventh of a typed character's. So output brings it up to
+    // date at most every kMapEvery ms, and what arrives between is drawn
+    // with the map as it was; MapDue (App::subscribe) draws it once the
+    // output has stopped. A lone key's echo still carries its own.
+    constexpr std::int64_t kMapEvery = 100;
+    const bool due = se.map_ms < 0 || m.wall_ms - se.map_ms >= kMapEvery;
+    se.map_held = !due && m.env.real_time && &se == &m.tab() && minimap_on(m);
+    if (due) se.map_ms = m.wall_ms;
+}
+
 float minimap_w(const Model& m) { return minimap_on(m) ? std::max(m.minimap.width, mm_rest(m.cfg)) : 0.0f; }
 
 bool corner_buttons(const Model& m) { return !m.cfg.decorations && m.strip.t <= 0.0f; }
