@@ -237,6 +237,18 @@ struct Term::Impl {
     std::uint64_t mm_grow_key = 0;     ///< history's shape at the last full bin, but for its size
     std::int64_t mm_full_total = 0;    ///< total rows at the last full bin
     std::uint64_t mm_full_pushed = 0;  ///< toe's pushed_rows() then
+    // A history line's coloured runs, by the line's ordinal (how many lines
+    // were pushed before it: toe's pushed_rows() names it for as long as
+    // history_rewrites() holds still). A full bin while history grows takes
+    // its lines from here: without it every bucket's three lines were read
+    // again, cell by cell, each time the history grew by a bucket's worth --
+    // a stream in a tab not yet 10k lines old spent a third of each frame so.
+    struct MmLine { std::int32_t n = -1; std::uint32_t first = 0, count = 0; };   ///< n: its cells that show; -1: not read yet
+    struct MmRun { float x0, x1; std::uint32_t rgb; };
+    std::vector<MmLine> mm_lines;      ///< from ordinal mm_line_base on
+    std::vector<MmRun> mm_line_runs;
+    std::uint64_t mm_line_base = 0;
+    std::uint64_t mm_line_key = 0;     ///< what the runs depend on but the cells: palette, width, rewrites
     Impl(int cols, int rows, const Palette& pal, int scrollback, std::uint64_t entropy)
         : m(toe::term::Config{.default_fg = rgb_of(pal.fg), .default_bg = rgb_of(pal.bg), .word_separators = {},
                               .scrollback_lines = scrollback,
@@ -909,6 +921,47 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
     // keystroke re-reads the row it is on, not the whole screen.
     const auto mix = [](std::uint64_t z) { z = (z ^ (z >> 31)) * 0x7FB5D329728EA185ull; return z ^ (z >> 27); };
     const std::uint64_t seed = mix(mix(mix(mix(palette_epoch_) + s.palette_epoch()) + p_->gen) + static_cast<std::uint64_t>(s.size().cols));
+    {
+        const std::uint64_t line_key = mix(seed + s.history_rewrites() * 0xD6E8FEB86659FD93ull) | 1u;
+        const std::uint64_t oldest = s.pushed_rows() - std::min<std::uint64_t>(s.pushed_rows(), static_cast<std::uint64_t>(hist));
+        // other lines now, or the ones kept have mostly slid off the top. A full
+        // history only slides (its bins shift, above) and has no use for them.
+        if (line_key != p_->mm_line_key || oldest < p_->mm_line_base || oldest - p_->mm_line_base > 4 * static_cast<std::uint64_t>(hist) + 4096 ||
+            p_->mm_line_runs.size() > (1u << 18) || slid) {
+            if (slid) { std::vector<Impl::MmLine>{}.swap(p_->mm_lines); std::vector<Impl::MmRun>{}.swap(p_->mm_line_runs); }
+            p_->mm_lines.clear();
+            p_->mm_line_runs.clear();
+            p_->mm_line_base = oldest;
+            p_->mm_line_key = line_key;
+        }
+    }
+    // History line `l`, read once: its runs and how many of its cells show.
+    const auto line_of = [&](std::int64_t l) -> const Impl::MmLine& {
+        const std::size_t k = static_cast<std::size_t>(s.pushed_rows() - static_cast<std::uint64_t>(hist - l) - p_->mm_line_base);
+        if (k >= p_->mm_lines.size()) p_->mm_lines.resize(k + 1);
+        if (p_->mm_lines[k].n < 0) {
+            const auto row = s.abs_row_cells(l);
+            Impl::MmLine made{0, static_cast<std::uint32_t>(p_->mm_line_runs.size()), 0};
+            int start = -1;
+            std::uint32_t col = 0;
+            const auto flush = [&](int end) {
+                if (start >= 0) p_->mm_line_runs.push_back({static_cast<float>(start) / cols, static_cast<float>(end) / cols, col});
+                start = -1;
+            };
+            for (int c = 0; c < static_cast<int>(row.size()); ++c) {
+                const auto& cell = row[static_cast<std::size_t>(c)];
+                if (cell.spacer() || cell.cp == U' ' || cell.cp == 0) { flush(c); continue; }
+                ++made.n;
+                const std::uint32_t fg = cell.pen.fg.is<toe::term::DefaultColor>() ? def : u32(pal.resolve(cell.pen.fg, true));
+                if (start >= 0 && fg != col) flush(c);
+                if (start < 0) { start = c; col = fg; }
+            }
+            flush(static_cast<int>(row.size()));
+            made.count = static_cast<std::uint32_t>(p_->mm_line_runs.size()) - made.first;
+            p_->mm_lines[k] = made;
+        }
+        return p_->mm_lines[k];
+    };
     const auto name_of = [&](std::int64_t l0, std::int64_t l1) -> std::uint64_t {   // 0: a history row, or no token to go by
         if (l0 < hist || s.scroll_offset() != 0) return 0;
         std::uint64_t z = seed;
@@ -945,6 +998,18 @@ const std::vector<dsl::ScrollbackRun>& Term::minimap(int buckets) const {
                 mm_bins_.push_back({name, static_cast<std::uint32_t>(runs0 - mm_hist_runs_), was->count});
                 continue;
             }
+        }
+        if (!slid && l1 <= hist && s.pushed_rows() >= static_cast<std::uint64_t>(hist)) {   // history all through: lines read before are not read again
+            Impl::MmLine best_line = line_of(l0);
+            for (std::int64_t l = l0 + 1; l < l1; ++l)
+                if (const Impl::MmLine at = line_of(l); at.n > best_line.n) best_line = at;
+            for (std::uint32_t r = 0; r < best_line.count; ++r) {
+                const Impl::MmRun& run = p_->mm_line_runs[best_line.first + r];
+                mm_.push_back({b, run.x0, run.x1, run.rgb});
+            }
+            if (b >= mm_live_bucket_)
+                mm_bins_.push_back({name, static_cast<std::uint32_t>(runs0 - mm_hist_runs_), static_cast<std::uint32_t>(mm_.size() - runs0)});
+            continue;
         }
         std::span<const toe::term::Cell> best;
         int best_n = -1;
@@ -990,6 +1055,7 @@ std::vector<dsl::ScrollbackRun> Term::minimap_afresh(int buckets) const {
     mm_key_ = mm_hist_key_ = mm_shape_key_ = 0;
     mm_hist_runs_ = 0; mm_live_bucket_ = 0;
     p_->mm_grow_key = 0; p_->mm_full_total = 0;
+    p_->mm_line_key = 0;
     return minimap(buckets);
 }
 
@@ -1142,8 +1208,13 @@ dsl::TermGrid Term::snapshot(bool above, dsl::TermGrid* reuse) const {
     const bool searching = s.searching(), selecting = s.has_selection();
     if (reuse != nullptr && reuse->cols != g.cols) reuse = nullptr;
     // Where a row of this grid was in `reuse`: as far off as the last one
-    // found (rows scroll together), else in its own place.
+    // found (rows scroll together), else in its own place, else wherever its
+    // token is: several lines of output between two frames, or one while the
+    // row above was being peeked at, moved every row by more than one, and a
+    // grid of rows it already had was built again from the cells.
     int moved = 0;
+    std::vector<std::pair<std::uint64_t, int>> by_version;
+    bool indexed = false;
     const auto take = [&](int r, std::uint64_t version) -> dsl::TermRowView* {
         if (reuse == nullptr || version == 0) return nullptr;
         const int n = static_cast<int>(reuse->lines.size());
@@ -1153,6 +1224,18 @@ dsl::TermGrid Term::snapshot(bool above, dsl::TermGrid* reuse) const {
         };
         for (const int k : {r + moved, r, r + 1, r - 1})
             if (is(k)) { moved = k - r; return &reuse->lines[static_cast<std::size_t>(k)]; }
+        if (!indexed) {
+            indexed = true;
+            by_version.reserve(static_cast<std::size_t>(n));
+            for (int k = 0; k < n; ++k)
+                if (const std::uint64_t v = reuse->lines[static_cast<std::size_t>(k)].version; v != 0) by_version.emplace_back(v, k);
+            std::ranges::sort(by_version);
+        }
+        const auto it = std::ranges::lower_bound(by_version, std::pair<std::uint64_t, int>{version, 0});
+        if (it != by_version.end() && it->first == version && is(it->second)) {
+            moved = it->second - r;
+            return &reuse->lines[static_cast<std::size_t>(it->second)];
+        }
         return nullptr;
     };
     const auto emit = [&](int vrow, int r) {

@@ -757,10 +757,12 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             rt.press_key(K::del);
             rt.tick();
             const bool ending = row(912).ending && !row(912).armed && has_text(rt, "ending\u2026") && row(912).endable();
+            const int ending_why = (row(912).ending ? 1 : 0) | (row(912).armed ? 2 : 0) | (has_text(rt, "ending\u2026") ? 4 : 0) | (row(912).endable() ? 8 : 0) | (idx(912) >= 0 ? 16 : 0);
             ok(armed && held && lapsed && kept && moved_off && ending,
                "...del ends a tab without opening it, asked twice: once arms it (said on its row), esc, moving on or a moment's wait takes that back, again ends it");
             if (!(armed && held && lapsed && kept && moved_off && ending))
-                std::printf("    (armed %d, held %d, lapsed %d, kept %d, moved off %d, ending %d)\n", armed, held, lapsed, kept, moved_off, ending);
+                std::printf("    (armed %d, held %d, lapsed %d, kept %d, moved off %d, ending %d: its row %d of ending 1, armed 2, said 4, endable 8, listed 16; %zu asked to end, clock %.3f)\n", armed, held, lapsed, kept, moved_off, ending,
+                            ending_why, rt.model().ssh.tabs_page.ending.size(), hand::detail::link_clock(rt.model()));
             // its keeper lists it no more: the row goes, the keys stay where they were
             const std::vector<R> first{R{.id = 901, .title = "build", .cwd = "/src", .shown = true}, R{.id = 902, .program = "htop"}, R{.id = 903, .program = "nvim", .shown = true},
                                        R{.id = 911, .title = "train", .place = "dev"}, R{.id = 912, .title = "logs", .place = "dev"}};

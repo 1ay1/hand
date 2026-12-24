@@ -139,6 +139,41 @@ tools/bench/mac.py old/hand build-rel/hand
   |---|---|---|
   | one cell changing 60 times a second | 6.7 M | 3.1 M |
   | scrolling, 60 lines a second | 15.2 M | 7.5 M |
+- **A frame that changes one cell costs what one cell costs (Linux).** A
+  blinking cursor, a spinner or a typed key changes a cell or two, and the
+  frame around it was made again whole: every row's quads copied into the
+  frame's list (40,000 of them, 5 MB, in a wide window), the list compared
+  with the last one to see what to send the GPU, and each quad read once
+  more to put the passes in order. Now a row that did not change is found
+  lying where it was in the list's storage; two frames that replayed the
+  same row at the same place are known to be the same there without a look;
+  and a line of text or the minimap's strip of bars is placed as one thing,
+  not glyph by glyph. A screen that moved keeps the rows it had (by their
+  tokens, however far they moved: two lines of output between frames used
+  to build every row again), and the minimap reads a line of history once,
+  not each time the history grows. Instructions per frame, every thread, a
+  3408×1366 window (423×83 cells) of coloured text, glass look
+  (`tools/bench/frames.py`, medians of 3, in a headless sway on the GPU):
+
+  | | before | now |
+  |---|---|---|
+  | the cursor fading | 21.1 M | 2.6 M |
+  | one cell changing 60 times a second | 23.4 M | 3.0 M |
+  | typing, a character a frame | 27.6 M | 10.0 M |
+  | scrolling, 60 lines a second | 43.0 M | 25.0 M |
+
+  In CPU time that is 6.7 → 1.6 ms a frame for the cursor and 6.4 → 3.4 for
+  a key, on a machine busy with other work. The pixels are the same: the
+  screen was photographed from both builds and compared.
+- **The compositor is told what changed (Linux).** The GPU draws the whole
+  frame, but the compositor keeps what it showed, and a frame that says
+  "only these boxes changed" (`VK_KHR_incremental_present`) lets it repaint
+  those and not the window, its shadow and the blur behind a see-through
+  one. A typed key now damages its cell and the minimap's strip, a spinner
+  an 11×17 px box; scrolling still damages all of it, as it must. The boxes
+  come from the two frames' lists, and a test draws 400 random pairs of
+  frames with the reference rasteriser to check that no pixel outside them
+  differs. (`MAYAG_GPU_DAMAGE=0` damages the whole window, as before.)
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme
