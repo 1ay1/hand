@@ -777,7 +777,9 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
 - **Against a real machine:** `HAND_LIVE_SSH=<host> HAND_ONLY_SUITE=24
   hand --headless --last-resort` (key login; hand on its PATH or in
   `~/.local/bin`). It runs with HOME at a scratch folder, so it never
-  touches the shared ssh connections a running hand holds.
+  touches the shared ssh connections a running hand holds, and against a
+  keeper of its own on that machine (`HAND_KEEP_THERE=<address>`, read by
+  the ssh recipe), so the tabs that run there are never taken or ended.
 
 Not yet: in-band discovery, channels, Windows (needs a socket pair
 stand-in and CreateProcess for the command). The window side -- the card

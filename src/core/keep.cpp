@@ -2415,7 +2415,7 @@ std::optional<Status> status(const std::string& address, int timeout_ms) {
             } else if (const auto* p = std::get_if<ext::Places>(&*m); p && st && !placed) {
                 for (const ext::PlaceInfo& i : p->list)
                     st->places.push_back(Status::Place{.name = i.name, .detail = i.detail, .who = i.who,
-                                                       .state = static_cast<std::uint8_t>(i.state), .tabs = i.tabs});
+                                                       .state = static_cast<std::uint8_t>(i.state), .tabs = i.tabs, .same = i.same});
                 placed = true;
             }
         }
@@ -2483,18 +2483,32 @@ int print_status(const std::string& address) {
     if (s->since != 0) std::printf(" · generation %llu · up %s", static_cast<unsigned long long>(s->generation), age(s->since).c_str());
     std::printf("%s\n", s->can_upgrade ? "" : " · predates in-place upgrades");
     if (!s->refused.empty()) std::printf("        last upgrade refused: %s\n", s->refused.c_str());
-    std::printf("tabs    %zu\n", s->tabs.size());
-    static constexpr const char* kState[] = {"free", "shown", "ended"};
-    for (const Status::Tab& t : s->tabs)
+    // one machine reached under two names: its tabs are listed once, under the first
+    const auto twin = [&](const std::string& place) {
+        const auto p = std::ranges::find_if(s->places, [&](const Status::Place& x) { return x.name == place; });
+        return !place.empty() && p != s->places.end() && !p->same.empty();
+    };
+    std::printf("tabs    %zu\n", static_cast<std::size_t>(std::ranges::count_if(s->tabs, [&](const Status::Tab& t) { return !twin(t.place); })));
+    static constexpr const char* kState[] = {"free", "shown", "ended", "restored"};
+    for (const Status::Tab& t : s->tabs) {
+        if (twin(t.place)) continue;
         std::printf("  %4llu  %-12s %3u×%-3u  %-5s  %s%s%s%s%s\n", static_cast<unsigned long long>(t.id), t.program.empty() ? "-" : t.program.c_str(),
-                    t.cols, t.rows, t.state < 3 ? kState[t.state] : "?", t.place.empty() ? "" : t.place.c_str(), t.place.empty() ? "" : ": ",
+                    t.cols, t.rows, t.state < 4 ? kState[t.state] : "?", t.place.empty() ? "" : t.place.c_str(), t.place.empty() ? "" : ": ",
                     t.cwd.c_str(), t.title.empty() ? "" : "  \u00B7 ", t.title.c_str());
+    }
     if (!s->places.empty()) {
         static constexpr const char* kPlace[] = {"connecting", "up", "retrying", "failed"};
         std::printf("places  %zu\n", s->places.size());
-        for (const Status::Place& p : s->places)
-            std::printf("  %-12s %-10s %u tabs  %s%s%s\n", p.name.c_str(), p.state < 4 ? kPlace[p.state] : "?", p.tabs, p.who.c_str(),
+        int wide = 12;
+        for (const Status::Place& p : s->places) wide = std::max(wide, static_cast<int>(std::min<std::size_t>(p.name.size(), 40)));
+        for (const Status::Place& p : s->places) {
+            if (!p.same.empty()) {
+                std::printf("  %-*s %-10s the same machine as %s\n", wide, p.name.c_str(), p.state < 4 ? kPlace[p.state] : "?", p.same.c_str());
+                continue;
+            }
+            std::printf("  %-*s %-10s %u %s  %s%s%s\n", wide, p.name.c_str(), p.state < 4 ? kPlace[p.state] : "?", p.tabs, p.tabs == 1 ? "tab " : "tabs", p.who.c_str(),
                         p.detail.empty() || p.who.empty() ? "" : " · ", p.detail.c_str());
+        }
     }
     return 0;
 }

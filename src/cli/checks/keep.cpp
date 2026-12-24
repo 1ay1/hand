@@ -64,8 +64,9 @@ void sweep_test_files() {
         if (!n.starts_with("keep-test-")) continue;
         std::size_t sock = n.find(".sock");
         if (sock != std::string::npos && std::string_view{n}.substr(0, sock).ends_with("-next")) sock -= 5;   // kept::beside's
-        const std::size_t dash = n.rfind('-', sock);
-        if (sock == std::string::npos || dash == std::string::npos) continue;
+        if (sock == std::string::npos || sock == 0) continue;
+        const std::size_t dash = n.rfind('-', sock - 1);
+        if (dash == std::string::npos) continue;
         const long pid = std::strtol(n.c_str() + dash + 1, nullptr, 10);
         if (pid <= 0 || plat::pid_alive(static_cast<int>(pid))) continue;
         if (n.ends_with(".sock"))

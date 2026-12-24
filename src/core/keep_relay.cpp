@@ -1615,9 +1615,16 @@ std::vector<std::string> ssh_recipe(const std::string& dest, const std::vector<s
     // a login shell for the user's PATH; hand is often in ~/.local/bin, which
     // not every profile adds (a real one did not), so it is added here too.
     // Not there at all: say so in words, not as "exec: hand: not found".
+    // HAND_KEEP_THERE=<address>: a keeper of that address there instead of
+    // the user's (the live checks: what runs there already is never theirs
+    // to take). Only a plain path: it goes inside the quotes below.
+    std::string there;
+    if (const char* a = std::getenv("HAND_KEEP_THERE"); a != nullptr && *a != '\0' &&
+        std::ranges::all_of(std::string_view{a}, [](unsigned char c) { return std::isalnum(c) != 0 || c == '/' || c == '.' || c == '_' || c == '-'; }))
+        there = std::string{" --address "} + a;
     argv.emplace_back("sh -lc 'PATH=\"$PATH:$HOME/.local/bin:$HOME/bin\"; "
                       "command -v hand >/dev/null || { echo \"hand is not installed there\" >&2; exit 127; }; "
-                      "exec hand keep --stdio'");
+                      "exec hand keep --stdio" + there + "'");
     return argv;
 }
 

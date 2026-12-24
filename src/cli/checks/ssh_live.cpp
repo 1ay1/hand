@@ -125,19 +125,18 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
     const Mods cs{.shift = true, .ctrl = true};
 
     // This suite connects to `dest` as a user would, and a connect takes the tabs its
-    // keeper holds ("tabs you left come with you") -- which the suite then closes. Tabs
-    // already there are somebody's work: it does not run, and says so.
-    {
-        const auto st = proc::run({"ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", dest,
-                                   "PATH=\"$PATH:$HOME/.local/bin:$HOME/bin\"; hand keep --status"}, {}, 20000);
-        const auto at = st.out.find("\ntabs ");
-        const int there = at == std::string::npos ? 0 : std::atoi(st.out.c_str() + at + 6);
-        if (there > 0) {
-            ok(false, "ssh live: not run: " + dest + "'s keeper already holds " + std::to_string(there) + (there == 1 ? " tab" : " tabs") +
-                          " (this suite would take and end them; close them there first)");
-            return;
-        }
+    // keeper holds ("tabs you left come with you") -- which the suite then closes. The
+    // tabs already there are somebody's work: every link this makes is to a keeper of
+    // its own there (HAND_KEEP_THERE, keep::ssh_recipe), which starts with none.
+    const std::string there_dir = "/tmp/hand-live-keep-" + std::to_string(self_pid()), there_addr = there_dir + "/keep.sock";
+    const auto there_sh = [&](const std::string& cmd) {
+        return proc::run({"ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", dest, "PATH=\"$PATH:$HOME/.local/bin:$HOME/bin\"; " + cmd}, {}, 20000);
+    };
+    if (const auto made = there_sh("mkdir -m 700 " + there_dir); made.code != 0) {
+        ok(false, "ssh live: not run: no folder could be made on " + dest + " (" + made.err + ")");
+        return;
     }
+    (void)::setenv("HAND_KEEP_THERE", there_addr.c_str(), 1);
 
     // HOME at a scratch folder: the shared ssh connections this makes (and
     // kills) are under it, never the ones the user's own hand window holds.
@@ -667,8 +666,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 if (rr.code == 0) {
                     Win o = hello(oaddr);
                     const Step owait = [&] { o.take_wait(5); };
-                    // ours: the only tab there (one of the user's own is never touched; the
-                    // far keeper says no folder to tell them apart by)
+                    // ours: the only tab in the suite's keeper there
                     const auto ours = [&] {
                         const auto there = o.tabs_at(dest);
                         return there.size() == 1 ? thp::TabId{there.front().id} : thp::TabId::none;
@@ -1060,6 +1058,10 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         ok(ended, "places: closing its tabs here ends them there");
     }
 
+    // its keeper there, and whatever a failed check left in it
+    (void)::unsetenv("HAND_KEEP_THERE");
+    (void)there_sh("p=$(hand keep --address " + there_addr + " --status 2>/dev/null | sed -n 's/^keeper  pid \\([0-9]*\\).*/\\1/p'); "
+                   "[ -n \"$p\" ] && kill \"$p\"; rm -rf " + there_dir);
     (void)::setenv("HOME", home0.c_str(), 1);
     std::error_code ec;
     fs::remove_all(scratch, ec);
