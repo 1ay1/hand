@@ -547,6 +547,48 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 auto retake = kept::attach(w->tab, 80, 24, kept::kNothing, want, &why);
                 if (retake) Pty{retake->pty}.end();
             }
+            // a window that changed size and went without another checkpoint (it died): what it read before the
+            // change was drawn for the old size, and the next window's screen is built that way -- not all of it
+            // replayed at the new one
+            const std::string draws = "stty -echo; echo ready; while read -r r w; do printf '\\033[%s;75H%s\\n' \"$r\" \"$w\"; done";
+            auto z = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "/bin/sh", .args = {"-c", draws}}, want, &why);
+            std::string read;
+            std::size_t cut = 0;
+            bool told = false;
+            if (z) {
+                Pty p{z->pty};
+                read = p.prelude();
+                (void)read_until(p, read, "ready");
+                p.write("1 one-x\n");
+                (void)read_until(p, read, "one-x\r\n");
+                cut = read.size();
+                p.resize(40, 24, 0, 0);
+                const auto by = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                while (!told && std::chrono::steady_clock::now() < by) {
+                    for (const kept::Row& r : kept::list(addr3)) told = told || (r.id == z->tab && r.cols == 40 && r.rows == 24);
+                    if (!told) mayag::pause_for(std::chrono::milliseconds(5));
+                }
+                p.write("5 two-y\n");
+                (void)read_until(p, read, "two-y\r\n");
+            }   // gone, no checkpoint
+            toe::term::Model truth{toe::term::Config{}, toe::Extent{80, 24}};
+            (void)toe::term::feed_output(truth, std::string_view{read}.substr(0, cut));
+            toe::term::resize(truth, toe::Extent{40, 24});
+            (void)toe::term::feed_output(truth, std::string_view{read}.substr(cut));
+            toe::term::Model got{toe::term::Config{}, toe::Extent{40, 24}};
+            bool sized = false;
+            if (auto next = z ? kept::attach(z->tab, 40, 24, kept::kNothing, want, &why) : std::nullopt) {
+                Pty p{next->pty};
+                sized = !next->pack.empty() && toe::term::unpack(got, next->pack) && got.screen.size() == toe::Extent{40, 24};
+                (void)toe::term::feed_output(got, p.prelude());
+                p.end();
+            }
+            const bool differs = thpw::text_of(read, 40, 24) != thpw::text_of(truth);   // (what it got before: every byte, at the new size)
+            ok(told && cut > 0 && differs && sized && thpw::text_of(got) == thpw::text_of(truth),
+               "keep: a window that changed size and went without a checkpoint: the next one's screen reads what came before the change at the old size");
+            if (!(told && cut > 0 && differs && sized && thpw::text_of(got) == thpw::text_of(truth)))
+                std::printf("    (told %d cut %zu differs %d sized %d)\n--- got\n%s--- want\n%s", told ? 1 : 0, cut, differs ? 1 : 0, sized ? 1 : 0, thpw::text_of(got).c_str(),
+                            thpw::text_of(truth).c_str());
         }
     }
 
@@ -676,7 +718,15 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                        std::ranges::any_of(r, [&](const kept::Row& k) { return k.id == id2 && !k.shown; });
             });
             ok(away && rt.model().tab_count() == open_now + 1, "keep: from the tabs page, ctrl+b puts a tab in the background: it runs on, the page lists it there");
-            if (!away) std::printf("    (second %d, paged %d, tabs %zu, rows %zu)\n", second, paged, rt.model().tab_count(), kept::list(addr4).size());
+            if (!away) {
+                const auto w2 = where(id2);
+                const auto r = kept::list(addr4);
+                const auto k2 = std::ranges::find_if(r, [&](const kept::Row& k) { return k.id == id2; });
+                const auto l = rt.model().ssh.listed.find(addr4);
+                std::printf("    (second %d, paged %d, tabs %zu, rows %zu; page in front %d, its row says %d, the keeper says shown %d, the page was told of %d tabs, away %zu)\n", second, paged,
+                            rt.model().tab_count(), r.size(), rt.model().tab().tabs_page ? 1 : 0, w2 ? static_cast<int>(*w2) : -1, k2 == r.end() ? -1 : k2->shown ? 1 : 0,
+                            l == rt.model().ssh.listed.end() ? -1 : static_cast<int>(l->second.size()), rt.model().away.size());
+            }
             // del, del on its row: ended at its keeper, never opened
             rt.send(A::Msg{A::TabsNav{.to = at(id2)}});
             rt.press_key(mayag::Key::del);

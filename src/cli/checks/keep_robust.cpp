@@ -267,7 +267,6 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)until(k, n, [&] { return n.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);
     }
 
-#if !MAYAG_OS_WINDOWS
     // ── what a tab printed is read at the size it was printed for ─────────────
     if (std::filesystem::exists("/bin/sh")) {
         const std::string addr = address("sz");
@@ -308,7 +307,6 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         a.send(thp::End{.tab = t});
         (void)until(k, a, [&] { return k.tabs() == 0; }, 5000);
     }
-#endif
 
     // ── hostile and broken peers cost only themselves ─────────────────────
     {

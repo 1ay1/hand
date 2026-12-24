@@ -144,6 +144,7 @@ struct Tab {
     /// Where its grid last changed: output before it was drawn for another
     /// size, and means what it says only to a screen of that size.
     std::uint64_t sized_at = 0;
+    std::uint16_t was_cols = 80, was_rows = 24;   ///< ...that size (the grid before `sized_at`)
     std::string program, title, cwd;
     // output: the shared ring holds [ring.first(), ring.end()); the keeper
     // vouches for [base, end) -- `base` moves only once what leaves is covered
@@ -534,6 +535,8 @@ struct Keeper::Impl final : Relay::Host {
             }
             t.base = st.base;
             t.sized_at = t.end();   // (not carried: nobody resumes from before this binary)
+            t.was_cols = t.cols;
+            t.was_rows = t.rows;
             if (st.handed != 0) t.handed = st.handed;
             t.at = st.at;
             t.pack = std::move(st.pack);
@@ -839,6 +842,8 @@ struct Keeper::Impl final : Relay::Host {
             cfg.scrollback_lines = 0;
             t.peek.emplace(std::move(cfg), toe::Extent{t.cols, t.rows});
             if (const std::string pk = t.model ? toe::term::pack(*t.model) : t.pack; !pk.empty()) (void)toe::term::unpack(*t.peek, pk);
+            // (a window's pack from before it changed size: made the tab's, or every look would start over)
+            if (const toe::Extent grid{t.cols, t.rows}; t.peek->screen.size() != grid) toe::term::resize(*t.peek, grid);
             t.peek_at = t.at;
         }
         while (t.peek_at < t.end()) {   // what printed since
@@ -1182,20 +1187,30 @@ struct Keeper::Impl final : Relay::Host {
     }
 
     /// Fold [t.at, upto) into the keeper's own model: the checkpoint moves
-    /// to `upto`. Only for output nobody else covered.
+    /// to `upto`. Only for output nobody else covered. Each byte is read at
+    /// the size it was drawn for: what printed before the grid last changed
+    /// at the size it had then (a window's pack is that size), and the screen
+    /// is made the tab's only once that is read.
     void cover(Tab& t, std::uint64_t upto) {
         if (upto <= t.at) return;
         try {
+            const toe::Extent now{t.cols, t.rows};
             if (!t.model) {
-                t.model.emplace(toe::term::Config{}, toe::Extent{t.cols, t.rows});
+                t.model.emplace(toe::term::Config{}, t.at < t.sized_at ? toe::Extent{t.was_cols, t.was_rows} : now);
                 if (!t.pack.empty()) (void)toe::term::unpack(*t.model, t.pack);
                 t.pack.clear();
             }
             // a window that read for long without a checkpoint may have lapped
             // `at`: the screen then continues from what is left (rarely exact,
             // and the program's next redraw makes it so)
-            const std::uint64_t from = std::max(t.at, t.ring.first());
-            if (from < upto) (void)toe::term::feed_output(*t.model, t.since(from, static_cast<std::size_t>(upto - from)));
+            std::uint64_t from = std::max(t.at, t.ring.first());
+            const auto read = [&](std::uint64_t to) {
+                if (from < to) (void)toe::term::feed_output(*t.model, t.since(from, static_cast<std::size_t>(to - from)));
+                from = std::max(from, to);
+            };
+            if (t.at < t.sized_at) read(std::min(t.sized_at, upto));
+            if (upto >= t.sized_at && t.model->screen.size() != now) toe::term::resize(*t.model, now);
+            read(upto);
         } catch (const std::exception& e) {
             // a model the keeper could not keep: start over from a blank
             // screen rather than lose the tab (its next redraw fixes it)
@@ -1209,7 +1224,9 @@ struct Keeper::Impl final : Relay::Host {
     /// The screen a link starts from, in a format it reads: a pack if it
     /// lists x-toe-pack-1, else `vt` -- which any terminal reads (THP §6).
     Snapshot snapshot_of(Tab& t, bool packs) {
-        if (t.at < t.held()) cover(t, t.held());   // the checkpoint must reach the ring
+        // the checkpoint must reach the ring -- and the grid's last change: what
+        // is sent after it is then all drawn for the size the tab has
+        if (const std::uint64_t need = std::max(t.held(), std::min(t.sized_at, t.end())); t.at < need) cover(t, need);
         Snapshot s{.tab = t.id, .at = t.at, .cols = t.cols, .rows = t.rows};
         if (packs) {
             s.format = std::string{kPack};
@@ -1556,8 +1573,8 @@ struct Keeper::Impl final : Relay::Host {
         std::uint64_t from = 0;
         if (a.have != kNothing && a.have >= t->held() && a.have <= t->end() && a.have >= t->sized_at) {
             from = a.have;
-        } else if (t->at == 0 && t->pack.empty() && !t->model && t->held() == 0) {
-            from = 0;   // nothing to rebuild: all of it is here
+        } else if (t->at == 0 && t->pack.empty() && !t->model && t->held() == 0 && t->sized_at == 0) {
+            from = 0;   // nothing to rebuild: all of it is here, drawn for this size
         } else {
             Snapshot s = snapshot_of(*t, packs);
             from = s.at;
@@ -1610,9 +1627,14 @@ struct Keeper::Impl final : Relay::Host {
         const bool grid = cols != t.cols || rows != t.rows;
         if (grid) {
             // what it printed until now was drawn for the old size: read as
-            // that, before the screen becomes the new one (a window that has
-            // it reads it itself, and its checkpoints say the same)
-            if (!t.handed && t.at < t.end()) cover(t, t.end());
+            // that, before the screen becomes the new one. A window that has
+            // it reads it itself and its checkpoints say the same -- until
+            // then the old size is kept, for whoever reads it if none comes
+            if (t.at < t.end() && (!t.handed || t.model)) cover(t, t.end());
+            if (t.end() > t.sized_at) {   // (nothing printed since the last change: still the size before that)
+                t.was_cols = t.cols;
+                t.was_rows = t.rows;
+            }
             t.sized_at = t.end();
         }
         t.cols = cols;

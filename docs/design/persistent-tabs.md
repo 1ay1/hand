@@ -803,7 +803,10 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   drawn for the size its tab had then; read by a screen of another size it
   is a scrambled screen (a box redrawn in place, a cursor addressed by
   row). So the stream never crosses a size change unread: the keeper reads
-  what a tab printed into its own screen before the tab's grid changes, an
+  what a tab printed into its own screen before the tab's grid changes (a
+  tab handed to a window is read by that window: the keeper remembers where
+  the grid changed and what it was, and if the window goes without another
+  checkpoint, reads what came before the change at the old size), an
   `attach.have` from before the last change is answered with a snapshot at
   the size asked (a keeper that does this lists `x-hand-sized`; an older
   one is asked for a snapshot whenever another window had the tab), a
