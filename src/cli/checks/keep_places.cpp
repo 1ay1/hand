@@ -987,8 +987,8 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)toe::term::feed_output(there, drawn);
         const auto say = [&](Peer& to) {
             std::vector<std::string> caps{"x-hand-gen=1", "instance=dev8"};
-            if (knows_sizes) caps.emplace_back(ext::kSizedCap);
-            (void)to.conn.send(thp::encode(thp::Hello{.who = "hand (dev8)", .caps = std::move(caps)}) +
+            // (an older hand: THP version 1. One that knows what size each byte was drawn for: version 2)
+            (void)to.conn.send(thp::encode(thp::Hello{.version = knows_sizes ? std::uint16_t{2} : std::uint16_t{1}, .who = "hand (dev8)", .caps = std::move(caps)}) +
                                thp::encode(thp::Tabs{.list = {thp::TabInfo{.id = 5, .title = "work", .cols = 120, .rows = 30}}}));
         };
         Keeper here{Options{.address = laddr, .ring = 64u << 10, .linger_ms = -1}};
@@ -1056,7 +1056,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         if (far != nullptr) say(*far);
         (void)until(step, {&w}, [] { return false; }, 100);
         const bool from = whole && taken_there() && typed("y") && attaches.back().have == 1000;
-        ok(from, "keep/places: ...one that knows the size each byte was drawn for (x-hand-sized) is asked from where we are, and decides");
+        ok(from, "keep/places: ...one that knows the size each byte was drawn for (THP version 2) is asked from where we are, and decides");
         if (!whole || !from) std::printf("    (%zu attaches, the last from %llu at %ux%u)\n", attaches.size(),
                                          attaches.empty() ? 0ull : static_cast<unsigned long long>(attaches.back().have),
                                          attaches.empty() ? 0u : attaches.back().cols, attaches.empty() ? 0u : attaches.back().rows);

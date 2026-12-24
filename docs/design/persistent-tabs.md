@@ -808,15 +808,23 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   the grid changed and what it was, and if the window goes without another
   checkpoint, reads what came before the change at the old size), an
   `attach.have` from before the last change is answered with a snapshot at
-  the size asked (a keeper that does this lists `x-hand-sized`; an older
-  one is asked for a snapshot whenever another window had the tab), a
+  the size asked (THP version 2 says so of every host; a keeper from
+  before it says so with `x-hand-sized`, and an older one still is asked
+  for a snapshot whenever another window had the tab), a
   `vt` snapshot made at another size is rewrapped by the relay before a
   window here reads it, a `size` said while an attach waits for a window
   to let go is the size the attach is granted at, and the relay says its
   window's size again once dev grants the tab.
 - **Flow.** dev's window is 4 MiB, acked every 1 MiB, and only for bytes
   the tab's socket has taken: a window that reads slowly slows dev's sends,
-  never the keeper. A peer that sends past its window is dropped.
+  never the keeper. A peer that sends past its window is dropped. A keeper
+  never sends past a link's window by so much as a byte, and skips ahead
+  with a snapshot only once the link has acked where its stream last
+  started (THP §7): a link that stops reading is owed one snapshot and one
+  window, not one after another for as long as the program prints.
+- **Held to the spec.** `ctest -R thp_conformance` runs toe's `thp-check`
+  against `hand keep --stdio` (a scratch keeper): THP's rules as a
+  terminal with no window sees them, byte for byte (THP §12.3).
 - **The link drops.** Tabs stay. Keys typed meanwhile are dropped. A link
   that was up retries with backoff (¼ s, then 1, 2, 4 … 30 s); one that never came up
   is `failed` until reached again (a wrong password must not loop). The

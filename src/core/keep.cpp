@@ -210,6 +210,11 @@ struct Shown {
     bool handed = false;       ///< it reads the pty itself: nothing to send
     bool packs = false;        ///< it reads x-toe-pack-1 snapshots (else `vt`)
     bool resync = false;       ///< it fell too far behind: a fresh snapshot, then on from there (§7)
+    /// Where its stream last started (the offset it resumed from, a snapshot's
+    /// `at`), until it acks that far: no skip ahead before then (§7) -- a link
+    /// that stops reading is owed one snapshot and one window, not one after
+    /// another for as long as the program prints.
+    std::uint64_t owed = kNothing;
 };
 
 struct Link {
@@ -1521,7 +1526,7 @@ struct Keeper::Impl final : Relay::Host {
     void on(Link& l, const Attach& a) {
         Tab* t = tab(a.tab);
         if (t == nullptr) {
-            l.send(Error{.tab = a.tab, .code = 1, .text = "no such tab"});
+            l.send(Error{.tab = a.tab, .code = code::no_tab, .text = "no such tab"});
             return;
         }
         // one window shows a tab at a time (§8: the newest takes the size).
@@ -1544,7 +1549,7 @@ struct Keeper::Impl final : Relay::Host {
                 waiting.push_back(Waiting{.link = l.id, .attach = a, .by = Clock::now() + kYieldWait});
                 return;
             }
-            l.send(Error{.tab = a.tab, .code = 3, .text = asked && !lets_go ? "the window that has it runs an older hand and cannot let go of it \u00B7 restart that window"
+            l.send(Error{.tab = a.tab, .code = code::busy, .text = asked && !lets_go ? "the window that has it runs an older hand and cannot let go of it \u00B7 restart that window"
                                                                             : "another window has it"});
             return;
         }
@@ -1552,12 +1557,12 @@ struct Keeper::Impl final : Relay::Host {
         // machine -- stops sending its keys into a tab it no longer shows)
         for (Link& other : links) {
             const auto gone = std::erase_if(other.shown, [&](const Shown& s) { return s.tab == a.tab; });
-            if (gone > 0 && other.id != l.id) other.send(Error{.tab = a.tab, .code = 5, .text = "taken by another window"});
+            if (gone > 0 && other.id != l.id) other.send(Error{.tab = a.tab, .code = code::taken, .text = "taken by another window"});
         }
         t->handed.reset();
         // §6.1: back from disk -- its program starts again, below its old screen
         if (t->restored && !revive(*t, a.cols, a.rows)) {
-            l.send(Error{.tab = a.tab, .code = 6, .text = "its program could not be started again"});
+            l.send(Error{.tab = a.tab, .code = code::no_revive, .text = "its program could not be started again"});
             return;
         }
         if (a.cols > 0 && a.rows > 0) resize(*t, a.cols, a.rows);
@@ -1584,7 +1589,7 @@ struct Keeper::Impl final : Relay::Host {
             l.shown.push_back(Shown{.tab = a.tab, .sent = t->end(), .acked = t->end(), .handed = true, .packs = packs});
             l.quiet = true;
         } else {
-            l.shown.push_back(Shown{.tab = a.tab, .sent = from, .acked = from, .packs = packs});
+            l.shown.push_back(Shown{.tab = a.tab, .sent = from, .acked = from, .packs = packs, .owed = from});
             if (t->mode >= 0) l.send(Mode{.tab = a.tab, .flags = static_cast<std::uint8_t>(t->mode)});   // §5.3
         }
         announce();
@@ -1672,7 +1677,10 @@ struct Keeper::Impl final : Relay::Host {
         if (Tab* t = tab(s.tab); t && s.cols > 0 && s.rows > 0) resize(*t, s.cols, s.rows, s.px_w, s.px_h);
     }
     void on(Link& l, const Ack& a) {
-        if (Shown* s = l.showing(a.tab)) s->acked = std::clamp(a.upto, s->acked, s->sent);
+        if (Shown* s = l.showing(a.tab)) {
+            if (s->owed != kNothing && a.upto >= s->owed) s->owed = kNothing;   // it has read what its stream started with
+            s->acked = std::clamp(a.upto, s->acked, s->sent);
+        }
     }
     void on(Link& l, const Checkpoint& c) {
         Tab* t = tab(c.tab);
@@ -1720,7 +1728,7 @@ struct Keeper::Impl final : Relay::Host {
         std::vector<std::string> argv = r.argv;
         if (argv.size() > 256) argv.clear();
         if (!relay->reach(r.name, std::move(argv), &why)) {
-            l.send(Error{.code = 4, .text = r.name + ": " + why});
+            l.send(Error{.code = code::place, .text = r.name + ": " + why});
             announce_places();
         }
     }
@@ -1893,16 +1901,18 @@ struct Keeper::Impl final : Relay::Host {
         for (Shown& s : l.shown) {
             Tab* t = tab(s.tab);
             if (t == nullptr || s.handed) continue;
-            // behind what the keeper still holds (or marked so): skip ahead (§7)
-            if ((s.resync || s.sent < t->held()) && l.conn.queued() < kQueued && !l.closed) {
+            // behind what the keeper still holds (or marked so): skip ahead (§7),
+            // once it has acked what its stream last started with
+            if ((s.resync || s.sent < t->held()) && s.owed == kNothing && l.conn.queued() < kQueued && !l.closed) {
                 Snapshot snap = snapshot_of(*t, s.packs);
                 s.sent = s.acked = snap.at;
                 s.resync = false;
+                s.owed = snap.at;
                 l.send(snap);
             }
             while (s.sent < t->end() && s.sent >= t->held() && s.sent - s.acked < l.window && l.conn.queued() < kQueued &&
                    !l.closed) {
-                const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(t->end() - s.sent, kChunk));
+                const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>({t->end() - s.sent, kChunk, l.window - (s.sent - s.acked)}));
                 std::string bytes = t->since(s.sent, n);
                 if (bytes.size() != n) break;   // lapped while copying: resync next turn
                 l.send(Out{.tab = s.tab, .data = {std::move(bytes)}});
@@ -1983,7 +1993,7 @@ struct Keeper::Impl final : Relay::Host {
                 if (l.id == w.link && !l.closed) {
                     if (free) on(l, w.attach);
                     else      // asked, and it kept the tab: said as that (nothing is taken from a window)
-                        l.send(Error{.tab = w.attach.tab, .code = 3, .text = "the window that has it did not let go \u00B7 it may be busy, or asleep"});
+                        l.send(Error{.tab = w.attach.tab, .code = code::busy, .text = "the window that has it did not let go \u00B7 it may be busy, or asleep"});
                 }
         }
     }
@@ -2644,7 +2654,7 @@ int reach(const std::string& address, const std::string& name, std::vector<std::
                     std::fputs("hand keep: this keeper predates places: it will be replaced once its tabs are closed\n", stderr);
                     return 1;
                 }
-            } else if (const auto* e = std::get_if<Error>(&*m); e && e->code == 4) {
+            } else if (const auto* e = std::get_if<Error>(&*m); e && e->code == code::place) {
                 std::fprintf(stderr, "hand keep: %s\n", e->text.c_str());
                 return 1;
             } else if (const auto* p = std::get_if<ext::Places>(&*m)) {

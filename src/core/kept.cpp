@@ -292,7 +292,7 @@ bool reach(const std::string& place, const std::vector<std::string>& argv, const
                 places = h->cap(ext::kCap).has_value();
                 if (!places)
                     return fail("this machine's keeper is from an older hand; a new one takes over once its tabs are closed");
-            } else if (const auto* e = std::get_if<thp::Error>(&*m); e && e->code == 4) {
+            } else if (const auto* e = std::get_if<thp::Error>(&*m); e && e->code == thp::code::place) {
                 err = e->text;
                 said = true;
             } else if (const auto* p = std::get_if<ext::Places>(&*m)) {

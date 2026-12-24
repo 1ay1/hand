@@ -674,7 +674,7 @@ struct Relay::Impl {
             p.pings = h.cap("ping").has_value();
             p.names = h.cap(ext::kTitleCap).has_value();
             p.peeks = h.cap(ext::kPeekCap).has_value();
-            p.sizes = h.cap(ext::kSizedCap).has_value();
+            p.sizes = h.version >= 2 || h.cap(ext::kSizedCap).has_value();
             if (const bool y = h.cap(ext::kYieldCap).has_value(); y != p.yields) {
                 p.yields = y;
                 note("place " + p.name + (y ? ": its tabs can be asked for now (" : ": its tabs cannot be asked for any more (") + p.who + ")");
@@ -708,7 +708,7 @@ struct Relay::Impl {
         p.yields = h.cap(ext::kYieldCap).has_value();
         p.names = h.cap(ext::kTitleCap).has_value();
         p.peeks = h.cap(ext::kPeekCap).has_value();
-        p.sizes = h.cap(ext::kSizedCap).has_value();
+        p.sizes = h.version >= 2 || h.cap(ext::kSizedCap).has_value();
         if (p.pings) ping(p);   // the round trip, at once
         if (!p.ever_up) note("place " + p.name + ": up (" + p.who + ")");
         else note("place " + p.name + ": back");
@@ -887,18 +887,18 @@ struct Relay::Impl {
         }
         RTab* t = p.remote(static_cast<std::uint64_t>(e.tab));
         if (t == nullptr) return;
-        if (e.code == 1) {   // no such tab: it is gone there
+        if (e.code == thp::code::no_tab) {   // no such tab: it is gone there
             t->ended = true;
             push(p, *t);
             host.relay_changed();
-        } else if (e.code == 5) {   // another window there took it (another machine): it shows there now
+        } else if (e.code == thp::code::taken) {   // another window there took it (another machine): it shows there now
             t->attached = false;
             t->mine = false;
             t->far_shown = true;
             t->lost = true;
             host.relay_changed();
             note("place " + p.name + ": tab " + std::to_string(t->remote) + " taken by another window there");
-        } else if (e.code == 3) {   // the window that has it did not let go: still there, not here
+        } else if (e.code == thp::code::busy) {   // the window that has it did not let go: still there, not here
             t->attached = false;
             t->mine = false;
             t->far_shown = true;

@@ -376,12 +376,26 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         keep::Keeper k{keep::Options{.address = addr, .ring = 16u << 10, .linger_ms = -1}};
         Win slow = connect(k, addr, {"window=65536"});
         const thp::TabId t = open(&k, slow, lines(20000), 1);
-        slow.send(thp::Attach{.tab = t, .cols = 80, .rows = 24, .have = 0, .formats = {"vt"}});   // and never an ack
+        slow.send(thp::Attach{.tab = t, .cols = 80, .rows = 24, .have = 0, .formats = {"vt"}});   // and no ack
+        // the program is never held back: it prints all of it, while the terminal is sent one window and no more
+        const std::size_t total = printed(20000).size();
+        const bool printed_all = until(k, slow, [&] {
+            const auto* ts = slow.last<thp::Tabs>();
+            return ts != nullptr && std::ranges::any_of(ts->list, [&](const thp::TabInfo& i) {
+                return i.id == static_cast<std::uint64_t>(t) && (i.at >= total || i.state == thp::TabInfo::State::ended);
+            });
+        }, 20000);
+        (void)until(k, slow, [] { return false; }, 200);
+        ok(printed_all && slow.snapshots == 0 && !slow.out.empty() && slow.out.size() <= 65536,
+           "keep/flow: a terminal that stops acking is sent its window and not a byte more, and no snapshot after snapshot; the program printed all 20000 lines meanwhile");
+        if (!printed_all || slow.snapshots != 0 || slow.out.size() > 65536) std::printf("    (printed all %d, %d snapshots, %zu bytes of out)\n", printed_all ? 1 : 0, slow.snapshots, slow.out.size());
+        // ...and its next ack brings the screen as it is now: one snapshot that skips what it missed (THP §7)
+        slow.send(thp::Ack{.tab = t, .upto = slow.out.size()});
         const bool all = until(k, slow, [&] {
             return slow.snapshot && (slow.snap.data.data + slow.after).find("line 20000") != std::string::npos;
         }, 20000);
         ok(all && slow.snapshots >= 1,
-           "keep/flow: a terminal that stops acking skips ahead with a fresh snapshot; the program printed all 20000 lines");
+           "keep/flow: ...its next ack brings a fresh snapshot that skips ahead to where the program is");
         if (all) {
             const toe::term::Model there = shown(slow.snap.data.data + slow.after, slow.snap.cols, slow.snap.rows);
             const toe::term::Model truth = shown(printed(20000), 80, 24);

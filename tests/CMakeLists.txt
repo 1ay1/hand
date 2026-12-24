@@ -124,6 +124,15 @@ add_test(NAME mayag_one_diag COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DI
          -P ${PROJECT_SOURCE_DIR}/external/mayag/tests/lint/one_diag.cmake)
 set_tests_properties(mayag_one_diag PROPERTIES LABELS "static")
 set_tests_properties(resize_drag PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+# THP (external/toe/docs/THP.md §12.3): toe's checker holds `hand keep` to the
+# spec as it would any host -- over its stdio entry point, a terminal with no
+# window: offsets, resume, the window, one terminal per tab, sizes.
+if(MAYAG_SYSTEM STREQUAL "freedesktop")
+    add_executable(thp-check ${PROJECT_SOURCE_DIR}/external/toe/tools/thp_check.cpp)
+    target_link_libraries(thp-check PRIVATE toe::toe)
+    add_test(NAME thp_conformance COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/thp_check.sh $<TARGET_FILE:thp-check> $<TARGET_FILE:hand>)
+    set_tests_properties(thp_conformance PROPERTIES TIMEOUT 240 ENVIRONMENT THP_CHECK_PATIENCE=4)
+endif()
 if(MAYAG_SYSTEM STREQUAL "windows")
     # The fallback rung: the system conhost, started by hand with --resizeQuirk.
     add_test(NAME resize_drag_conhost COMMAND hand --drag --last-resort)
