@@ -255,6 +255,7 @@ struct Config {
     std::string shell;          ///< [main] shell (from the file)
     std::string shell_cli;      ///< -e CMD: this run only, never saved
     std::string tabs_of;        ///< --tabs-of MACHINE: this window opens with every tab of that machine (this run only)
+    std::vector<std::string> tabs_pick;   ///< --tab ADDRESS#ID (each): this window opens with these tabs of the keepers at ADDRESS ("": this user's)
     std::vector<std::string> shell_args;   ///< argv for shell_cli, already split (hand's own fixtures): no runner, no quoting
     /// [main] url_launcher=: a program run with the link, or empty for the
     /// system's own opener (open on macOS, xdg-open, the Windows shell).

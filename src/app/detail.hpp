@@ -193,10 +193,12 @@ Session* closed_session(Model& m, SessionId sid);
 /// A keeper's tab into session `se` (its pty is taken over, as the program
 /// runs on): the last window's, a host's, one put away.
 void adopt_kept(Model& m, Session& se, const msg::KeptTab& t, Launch l);
-/// A window opened for one machine's tabs (`hand --tabs-of`, SshModel::gather):
-/// once its keeper has listed them they open here, in place of the tab the
-/// window started with. Called as the keepers' news comes.
-App::Cmd gather_tabs(Model& m);
+/// A window opened for one machine's tabs (`hand --tabs-of`, SshModel::gather)
+/// or for chosen ones (`hand --tab`, SshModel::gather_keys): once their keeper
+/// has listed them they open here, in place of the tab the window started
+/// with. Called as the keepers' news comes. `force`: the wait is over -- the
+/// chosen ones that are listed by now, the rest let be.
+App::Cmd gather_tabs(Model& m, bool force = false);
 /// The window's tabs and splits, as the keeper keeps them (layout_kept.cpp).
 std::string window_layout(const Model& m);
 /// Free keeper tabs back where `blob` had them -- split, named, in order --
@@ -246,6 +248,13 @@ struct TabRow {
     bool          found = false;    ///< listed for what is on its screen, not for its name
     bool          printing = false; ///< it printed in the last moments
     bool          head = false;     ///< the first row of its machine
+    bool          marked = false;   ///< marked on the page (TabsAct): what is done next is done to it too
+    bool          armed = false;    ///< del was pressed on it: again ends it
+    bool          ending = false;   ///< asked to end, and still listed
+    /// What the page knows it by (a machine to link has none: tab 0, no session).
+    [[nodiscard]] SshModel::TabsPage::Key key() const { return sid != kNoSession ? SshModel::TabsPage::Key{.sid = sid} : SshModel::TabsPage::Key{.address = address, .tab = tab}; }
+    /// Can it be ended from here: a pane of this window, or a tab a keeper in reach holds.
+    [[nodiscard]] bool endable() const { return where == Where::here ? sid != kNoSession : tab != 0 && where != Where::offline && where != Where::unlinked; }
     [[nodiscard]] std::string state(std::size_t tabs) const;   ///< "in this window · tab 2", "on laptop" ...
     [[nodiscard]] std::string verb() const;                    ///< what enter does: "go to", "bring here" ... ("": nothing)
 };

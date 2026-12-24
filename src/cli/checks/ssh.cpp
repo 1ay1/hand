@@ -706,6 +706,90 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             rt.send(A::Msg{A::TabsNav{.to = was}});
             rt.tick();
         }
+        {   // managed from the list: marks (tab, as fzf), an end asked twice, esc that takes back one thing at a time
+            using Act = A::TabsAct;
+            const auto rows_now = [&] { return hand::detail::tab_rows(rt.model()); };
+            const auto idx = [&](std::uint64_t id) {
+                const auto all = rows_now();
+                for (std::size_t i = 0; i < all.size(); ++i)
+                    if (all[i].tab == id && all[i].sid == hand::kNoSession) return static_cast<int>(i);
+                return -1;
+            };
+            const auto row = [&](std::uint64_t id) { return rows_now()[static_cast<std::size_t>(idx(id))]; };
+            const int was = rt.model().ssh.tabs_page.sel;
+            rt.send(A::Msg{A::TabsNav{.to = idx(902)}});
+            rt.press_key(K::tab);
+            rt.tick();
+            const bool one = row(902).marked && rt.model().ssh.tabs_page.sel == idx(902) + 1 && has_text(rt, "1 marked");
+            rt.press_key(K::tab);
+            rt.press_key(K::tab, Mods{.shift = true});
+            rt.tick();
+            const int after = rt.model().ssh.tabs_page.sel;
+            const std::size_t two = static_cast<std::size_t>(std::ranges::count_if(rows_now(), &hand::detail::TabRow::marked));
+            ok(one && two == 2 && after == idx(902) + 1 && has_text(rt, "2 marked") && has_text(rt, "open 2 here"),
+               "...tab marks a row and moves on, shift+tab unmarks on the way back; what the keys do next is said for all that are marked");
+            if (!(one && two == 2)) std::printf("    (one %d, marked %zu, sel %d)\n", one, two, after);
+            rt.press_key(K::a, Mods{.ctrl = true});
+            const std::size_t all_marked = static_cast<std::size_t>(std::ranges::count_if(rows_now(), &hand::detail::TabRow::marked));
+            const std::size_t all_tabs = static_cast<std::size_t>(std::ranges::count_if(rows_now(), [](const auto& r) { return r.where != W::unlinked; }));
+            rt.press_key(K::escape);
+            rt.tick();
+            ok(all_marked == all_tabs && all_tabs >= 6 && rt.model().ssh.tabs_page.marks.empty() && rt.model().tab().tabs_page,
+               "...ctrl+a marks every tab listed; esc unmarks, and the page stays");
+            // del: asked twice. Once arms it, said on the row; left alone it lapses; again ends it at its keeper
+            rt.send(A::Msg{A::TabsNav{.to = idx(912)}});
+            rt.press_key(K::del);
+            rt.tick();
+            const bool armed = row(912).armed && has_text(rt, "again ends it") && has_text(rt, "again: end it") && !row(912).ending;
+            rt.send(A::Msg{Act{.what = Act::Do::disarm, .serial = rt.model().ssh.tabs_page.armed_serial + 7}});   // (another arming's lapse: not this one's)
+            const bool held = row(912).armed;
+            rt.send(A::Msg{Act{.what = Act::Do::disarm, .serial = rt.model().ssh.tabs_page.armed_serial}});
+            const bool lapsed = !row(912).armed;
+            rt.press_key(K::del);
+            rt.press_key(K::escape);
+            rt.tick();
+            const bool kept = !row(912).armed && !row(912).ending && rt.model().tab().tabs_page;
+            rt.press_key(K::del);
+            rt.press_key(K::down);
+            rt.press_key(K::up);
+            const bool moved_off = !row(912).armed;
+            rt.press_key(K::del);
+            rt.press_key(K::del);
+            rt.tick();
+            const bool ending = row(912).ending && !row(912).armed && has_text(rt, "ending\u2026") && row(912).endable();
+            ok(armed && held && lapsed && kept && moved_off && ending,
+               "...del ends a tab without opening it, asked twice: once arms it (said on its row), esc, moving on or a moment's wait takes that back, again ends it");
+            if (!(armed && held && lapsed && kept && moved_off && ending))
+                std::printf("    (armed %d, held %d, lapsed %d, kept %d, moved off %d, ending %d)\n", armed, held, lapsed, kept, moved_off, ending);
+            // its keeper lists it no more: the row goes, the keys stay where they were
+            const std::vector<R> first{R{.id = 901, .title = "build", .cwd = "/src", .shown = true}, R{.id = 902, .program = "htop"}, R{.id = 903, .program = "nvim", .shown = true},
+                                       R{.id = 911, .title = "train", .place = "dev"}, R{.id = 912, .title = "logs", .place = "dev"}};
+            std::vector<R> less = first;
+            std::erase_if(less, [](const R& r) { return r.id == 912; });
+            const int at912 = idx(912);
+            rt.send(A::Msg{A::KeptNews{"", less}});
+            const bool gone = idx(912) < 0 && rt.model().ssh.tabs_page.sel == std::min(at912, static_cast<int>(rows_now().size()) - 1);
+            rt.send(A::Msg{A::KeptNews{"", first}});
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.ssh.tabs_page.ending.clear(); }}});
+            // what cannot be done says so, and does nothing: a tab already out of the window to the background, a machine to end
+            rt.send(A::Msg{A::TabsNav{.to = idx(902)}});
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});
+            rt.press_key(K::b, Mods{.ctrl = true});
+            const bool said = rt.model().toast.card && rt.model().toast.card->title == "already out of this window";
+            const auto act_of = [](const std::optional<A::Msg>& msg) -> std::optional<Act> {
+                const auto* group = msg ? std::get_if<hand::msg::SshMsg>(&*msg) : nullptr;
+                const auto* act = group != nullptr ? std::get_if<Act>(group) : nullptr;
+                return act != nullptr ? std::optional<Act>{*act} : std::nullopt;
+            };
+            const auto win = act_of(A::on(rt.model(), mayag::KeyEvent{K::enter, Mods{.alt = true}, false}));
+            const auto x = act_of(A::on(rt.model(), mayag::Clicked{.node = dsl::part_id("tabsx", static_cast<std::size_t>(idx(902)))}));
+            ok(gone && said && win && win->what == Act::Do::window && x && x->what == Act::Do::end && x->row == idx(902),
+               "...an ended tab's row goes and the keys stay on its line; ctrl+b on a tab already out of the window says so; alt+enter asks for a window of its own; a row's \u00D7 ends that row");
+            if (!(gone && said && win && x)) std::printf("    (gone %d, said %d, win %d, x %d)\n", gone, said, win.has_value(), x.has_value());
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); mm.ssh.tabs_page.marks.clear(); mm.ssh.tabs_page.armed.clear(); }}});
+            rt.send(A::Msg{A::TabsNav{.to = was}});
+            rt.tick();
+        }
         {   // a machine whose hand is from before tabs could be asked for: its tab in a window there is stuck, and its line offers this hand
             const auto dev_now = rt.model().ssh.places.at("dev").now;
             const auto book0 = rt.model().ssh.book;

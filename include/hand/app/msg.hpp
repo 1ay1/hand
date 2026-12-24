@@ -18,7 +18,7 @@
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
 //        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack TabWanted TabGone BringOpen LentNews TakeHome
-//        │               ToggleTabs TabsNav KeptNews TabLook TabGlance LinkPlace PlaceLinked
+//        │               ToggleTabs TabsNav TabsAct KeptNews TabLook TabGlance LinkPlace PlaceLinked
 //        │               InstallHand HandInstalled PlaceAsks QuestionAct   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
@@ -391,6 +391,23 @@ struct TabsNav {
     bool all = false;
     bool window = false;   ///< every tab of the row's machine (another one), in a window of their own
 };
+/// What is done to tabs from the tabs page, without opening them: to row `row`
+/// (a click on it), else to the marked rows, else to the selected one.
+///   mark    `mark` +1: marked, and the selection moves on (tab); -1: unmarked, and
+///           back (shift+tab); 0: the other way round (a click); 2: all of them, or
+///           none when all are; -2: none
+///   end     its program is ended wherever it runs -- asked twice: the first arms
+///           it (said on the row), the second within moments does it
+///   away    a pane of this window goes to the background, running on
+///   window  into a new window of their own (taken from the windows that show them)
+///   disarm  an armed end lapses (`serial`: the one it was armed with)
+struct TabsAct {
+    enum class Do : std::uint8_t { mark, end, away, window, disarm };
+    Do what = Do::mark;
+    int row = -1;
+    int mark = 0;
+    std::uint64_t serial = 0;
+};
 /// A machine this one has been to, linked again without opening a tab on it:
 /// its keeper is reached (ssh), and its tabs are listed on the tabs page.
 struct LinkPlace { std::string alias; };
@@ -435,7 +452,7 @@ struct QuestionAct {
 };
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
                             TabLinkProbe, PlaceNews, RetryPlace, TakeBack, TabWanted, TabGone, BringOpen, LentNews, TakeHome, InstallHand, HandInstalled, PlaceAsks, QuestionAct,
-                            ToggleTabs, TabsNav, KeptNews, TabLook, TabGlance, LinkPlace, PlaceLinked>;
+                            ToggleTabs, TabsNav, TabsAct, KeptNews, TabLook, TabGlance, LinkPlace, PlaceLinked>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

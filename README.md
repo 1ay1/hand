@@ -234,6 +234,19 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
   there), and its tabs are listed. A machine whose hand is too old to hand
   a tab over says so, with a button that puts this hand there.
   The other computer's page says the same of the same tabs, from its side.
+- **...and managed from it.** Nothing has to be opened to be dealt with.
+  `del` ends a tab where it runs -- on this computer, in another window,
+  on another machine -- asked twice: the first press says so on its row
+  (**del again ends it**), the second does it, and `esc`, moving on or
+  three seconds take it back. `ctrl+b` puts a tab of this window in the
+  background, running on. `alt+enter` gives a tab a window of its own (the
+  window that shows it lets go). `tab` marks a row and moves on, as in
+  fzf (`shift+tab` unmarks, `ctrl+a` marks all, a click on a row's dot or
+  `ctrl`+click does too), and then `enter`, `del`, `ctrl+b` and
+  `alt+enter` act on everything marked: three tabs from two machines into
+  one new window is `tab tab tab alt+enter`. With the pointer, each row
+  has a **×**. From a shell: `hand keep --end ID` (ids as `hand keep
+  --status` lists them), `hand --tab '#ID'`.
 - **Even a reboot.** The keeper keeps every tab on disk (owner-only, in
   `~/.local/state/hand/keep`; `HAND_KEEP_DISK=0` turns it off). After a
   reboot each tab comes back with its whole screen and history, a dim line

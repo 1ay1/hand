@@ -224,13 +224,15 @@ bool retry_place(const std::string& address, const std::string& place) {
     return false;
 }
 
-bool take_back(const std::string& address, std::uint64_t tab) {
+namespace {
+/// One word to the keeper at `address` and its hello back: it has read the word
+/// too (see save_layout).
+bool tell(const std::string& address, std::string_view who, const std::string& word) {
     ipc::Conn c = ipc::Conn::connect(address.empty() ? ipc::keep_address() : address);
     if (!c.ok()) return false;
-    std::string out = thp::encode(thp::Hello{.who = "hand take", .caps = {std::string{ext::kCap}}});
-    out += thp::encode(ext::Take{.tab = tab});
+    std::string out = thp::encode(thp::Hello{.who = std::string{who}, .caps = {std::string{ext::kCap}}});
+    out += word;
     if (!c.send_all(out, 1000)) return false;
-    // its hello back: it has read the take too (see save_layout)
     thp::Decoder<ext::Down> in;
     std::string buf;
     const auto by = Clock::now() + 1s;
@@ -244,6 +246,10 @@ bool take_back(const std::string& address, std::uint64_t tab) {
     (void)c.send_all(thp::encode(thp::Bye{}), 200);
     return true;
 }
+}  // namespace
+
+bool take_back(const std::string& address, std::uint64_t tab) { return tell(address, "hand take", thp::encode(ext::Take{.tab = tab})); }
+bool end_tab(const std::string& address, std::uint64_t tab) { return tab != 0 && tell(address, "hand end", thp::encode(thp::End{.tab = thp::TabId{tab}})); }
 
 void watch_wanted(const std::string& address, const std::function<bool(std::intptr_t, int)>& wait,
                   const std::function<void(std::uint64_t, std::string)>& wanted, const std::function<void(std::uint64_t)>& gone,

@@ -226,8 +226,18 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         const Mods md0 = k_in.mods;
         if (kk == Key::ctrl || kk == Key::shift || kk == Key::alt || kk == Key::super) return std::nullopt;
         const int page = 10;
-        if (kk == Key::up || (kk == Key::p && md0.ctrl) || (kk == Key::tab && md0.shift)) return TabsNav{.by = -1};
-        if (kk == Key::down || (kk == Key::n && md0.ctrl) || kk == Key::tab) return TabsNav{.by = 1};
+        const auto& pg = m.ssh.tabs_page;
+        const bool plain = !md0.ctrl && !md0.alt && !md0.super;
+        // tab marks a row and moves on (shift: unmarks, and back), as fzf does; ctrl+a: all of them
+        if (kk == Key::tab && plain) return TabsAct{.what = TabsAct::Do::mark, .mark = md0.shift ? -1 : 1};
+        if (kk == Key::a && md0.ctrl && !md0.shift && !md0.alt) return TabsAct{.what = TabsAct::Do::mark, .mark = 2};
+        // del ends it (asked twice); ctrl+b: to the background; alt+enter: a window of its own
+        if (kk == Key::del && !md0.ctrl && !md0.alt) return TabsAct{.what = TabsAct::Do::end};
+        if (kk == Key::b && md0.ctrl && !md0.shift && !md0.alt) return TabsAct{.what = TabsAct::Do::away};
+        if (kk == Key::enter && md0.alt && !md0.ctrl) return TabsAct{.what = TabsAct::Do::window};
+        if (kk == Key::enter && (md0.ctrl || md0.super) && !pg.marks.empty()) return TabsAct{.what = TabsAct::Do::window};
+        if (kk == Key::up || (kk == Key::p && md0.ctrl)) return TabsNav{.by = -1};
+        if (kk == Key::down || (kk == Key::n && md0.ctrl)) return TabsNav{.by = 1};
         if (kk == Key::page_up) return TabsNav{.by = -page};
         if (kk == Key::page_down) return TabsNav{.by = page};
         if (kk == Key::home) return TabsNav{.to = 0};
@@ -236,6 +246,8 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         if (kk == Key::backspace) return (md0.ctrl || md0.alt || md0.super) ? TabsNav{.clear = true} : TabsNav{.erase = true};
         if (kk == Key::u && md0.ctrl && !md0.shift) return TabsNav{.clear = true};
         if (kk == Key::escape) {
+            if (!pg.armed.empty()) return TabsAct{.what = TabsAct::Do::disarm};
+            if (!pg.marks.empty()) return TabsAct{.what = TabsAct::Do::mark, .mark = -2};
             if (!m.ssh.tabs_page.filter.empty()) return TabsNav{.clear = true};
             return ToggleTabs{};   // on it: done
         }

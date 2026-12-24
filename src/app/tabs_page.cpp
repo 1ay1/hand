@@ -70,6 +70,8 @@ bool has(std::string_view hay, std::string_view needle) {
 }
 
 constexpr double kPrinting = 2.5;   ///< a tab seen to print is marked so for this long (s)
+constexpr double kEnding = 8.0;     ///< a tab asked to end says so this long at most (s): then it is as it is listed
+constexpr auto kArmed = std::chrono::seconds(3);   ///< del, and del again within this, ends a tab
 
 /// A line as a row says it: runs of blanks closed up, the ends trimmed, at most `max`
 /// bytes (cut between characters).
@@ -251,6 +253,17 @@ std::vector<TabRow> tab_rows(const Model& m) {
         return !am && rank(a) < rank(b);
     });
     for (std::size_t i = 0; i < out.size(); ++i) out[i].head = i == 0 || out[i].machine != out[i - 1].machine;
+    // what was asked of them on the page: marked, about to be ended, being ended
+    if (const auto& pg = m.ssh.tabs_page; !pg.marks.empty() || !pg.armed.empty() || !pg.ending.empty()) {
+        const double now = link_clock(m);
+        for (TabRow& r : out) {
+            if (r.where == W::unlinked) continue;
+            const auto k = r.key();
+            r.marked = std::ranges::find(pg.marks, k) != pg.marks.end();
+            r.armed = std::ranges::find(pg.armed, k) != pg.armed.end();
+            r.ending = std::ranges::any_of(pg.ending, [&](const auto& e) { return e.first == k && now - e.second < kEnding; });
+        }
+    }
     return out;
 }
 
@@ -433,6 +446,8 @@ App::Cmd App::update(Model& m, ToggleTabs) {
     // start on the tab you came from
     const SessionId from = m.tab().sid;
     pg.filter.clear();
+    pg.marks.clear();
+    pg.armed.clear();
     const auto on_from = [&] {
         const auto rows = tab_rows(m);
         pg.sel = 0;
@@ -476,7 +491,33 @@ App::Cmd App::update(Model& m, KeptNews n) {
     return gather_tabs(m);
 }
 
-App::Cmd detail::gather_tabs(Model& m) {
+App::Cmd detail::gather_tabs(Model& m, bool force) {
+    if (!m.ssh.gather_keys.empty()) {   // a window for chosen tabs (hand --tab): each as enter on its row would have it
+        if (!m.first_launch || m.tab_count() == 0) return {};
+        m.ssh.tabs_page.filter.clear();
+        const auto row_of = [&](const SshModel::TabsPage::Key& k) -> std::optional<int> {
+            const std::vector<TabRow> rows = tab_rows(m);
+            for (std::size_t i = 0; i < rows.size(); ++i)
+                if (rows[i].sid == kNoSession && rows[i].tab == k.tab && rows[i].address == k.address && !rows[i].verb().empty()) return static_cast<int>(i);
+            return std::nullopt;
+        };
+        if (!force && !std::ranges::all_of(m.ssh.gather_keys, [&](const auto& k) { return row_of(k).has_value(); })) return {};   // (not all listed yet)
+        const std::vector<SshModel::TabsPage::Key> keys = std::exchange(m.ssh.gather_keys, {});
+        const SessionId home = m.at(0).sid;
+        const std::size_t before = m.tab_count();
+        std::vector<App::Cmd> cmds;
+        for (const auto& k : keys)
+            if (const auto at = row_of(k)) cmds.push_back(App::update(m, App::TabsNav{.to = *at, .go = true}));
+        if (m.tab_count() == before) return App::Cmd::batch(std::move(cmds));
+        m.first_launch.reset();
+        if (const auto i = m.tab_of(home); i && !m.at(*i).pty && !m.at(*i).launch) cmds.push_back(App::update(m, App::CloseTab{TabIndex{*i}, Confirm::given}));
+        if (m.tab_count() > 1 && m.active() != 0) {   // the first of them in front
+            activate(m, 0);
+            App::fit(m);
+            cmds.push_back(App::Cmd{SetTitle{m.tab().title}});
+        }
+        return App::Cmd::batch(std::move(cmds));
+    }
     if (m.ssh.gather.empty() || !m.first_launch || m.tab_count() == 0) return {};
     // its keeper's word on it: up, and what runs there listed
     const auto p = m.ssh.places.find(m.ssh.gather);
@@ -502,6 +543,7 @@ App::Cmd detail::gather_tabs(Model& m) {
 
 App::Cmd App::update(Model& m, TabsNav n) {
     auto& pg = m.ssh.tabs_page;
+    pg.armed.clear();   // (the keys moved on: an end asked for once is not waiting any more)
     if (n.clear) pg.filter.clear();
     if (n.erase && !pg.filter.empty()) {
         do pg.filter.pop_back();   // a whole character (UTF-8)
@@ -514,6 +556,28 @@ App::Cmd App::update(Model& m, TabsNav n) {
     if (n.to >= 0) pg.sel = n.to;
     pg.sel = last < 0 ? 0 : std::clamp(pg.sel + n.by, 0, last);
     if (!(n.go || n.all || n.window) || last < 0) return {};
+    // enter, with tabs marked: each of them as enter on its row would have it, the first in front
+    if (n.go && n.to < 0 && std::ranges::any_of(rows, &TabRow::marked)) {
+        std::vector<SshModel::TabsPage::Key> keys;
+        for (const TabRow& k : rows)
+            if (k.marked && !k.verb().empty()) keys.push_back(k.key());
+        pg.marks.clear();
+        std::vector<Cmd> cmds;
+        SessionId lead = kNoSession;
+        for (const auto& key : keys) {
+            const std::vector<TabRow> now = tab_rows(m);
+            const auto at = std::ranges::find_if(now, [&](const TabRow& k) { return k.key() == key; });
+            if (at == now.end()) continue;
+            cmds.push_back(update(m, TabsNav{.to = static_cast<int>(at - now.begin()), .go = true}));
+            if (lead == kNoSession && !m.tab().page()) lead = m.tab().sid;
+        }
+        if (const auto i = lead != kNoSession ? m.tab_of(lead) : std::nullopt; i && *i != m.active()) {
+            activate(m, *i);
+            fit(m);
+            cmds.push_back(Cmd{SetTitle{m.tab().title}});
+        }
+        return Cmd::batch(std::move(cmds));
+    }
     const TabRow r = rows[static_cast<std::size_t>(pg.sel)];
     using W = TabRow::Where;
     // chosen: the page has done its work and goes (ctrl+shift+l has it back) --
@@ -607,6 +671,99 @@ App::Cmd App::update(Model& m, TabsNav n) {
             return done(front());
     }
     return {};
+}
+
+/// What is done to tabs from the page without opening them: marked, ended, put in the
+/// background, given a window of their own.
+App::Cmd App::update(Model& m, TabsAct a) {
+    using D = TabsAct::Do;
+    using W = TabRow::Where;
+    using Key = SshModel::TabsPage::Key;
+    auto& pg = m.ssh.tabs_page;
+    if (a.what == D::disarm) {
+        if (a.serial == 0 || a.serial == pg.armed_serial) pg.armed.clear();
+        return {};
+    }
+    const double now = link_clock(m);
+    std::erase_if(pg.ending, [&](const auto& e) { return now - e.second >= kEnding; });
+    const std::vector<TabRow> rows = tab_rows(m);
+    if (rows.empty()) return {};
+    const int last = static_cast<int>(rows.size()) - 1;
+    const int at = std::clamp(a.row >= 0 ? a.row : pg.sel, 0, last);
+    if (a.what == D::mark) {
+        pg.armed.clear();
+        const auto can = [](const TabRow& r) { return r.where != W::unlinked && (r.sid != kNoSession || r.tab != 0); };
+        if (a.mark == -2) {
+            pg.marks.clear();
+        } else if (a.mark == 2) {   // all that are listed -- or, all marked already, none
+            const bool all = std::ranges::all_of(rows, [&](const TabRow& r) { return !can(r) || r.marked; });
+            pg.marks.clear();
+            if (!all)
+                for (const TabRow& r : rows)
+                    if (can(r)) pg.marks.push_back(r.key());
+        } else {
+            const TabRow& r = rows[static_cast<std::size_t>(at)];
+            if (can(r)) {
+                const bool on = a.mark > 0 || (a.mark == 0 && !r.marked);
+                std::erase(pg.marks, r.key());
+                if (on && pg.marks.size() < 1024) pg.marks.push_back(r.key());
+            }
+            if (a.row < 0) pg.sel = std::clamp(pg.sel + (a.mark > 0 ? 1 : a.mark < 0 ? -1 : 0), 0, last);
+        }
+        return {};
+    }
+    // whom: the row clicked, else the marked ones, else the one the keys are on
+    std::vector<TabRow> whom;
+    if (a.row < 0)
+        for (const TabRow& r : rows)
+            if (r.marked) whom.push_back(r);
+    if (whom.empty()) whom.push_back(rows[static_cast<std::size_t>(at)]);
+    const auto word = [&](std::string title, std::string body) {
+        m.toast.card = Toast{.title = std::move(title), .body = std::move(body), .kind = Toast::Kind::info};
+        ++m.toast.serial;
+        return Cmd{};
+    };
+    if (a.what == D::end) {
+        std::erase_if(whom, [](const TabRow& r) { return !r.endable() || r.ending; });
+        if (whom.empty()) return word("nothing to end here", "a tab whose machine is out of reach ends once it is back");
+        std::vector<Key> keys;
+        for (const TabRow& r : whom) keys.push_back(r.key());
+        if (pg.armed != keys) {   // asked once: said on the row, and it lapses
+            pg.armed = std::move(keys);
+            return Cmd::after(kArmed, Msg{TabsAct{.what = D::disarm, .serial = ++pg.armed_serial}});
+        }
+        const KeepSelected hold{m};   // (the rows go: the keys stay where they were)
+        pg.armed.clear();
+        pg.marks.clear();
+        std::vector<Cmd> cmds;
+        for (const TabRow& r : whom) {
+            if (r.sid != kNoSession && r.where == W::here) {   // a pane of this window: closed, as its own close would
+                cmds.push_back(update(m, ClosePane{r.sid, Confirm::given}));
+            } else if (r.tab != 0) {   // its keeper ends it, wherever it runs and whoever shows it
+                pg.ending.emplace_back(r.key(), now);
+                if (!m.cfg.demo) cmds.push_back(Cmd::task(fx::end_tab, r.address, r.tab));
+            }
+        }
+        return Cmd::batch(std::move(cmds));
+    }
+    pg.armed.clear();
+    if (a.what == D::away) {
+        std::erase_if(whom, [](const TabRow& r) { return r.sid == kNoSession || r.where != W::here; });
+        if (whom.empty()) return word("already out of this window", "only a tab this window shows can be put in the background");
+        const KeepSelected hold{m};
+        pg.marks.clear();
+        std::vector<Cmd> cmds;
+        for (const TabRow& r : whom) cmds.push_back(update(m, PutAway{r.sid}));
+        return Cmd::batch(std::move(cmds));
+    }
+    // a window of their own: it asks for them, and the windows that show them let go
+    std::string picks;
+    for (const TabRow& r : whom)
+        if (r.tab != 0 && r.where != W::offline && r.where != W::unlinked && r.where != W::stuck) picks += r.address + "#" + std::to_string(r.tab) + "\n";
+    if (picks.empty()) return word("no window for it", "a tab no keeper holds, or one out of reach, stays where it is");
+    pg.marks.clear();
+    if (m.cfg.demo) return {};
+    return Cmd::run(fx::new_window, std::move(picks));
 }
 
 /// The tabs page links a machine: its keeper is reached as a tab kept there

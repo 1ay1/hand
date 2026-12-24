@@ -79,6 +79,19 @@ struct SshModel {
             double printed = -1e9;   ///< link clock when it was last seen to have printed
         };
         std::map<std::pair<std::string, std::uint64_t>, Glance> glances;
+        /// A row's tab, for what is done to it from the page: a pane of this
+        /// window by its session, any other by its keeper and id.
+        struct Key {
+            std::string address;
+            std::uint64_t tab = 0;
+            SessionId sid = kNoSession;
+            friend bool operator==(const Key&, const Key&) = default;
+        };
+        std::vector<Key> marks;         ///< marked (tab): enter, del and the rest act on all of them
+        std::vector<Key> armed;         ///< del was pressed on these: again ends them (TabsAct; it lapses, `armed_serial`)
+        std::uint64_t armed_serial = 0;
+        /// Asked to end, until their keeper lists them no more (link clock when asked).
+        std::vector<std::pair<Key, double>> ending;
     };
     TabsPage tabs_page;
     /// `ssh dev` typed in a plain tab: once a run per host, a word offers a
@@ -103,6 +116,9 @@ struct SshModel {
     /// `hand --tabs-of X`: this window opened for machine X's tabs, and waits for
     /// its keeper's word on them ("" once they came, or none did in time).
     std::string gather;
+    /// `hand --tab ADDRESS#ID ...`: this window opened for these tabs (the tabs
+    /// page's "in a new window"), and waits for their keepers to list them.
+    std::vector<TabsPage::Key> gather_keys;
     /// ssh's questions for places (PlaceAsks), oldest first: the first is
     /// the one shown. `draft`: what is typed for it (never shown if secret).
     std::vector<kept::Question> questions;

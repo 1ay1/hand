@@ -407,6 +407,19 @@ everything that made the remote tabs work, exactly as it was:
   owns the whole screen says none) and marks a tab that is printing. What
   is typed on the page matches names, folders and machines, and then the
   words on those screens: a tab is found by what it shows.
+- **Managed from the list** (`TabsAct`). No new wire: every act is one the
+  protocol already has, sent on a short link of its own.
+  *End* is THP `end` to the tab's keeper (`kept::end_tab`, `hand keep --end
+  ID`): a tab at a place is ended there by the relay, a pane of this window
+  closes as its own close would. It is asked twice -- the first `del` arms
+  it (the row says so, three seconds, `esc` or moving on takes it back) --
+  and a row asked to end says *ending...* until its keeper lists it no more.
+  *To the background* is the window's put-away. *A window of its own* is
+  `hand --tab ADDRESS#ID ...`: the new window waits for those tabs to be
+  listed (4 s at most), then has each as `enter` on its row would -- a
+  window that shows one is asked, and lets go. Rows are marked by what
+  they are (a pane's session, or keeper and id), so marks hold while the
+  list re-sorts; what is done is done to the marked rows in view.
 
 ### 7.5 Two computers on one tab
 

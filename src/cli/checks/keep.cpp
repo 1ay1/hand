@@ -646,6 +646,60 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                     break;
                 }
         }
+        {   // managed from the tabs page alone: to the background, back, and ended -- the keeper does each
+            using W = hand::detail::TabRow::Where;
+            const mayag::Mods cs{.shift = true, .ctrl = true};
+            const std::uint64_t id = rt.model().tab().kept_tab;
+            const std::size_t open_now = rt.model().tab_count();
+            rt.send(A::Msg{A::NewTab{}});
+            const bool second = pump_until(10000, [&] { return rt.model().tab().pty && rt.model().tab().kept && rt.model().tab().kept_tab != id && rt.model().tab().kept_tab != 0; });
+            const std::uint64_t id2 = rt.model().tab().kept_tab;
+            rt.press_key(mayag::Key::l, cs);
+            const auto at = [&](std::uint64_t tab) {
+                const auto rows = hand::detail::tab_rows(rt.model());
+                for (std::size_t i = 0; i < rows.size(); ++i)
+                    if (rows[i].tab == tab) return static_cast<int>(i);
+                return -1;
+            };
+            const auto where = [&](std::uint64_t tab) -> std::optional<W> {
+                const auto rows = hand::detail::tab_rows(rt.model());
+                const int i = at(tab);
+                return i < 0 ? std::nullopt : std::optional<W>{rows[static_cast<std::size_t>(i)].where};
+            };
+            const bool paged = second && rt.model().tab().tabs_page && where(id2) == W::here && where(id) == W::here;
+            // ctrl+b on its row: off the window, running on; the page stays, and lists it in the background
+            rt.send(A::Msg{A::TabsNav{.to = at(id2)}});
+            rt.press_key(mayag::Key::b, mayag::Mods{.ctrl = true});
+            const bool away = paged && pump_until(8000, [&] {
+                const auto r = kept::list(addr4);
+                return rt.model().tab().tabs_page && where(id2) == W::background &&
+                       std::ranges::any_of(r, [&](const kept::Row& k) { return k.id == id2 && !k.shown; });
+            });
+            ok(away && rt.model().tab_count() == open_now + 1, "keep: from the tabs page, ctrl+b puts a tab in the background: it runs on, the page lists it there");
+            if (!away) std::printf("    (second %d, paged %d, tabs %zu, rows %zu)\n", second, paged, rt.model().tab_count(), kept::list(addr4).size());
+            // del, del on its row: ended at its keeper, never opened
+            rt.send(A::Msg{A::TabsNav{.to = at(id2)}});
+            rt.press_key(mayag::Key::del);
+            const bool asked = away && at(id2) >= 0 && hand::detail::tab_rows(rt.model())[static_cast<std::size_t>(at(id2))].armed &&
+                               std::ranges::any_of(kept::list(addr4), [&](const kept::Row& k) { return k.id == id2; });
+            rt.press_key(mayag::Key::del);
+            const bool ended = asked && pump_until(10000, [&] {
+                return std::ranges::none_of(kept::list(addr4), [&](const kept::Row& k) { return k.id == id2; }) && at(id2) < 0;
+            });
+            ok(ended && where(id) == W::here && std::ranges::any_of(kept::list(addr4), [&](const kept::Row& k) { return k.id == id; }),
+               "keep: ...del asks, del again ends it: its program is gone from the keeper, its row from the page, the other tab untouched");
+            if (!ended) std::printf("    (asked %d, rows %zu, listed %d)\n", asked, kept::list(addr4).size(), at(id2));
+            rt.send(A::Msg{A::TabsNav{.to = at(id)}});
+            rt.press_key(mayag::Key::enter);   // back to the tab the rest of this is about; the page goes
+            ok(pump_until(5000, [&] { return !rt.model().tab().page() && rt.model().tab().kept_tab == id && rt.model().tab_count() == open_now; }),
+               "keep: ...enter on a row goes to its tab, and the page is done");
+            rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) {
+                mm.toast.card.reset();
+                mm.away.clear();
+                mm.ssh.listed.clear();   // (this keeper's listing: the page is closed, and nothing follows it now)
+                mm.ssh.tabs_page = {};
+            }}});
+        }
         {   // a window on another computer asks for a tab this one has (its keeper's relay: a take, then a streamed attach)
             namespace ext = keep::ext;
             const hand::SessionId home = rt.model().tab().sid;

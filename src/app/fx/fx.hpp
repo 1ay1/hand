@@ -125,6 +125,8 @@ void watch_glances(Sink out, std::stop_token st, std::string address);
 void retry_place(Sink out, std::string address, std::string place);
 /// A relayed tab another machine's window took: shown here again. A Cmd::task.
 void take_back(Sink out, std::string address, std::uint64_t tab);
+/// A tab ended from the tabs page, wherever it runs (kept::end_tab). A Cmd::task.
+void end_tab(Sink out, std::string address, std::uint64_t tab);
 /// Answer ssh's question `id` at the keeper at `address`. A Cmd::task.
 void answer_question(Sink out, std::string address, std::uint32_t id, std::string text, bool cancel);
 /// This hand to `h`'s ~/.local/bin, when it is the same OS and CPU (uname
@@ -141,7 +143,8 @@ using DesktopNote = proc::DesktopNote;
 void notify(DesktopNote n);
 /// A link: `launcher` from hand.vibe, or the system's opener when it is empty.
 void open_url(std::string launcher, std::string url);
-/// Another window of hand, for every tab of `machine` (`hand --tabs-of`).
+/// Another window of hand, for every tab of `machine` (`hand --tabs-of`) -- or
+/// for the tabs `machine` lists, one a line (detail::gather_spec).
 void new_window(std::string machine);
 /// The desktop's light / dark, as it changes (Desktop): a stream for as
 /// long as a scheme pair is set.

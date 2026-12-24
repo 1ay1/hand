@@ -4,6 +4,7 @@
 
 #include "keep_disk.hpp"
 #include "keep_relay.hpp"
+#include "hand/core/kept.hpp"
 
 #include <hand/core/ipc.hpp>
 #include <hand/core/keep_watch.hpp>
@@ -2702,6 +2703,7 @@ int main(int argc, char** argv, std::string_view version) {
     Options o;
     bool want_status = false, want_upgrade = false, want_stdio = false, want_open = false;
     std::optional<std::string> want_reach, want_leave;
+    std::uint64_t want_end = 0;
     std::vector<std::string> via;
     int resume_fd = -1, verify_fd = -1;
     for (int i = 0; i < argc; ++i) {
@@ -2713,6 +2715,7 @@ int main(int argc, char** argv, std::string_view version) {
         else if (a == "--stdio") want_stdio = true;
         else if (a == "--reach" && i + 1 < argc) want_reach = argv[++i];
         else if (a == "--leave" && i + 1 < argc) want_leave = argv[++i];
+        else if (a == "--end" && i + 1 < argc) want_end = std::strtoull(argv[++i], nullptr, 10);   // a tab, by its id in --status
         else if (a == "--open") want_open = true;
         else if (a == "--" && want_open) {   // what runs in it (default: the shell)
             via.assign(argv + i + 1, argv + argc);
@@ -2731,6 +2734,14 @@ int main(int argc, char** argv, std::string_view version) {
     if (want_stdio) return bridge(o.address);
     if (want_reach) return reach(o.address, *want_reach, std::move(via));
     if (want_leave) return leave(o.address, *want_leave);
+    if (want_end != 0) {
+        const auto st = status(o.address);
+        if (!st || std::ranges::none_of(st->tabs, [&](const Status::Tab& t) { return t.id == want_end; })) {
+            std::fprintf(stderr, "hand keep --end: no tab %llu (hand keep --status lists them)\n", static_cast<unsigned long long>(want_end));
+            return 1;
+        }
+        return kept::end_tab(o.address, want_end) ? 0 : 1;
+    }
     if (want_open) return open(o.address, std::move(via));
     g_version = std::string{version};
     if (want_upgrade) {

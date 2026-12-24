@@ -146,6 +146,9 @@ bool retry_place(const std::string& address, const std::string& place);
 /// Follow relayed tab `tab` of the keeper at `address` here again: a window
 /// on another machine took it (PlaceNow::elsewhere). False: not sent.
 bool take_back(const std::string& address, std::uint64_t tab);
+/// End tab `tab` of the keeper at `address`, wherever it runs and whoever shows
+/// it: its program is hung up (a tab at a place: there). False: not sent.
+bool end_tab(const std::string& address, std::uint64_t tab);
 /// Follow what the keeper at `address` says of this window's own tabs:
 /// `wanted(tab, by)` -- a window on another machine (`by`: its computer's
 /// name, "" when not said) asks for one (let go of it,

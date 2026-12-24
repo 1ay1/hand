@@ -230,7 +230,17 @@ App::Cmd App::init(Model& m, const Flags& f) {
     if (m.tab().launch && m.tab().launch->keep && m.cfg.shell_cli.empty()) {
         m.first_launch = std::exchange(m.tab().launch, std::nullopt);
         m.tab().starting = true;   // keys typed meanwhile wait for whichever shell comes
-        if (m.cfg.tabs_of.empty() || !m.env.keeper || m.cfg.demo) {
+        // --tab ADDRESS#ID: the tabs this window was opened for
+        if (m.env.keeper && !m.cfg.demo)
+            for (const std::string& pick : m.cfg.tabs_pick)
+                if (const auto hash = pick.rfind('#'); hash != std::string::npos)
+                    if (const std::uint64_t id = std::strtoull(pick.c_str() + hash + 1, nullptr, 10); id != 0 && m.ssh.gather_keys.size() < 64)
+                        m.ssh.gather_keys.push_back({.address = pick.substr(0, hash), .tab = id});
+        if (!m.ssh.gather_keys.empty()) {
+            // they open once their keepers have listed them (KeptNews: gather_tabs). Not in time: a shell here, and a word why
+            (void)m.tab().term->feed(std::string{"\x1b[2m\u21C4 opening "} + (m.ssh.gather_keys.size() == 1 ? "the tab" : "the tabs") + "\u2026\x1b[0m\r\n");
+            cmds.push_back(Cmd::after(std::chrono::seconds(4), Msg{KeptTabs{}}));
+        } else if (m.cfg.tabs_of.empty() || !m.env.keeper || m.cfg.demo) {
             cmds.push_back(Cmd::task(fx::kept_tabs, m.env.keep_address, std::string{}));
         } else {
             // a window for that machine's tabs: they open once its keeper has listed them
@@ -880,6 +890,14 @@ App::Cmd App::update(Model& m, KeptTabs k) {
         offer_open(m);
         ++m.toast.serial;
         return {};
+    }
+    if (!m.ssh.gather_keys.empty() && m.first_launch && m.tab_count() > 0) {   // a window for chosen tabs, and not all of them came: the ones that did
+        const std::size_t want = m.ssh.gather_keys.size();
+        Cmd got = gather_tabs(m, true);
+        if (!m.first_launch) return got;   // (some did: they are the window)
+        m.toast.card = Toast{.title = want == 1 ? "the tab did not come" : "the tabs did not come",
+                             .body = "it may have ended, or its machine is out of reach \u00B7 the tabs page lists what runs", .kind = Toast::Kind::warning};
+        ++m.toast.serial;
     }
     std::optional<Launch> first = std::exchange(m.first_launch, std::nullopt);
     if (!first || m.tab_count() == 0) return {};

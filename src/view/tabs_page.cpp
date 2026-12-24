@@ -16,7 +16,7 @@ using namespace hand::detail;
 Node tabs_page(const Ctx& c, const Model& m) {
     const Theme& t = c.theme;
     const auto paper = rgb(m.palette.bg), ink = rgb(m.palette.fg);
-    const auto accent = rgb(m.palette.ansi[4]), green = rgb(m.palette.ansi[2]), amber = rgb(m.palette.ansi[3]);
+    const auto accent = rgb(m.palette.ansi[4]), green = rgb(m.palette.ansi[2]), amber = rgb(m.palette.ansi[3]), red = rgb(m.palette.ansi[1]);
     const auto muted = ink.fade(0.62f), faint = ink.fade(0.42f), line = mix(paper, ink, 0.12f);
     const float fs = t.type_at(t.font_size, Tier::small);
     const float row_h = std::round(fs * 2.5f), head_h = std::round(fs * 3.1f);
@@ -37,16 +37,19 @@ Node tabs_page(const Ctx& c, const Model& m) {
     using W = TabRow::Where;
 
     // ── the head: what this is, how much of it, what narrows it ──────────────
-    std::size_t machines = 0, shown_here = 0, tabs = 0;
+    std::size_t machines = 0, shown_here = 0, tabs = 0, marked = 0, armed = 0;
     for (const TabRow& r : rows) {
         if (r.where == W::unlinked) continue;   // (a machine to link, not a tab)
         machines += r.head ? 1 : 0;
         shown_here += r.where == W::here ? 1 : 0;
+        marked += r.marked ? 1 : 0;
+        armed += r.armed ? 1 : 0;
         ++tabs;
     }
     std::string count = std::to_string(tabs) + (tabs == 1 ? " tab" : " tabs");
     if (machines > 1) count += " \u00B7 " + std::to_string(machines) + " machines";
     if (shown_here < tabs && shown_here > 0) count += " \u00B7 " + std::to_string(shown_here) + " in this window";
+    if (marked > 0) count = std::to_string(marked) + " marked \u00B7 " + count;
     std::vector<Node> col;
     col.push_back((h(text_owned("Tabs") | font(fs * 1.55f) | semibold | fg(ink), spacer(),
                      text_owned(std::move(count)) | font(fs) | fg(muted))
@@ -62,7 +65,7 @@ Node tabs_page(const Ctx& c, const Model& m) {
                        | gap(fs * 0.5f) | align(Align::center) | width(pct(100)) | pad(0, 0, fs * 0.5f, 0)).build());
 
     // ── the rows: as many as fit, the selected one among them ────────────────
-    const float used = fs * (1.6f + 1.55f * 1.3f + 0.35f + 1.3f + 0.5f) + fs * 3.2f;   // head above, the keys below
+    const float used = fs * (1.6f + 1.55f * 1.3f + 0.35f + 1.3f + 0.5f) + fs * 5.4f;   // head above, the keys below (two lines of them)
     const float room = std::max(m.size.y - used - stack_h, row_h * 3.0f);
     const auto tall = [&](std::size_t i) { return row_h + (rows[i].head ? head_h : 0.0f); };
     std::size_t first = 0;
@@ -164,7 +167,16 @@ Node tabs_page(const Ctx& c, const Model& m) {
         const auto tone = tone_of(r);
         const std::string verb = r.verb();
         std::vector<Node> cells;
-        cells.push_back((text_owned(r.where == W::background || r.where == W::offline || r.where == W::unlinked ? "\u25CB" : "\u25CF") | font(fs * 0.8f) | fg(tone)).build());
+        // its dot: where it is shown -- and its mark (a click on it marks the row, as tab does)
+        {
+            const std::uint64_t mid = part_id("tabsm", i);
+            const bool can_mark = r.where != W::unlinked;
+            const bool mhot = can_mark && c.hovered(mid);
+            Node dot = (h(text_owned(r.marked ? "\u25C6" : mhot ? "\u25C7" : r.where == W::background || r.where == W::offline || r.where == W::unlinked ? "\u25CB" : "\u25CF")
+                          | font(fs * 0.8f) | fg(r.marked || mhot ? accent : tone))
+                        | center | width(fs * 1.3f) | height(row_h)).build();
+            cells.push_back(can_mark ? (h(std::move(dot)) | pointer_cursor | role(a11y::Role::button) | label(r.marked ? "unmark" : "mark") | id_of_raw(mid)).build() : std::move(dot));
+        }
         cells.push_back((text_owned(r.name) | font(fs) | monospace | fg(ink) | ellipsis | min_size(0, 0) | max_size(fs * (r.tail.empty() ? 20.0f : 13.0f), 1e4f)).build());
         if (r.tail.empty()) {
             cells.push_back((text_owned(r.folder) | font(fs * 0.9f) | monospace | fg(faint) | ellipsis | min_size(0, 0) | grow()).build());
@@ -174,19 +186,36 @@ Node tabs_page(const Ctx& c, const Model& m) {
             if (r.printing && !r.found) cells.push_back((text_owned("\u25B8") | font(fs * 0.8f) | fg(green)).build());
             cells.push_back((text_owned(r.tail) | font(fs * 0.9f) | monospace | fg(r.found ? accent : r.printing ? ink.fade(0.92f) : ink.fade(0.55f)) | ellipsis | min_size(0, 0) | grow()).build());
         }
-        cells.push_back((text_owned(r.state(m.tab_count())) | font(fs * 0.9f) | fg(r.where == W::stuck ? faint : tone) | ellipsis | min_size(0, 0)).build());
+        // where it is shown -- or what was just asked of it
+        if (r.armed)
+            cells.push_back((text_owned(chord(m, "del", "\u2326") + " again ends it" + (r.where == W::here || r.where == W::background ? "" : " \u00B7 where it is shown too"))
+                             | font(fs * 0.9f) | semibold | fg(red) | ellipsis | min_size(0, 0)).build());
+        else if (r.ending)
+            cells.push_back((text_owned("ending\u2026") | font(fs * 0.9f) | fg(faint)).build());
+        else
+            cells.push_back((text_owned(r.state(m.tab_count())) | font(fs * 0.9f) | fg(r.where == W::stuck ? faint : tone) | ellipsis | min_size(0, 0)).build());
         // (one width for every action: the column of where each is lines up)
         const float chip_w = fs * 7.4f;
-        if (!verb.empty())
+        if (!verb.empty() && !r.ending)
             cells.push_back((h(text_owned(r.sid != kNoSession && r.where != W::here ? std::string{"take back"} : verb) | font(fs * 0.9f) | fg(on || hot ? readable_on(accent) : accent),
                                text_owned(on ? "\u23CE" : "") | font(fs * 0.8f) | fg(readable_on(accent).fade(0.8f)))
                              | gap(on ? fs * 0.4f : 0.0f) | center | height(fs * 1.7f) | width(chip_w) | radius(t.rounded(5.0f))
                              | bg(on || hot ? accent : accent.fade(0.12f))).build());
         else
             cells.push_back((h(text_owned("")) | width(chip_w)).build());
-        card.push_back((h(std::move(cells)) | gap(fs * 0.8f) | align(Align::center) | height(row_h) | width(pct(100)) | pad(0, fs * 0.8f)
-                        | bg(on ? accent.fade(0.13f) : hot ? mix(paper, ink, 0.06f) : paper.fade(0.0f))
-                        | inner_shadow(0.0f, on ? accent : paper.fade(0.0f), {2.0f, 0.0f})
+        // ends it, from here: on the row the keys or the pointer are on (a click arms it, another ends it)
+        {
+            const std::uint64_t xid = part_id("tabsx", i);
+            const bool show = (on || hot || r.armed) && r.endable() && !r.ending;
+            const bool xhot = show && c.hovered(xid);
+            Node x = (h(text_owned(show ? "\u00D7" : "") | font(fs * 1.05f) | fg(r.armed ? readable_on(red) : xhot ? red : muted))
+                      | center | width(fs * 1.7f) | height(fs * 1.7f) | radius(t.rounded(5.0f)) | bg(r.armed ? red : xhot ? red.fade(0.16f) : paper.fade(0.0f))).build();
+            cells.push_back(show ? (h(std::move(x)) | pointer_cursor | role(a11y::Role::button) | label(r.armed ? "end it now" : "end this tab") | id_of_raw(xid)).build() : std::move(x));
+        }
+        card.push_back((h(std::move(cells)) | gap(fs * 0.55f) | align(Align::center) | height(row_h) | width(pct(100)) | pad(0, fs * 0.45f, 0, fs * 0.35f)
+                        | bg(r.armed ? red.fade(0.10f) : on ? accent.fade(0.13f) : r.marked ? accent.fade(0.07f) : hot ? mix(paper, ink, 0.06f) : paper.fade(0.0f))
+                        | inner_shadow(0.0f, r.armed ? red : on ? accent : paper.fade(0.0f), {2.0f, 0.0f})
+                        | opacity(r.ending ? 0.55f : 1.0f)
                         | cursor(verb.empty() ? mayag::CursorShape::arrow : mayag::CursorShape::pointer)
                         | role(a11y::Role::button) | label((verb.empty() ? std::string{} : verb + " ") + r.name + ", " + r.state(m.tab_count())) | id_of_raw(id)).build());
     }
@@ -206,6 +235,19 @@ Node tabs_page(const Ctx& c, const Model& m) {
                 | gap(fs * 0.4f) | align(Align::center)).build();
     };
     std::vector<Node> keys;
+    const std::string del = chord(m, "del", "\u2326");
+    if (armed > 0) {   // asked once: what the second does, and how to take it back
+        keys.push_back(key(del, armed == 1 ? std::string{"again: end it"} : "again: end all " + std::to_string(armed)));
+        keys.push_back(key("esc", "keep" + std::string{armed == 1 ? " it" : " them"}));
+    } else if (marked > 0) {   // marked: what is done is done to all of them
+        const std::string n = std::to_string(marked);
+        keys.push_back(key("\u23CE", "open " + n + " here"));
+        keys.push_back(key(chord(m, "alt \u23CE", "\u2325\u23CE"), "in a new window"));
+        keys.push_back(key(chord(m, "ctrl B", "\u2303B"), "to the background"));
+        keys.push_back(key(del, "end " + n));
+        keys.push_back(key("\u21E5", "mark more"));
+        keys.push_back(key("esc", "unmark"));
+    } else {
     keys.push_back(key("\u2191\u2193", "move"));
     if (sel >= 0 && !rows[static_cast<std::size_t>(sel)].verb().empty()) {
         const TabRow& r = rows[static_cast<std::size_t>(sel)];
@@ -217,7 +259,15 @@ Node tabs_page(const Ctx& c, const Model& m) {
     if (sel >= 0)
         if (const TabRow& r = rows[static_cast<std::size_t>(sel)]; windowed(r.machine))
             keys.push_back(key(chord(m, "ctrl \u23CE", "\u2318\u23CE"), r.machine + "'s tabs in a new window"));
+    if (sel >= 0) {
+        const TabRow& r = rows[static_cast<std::size_t>(sel)];
+        if (r.where != W::unlinked) keys.push_back(key("\u21E5", "mark"));
+        if (r.tab != 0 && r.where != W::offline && r.where != W::stuck && r.where != W::unlinked) keys.push_back(key(chord(m, "alt \u23CE", "\u2325\u23CE"), "in a new window"));
+        if (r.sid != kNoSession && r.where == W::here) keys.push_back(key(chord(m, "ctrl B", "\u2303B"), "to the background"));
+        if (r.endable() && !r.ending) keys.push_back(key(del, "end it"));
+    }
     keys.push_back(key("esc", pg.filter.empty() ? "done" : "clear"));
+    }
     col.push_back(spacer().build());
     col.push_back((h(std::move(keys)) | gap(fs * 1.3f) | align(Align::center) | mayag::dsl::wrap | width(pct(100)) | pad(fs * 0.6f, 0, fs * 1.0f, 0)).build());
 

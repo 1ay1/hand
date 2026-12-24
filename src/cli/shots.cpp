@@ -1636,6 +1636,9 @@ if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept" || shot == "a
         }
         if (const char* f = std::getenv("HAND_SHOT_FILTER")) rt.send(hand::App::Msg{hand::App::TabsNav{.type = f}});
         if (const char* d = std::getenv("HAND_SHOT_DOWN")) rt.send(hand::App::Msg{hand::App::TabsNav{.by = std::atoi(d)}});
+        if (const char* k = std::getenv("HAND_SHOT_MARK"))   // that many rows marked, from the selected one down
+            for (int i = 0, n = std::atoi(k); i < n; ++i) rt.send(hand::App::Msg{hand::App::TabsAct{.what = hand::App::TabsAct::Do::mark, .mark = 1}});
+        if (std::getenv("HAND_SHOT_END") != nullptr) rt.send(hand::App::Msg{hand::App::TabsAct{.what = hand::App::TabsAct::Do::end}});   // del, once: armed
         {   // the selected row's screen, as its keeper would say it (TabLook)
             const auto rows = hand::detail::tab_rows(rt.model());
             const auto sel = static_cast<std::size_t>(std::clamp(rt.model().ssh.tabs_page.sel, 0, std::max(static_cast<int>(rows.size()) - 1, 0)));

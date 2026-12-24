@@ -191,6 +191,8 @@ int main(int argc, char** argv) {
         else if (a == "-e" && i + 1 < argc) cfg.shell_cli = argv[++i];
         // --tabs-of MACHINE: a window of that machine's tabs (the tabs page's "in a new window")
         else if (a == "--tabs-of" && i + 1 < argc) cfg.tabs_of = argv[++i];
+        // --tab ADDRESS#ID: a window of that tab (the tabs page's "in a new window"); once per tab
+        else if (a == "--tab" && i + 1 < argc) cfg.tabs_pick.emplace_back(argv[++i]);
         else if (a == "--shot" && i + 1 < argc) shot = argv[++i];
         else if (a == "--bench") { mode = Mode::png; shot = "bench"; }
         else if (a == "--motion") { mode = Mode::png; shot = "motion"; if (cfg.shell_cli.empty()) { cfg.shell_cli = hand::self_exe(); cfg.shell_args = {"--cat"}; } }
