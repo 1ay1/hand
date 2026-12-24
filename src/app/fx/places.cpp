@@ -51,6 +51,42 @@ void watch_look(Sink out, std::stop_token st, std::string address, std::uint64_t
         });
 }
 
+void watch_glances(Sink out, std::stop_token st, std::string address) {
+    const plat::Waker stop;
+    const std::stop_callback wake(st, [&stop] { stop.signal(); });
+    kept::watch_glances(
+        address,
+        [&](std::intptr_t h, int ms) {
+            if (!st.stop_requested()) (void)plat::wait_readable(stop, h, ms);
+            return !st.stop_requested();
+        },
+        [&](std::uint64_t tab, kept::Look l) {
+            App::TabGlance g{.address = address, .tab = tab, .at = l.at};
+            // its screen in words, read here: off the window's thread, and whatever is wrong
+            // with another machine's bytes costs this glance, nothing else
+            constexpr int kWide = 1000, kTall = 400;
+            if (!l.pack.empty() && l.cols >= 2 && l.rows >= 1 && l.cols <= kWide && l.rows <= kTall && Term::pack_size(l.pack) == std::pair{l.cols, l.rows}) {
+                try {
+                    Term t(l.cols, l.rows, Palette{}, 0);
+                    if (t.unpack(l.pack)) {
+                        g.full = t.alt_screen();
+                        for (const auto& line : t.snapshot().lines) {
+                            std::string s;
+                            for (const auto& c : line.cells) s += c.text;
+                            while (!s.empty() && s.back() == ' ') s.pop_back();
+                            g.text += s;
+                            g.text += '\n';
+                        }
+                        while (!g.text.empty() && g.text.back() == '\n') g.text.pop_back();
+                    }
+                } catch (const std::exception&) {
+                    g.text.clear();
+                }
+            }
+            (void)out.send(std::move(g));
+        });
+}
+
 void retry_place(Sink /*out*/, std::string address, std::string place) { (void)kept::retry_place(address, place); }
 void take_back(Sink /*out*/, std::string address, std::uint64_t tab) { (void)kept::take_back(address, tab); }
 void answer_question(Sink /*out*/, std::string address, std::uint32_t id, std::string text, bool cancel) {

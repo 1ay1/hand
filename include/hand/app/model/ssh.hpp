@@ -68,6 +68,17 @@ struct SshModel {
         };
         std::vector<Look> looks;
         static constexpr std::size_t kLooks = 12;
+        /// What each listed tab shows now, in words, as its keeper last had it
+        /// (TabGlance; followed while the page is in front), by keeper address
+        /// and tab: a row says its tab's last line, and what is typed finds a
+        /// tab by its screen.
+        struct Glance {
+            std::string text;        ///< the screen's lines
+            std::string tail;        ///< the last of them that says something ("": a program that owns the screen)
+            std::uint64_t at = 0;
+            double printed = -1e9;   ///< link clock when it was last seen to have printed
+        };
+        std::map<std::pair<std::string, std::uint64_t>, Glance> glances;
     };
     TabsPage tabs_page;
     /// `ssh dev` typed in a plain tab: once a run per host, a word offers a

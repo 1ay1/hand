@@ -87,7 +87,7 @@ constexpr std::uint32_t kStateFormat = 2;            ///< 2: records length-pref
 constexpr std::size_t kMaxQuestions = 16;            ///< ssh's questions waiting for a window at once
 constexpr std::size_t kMaxSecrets = 32;              ///< ssh's secrets kept in memory at once (the oldest goes)
 constexpr std::size_t kMaxCommand = 1u << 20;        ///< a tab's argv, and its environment, in bytes
-constexpr std::size_t kMaxPeeks = 4;                 ///< tabs with a preview screen at once (the one looked at longest ago goes)
+constexpr std::size_t kMaxPeeks = 8;                 ///< tabs with a preview screen at once (the one looked at longest ago goes)
 constexpr std::size_t kMaxPeek = 1u << 20;           ///< a preview's bytes (a screen is a few KB; pictures on it can be more)
 constexpr auto kPeekIdle = 5s;                       ///< a preview nobody asked for in this long is dropped
 constexpr std::size_t kMaxPeekWaits = 16;            ///< looks held for a change at once (one more is answered at once)
@@ -157,6 +157,7 @@ struct Tab {
     // is asked for and dropped when nobody looks any more
     std::optional<toe::term::Model> peek;
     std::uint64_t peek_at = 0;      ///< the offset `peek` covers
+    std::uint16_t told_cols = 0, told_rows = 0;   ///< the size of the last screen a look was given (0: none yet)
     Clock::time_point peeked{};
     // ephemeral: ended when the link that opened it goes, unless claimed
     std::optional<LinkId> ephemeral_of;
@@ -795,7 +796,10 @@ struct Keeper::Impl final : Relay::Host {
         out.cols = t.cols;
         out.rows = t.rows;
         t.peeked = Clock::now();
-        if (have == now && sized) {
+        // nothing printed since the screen the asker has, at the size it was given: said in a
+        // few bytes, whether or not a preview of it is still kept here (a window that glances
+        // at every tab asks about many more than are kept)
+        if (have == now && (sized || (t.told_cols == t.cols && t.told_rows == t.rows))) {
             out.state = S::same;
             return;
         }
@@ -828,6 +832,8 @@ struct Keeper::Impl final : Relay::Host {
         }
         out.state = S::screen;
         out.data.data = std::move(data);
+        t.told_cols = t.cols;
+        t.told_rows = t.rows;
     }
 
     // ── ssh's questions ────────────────────────────────────────────────────────────

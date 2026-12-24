@@ -1623,6 +1623,17 @@ if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept" || shot == "a
                                                                           .open = {O{.tab = 21, .title = "train.py"}, O{.tab = 22, .program = "nvtop", .by = "laptop"}}},
                                                     hand::kept::PlaceNow{.name = "prod-db", .state = S::retrying, .tabs = 1}}}});
         rt.send(hand::App::Msg{hand::App::ToggleTabs{}});
+        if (std::getenv("HAND_SHOT_NOGLANCE") == nullptr) {   // what each shows now, as its keeper would say it (TabGlance)
+            using G = hand::App::TabGlance;
+            rt.send(hand::App::Msg{G{.address = "", .tab = 3, .at = 1, .text = "\u276F git push\nTo github.com:you/hand.git\n   7b3266f..7cf5e92  main -> main\n\u276F"}});
+            rt.send(hand::App::Msg{G{.address = "", .tab = 4, .at = 1, .text = "# notes\n-- INSERT --", .full = true}});
+            rt.send(hand::App::Msg{G{.address = "", .tab = 5, .at = 1, .text = "   Compiling api v0.3.1 (/home/you/Projects/api)\nwarning: unused variable: `retries`\n    Finished dev [unoptimized] target(s) in 4.12s"}});
+            rt.send(hand::App::Msg{G{.address = "", .tab = 5, .at = 2, .text = "   Compiling api v0.3.1 (/home/you/Projects/api)\nwarning: unused variable: `retries`\n    Finished dev [unoptimized] target(s) in 4.12s\n     Running `target/debug/api`\nlistening on 0.0.0.0:8080"}});
+            rt.send(hand::App::Msg{G{.address = "", .tab = 6, .at = 1, .text = "  1[||||   12%]\nF1Help F2Setup", .full = true}});
+            rt.send(hand::App::Msg{G{.address = "", .tab = 21, .at = 1, .text = "epoch 16  loss 1.9107  top1 56.84"}});
+            rt.send(hand::App::Msg{G{.address = "", .tab = 21, .at = 2, .text = "epoch 16  loss 1.9107  top1 56.84\nepoch 17/40  61%  3051/5005  2.31 it/s  eta 14:06"}});
+            rt.send(hand::App::Msg{G{.address = "", .tab = 23, .at = 1, .text = "Dec 24 09:12:01 gpu-box sshd[4121]: Accepted publickey for root from 192.168.1.7\nDec 24 09:14:40 gpu-box kernel: nvidia: GPU 0 temperature 81C"}});
+        }
         if (const char* f = std::getenv("HAND_SHOT_FILTER")) rt.send(hand::App::Msg{hand::App::TabsNav{.type = f}});
         if (const char* d = std::getenv("HAND_SHOT_DOWN")) rt.send(hand::App::Msg{hand::App::TabsNav{.by = std::atoi(d)}});
         {   // the selected row's screen, as its keeper would say it (TabLook)

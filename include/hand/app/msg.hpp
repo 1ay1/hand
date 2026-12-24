@@ -18,7 +18,7 @@
 //        ├─ WindowMsg    RequestQuit WindowAct Panel ToggleSettings ThemeAct
 //        ├─ SshMsg       ToggleHosts Manager ConnectHost Reconnect RetryTick HostsLoaded
 //        │               TunnelProbe TunnelScan LinkProbed TabLinkProbe PlaceNews RetryPlace TakeBack TabWanted TabGone BringOpen LentNews TakeHome
-//        │               ToggleTabs TabsNav KeptNews TabLook LinkPlace PlaceLinked
+//        │               ToggleTabs TabsNav KeptNews TabLook TabGlance LinkPlace PlaceLinked
 //        │               InstallHand HandInstalled PlaceAsks QuestionAct   the hosts page, ssh tabs
 //        └─ Edit         a direct model edit (self-test and shots only)
 //
@@ -406,6 +406,18 @@ struct TabLook {
     std::string pack;   ///< its screen alone (no history), as a toe pack
     std::string why;
 };
+/// What tab `tab` of the keeper at `address` shows now, in words (a glance:
+/// nothing is taken): each row of the tabs page says its tab's last line, and
+/// what is typed there finds a tab by what is on its screen. `text`: the
+/// screen's lines, top to bottom; `full`: its program owns the whole screen
+/// (an editor, htop); `at`: the output it had made by then.
+struct TabGlance {
+    std::string address;
+    std::uint64_t tab = 0;
+    std::uint64_t at = 0;
+    std::string text;
+    bool full = false;
+};
 /// A host without hand: this machine's hand goes to ~/.local/bin there
 /// (same OS and CPU only), so tabs on it can be kept there.
 struct InstallHand { std::string alias; };
@@ -421,7 +433,7 @@ struct QuestionAct {
 };
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
                             TabLinkProbe, PlaceNews, RetryPlace, TakeBack, TabWanted, TabGone, BringOpen, LentNews, TakeHome, InstallHand, HandInstalled, PlaceAsks, QuestionAct,
-                            ToggleTabs, TabsNav, KeptNews, TabLook, LinkPlace, PlaceLinked>;
+                            ToggleTabs, TabsNav, KeptNews, TabLook, TabGlance, LinkPlace, PlaceLinked>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

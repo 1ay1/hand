@@ -376,4 +376,91 @@ void watch_peek(const std::string& address, std::uint64_t tab, const std::functi
     }
 }
 
+void watch_glances(const std::string& address, const std::function<bool(std::intptr_t, int)>& wait,
+                   const std::function<void(std::uint64_t, Look)>& on, int every_ms) {
+    using S = ext::Peeked::State;
+    const std::string at = address.empty() ? ipc::keep_address() : address;
+    // each tab's screen as last had: kept across a keeper that went and came back (its tabs keep their ids)
+    struct Seen {
+        std::uint64_t have = thp::kNothing;
+        bool none = false;   ///< told there is nothing to show
+        int rest = 0;        ///< ...and not asked again for this many rounds
+    };
+    std::map<std::uint64_t, Seen> seen;
+    constexpr std::size_t kMaxTabs = 256;   // glanced at: a keeper that lists more is still listed, its rows just say less
+    std::string buf;
+    std::uint32_t req = 0;
+    int again = 0;
+    while (wait(-1, again)) {
+        again = 1000;   // a keeper that is not there, or went: found again
+        ipc::Conn c = ipc::Conn::connect(at);
+        if (!c.ok() || !c.send_all(thp::encode(thp::Hello{.who = "hand glance", .caps = {std::string{ext::kPeekCap}}}), 1000)) continue;
+        thp::Decoder<ext::Down> in;
+        bool records = true, open = true, can = false, asked = false;
+        std::vector<std::uint64_t> tabs, due;   // as listed; still to ask this round (the last first)
+        std::uint64_t asking = 0;
+        auto asked_at = Clock::now(), round_at = Clock::now();
+        const auto greet_by = Clock::now() + 5s;
+        while (open) {
+            buf.clear();
+            if (c.read(buf) < 0) break;
+            in.feed(buf);
+            while (auto m = ext::next(in, records)) {
+                if (const auto* h = std::get_if<thp::Hello>(&*m)) {
+                    records = ext::writes_records(*h);
+                    can = h->cap(ext::kPeekCap).has_value();
+                    if (!can) {   // an older keeper: it is replaced in place, or once its tabs close
+                        again = 10000;
+                        open = false;
+                        break;
+                    }
+                } else if (const auto* ts = std::get_if<thp::Tabs>(&*m)) {
+                    tabs.clear();
+                    for (const thp::TabInfo& i : ts->list)
+                        if (i.state != thp::TabInfo::State::ended && tabs.size() < kMaxTabs) tabs.push_back(i.id);
+                    std::erase_if(seen, [&](const auto& s) { return std::ranges::find(tabs, s.first) == tabs.end(); });
+                    std::erase_if(due, [&](std::uint64_t id) { return std::ranges::find(tabs, id) == tabs.end(); });
+                } else if (const auto* k = std::get_if<ext::Peeked>(&*m); k != nullptr && asked && k->req == req) {
+                    asked = false;
+                    if (std::ranges::find(tabs, asking) == tabs.end()) continue;   // (it went meanwhile)
+                    Seen& s = seen[asking];
+                    if (k->state == S::screen && !k->data.data.empty() && k->cols > 0 && k->rows > 0) {
+                        s = Seen{.have = k->at};
+                        on(asking, Look{.at = k->at, .cols = k->cols, .rows = k->rows, .pack = k->data.data});
+                    } else if (k->state != S::same) {
+                        if (!s.none) on(asking, Look{.why = k->why.empty() ? std::string{"nothing to show"} : k->why.substr(0, 128)});
+                        s = Seen{.none = true, .rest = 5};
+                    }
+                }
+            }
+            if (!open || in.bad()) break;
+            const auto now = Clock::now();
+            if (!can && now >= greet_by) break;                 // it never said hello: not a keeper worth waiting on
+            if (asked && now - asked_at > 3s) asked = false;    // never answered: the next one (it is asked again next round)
+            int ms = 1000;
+            if (can && !asked) {
+                if (due.empty() && now >= round_at) {
+                    for (auto it = tabs.rbegin(); it != tabs.rend(); ++it)
+                        if (Seen& s = seen[*it]; s.rest > 0) --s.rest;
+                        else due.push_back(*it);
+                    round_at = now + std::chrono::milliseconds(every_ms);
+                }
+                if (!due.empty()) {
+                    asking = due.back();
+                    due.pop_back();
+                    if (!c.send_all(thp::encode(ext::Peek{.req = ++req, .tab = asking, .have = seen[asking].have}), 500)) break;
+                    asked = true;
+                    asked_at = now;
+                } else {
+                    ms = std::max(1, static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(round_at - now).count()));
+                }
+            }
+            if (!wait(c.readable(), ms)) {
+                (void)c.send_all(thp::encode(thp::Bye{}), 200);
+                return;
+            }
+        }
+    }
+}
+
 }  // namespace hand::kept

@@ -170,6 +170,14 @@ struct Look {
 void watch_peek(const std::string& address, std::uint64_t tab, const std::function<bool(std::intptr_t h, int ms)>& wait,
                 const std::function<void(Look)>& on, int every_ms = 320);
 
+/// A glance at every tab the keeper at `address` lists, until told to stop: `on(tab, look)`
+/// with each one's screen once, and again whenever it has printed since -- all of them
+/// asked every `every_ms`, one at a time (a tab that stayed as it was answers in a few
+/// bytes). What the tabs page says of each tab on its row. A tab with no screen to show
+/// (its link is down, its keeper is older) is told once, with `why`. `wait` as watch_wanted's.
+void watch_glances(const std::string& address, const std::function<bool(std::intptr_t h, int ms)>& wait,
+                   const std::function<void(std::uint64_t tab, Look)>& on, int every_ms = 1000);
+
 // ── for Pty (by slot) ───────────────────────────────────────────────────────
 [[nodiscard]] std::string prelude(int slot);
 void tee(int slot, std::string_view bytes);

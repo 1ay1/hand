@@ -139,6 +139,7 @@ struct RTab {
     std::vector<Key> recent;
     std::int32_t code = -1;
     std::uint16_t cols = 80, rows = 24;
+    std::uint16_t look_cols = 0, look_rows = 0;   ///< the size of the last screen of it passed on to a look here (0: none yet)
     std::string title, cwd, program;
     [[nodiscard]] std::uint64_t written() const noexcept { return rat > kq.size() ? rat - kq.size() : 0; }
 };
@@ -192,7 +193,18 @@ struct Place {
     bool yields = false;           ///< it can be asked for a tab a window there has (ext::kYieldCap)
     bool names = false;            ///< it takes a tab's title from here (ext::kTitleCap); not carried over an upgrade: its next hello says
     bool peeks = false;            ///< it answers a look at a tab (ext::kPeekCap); as `names`
-    struct PeekOut { std::uint64_t link = 0; std::uint32_t req = 0; std::uint64_t local = 0; Clock::time_point when{}; };
+    /// A look asked of dev and not answered yet: ONE per tab, for every asker here. dev
+    /// knows this keeper as one link, and a link's next look at a tab takes the place of
+    /// the one it held -- two windows here (or the page's preview and its rows' glances)
+    /// asking each for itself would undo each other's.
+    struct PeekAsk { std::uint64_t link = 0; std::uint32_t req = 0; std::uint64_t have = 0; bool wait = false; };
+    struct PeekOut {
+        std::uint64_t local = 0;   ///< the tab, by this keeper's id
+        std::uint64_t have = 0;    ///< what dev was asked about
+        bool wait = false;
+        Clock::time_point when{};
+        std::vector<PeekAsk> asks;
+    };
     std::map<std::uint32_t, PeekOut> peeks_out;   ///< by the req we sent dev (not carried over an upgrade: the window asks again)
     std::uint32_t next_peek = 1;
     std::string gen;               ///< its keeper's generation, as its last hello said: another one is a new binary there
@@ -451,7 +463,7 @@ struct Relay::Impl {
         p.greeted = false;
         // looks on their way: their windows hear there will be no answer
         for (const auto& [id, o] : std::exchange(p.peeks_out, {}))
-            host.relay_peeked(o.link, ext::Peeked{.req = o.req, .tab = o.local, .why = "its link is down"});
+            for (const Place::PeekAsk& a : o.asks) host.relay_peeked(a.link, ext::Peeked{.req = a.req, .tab = o.local, .why = "its link is down"});
         for (RTab& t : p.tabs) t.attached = false;
 #if !MAYAG_OS_WINDOWS
         if (p.pid > 0) {
@@ -930,24 +942,54 @@ struct Relay::Impl {
         }
         if (changed) host.relay_changed();
     }
-    /// dev's answer to a look we passed on: back to the window that asked, as
+    /// A look at `t`, asked of dev for `asks`.
+    void send_look(Place& p, const RTab& t, std::vector<Place::PeekAsk> asks, std::uint64_t have, bool wait) {
+        const std::uint32_t id = p.next_peek++;
+        p.peeks_out[id] = Place::PeekOut{.local = static_cast<std::uint64_t>(t.local), .have = have, .wait = wait, .when = Clock::now(), .asks = std::move(asks)};
+        p.send(ext::Peek{.req = id, .tab = t.remote, .have = have, .wait = wait ? std::uint8_t{1} : std::uint8_t{0}});
+    }
+    /// dev's answer to a look we passed on: back to every window that asked, as
     /// this keeper's tab. One we never asked for (or gave up on) is dropped.
     void on(Place& p, const ext::Peeked& k) {
+        using S = ext::Peeked::State;
         const auto it = p.peeks_out.find(k.req);
         if (it == p.peeks_out.end()) return;
-        const Place::PeekOut o = it->second;
+        const Place::PeekOut o = std::move(it->second);
         p.peeks_out.erase(it);
-        ext::Peeked out{.req = o.req, .tab = o.local, .state = k.state, .at = k.at, .cols = k.cols, .rows = k.rows, .why = k.why.substr(0, 128)};
-        if (k.state == ext::Peeked::State::screen) {
+        const auto t = std::ranges::find_if(p.tabs, [&](const RTab& x) { return static_cast<std::uint64_t>(x.local) == o.local; });
+        std::string bad;   // a screen that cannot be passed on, and why
+        if (k.state == S::screen) {
             // (the pack's own size is what unpacking allocates for: it must be the one said)
             const toe::Extent made = toe::term::pack_size(k.data.data);
-            if (k.data.data.size() > kMaxPeekData) out = ext::Peeked{.req = o.req, .tab = o.local, .why = "its screen is too much to preview"};
-            else if (k.cols == 0 || k.rows == 0 || made.cols != k.cols || made.rows != k.rows) out = ext::Peeked{.req = o.req, .tab = o.local, .why = "its screen could not be read"};
-            else out.data = k.data;
-        } else if (k.state != ext::Peeked::State::same) {
-            out.state = ext::Peeked::State::none;
+            if (k.data.data.size() > kMaxPeekData) bad = "its screen is too much to preview";
+            else if (k.cols == 0 || k.rows == 0 || made.cols != k.cols || made.rows != k.rows) bad = "its screen could not be read";
         }
-        host.relay_peeked(o.link, out);
+        // the size the askers here last had it at: one that has this very moment of it, at that size, has this screen
+        const bool resized = t == p.tabs.end() || t->look_cols != k.cols || t->look_rows != k.rows;
+        std::vector<Place::PeekAsk> again;   // asked about another moment of it than dev was: they need its screen
+        for (const Place::PeekAsk& a : o.asks) {
+            ext::Peeked out{.req = a.req, .tab = o.local, .state = k.state, .at = k.at, .cols = k.cols, .rows = k.rows, .why = k.why.substr(0, 128)};
+            if (k.state == S::screen) {
+                if (!bad.empty()) out = ext::Peeked{.req = a.req, .tab = o.local, .why = bad};
+                else if (a.have == k.at && a.have != o.have && !resized) out.state = S::same;   // (asked for another's sake: this one has it)
+                else out.data = k.data;
+            } else if (k.state == S::same) {
+                if (a.have != o.have) {
+                    again.push_back(a);
+                    continue;
+                }
+            } else {
+                out.state = S::none;
+            }
+            host.relay_peeked(a.link, out);
+        }
+        if (k.state == S::screen && bad.empty() && t != p.tabs.end()) {
+            t->look_cols = k.cols;
+            t->look_rows = k.rows;
+        }
+        if (again.empty()) return;
+        if (t != p.tabs.end() && !t->ended && p.up() && p.peeks_out.size() < kMaxPeeksOut) return send_look(p, *t, std::move(again), toe::thp::kNothing, false);
+        for (const Place::PeekAsk& a : again) host.relay_peeked(a.link, ext::Peeked{.req = a.req, .tab = o.local, .why = "it is not answering"});
     }
     template <class M>
     void on(Place&, const M&) {}   // sized, layout, channels, ports: not relayed (yet)
@@ -1075,16 +1117,35 @@ void Relay::peek(std::uint64_t link, std::uint32_t req, TabId tab, std::uint64_t
     if (!p->peeks) return no("hand there is older: it shows no preview");
     const auto now = Clock::now();
     std::erase_if(p->peeks_out, [&](const auto& kv) { return now - kv.second.when > kPeekWait; });   // never answered: given up on
-    // one look per asker and tab at a time: asked again before its answer, that answer is the new one's
-    for (auto& [id, o] : p->peeks_out)
-        if (o.link == link && o.local == static_cast<std::uint64_t>(tab)) {
-            o.req = req;
-            return;
+    const std::uint64_t local = static_cast<std::uint64_t>(tab);
+    const Place::PeekAsk ask{.link = link, .req = req, .have = have, .wait = wait};
+    constexpr std::size_t kMaxAsks = 16;   // askers of one look
+    // one look of a tab at dev at a time, whoever asks here (Place::PeekOut)
+    if (const auto out = std::ranges::find_if(p->peeks_out, [&](const auto& kv) { return kv.second.local == local; }); out != p->peeks_out.end()) {
+        Place::PeekOut& o = out->second;
+        const auto mine = std::ranges::find_if(o.asks, [&](const Place::PeekAsk& a) { return a.link == link; });   // (asked again before its answer: that answer is the new one's)
+        const auto join = [&] {
+            if (mine != o.asks.end()) *mine = ask;
+            else if (o.asks.size() < kMaxAsks) o.asks.push_back(ask);
+            else no("it is not answering");
+        };
+        if (o.have == toe::thp::kNothing && !o.wait) return join();   // its whole screen is on its way: this one's too
+        if (o.have == have) {
+            // held there because it has not changed since: so it has not for one that would not wait
+            if (o.wait && !wait && mine == o.asks.end())
+                return p_->host.relay_peeked(link, ext::Peeked{.req = req, .tab = local, .state = ext::Peeked::State::same, .at = have, .cols = t->cols, .rows = t->rows});
+            return join();
         }
+        // asked about another moment of it than dev is: its screen, from scratch, for all of them
+        std::vector<Place::PeekAsk> asks = std::move(o.asks);
+        p->peeks_out.erase(out);
+        if (const auto me = std::ranges::find_if(asks, [&](const Place::PeekAsk& a) { return a.link == link; }); me != asks.end()) *me = ask;
+        else if (asks.size() < kMaxAsks) asks.push_back(ask);
+        else no("it is not answering");
+        return p_->send_look(*p, *t, std::move(asks), toe::thp::kNothing, false);
+    }
     if (p->peeks_out.size() >= kMaxPeeksOut) return no("it is not answering");
-    const std::uint32_t id = p->next_peek++;
-    p->peeks_out[id] = Place::PeekOut{.link = link, .req = req, .local = static_cast<std::uint64_t>(tab), .when = now};
-    p->send(ext::Peek{.req = id, .tab = t->remote, .have = have, .wait = wait ? std::uint8_t{1} : std::uint8_t{0}});
+    p_->send_look(*p, *t, {ask}, have, wait);
 }
 
 bool Relay::elsewhere(TabId tab) const {

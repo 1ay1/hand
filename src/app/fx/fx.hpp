@@ -118,6 +118,9 @@ void watch_wanted(Sink out, std::stop_token st, std::string address);
 /// changes (a look: nothing is taken or resized): a stream while the tabs page
 /// previews it.
 void watch_look(Sink out, std::stop_token st, std::string address, std::uint64_t tab);
+/// What every tab of the keeper at `address` shows now, in words, as TabGlance
+/// (each once, then whenever it printed): a stream while the tabs page is in front.
+void watch_glances(Sink out, std::stop_token st, std::string address);
 /// A place's link is down: its keeper tries again now. A Cmd::task.
 void retry_place(Sink out, std::string address, std::string place);
 /// A relayed tab another machine's window took: shown here again. A Cmd::task.

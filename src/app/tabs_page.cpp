@@ -69,6 +69,65 @@ bool has(std::string_view hay, std::string_view needle) {
            }).begin() != hay.end() || needle.empty();
 }
 
+constexpr double kPrinting = 2.5;   ///< a tab seen to print is marked so for this long (s)
+
+/// A line as a row says it: runs of blanks closed up, the ends trimmed, at most `max`
+/// bytes (cut between characters).
+std::string one_line(std::string_view s, std::size_t max = 200) {
+    std::string out;
+    for (const char ch : s) {
+        const bool blank = ch == ' ' || ch == '\t';
+        if (blank && (out.empty() || out.back() == ' ')) continue;
+        if (!blank && (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f)) continue;
+        out += blank ? ' ' : ch;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    if (out.size() > max) {
+        std::size_t n = max;
+        while (n > 0 && (static_cast<unsigned char>(out[n]) & 0xC0) == 0x80) --n;
+        out.resize(n);
+    }
+    return out;
+}
+
+/// The last line of `text` (a screen's lines) that has `needle`, as a row says it,
+/// from a little before the find when the line is long. "": none has it.
+std::string line_with(std::string_view text, std::string_view needle) {
+    std::string found;
+    for (std::size_t at = 0; at < text.size();) {
+        const std::size_t nl = std::min(text.find('\n', at), text.size());
+        const std::string_view line = text.substr(at, nl - at);
+        at = nl + 1;
+        if (!has(line, needle)) continue;
+        const std::string l = one_line(line, 4096);
+        const auto hit = std::ranges::search(l, needle, [](char a, char b) {
+            return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+        });
+        std::size_t from = static_cast<std::size_t>(hit.begin() - l.begin());
+        from = from > 24 ? from - 16 : 0;
+        while (from > 0 && (static_cast<unsigned char>(l[from]) & 0xC0) == 0x80) --from;
+        found = (from > 0 ? "\u2026" : "") + one_line(std::string_view{l}.substr(from));
+    }
+    return found;
+}
+
+/// What a row says of a screen: its last line that says something -- a line with
+/// fewer than two letters or digits (a bare prompt) gives way to the one above it.
+std::string tail_of(std::string_view text) {
+    std::string best;
+    std::size_t end = text.size();
+    while (end > 0) {
+        const std::size_t nl = text.rfind('\n', end - 1);
+        const std::size_t from = nl == std::string_view::npos ? 0 : nl + 1;
+        const std::string line = one_line(text.substr(from, end - from));
+        end = nl == std::string_view::npos ? 0 : nl;
+        if (line.empty()) continue;
+        if (best.empty()) best = line;
+        if (std::ranges::count_if(line, [](unsigned char ch) { return std::isalnum(ch) != 0 || ch >= 0xC0; }) >= 2) return line;
+    }
+    return best;
+}
+
 }  // namespace
 
 std::vector<TabRow> tab_rows(const Model& m) {
@@ -144,11 +203,30 @@ std::vector<TabRow> tab_rows(const Model& m) {
                                        : no != m.ssh.not_there.end()        ? "no tabs there \u00B7 " + no->second
                                                                             : std::string{}});
         }
-    // narrowed by what was typed: a name, a folder, a machine, a state
-    if (const std::string& f = m.ssh.tabs_page.filter; !f.empty())
-        std::erase_if(out, [&](const TabRow& r) {
-            return !has(r.name, f) && !has(r.folder, f) && !has(r.machine, f) && !has(r.program, f) && !has(r.state(m.tab_count()), f);
-        });
+    // what each shows now (TabGlance), and narrowed by what was typed: a name, a folder, a
+    // machine, a state -- or a word on its screen, and then its row says that line
+    {
+        const std::string& f = m.ssh.tabs_page.filter;
+        const double now = link_clock(m);
+        std::vector<TabRow> kept_rows;
+        kept_rows.reserve(out.size());
+        for (TabRow& r : out) {
+            const auto g = r.tab != 0 ? m.ssh.tabs_page.glances.find({r.address, r.tab}) : m.ssh.tabs_page.glances.end();
+            if (g != m.ssh.tabs_page.glances.end()) {
+                r.tail = g->second.tail;
+                r.printing = now - g->second.printed < kPrinting;
+            }
+            if (!f.empty() && !has(r.name, f) && !has(r.folder, f) && !has(r.machine, f) && !has(r.program, f) && !has(r.state(m.tab_count()), f)) {
+                if (g == m.ssh.tabs_page.glances.end() || f.size() < 2) continue;
+                std::string line = line_with(g->second.text, f);
+                if (line.empty()) continue;
+                r.tail = std::move(line);
+                r.found = true;
+            }
+            kept_rows.push_back(std::move(r));
+        }
+        out = std::move(kept_rows);
+    }
     // this computer first, then each machine; in one, this window's first (in strip order)
     const auto rank = [](const TabRow& r) {
         switch (r.where) {
@@ -216,6 +294,26 @@ std::optional<LookAt> look_target(const Model& m) {
 }
 
 }  // namespace detail
+
+/// What a tab shows now, from its keeper: what its row says, and what typing finds it by.
+App::Cmd App::update(Model& m, TabGlance g) {
+    const KeepSelected hold{m};   // (a row found by its screen may go as that screen changes)
+    auto& all = m.ssh.tabs_page.glances;
+    constexpr std::size_t kMaxGlances = 1024, kMaxText = 64u << 10;
+    const std::pair<std::string, std::uint64_t> key{g.address, g.tab};
+    auto it = all.find(key);
+    if (it == all.end()) {
+        if (all.size() >= kMaxGlances) return {};
+        it = all.emplace(key, SshModel::TabsPage::Glance{}).first;
+    } else if (g.at != it->second.at && !g.text.empty()) {
+        it->second.printed = link_clock(m);   // (not the first glance: that one says what it shows, not that it prints)
+    }
+    if (g.text.size() > kMaxText) g.text.resize(kMaxText);
+    it->second.at = g.at;
+    it->second.tail = g.full ? std::string{} : tail_of(g.text);
+    it->second.text = std::move(g.text);
+    return {};
+}
 
 /// The selected tab's screen, from its keeper: the preview's. One for a row
 /// the keys have left since is dropped.
@@ -316,6 +414,10 @@ App::Cmd App::update(Model& m, ToggleTabs) {
 
 App::Cmd App::update(Model& m, KeptNews n) {
     const KeepSelected hold{m};
+    // (what a tab that went showed goes with it)
+    std::erase_if(m.ssh.tabs_page.glances, [&](const auto& g) {
+        return g.first.first == n.address && std::ranges::none_of(n.rows, [&](const kept::Row& r) { return r.id == g.first.second; });
+    });
     if (n.rows.empty()) m.ssh.listed.erase(n.address);
     else m.ssh.listed[n.address] = std::move(n.rows);
     return gather_tabs(m);

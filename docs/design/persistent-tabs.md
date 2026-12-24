@@ -377,17 +377,33 @@ everything that made the remote tabs work, exactly as it was:
   (no history) as a toe pack, a few hundred bytes to a few KB. Nothing is
   attached, resized or taken, and the window that shows the tab is never
   asked. The keeper keeps a history-less model per previewed tab (at most
-  4, dropped 5 s after the last look) and feeds it from the ring, so a
+  8, dropped 5 s after the last look) and feeds it from the ring, so a
   look costs what printed since the last one. With `wait`, a look whose
   screen is still as the asker has it (`have`) is held until it changes
   (at most 2 s, then `same`): the watcher asks once per change, at most
   ~30 a second, and not at all while the tab is still. A tab at a place
-  is asked of its place through the relay and the answer passed back.
+  is asked of its place through the relay and the answer passed back --
+  one look per tab at its place for every asker here (the place knows
+  this keeper as one link, whose next look at a tab replaces the one it
+  held): askers of the same moment share it, one that would not wait is
+  told `same` here while it is held, and one that has another moment has
+  the screen asked from scratch for all of them.
   Bounds: one pending look per asker and tab (asked again, the pending
   one is the new one's), 16 held per keeper and 16 on their way per
   place, each given up after 5 s, 1 MiB per answer, and an answer to a
   look never asked is dropped. A keeper too old to answer is not asked:
   the window hears why at once and shows the tab's facts without a screen.
+- **What every tab shows, on its row.** While the page is in front the
+  window glances at every listed tab once a second (`kept::watch_glances`:
+  the same `peek`, without `wait`, one tab at a time). A tab that stayed
+  as it was answers `same` in a few bytes -- whether or not the keeper
+  still keeps a preview of it -- so a page of still tabs costs a round of
+  tiny answers; one that printed sends its screen, which the window turns
+  into text off its own thread. The row says the last line that says
+  something (a bare prompt gives way to the line above; a program that
+  owns the whole screen says none) and marks a tab that is printing. What
+  is typed on the page matches names, folders and machines, and then the
+  words on those screens: a tab is found by what it shows.
 
 ### 7.5 Two computers on one tab
 

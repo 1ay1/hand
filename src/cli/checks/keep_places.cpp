@@ -216,6 +216,86 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             ok(all && until(step, {&v, &w, &d}, [&] { return w.seen(l1).find("still-here") != std::string::npos; }, 5000),
                "keep/peek: a thousand looks in a row: one is on its way to dev at a time, the last is answered, and the tab goes on");
         }
+        {   // a glance at every tab (kept::watch_glances, the tabs page's rows): each one's screen once, then only what printed
+            std::map<std::uint64_t, int> seen;
+            std::string last;
+            int waits = 0, before = -1;
+            const auto by = Clock::now() + std::chrono::seconds(8);
+            const std::uint64_t t1 = static_cast<std::uint64_t>(l1);
+            (void)until(step, {&w, &d}, [&] { return w.seen(l1).find("still-here\r\nstill-here") != std::string::npos; }, 3000);
+            kept::watch_glances(
+                laddr,
+                [&](std::intptr_t, int) {
+                    (void)until(step, {&w, &d}, [] { return false; }, 10);
+                    if (before < 0 && seen.contains(t1) && ++waits > 40) {   // several rounds on: it stayed as it was
+                        before = seen[t1];
+                        w.send(thp::In{.tab = l1, .data = {"glance-me\r"}});
+                    }
+                    return Clock::now() < by && last.find("glance-me\nglance-me") == std::string::npos;
+                },
+                [&](std::uint64_t tab, const kept::Look& l) {
+                    ++seen[tab];
+                    if (tab == t1) last = pack_text(l.pack, l.cols, l.rows);
+                },
+                50);
+            ok(before == 1 && seen[t1] >= 2 && seen[t1] <= 4 && last.find("glance-me\nglance-me") != std::string::npos,
+               "keep/peek: a glance at every tab: each one's screen once, nothing while it stays as it was, and again when it has printed");
+            if (before != 1 || seen[t1] < 2) std::printf("    (before %d, seen %d, waits %d)\n", before, seen[t1], waits);
+            {   // several askers here, one tab there: dev knows this keeper as one link, whose next look at a tab replaces the one it held
+                using PS = ext::Peeked::State;
+                Win a = hello(laddr, {std::string{ext::kPeekCap}}), b = hello(laddr, {std::string{ext::kPeekCap}}), c = hello(laddr, {std::string{ext::kPeekCap}});
+                a.send(ext::Peek{.req = 1, .tab = t1});
+                const bool first = until(step, {&a, &b, &c, &w, &d}, [&] { return peeked(a, 1) != nullptr; }, 5000) && peeked(a, 1)->state == PS::screen;
+                const std::uint64_t at1 = first ? peeked(a, 1)->at : 0;
+                a.send(ext::Peek{.req = 2, .tab = t1, .have = at1, .wait = 1});
+                b.send(ext::Peek{.req = 2, .tab = t1, .have = at1, .wait = 1});
+                (void)until(step, {&a, &b, &c, &w, &d}, [] { return false; }, 80);
+                const bool held = peeked(a, 2) == nullptr && peeked(b, 2) == nullptr;
+                // one that has it too and would not wait: answered here, dev is not asked
+                c.send(ext::Peek{.req = 1, .tab = t1, .have = at1});
+                const bool same = until(step, {&a, &b, &c, &w, &d}, [&] { return peeked(c, 1) != nullptr; }, 3000) && peeked(c, 1)->state == PS::same && peeked(a, 2) == nullptr;
+                // one that has nothing of it: its screen, and the two that wait hear theirs still stands (not left waiting on a look dev forgot)
+                c.send(ext::Peek{.req = 2, .tab = t1});
+                const bool fresh = until(step, {&a, &b, &c, &w, &d}, [&] { return peeked(c, 2) != nullptr && peeked(a, 2) != nullptr && peeked(b, 2) != nullptr; }, 3000) &&
+                                   peeked(c, 2)->state == PS::screen && peeked(a, 2)->state == PS::same && peeked(b, 2)->state == PS::same;
+                ok(first && held && same && fresh, "keep/peek: several askers here of one tab there share one look at dev: none undoes another's");
+                if (!(first && held && same && fresh)) std::printf("    (first %d held %d same %d fresh %d)\n", first, held, same, fresh);
+                a.send(ext::Peek{.req = 3, .tab = t1, .have = at1, .wait = 1});
+                b.send(ext::Peek{.req = 3, .tab = t1, .have = at1, .wait = 1});
+                (void)until(step, {&a, &b, &c, &w, &d}, [] { return false; }, 50);
+                w.send(thp::In{.tab = l1, .data = {"both-hear\r"}});
+                const bool both = until(step, {&a, &b, &c, &w, &d}, [&] { return peeked(a, 3) != nullptr && peeked(b, 3) != nullptr; }, 3000) &&
+                                  peeked(a, 3)->state == PS::screen && peeked(b, 3)->state == PS::screen && peeked(a, 3)->at > at1;
+                ok(both, "keep/peek: ...two windows here that wait on it both see it print");
+                (void)until(step, {&w, &d}, [&] { return w.seen(l1).find("both-hear\r\nboth-hear") != std::string::npos; }, 3000);
+            }
+            // more tabs glanced at than previews are kept: one that stayed as it was still answers in a few bytes
+            const std::string gaddr = address("glance");
+            Keeper many{Options{.address = gaddr, .ring = 64u << 10, .linger_ms = -1}};
+            const Step gstep = [&] { (void)many.step(1); };
+            Win g = hello(gaddr, {std::string{ext::kPeekCap}});
+            std::vector<thp::TabId> ids;
+            for (std::uint32_t i = 0; i < 10; ++i) {
+                g.send(thp::Open{.req = 500 + i, .cols = 80, .rows = 24, .argv = cat()});
+                (void)until(gstep, {&g}, [&] { return has_opened(g, 500 + i); }, 5000);
+                ids.push_back(opened(g, 500 + i));
+            }
+            std::vector<std::uint64_t> ats;
+            bool looked = true;
+            for (std::uint32_t i = 0; i < 10; ++i) {
+                g.send(ext::Peek{.req = 600 + i, .tab = static_cast<std::uint64_t>(ids[i])});
+                looked = until(gstep, {&g}, [&] { return peeked(g, 600 + i) != nullptr; }, 5000) && peeked(g, 600 + i)->state == ext::Peeked::State::screen && looked;
+                ats.push_back(looked ? peeked(g, 600 + i)->at : 0);
+            }
+            bool cheap = looked;
+            for (std::uint32_t i = 0; i < 10 && cheap; ++i) {
+                g.send(ext::Peek{.req = 700 + i, .tab = static_cast<std::uint64_t>(ids[i]), .have = ats[i]});
+                cheap = until(gstep, {&g}, [&] { return peeked(g, 700 + i) != nullptr; }, 5000) && peeked(g, 700 + i)->state == ext::Peeked::State::same;
+            }
+            ok(looked && cheap, "keep/peek: ...ten tabs glanced at, fewer previews kept: each that stayed as it was says so in a few bytes");
+            for (const thp::TabId id : ids) g.send(thp::End{.tab = id});
+            (void)until(gstep, {&g}, [&] { return many.tabs() == 0; }, 5000);
+        }
         if (echoed) std::printf("    (key to echo through the relay: %lld us)\n", static_cast<long long>(rtt));
 
         // a tab opened AT dev, sized there, ended there

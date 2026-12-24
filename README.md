@@ -206,7 +206,10 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
 - **Every tab, on one page.** `ctrl+shift+l` opens a tab that lists every
   tab that runs: this window's, another window's, the ones in the
   background, the ones another computer shows, and the tabs on each machine
-  you reach -- each by its title, with where it is shown now. Beside the
+  you reach -- each by its title, with where it is shown now and the last
+  line on its screen, kept up as it prints. Type and the list narrows to
+  the tabs whose name, folder or machine matches -- or whose screen has the
+  word on it, wherever they run ("which tab was that error in?"). Beside the
   list is the selected tab as it is this moment, live: its screen, where it
   is shown, its folder and size -- on another machine too, and without
   taking it from the window that has it (a look costs that window nothing,

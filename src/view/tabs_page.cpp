@@ -49,8 +49,8 @@ Node tabs_page(const Ctx& c, const Model& m) {
                      text_owned(std::move(count)) | font(fs) | fg(muted))
                    | align(Align::end) | width(pct(100)) | pad(fs * 1.6f, 0, fs * 0.35f, 0)).build());
     if (pg.filter.empty())
-        col.push_back((text_owned("every tab that runs, here and on the machines this one reaches \u00B7 type to narrow, or a host's name to link it")
-                       | font(fs) | fg(faint) | ellipsis | width(pct(100)) | pad(0, 0, fs * 0.5f, 0)).build());
+        col.push_back((text_owned("every tab that runs, here and on the machines this one reaches \u00B7 type a name, a word on a tab's screen, or a host to link")
+                       | font(fs) | fg(faint) | ellipsis | min_size(0, 0) | width(pct(100)) | pad(0, 0, fs * 0.5f, 0)).build());
     else
         col.push_back((h(text_owned("narrowed to") | font(fs) | fg(faint),
                          text_owned(pg.filter) | font(fs) | monospace | fg(ink) | pad(fs * 0.1f, fs * 0.45f) | radius(t.rounded(4.0f))
@@ -162,8 +162,15 @@ Node tabs_page(const Ctx& c, const Model& m) {
         const std::string verb = r.verb();
         std::vector<Node> cells;
         cells.push_back((text_owned(r.where == W::background || r.where == W::offline || r.where == W::unlinked ? "\u25CB" : "\u25CF") | font(fs * 0.8f) | fg(tone)).build());
-        cells.push_back((text_owned(r.name) | font(fs) | monospace | fg(ink) | ellipsis | min_size(0, 0) | max_size(fs * 20.0f, 1e4f)).build());
-        cells.push_back((text_owned(r.folder) | font(fs * 0.9f) | monospace | fg(faint) | ellipsis | min_size(0, 0) | grow()).build());
+        cells.push_back((text_owned(r.name) | font(fs) | monospace | fg(ink) | ellipsis | min_size(0, 0) | max_size(fs * (r.tail.empty() ? 20.0f : 13.0f), 1e4f)).build());
+        if (r.tail.empty()) {
+            cells.push_back((text_owned(r.folder) | font(fs * 0.9f) | monospace | fg(faint) | ellipsis | min_size(0, 0) | grow()).build());
+        } else {
+            // what it shows now: its last line (brighter while it prints), or the line that has what was typed
+            cells.push_back((text_owned(r.folder) | font(fs * 0.9f) | monospace | fg(faint) | ellipsis | min_size(0, 0) | max_size(fs * 11.0f, 1e4f)).build());
+            if (r.printing && !r.found) cells.push_back((text_owned("\u25B8") | font(fs * 0.8f) | fg(green)).build());
+            cells.push_back((text_owned(r.tail) | font(fs * 0.9f) | monospace | fg(r.found ? accent : r.printing ? ink.fade(0.92f) : ink.fade(0.55f)) | ellipsis | min_size(0, 0) | grow()).build());
+        }
         cells.push_back((text_owned(r.state(m.tab_count())) | font(fs * 0.9f) | fg(r.where == W::stuck ? faint : tone) | ellipsis | min_size(0, 0)).build());
         // (one width for every action: the column of where each is lines up)
         const float chip_w = fs * 7.4f;

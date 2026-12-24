@@ -37,6 +37,8 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
     // activity sparklines; the layout kept; a sticky command's clock; and a
     // kept tab's screen, until the keeper has it (one resting tab: no timer)
     bool second = m.tab_count() > 1 || !m.tab().panes.empty();
+    // (the tabs page: a row that says its tab prints stops saying so)
+    if (m.tab().tabs_page && std::ranges::any_of(m.ssh.tabs_page.glances, [&](const auto& g) { return link_clock(m) - g.second.printed < 4.0; })) second = true;
     if (const auto st = sticky_of(m); st && st->ran && !st->finished) second = true;
     m.each_session([&](const Session& se) { second = second || (se.pty && se.kept && se.bytes != se.kept_saved); });
     if (second) s.push_back(Sub::every(std::chrono::milliseconds(1000), Msg{Second{}}));
@@ -57,6 +59,10 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
     // the tabs page's preview: the selected tab's screen, from the keeper that holds it
     if (const auto at = look_target(m))
         s.push_back(Sub::stream("look." + at->address + "#" + std::to_string(at->tab), fx::watch_look, at->address, at->tab));
+    // ...and its rows: what every listed tab shows now, from each keeper that lists some
+    if (m.tab().tabs_page && m.env.keeper && !m.cfg.demo)
+        for (const auto& [address, rows] : m.ssh.listed)
+            if (!rows.empty()) s.push_back(Sub::stream("glance." + address, fx::watch_glances, address));
     // a kept tab may be wanted by a window on another computer: its keeper asks here
     if (m.env.keeper && !m.cfg.demo) {
         std::vector<std::string> at;

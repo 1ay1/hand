@@ -242,6 +242,9 @@ struct TabRow {
     std::string   title;            ///< what its program calls it ("": it never said): `name` falls back to the program or the folder
     Where         where = Where::here;
     std::string   by;               ///< lent, third: that computer's name ("": not said)
+    std::string   tail;             ///< what it shows now (TabGlance): its last line -- or, `found`, the line that has what was typed
+    bool          found = false;    ///< listed for what is on its screen, not for its name
+    bool          printing = false; ///< it printed in the last moments
     bool          head = false;     ///< the first row of its machine
     [[nodiscard]] std::string state(std::size_t tabs) const;   ///< "in this window · tab 2", "on laptop" ...
     [[nodiscard]] std::string verb() const;                    ///< what enter does: "go to", "bring here" ... ("": nothing)

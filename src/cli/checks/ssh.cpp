@@ -602,6 +602,47 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             rt.send(A::Msg{A::KeptNews{"", first}});
             rt.send(A::Msg{A::TabsNav{.to = was}});
         }
+        {   // what each tab shows now (a glance from its keeper): on its row, and what is typed finds a tab by it
+            using G = A::TabGlance;
+            const auto row = [&](std::uint64_t id) -> std::optional<hand::detail::TabRow> {
+                for (const auto& r : hand::detail::tab_rows(rt.model()))
+                    if (r.tab == id && r.sid == hand::kNoSession) return r;
+                return std::nullopt;
+            };
+            rt.send(A::Msg{G{.address = "", .tab = 911, .at = 10, .text = "$ python train.py\nepoch 3/40   loss 0.52\n\u276F"}});
+            rt.send(A::Msg{G{.address = "", .tab = 902, .at = 10, .text = "  1[|||  12%]\nF1Help F2Setup", .full = true}});
+            rt.send(A::Msg{G{.address = "", .tab = 424242, .at = 1, .text = "nobody's"}});
+            rt.tick();
+            const auto train = row(911), top = row(902);
+            ok(train && train->tail == "epoch 3/40 loss 0.52" && !train->printing && has_text(rt, "epoch 3/40 loss 0.52") && top && top->tail.empty() && !has_text(rt, "F1Help"),
+               "...each row says what its tab shows now: its last line that says something (not a bare prompt); a program that owns the screen says none");
+            rt.send(A::Msg{G{.address = "", .tab = 911, .at = 20, .text = "$ python train.py\nepoch 3/40   loss 0.52\nepoch 4/40   loss 0.47"}});
+            rt.tick();
+            ok(row(911) && row(911)->tail == "epoch 4/40 loss 0.47" && row(911)->printing && has_text(rt, "\u25B8"), "...and marks a tab that is printing, with its new last line");
+            const std::size_t all = hand::detail::tab_rows(rt.model()).size();
+            rt.type("f2setup");
+            rt.tick();
+            const auto by_screen = hand::detail::tab_rows(rt.model());
+            const bool found = by_screen.size() == 1 && by_screen.front().tab == 902 && by_screen.front().found && by_screen.front().tail == "F1Help F2Setup" && has_text(rt, "F1Help F2Setup");
+            rt.press_key(K::escape);
+            rt.type("python");
+            rt.tick();
+            const auto by_line = hand::detail::tab_rows(rt.model());
+            ok(found && by_line.size() == 1 && by_line.front().tab == 911 && by_line.front().tail == "$ python train.py",
+               "...typing a word that is on a tab's screen finds that tab, and its row says the line");
+            rt.press_key(K::escape);
+            rt.tick();
+            // the tab goes: what it showed goes with it
+            const std::vector<R> first{R{.id = 901, .title = "build", .cwd = "/src", .shown = true}, R{.id = 902, .program = "htop"}, R{.id = 903, .program = "nvim", .shown = true},
+                                       R{.id = 911, .title = "train", .place = "dev"}, R{.id = 912, .title = "logs", .place = "dev"}};
+            std::vector<R> less = first;
+            std::erase_if(less, [](const R& r) { return r.id == 911; });
+            rt.send(A::Msg{A::KeptNews{"", less}});
+            const bool forgot = !rt.model().ssh.tabs_page.glances.contains({"", 911}) && rt.model().ssh.tabs_page.glances.contains({"", 902}) && !rt.model().ssh.tabs_page.glances.contains({"", 424242});
+            rt.send(A::Msg{A::KeptNews{"", first}});
+            rt.tick();
+            ok(forgot && hand::detail::tab_rows(rt.model()).size() == all && row(911) && row(911)->tail.empty(), "...a tab that ended takes what it showed with it");
+        }
         rt.type("htop");
         rt.tick();
         const auto narrowed = hand::detail::tab_rows(rt.model());
