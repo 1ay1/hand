@@ -214,6 +214,43 @@ tools/bench/mac.py old/hand build-rel/hand
   place in the window written into it, so a screen that moves is written
   again and sent to the GPU again, 700 kB a line here. That is the next
   thing to go.
+- **A screen that moves is the rows it was, somewhere else (Linux).** That
+  went. A row that was drawn before stays in the GPU's memory as it was
+  drawn, and is drawn again with one offset for all of it: the sum that
+  moved each glyph on the CPU is made by the vertex shader, on the same
+  numbers, so the pixels are the same to the bit (260 frames of rows moved,
+  clipped, typed over and drawn anew are checked against the old way on
+  the GPU itself). A line of output sends that line, a hundred-odd glyphs,
+  where it sent the screen; a glide sends nothing. Around every row stood
+  a box whose only job was to say where the row goes, and it was built,
+  styled, laid out, painted and torn down for every row of every frame: a
+  row that had not changed cost thirteen thousand instructions a frame,
+  most of them the box. A row is placed itself now. A frame that puts the
+  same things in the same places as the last is not put in order again.
+  The thread that reads the shell was woken after every chunk to be told
+  the window had taken it, with nothing to send next: sixty wakes a
+  second under a spinner. And the minimap follows a stream a quarter of a
+  second behind, its thousands of bars written once in the few colours a
+  palette comes to.
+
+  The same window and loads as above, on a machine far busier than it was
+  for that table (thirty jobs on twelve cores: read a row across, not
+  against the table above). "Before" is hand as that table left it:
+
+  | | instructions, M a second | | CPU, ms a second | | | | |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | | before | now | before | now | alacritty | kitty | foot |
+  | one cell changing (a spinner) | 59 | 41 | 92 | 85 | 84 | 72 | 31 |
+  | typing, a character a frame | 88 | 51 | 102 | 84 | 77 | 67 | 32 |
+  | scrolling, 60 lines a second | 157 | 80 | 171 | 107 | 86 | 73 | 60 |
+
+  Under a spinner hand's own work is now kitty's (41 against 39 M
+  instructions a second); typing and scrolling it is one and a half times
+  and twice kitty's (33, 37), and a fifth to a third of alacritty's (201,
+  247, 271). Much of what it still pays over them is not its own work:
+  twice kitty's wake-ups a frame (417 against 207 a second), most of them
+  the Vulkan driver's presenting threads and the thread that reads the
+  shell beside the one that draws.
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme
