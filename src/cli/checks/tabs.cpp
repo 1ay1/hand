@@ -303,6 +303,23 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         rt.send(A::Msg{A::NewTab{}});
         rt.send(A::Msg{A::NewTab{}});
         settle();
+        {   // where a new tab opens (tabs.new_tab): next to the current one, or at the end
+            const hand::SessionId a = rt.model().at(0).sid, b = rt.model().at(1).sid;
+            rt.send(A::Msg{A::SelectTab{hand::TabIndex{0}}});
+            rt.send(A::Msg{A::NewTab{}});
+            settle();
+            const bool next = rt.model().active() == 1 && rt.model().at(0).sid == a && rt.model().at(2).sid == b;
+            rt.send(A::Msg{A::CloseTab{hand::TabIndex{1}, hand::Confirm::given}});
+            rt.send(A::Msg{A::SelectTab{hand::TabIndex{0}}});
+            rt.send(A::Msg{E9{[](A::Model& mm) { mm.cfg.tabs_new_end = true; }}});
+            rt.send(A::Msg{A::NewTab{}});
+            settle();
+            const bool end = rt.model().tab_count() == 4 && rt.model().active() == 3 && rt.model().at(1).sid == b;
+            rt.send(A::Msg{A::CloseTab{hand::TabIndex{3}, hand::Confirm::given}});
+            rt.send(A::Msg{E9{[](A::Model& mm) { mm.cfg.tabs_new_end = false; }}});
+            settle();
+            ok(next && end && rt.model().tab_count() == 3, "a new tab opens right after the current one (tabs.new_tab end: at the end of the strip)");
+        }
         const hand::SessionId first = rt.model().at(0).sid, last = rt.model().at(2).sid;
         rt.send(A::Msg{A::SelectTab{hand::TabIndex{2}}});
         rt.send(A::Msg{A::CloseTab{hand::TabIndex{2}}});

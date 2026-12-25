@@ -197,6 +197,7 @@ struct Config {
     float notify_after = 10.0f;     ///< seconds; notify when a longer command ends unfocused (0 = off)
     // behaviour
     bool  tabs_always = false;      ///< show the tab strip with one tab too (else: from the second)
+    bool  tabs_new_end = false;     ///< a new tab opens at the end of the strip (off: right after the current one)
     bool  tabs_keep = true;         ///< tabs live in the keeper (`hand keep`): they outlive the window
     bool  tabs_mirror = true;       ///< a tab another window or computer shows is followed live here (off: a still of it as it left)
     bool  tabs_type_takes = true;   ///< typing in such a tab takes it back, and what was typed goes to it (off: enter takes it back, nothing typed reaches it)

@@ -25,7 +25,7 @@ App::Cmd App::update(Model& m, NewTab) {
     // the new tab opens where you are (on that machine too, from an ssh tab)
     Session ns = m.tab().page() ? spawn_session(m, "") : spawn_like(m, m.tab());
     const bool first_split = m.tab_count() == 1 && !m.cfg.strip_always();
-    const std::size_t i = m.tabs.push_back(std::move(ns));
+    const std::size_t i = m.tabs.insert(m.cfg.tabs_new_end ? m.tab_count() : m.active() + 1, std::move(ns));
     m.strip.switch_dir = 1;
     activate(m, i);
     m.strip.switch_t = m.cfg.motion ? 0.0f : 1.0f;

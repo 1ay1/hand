@@ -88,6 +88,8 @@ new size. You don't need to learn anything first: the window shows you.
   tab stays on the strip. Each one gives up words in order: the program
   first, then the end of the folder name, then all but a short word or its
   number. Hover a shortened tab for the whole name.
+- **A new tab opens next to the one you are in,** not at the far end of the
+  strip. `tabs { new_tab end }` (Settings → Tabs) puts it last instead.
 
 - **Right-click anything.** A pane's menu splits it, zooms it, moves it to
   a new tab or into any other tab, brings your last tab in beside it, and
