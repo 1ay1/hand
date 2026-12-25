@@ -59,6 +59,7 @@ struct Row {
     std::string title, cwd, program;
     int cols = 0, rows = 0;
     bool shown = false;   ///< another window has it
+    bool restored = false;   ///< back from the keeper's disk: its program starts again when shown
     std::uint64_t at = 0;
     std::string place;    ///< "": this computer; else where it runs ("dev")
 };

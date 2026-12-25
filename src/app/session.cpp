@@ -952,8 +952,9 @@ App::Cmd App::update(Model& m, KeptTabs k) {
     if (m.at(0).launch == std::nullopt && !m.at(0).pty && home_still_free) m.at(0).launch = std::move(first);
     fit(m);
     m.toast.card = Toast{.title = n == 1 ? "your tab is back" : std::to_string(n) + " tabs are back",
-                         .body = laid > 0 ? "as you left them, split and all \u00B7 they kept running while hand was closed"
-                                          : "they kept running while hand was closed",
+                         .body = k.restarted ? "with a fresh shell: the computer restarted"
+                                 : laid > 0  ? "as you left them, split and all \u00B7 they kept running while hand was closed"
+                                             : "they kept running while hand was closed",
                          .kind = Toast::Kind::info};
     ++m.toast.serial;
     m.layout_saved = k.layout;

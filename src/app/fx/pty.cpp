@@ -170,13 +170,19 @@ void pty_checkpoint_live(Sink out, mayag::CoOwned<Pty> pty, std::uint64_t at, st
 
 void kept_tabs(Sink out, std::string address, std::string place) {
     App::KeptTabs k{.place = place};
+    // at start (no place): with no keeper running -- after a reboot -- the
+    // tabs are on its disk, and only a keeper reads them. The window's first
+    // tab would start one a moment later anyway
+    if (place.empty()) (void)keep::ensure(address);
     // this machine's keeper, and the one beside it (an old keeper's: tabs on
     // other machines, kept::places_address)
     for (const std::string& a : {address, kept::beside(address)}) {
         std::map<std::string, std::string> layouts;
         for (const kept::Row& r : kept::list(a, a == address ? &layouts : nullptr))
-            if (!r.shown && (place.empty() || r.place == place))
+            if (!r.shown && (place.empty() || r.place == place)) {
                 k.tabs.push_back({.id = r.id, .title = r.title, .cwd = r.cwd, .program = r.program, .place = r.place, .address = a});
+                k.restarted = k.restarted || r.restored;
+            }
         if (const auto it = layouts.find(std::string{kLayoutWho}); it != layouts.end()) k.layout = it->second;
     }
     out.send(std::move(k));

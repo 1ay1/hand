@@ -243,7 +243,8 @@ std::vector<Row> list(const std::string& address, std::map<std::string, std::str
         for (const thp::TabInfo& i : t->list)
             if (i.state != thp::TabInfo::State::ended)
                 out.push_back(Row{.id = i.id, .title = i.title, .cwd = i.cwd, .program = i.program, .cols = i.cols,
-                                  .rows = i.rows, .shown = i.state == thp::TabInfo::State::shown, .at = i.at, .place = i.place});
+                                  .rows = i.rows, .shown = i.state == thp::TabInfo::State::shown,
+                                  .restored = i.state == thp::TabInfo::State::restored, .at = i.at, .place = i.place});
         return true;
     }, &records);
     (void)send(c, thp::Bye{});
