@@ -220,7 +220,11 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         type("cd /tmp && printf '\\033]7;file://%s%s\\033\\\\' \"$(uname -n)\" \"$PWD\"\r");
         const bool cwd = pump_until(5000, [&] { return hand::detail::remote_cwd(rt.model(), rt.model().tab()) == "/tmp"; });
         const auto ti = hand::view::tab_info(rt.model(), rt.model().active());
-        ok(cwd && ti.process == "ssh" && ti.host.find(dest) != std::string::npos, "live: the far shell's folder is the tab's, and the tab says where it is");
+        // (where: user@host -- for an alias of ~/.ssh/config, the HostName it stands for)
+        const auto& far_host = rt.model().tab().remote;
+        const bool says_where = ti.host.find(dest) != std::string::npos ||
+                                (far_host && !far_host->hostname.empty() && ti.host.find(far_host->hostname) != std::string::npos);
+        ok(cwd && ti.process == "ssh" && says_where, "live: the far shell's folder is the tab's, and the tab says where it is (" + ti.host + ")");
         if (!cwd) std::printf("    (remote_cwd '%s', title '%s', host '%s')\n", hand::detail::remote_cwd(rt.model(), rt.model().tab()).c_str(), ti.title.c_str(), ti.host.c_str());
 
         // the size reaches the far pty
