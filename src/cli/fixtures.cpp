@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -82,15 +83,17 @@ std::optional<int> fixture(int argc, char** argv) {
         ::execl(self.c_str(), self.c_str(), "keep", "--stdio", "--address", argv[2], static_cast<char*>(nullptr));
         return 127;
     }
-    // ── --slow-link RATE HELD ADDR: the keeper at ADDR over a slow network ───
+    // ── --slow-link RATE HELD ADDR [DELAY]: the keeper at ADDR over a slow network ───
     // `hand keep --stdio --address ADDR`, its answers passed on at RATE bytes
     // a second, with up to HELD bytes of them taken ahead and waiting in the
     // way (what a TCP send buffer and ssh's channel window hold on a real
     // link: whatever is in there is in front of the next byte, whose ever it
-    // is). What we are sent goes to it as it comes.
+    // is). What we are sent goes to it as it comes. DELAY: milliseconds every
+    // byte takes on top, each way (a link that is far as well).
     if (argc >= 5 && std::string_view{argv[1]} == "--slow-link") {
         const double rate = std::strtod(argv[2], nullptr);
         const std::size_t held = static_cast<std::size_t>(std::strtoull(argv[3], nullptr, 10));
+        const auto delay = std::chrono::milliseconds(argc >= 6 ? std::atoi(argv[5]) : 0);
         int to[2], from[2];
         if (::pipe(to) != 0 || ::pipe(from) != 0) return 127;
         const pid_t pid = ::fork();
@@ -107,6 +110,9 @@ std::optional<int> fixture(int argc, char** argv) {
         std::signal(SIGPIPE, SIG_IGN);
         std::string in_net, up;   // its answers on their way; ours on theirs
         std::size_t at = 0;
+        using Late = std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>>;
+        Late far_down, far_up;    // ...and what has left the slow part, until it is DELAY old
+        std::size_t down_at = 0;
         double budget = 0.0;
         auto fed = std::chrono::steady_clock::now();
         std::vector<char> buf(64u << 10);
@@ -116,32 +122,46 @@ std::optional<int> fixture(int argc, char** argv) {
             budget = std::min(budget + std::chrono::duration<double>(now - fed).count() * rate, std::max(rate / 50.0, 1500.0));   // (a packet or 20 ms of the link at once)
             fed = now;
             pollfd p[3] = {{up_open ? 0 : -1, POLLIN, 0}, {in_net.size() - at < held ? from[0] : -1, POLLIN, 0}, {up.empty() ? -1 : to[1], POLLOUT, 0}};
-            (void)::poll(p, 3, in_net.size() != at ? 2 : 200);
+            (void)::poll(p, 3, in_net.size() != at || !far_down.empty() || !far_up.empty() ? 2 : 200);
             if ((p[0].revents & (POLLIN | POLLHUP)) != 0) {
                 const ssize_t n = ::read(0, buf.data(), buf.size());
-                if (n > 0) up.append(buf.data(), static_cast<std::size_t>(n));
+                if (n > 0) far_up.emplace_back(now + delay, std::string{buf.data(), static_cast<std::size_t>(n)});
                 else if (n == 0) up_open = false;
             }
+            for (const auto t = std::chrono::steady_clock::now(); !far_up.empty() && far_up.front().first <= t; far_up.pop_front()) up += far_up.front().second;
             if (!up.empty()) {
                 const ssize_t n = ::write(to[1], up.data(), up.size());
                 if (n > 0) up.erase(0, static_cast<std::size_t>(n));
                 else if (n < 0 && errno != EAGAIN && errno != EINTR) break;
             }
-            if (!up_open && up.empty()) break;
+            if (!up_open && up.empty() && far_up.empty()) break;
             if ((p[1].revents & (POLLIN | POLLHUP)) != 0) {
                 const ssize_t n = ::read(from[0], buf.data(), std::min(buf.size(), held - (in_net.size() - at)));
                 if (n > 0) in_net.append(buf.data(), static_cast<std::size_t>(n));
                 else if (n == 0) break;
             }
             if (const std::size_t go = std::min(in_net.size() - at, static_cast<std::size_t>(std::max(budget, 0.0))); go != 0) {
-                const ssize_t n = ::write(1, in_net.data() + at, go);
-                if (n > 0) {
-                    at += static_cast<std::size_t>(n);
-                    budget -= static_cast<double>(n);
-                } else if (n < 0 && errno != EAGAIN && errno != EINTR) break;
+                far_down.emplace_back(now + delay, in_net.substr(at, go));
+                at += go;
+                budget -= static_cast<double>(go);
                 if (at == in_net.size()) { in_net.clear(); at = 0; }
                 else if (at >= (64u << 10) && at * 2 >= in_net.size()) { in_net.erase(0, at); at = 0; }
             }
+            bool broke = false;
+            for (const auto t = std::chrono::steady_clock::now(); !far_down.empty() && far_down.front().first <= t;) {
+                const std::string& d = far_down.front().second;
+                const ssize_t n = ::write(1, d.data() + down_at, d.size() - down_at);
+                if (n < 0 && errno == EINTR) continue;
+                if (n < 0) {
+                    broke = errno != EAGAIN;
+                    break;
+                }
+                down_at += static_cast<std::size_t>(n);
+                if (down_at < d.size()) break;
+                far_down.pop_front();
+                down_at = 0;
+            }
+            if (broke) break;
         }
         ::close(to[1]);
         ::close(from[0]);

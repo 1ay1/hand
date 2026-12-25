@@ -295,6 +295,39 @@ tools/bench/mac.py old/hand build-rel/hand
   first (8.8 MB carried); a key beside it echoes after 23 ms, 138 with the
   0.6.2 keeper at the far end (suites keep/places and keep/robust;
   `HAND_CHECK_FAR=`/`HAND_CHECK_HERE=` put an older hand at either end).
+- **On a slow or far link, a key's echo is not behind a flood by the
+  link's speed.** 128 KB a tab on its way is 11 ms of that LAN and a fifth of
+  a second of a megabyte a second (two windows' worth: a skip ahead started
+  the count again with the last window still on its way). The far keeper now
+  measures the link (a `ping` in its stream is a mark; the `pong` says all
+  before it has arrived) and has on its way what the link carries in its
+  round trip and 12 ms. Through `--slow-link` (a keeper's answers passed on at
+  a rate, a megabyte of them taken ahead, optionally late by so many ms each
+  way), a key typed in one tab there beside a flood in another, at uneven
+  moments, median of 12 keys (worst), with the 0.6.2 keeper at the far end
+  and with this one (one run of the old keeper, four of this one):
+
+  | link | 0.6.2 there | now |
+  |---|---|---|
+  | 1 MB/s | 247 ms (268) | 6 to 10 ms (19) |
+  | 100 KB/s | 3048 ms (3075) | 36 to 66 ms (91) |
+  | 2 MB/s, 40 ms each way | 92 ms (211) | 87 to 110 ms (126) |
+  | 10 MB/s, wide coloured lines | 142 ms (161) | 5 to 7 ms (12) |
+
+  The flood still arrives at what the slow links carry (0.99 and 0.10 MB/s).
+  On the far link it comes at 1.2 MB/s where the old keeper filled it (2.0):
+  such a flood is one skip ahead after another, each owed an ack a round trip
+  away, and the old keeper sent a screen with its whole history every time.
+  The key there is no sooner than it was at the median, 80 ms of it being
+  the trip. On the real LAN, the same checks as above, five runs: beside
+  `seq`, a key after 9 to 13 ms (worst 22) and a third tab's 60 frames a
+  second at most 30 ms apart, with one gap of 56 ms in one run of the five;
+  beside the wide coloured flood, a key after 11 ms where it was 22 (worst 23,
+  and one key of the 200 took 111), the flood at 11.6 MB/s as before, the
+  frames at most 31 ms apart. What the 56 and the 111 were is not known: one
+  gap of 55 to 80 ms came in 5 of the 16 runs made while this was built
+  (suite keep/places; `HAND_LIVE_SSH=host`). No link over the internet
+  was measured.
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme

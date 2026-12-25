@@ -45,6 +45,7 @@ struct Win {
             if (const auto* s = std::get_if<thp::Snapshot>(&*m); s && s->format == "vt") out[static_cast<std::uint64_t>(s->tab)] += s->data.data;
             if (const auto* e = std::get_if<thp::Ended>(&*m)) ended[static_cast<std::uint64_t>(e->tab)] = e->code;
             if (const auto* p = std::get_if<ext::Prompt>(&*m)) prompts.push_back(*p);
+            if (const auto* p = std::get_if<thp::Ping>(&*m)) send(thp::Pong{.id = p->id});   // (§7.1: at once)
             got.push_back(std::move(*m));
         }
     }

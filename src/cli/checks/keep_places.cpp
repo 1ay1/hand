@@ -865,7 +865,10 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const std::size_t g1 = pw.got.size();
         pw.send(thp::Ack{.tab = pt, .upto = pw.seen(pt).size()});
         const Screen whole = screen_after(g1, pt);
-        bool in_parts = printed && whole.snap != nullptr && whole.parts.size() >= 2 && whole.snap->data.data.size() <= 65536 && whole.snap->at == at_now;
+        // (where it stands: at or past the last offset a listing said -- one comes a
+        // second apart, later on a slow build, and the last line being there is what
+        // says nothing follows; an equal offset failed under the thread sanitizer)
+        bool in_parts = printed && whole.snap != nullptr && whole.parts.size() >= 2 && whole.snap->data.data.size() <= 65536 && whole.snap->at >= at_now;
         for (std::size_t i = 0; i < whole.parts.size(); ++i)
             in_parts = in_parts && whole.parts[i].first == (i == 0 ? 1 : 0) && whole.parts[i].thin == 0 && whole.parts[i].data.data.size() <= 65536;
         const toe::term::Model wm = model_of(whole.data);
@@ -918,9 +921,9 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             std::string b;
             if (w.conn.read_wait(b, 5) > 0) w.in.feed(b);
         };
-        struct Link { const char* name; const char* says; long rate, held; int width; std::uint16_t cols, rows; double med, worst, still; };
+        struct Link { const char* name; const char* says; long rate, held; int width; std::uint16_t cols, rows; double med, worst, still; int delay = 0; double least = 0.0; };
         const auto beside = [&](const Link& k, const char* claim, const char* claim_flood) {
-        w.send(ext::Reach{.name = k.name, .argv = {self_exe(), "--slow-link", std::to_string(k.rate), std::to_string(k.held), raddr}});
+        w.send(ext::Reach{.name = k.name, .argv = {self_exe(), "--slow-link", std::to_string(k.rate), std::to_string(k.held), raddr, std::to_string(k.delay)}});
         const bool up = until(none, {&w}, [&] {
             const auto p = w.place(k.name);
             return p && p->state == S::up;
@@ -978,7 +981,10 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                     echo += got;
                 }
                 if (echo.find(mark) != std::string::npos) lat.push_back(std::chrono::duration<double, std::milli>(Clock::now() - kt).count());
-                run_for(60);
+                // (not in step with the flood: on a far link it comes a skip ahead at a
+                // time, a round trip apart, and a key typed a fixed while after the last
+                // echo fell at the same moment of that every time)
+                run_for(40 + (i * 37) % 61);
             }
             run_for(1500);
             const double secs = std::chrono::duration<double>(Clock::now() - t0).count();
@@ -987,7 +993,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             std::printf("    (%s, the flood arriving at %.2f MB/s and never still for longer than %.0f ms: a key's echo in another tab median %.0f ms, worst %.0f ms, %zu of 12)\n",
                         k.says, static_cast<double>(flooded - f0) / 1e6 / std::max(secs, 1e-3), still, med, worst, lat.size());
             ok(lat.size() == 12 && med < k.med && worst < k.worst, claim);
-            ok(flooded > f0 && still < k.still, claim_flood);
+            ok(flooded > f0 && still < k.still && static_cast<double>(flooded - f0) / std::max(secs, 1e-3) >= k.least * static_cast<double>(k.rate), claim_flood);
             fp.end();
             cp.end();
         } else {
@@ -997,11 +1003,28 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         w.send(ext::Leave{.name = k.name});
         (void)until(none, {&w}, [&] { return !w.place(k.name).has_value(); }, 3000);
         };
-        // 1 MB/s, and a megabyte of it taken ahead (a send buffer, ssh's window)
+        // 1 MB/s, and a megabyte of it taken ahead (a send buffer, ssh's window): what
+        // the far keeper has on its way is what the link carries in a moment (kAhead),
+        // whatever it carries -- a window of 128 KiB was a quarter of a second of this
+        // link, and two and a half of the next
         beside(Link{.name = "slow", .says = "a link of 1 MB/s with a megabyte held in it", .rate = 1000000, .held = 1000000, .width = 0, .cols = 80, .rows = 24,
-                    .med = 450.0, .worst = 800.0, .still = 1500.0},
+                    .med = 120.0, .worst = 400.0, .still = 1500.0, .least = 0.5},
                "keep/places: on a slow link, a key in one tab there is not held behind another tab's flood",
-               "keep/places: ...and the flood itself keeps arriving");
+               "keep/places: ...and the flood itself keeps arriving, at most of what the link carries");
+        beside(Link{.name = "phone", .says = "a link of 100 KB/s with a megabyte held in it", .rate = 100000, .held = 1000000, .width = 0, .cols = 80, .rows = 24,
+                    .med = 350.0, .worst = 900.0, .still = 2500.0, .least = 0.4},
+               "keep/places: ...nor on one of 100 KB/s",
+               "keep/places: ...which the flood still fills");
+        // far as well as slow: every byte 40 ms on its way, each way. What is on its
+        // way is the trip's worth and a moment's -- less, and the link stands empty
+        // most of the time; the trip mistaken for a queue, and it carries nothing.
+        // (A flood that outruns the link is one skip ahead after another, each owed
+        // an ack that takes the round trip: the link is not full of such a flood,
+        // and need not be -- what goes between two screens is scrolled past.)
+        beside(Link{.name = "far", .says = "a link of 2 MB/s, 40 ms each way", .rate = 2000000, .held = 1000000, .width = 0, .cols = 80, .rows = 24,
+                    .med = 220.0, .worst = 500.0, .still = 1500.0, .delay = 40, .least = 0.2},
+               "keep/places: ...nor on a far one: a key's echo takes the round trip and little more",
+               "keep/places: ...and the flood comes through that link too (what is on its way is the trip's worth, not a moment's)");
         // a LAN, and lines as wide as a wide window, in colour: the flood outruns the
         // link, so dev skips ahead with screens (§7) -- and a screen with its history is
         // megabytes here, each one in front of every other tab's next byte

@@ -23,6 +23,7 @@
 #include <mayag/core/sync.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <csignal>
 #include <cstdarg>
@@ -82,6 +83,26 @@ constexpr auto kGrace = 3s;                      ///< SIGHUP -> SIGKILL; a close
 constexpr auto kYieldWait = 3s;                  ///< a window asked for a tab lets go of it by then, or keeps it
 constexpr auto kOwedWait = 250ms;                ///< a link lapped under a screen it never acked is skipped ahead again once it has been heard from this long after
 constexpr auto kQuiet = 100ms;                   ///< a tab that printed nothing for this long has stopped for now: a link behind it is brought to where it stands
+// What is on its way to a link over a network (its flight). The window (§7) is
+// what a terminal lets a host send ahead of what it has PROCESSED, one number
+// for every link there is; what a network takes ahead of what it has CARRIED is
+// megabytes whatever it carries (a TCP send buffer, ssh's channel window), and
+// every byte of it is in front of the next key's echo. 128 KiB of a window is
+// 11 ms of a LAN, a fifth of a second of a megabyte a second (two windows:
+// a skip ahead starts the count again with the last one still on its way) and
+// seconds of a phone. So the keeper measures: a ping in its stream is a
+// mark (the pong says all before it has arrived), marks give what the link
+// carries in a second and how long its round trip is, and no more is on its
+// way than it carries in the trip and kAhead.
+constexpr auto kAhead = 12ms;                    ///< ...a key's echo waits behind this much of a flood, on any link
+constexpr auto kSpan = 50ms;                     ///< what a link carries is counted over this long at least (links pass bursts)
+constexpr std::uint64_t kFlightMin = 8u << 10;   ///< (a screen is a few KB: never less than one)
+constexpr std::uint64_t kFlightStart = 64u << 10;   ///< ...before the link has said what it carries
+constexpr std::uint64_t kFlightMax = 1u << 20;
+constexpr std::uint64_t kMarkLeast = 256;        ///< less than this on its way is not worth a mark (a key's echo)
+constexpr std::size_t kMaxMarks = 64;
+constexpr auto kTripAge = 10s;                   ///< the round trip is timed again this often, on an empty link: a busy one is let run empty for it
+constexpr auto kMarkLost = 10s;                  ///< a mark not answered by then counts as answered: a link is never left standing for a pong
 constexpr auto kReapPoll = 20ms;
 #if !MAYAG_OS_WINDOWS
 constexpr auto kSettle = 3s;                     ///< a changed binary must sit still this long
@@ -246,6 +267,52 @@ struct Link {
     bool lent = false;    ///< it lists x-hand-lent: told which tabs only another computer shows, and which
     bool local = false;   ///< it lists handoff: a window of this computer (a pty is handed to no other)
     bool parts = false;   ///< it lists x-hand-parts: a snapshot goes to it in parts, and a skip ahead is the screen alone
+    /// It answers ping and is no window of this computer: a network is in
+    /// between, and what is on its way is held to what that carries (kAhead).
+    bool paced = false;
+    struct Mark {
+        std::uint64_t id = 0;
+        std::uint64_t put = 0;     ///< what was sent up to it
+        Clock::time_point at{};    ///< when
+        bool alone = false;        ///< nothing was on its way: its answer times the round trip
+    };
+    struct Seen {
+        Clock::time_point at{};
+        std::uint64_t got = 0;     ///< that much had arrived then
+    };
+    std::uint64_t put = 0;        ///< bytes given to its socket, ever
+    std::uint64_t got = 0;        ///< ...of which it has answered for (the last mark's pong)
+    std::uint64_t marked = 0;     ///< `put` at the last mark
+    std::uint64_t slack_at = 0;   ///< `put` when it last stood (all but) empty with room to spare: we had no more for it
+    std::vector<Mark> marks;      ///< sent, not answered (few)
+    std::vector<Seen> seen;       ///< what had arrived when, since it last stood empty: the last span of it
+    std::uint64_t mark_id = static_cast<std::uint64_t>(Clock::now().time_since_epoch().count());   ///< (an image before this one may still be owed pongs)
+    std::array<double, 8> rates{};    ///< what it carried, bytes a second: the most in each of the last spans
+    std::size_t rate_n = 0;
+    Clock::time_point rate_at{};      ///< when the span now counted began
+    std::array<double, 3> trips{};    ///< its round trip, seconds, as the last lone marks said
+    std::size_t trip_n = 0;
+    Clock::time_point trip_at{};      ///< when it was last timed
+    std::uint64_t most = kFlightStart;   ///< what may be on its way at once
+    /// How much it carries is still being found: what may be on its way
+    /// doubles from one span to the next, until three spans running say no
+    /// more than the one before. What may be on its way is what arrived in a
+    /// span, stretched by kAhead over the round trip: on a near link that
+    /// alone is more than double and nothing is added; on a far one it is a
+    /// twentieth, and not at all once a turn of the loop costs as much --
+    /// there up to twice goes. After
+    /// that a quarter more goes every eighth span, and if that arrives too, it
+    /// is found again; and anew after a second with nothing on its way.
+    bool rising = true;
+    std::uint8_t flat = 0;            ///< spans running that said no more
+    double judged = 0.0;              ///< what it was taken to carry when that was last asked...
+    Clock::time_point judged_at{};    ///< ...a span ago, or less
+    Clock::time_point empty_at = Clock::now();   ///< since when nothing is on its way
+    bool known = false;               ///< a span it was full for has said what it carries (till then: at least kFlightStart)
+    bool emptying = false;            ///< its round trip wants timing again: nothing more of a flood until what is on its way has arrived
+    Clock::time_point emptying_since{};
+    std::uint64_t noted = 0;          ///< `most` as the log last said it
+    Clock::time_point noted_at{};
     Clock::time_point heard = Clock::now();   ///< when it last said anything
     std::string from;     ///< its hello's place: the computer it comes from, as it names itself ("": a window here)
     std::string who;
@@ -262,8 +329,108 @@ struct Link {
     template <Message M>
     void send(const M& m) {
         if (closed) return;
-        if (!conn.send(encode(m))) close("its socket broke");
+        const std::string frame = encode(m);
+        if (paced && put == got) {   // (nothing was on its way: what it carries is counted from here)
+            const auto now = Clock::now();
+            seen.assign(1, Seen{now, got});
+            if (now - empty_at >= 1s) {
+                rising = true;
+                flat = 0;
+            }
+        }
+        put += frame.size();
+        if (!conn.send(frame)) close("its socket broke");
         else if (conn.queued() > kBacklog) close("it stopped reading");
+    }
+    /// More may be put on its way (a flood's next chunk, a screen: a little is
+    /// sent whatever is).
+    [[nodiscard]] bool room() const noexcept { return !paced || (put - got < most && !emptying); }
+    /// One frame of a flood or a screen: a part of what may be on its way.
+    [[nodiscard]] std::size_t chunk() const noexcept {
+        return paced ? static_cast<std::size_t>(std::clamp<std::uint64_t>(most / 2, 4096, kChunk)) : kChunk;
+    }
+    [[nodiscard]] bool stale(Clock::time_point now) const noexcept { return now - trip_at >= kTripAge; }
+    /// A mark in the stream, here (`alone`: with nothing on its way before it).
+    void mark(bool alone) {
+        if (closed || marks.size() >= kMaxMarks) return;
+        send(Ping{.id = ++mark_id});
+        const auto now = Clock::now();
+        marks.push_back(Mark{.id = mark_id, .put = put, .at = now, .alone = alone});
+        marked = put;
+        if (alone) {   // (asked: not again until it is this old)
+            trip_at = now;
+            emptying = false;
+        }
+    }
+    /// Its answer to a mark: that much has arrived, and when.
+    void answered(std::uint64_t id) {
+        const auto it = std::ranges::find(marks, id, &Mark::id);
+        if (it == marks.end()) return;
+        const Mark m = *it;
+        marks.erase(marks.begin(), it + 1);
+        const auto now = Clock::now();
+        got = std::max(got, m.put);
+        if (got == put) empty_at = now;
+        if (m.alone) {
+            trips[trip_n++ % trips.size()] = std::chrono::duration<double>(now - m.at).count();
+            trip_at = now;
+        }
+        // What it carries: what arrived over a span of it, a round trip or
+        // kSpan at least. One mark to the next says nothing: a link passes a
+        // burst at once and then nothing for as long (a token bucket, a radio's
+        // aggregate, 20 ms of the link in our own slow-link) -- twenty times what
+        // it carries, or none of it.
+        const auto span = std::max<Clock::duration>(kSpan, std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(trip())));
+        std::size_t from = seen.size();
+        for (std::size_t i = 0; i < seen.size() && now - seen[i].at >= span; ++i) from = i;   // (the last that is a span old)
+        if (from != seen.size()) {
+            seen.erase(seen.begin(), seen.begin() + static_cast<std::ptrdiff_t>(from));
+            if (const Seen& s = seen.front(); got > s.got) {
+                const double r = static_cast<double>(got - s.got) / std::chrono::duration<double>(now - s.at).count();
+                const auto before = [&] {   // the most the spans before this one said
+                    double most_before = 0.0;
+                    for (std::size_t i = 0; i < rates.size(); ++i)
+                        if (i != rate_n % rates.size()) most_before = std::max(most_before, rates[i]);
+                    return most_before;
+                };
+                // (a span it stood empty in says the least it carries: it may raise
+                // what we take it to carry, and lowers nothing)
+                if (const bool slack = slack_at > s.got; !slack) {
+                    known = true;
+                    if (now - rate_at >= span) {
+                        rate_at = now;
+                        rates[++rate_n % rates.size()] = 0.0;
+                    }
+                    double& top = rates[rate_n % rates.size()];
+                    top = std::max(top, r);
+                    if (!rising && r > before() * 1.1) {
+                        rising = true;
+                        flat = 0;
+                    }
+                } else if (r > rate()) {
+                    rates[rate_n % rates.size()] = r;
+                }
+                if (now - judged_at >= span) {   // once a span, full or not: does it still say more?
+                    judged_at = now;
+                    const double top = rate();
+                    if (top > judged * 1.1) flat = 0;
+                    else if (++flat >= 3) rising = false;
+                    judged = top;
+                }
+            }
+        }
+        if (seen.empty() || now - seen.back().at >= span / 8) seen.push_back(Seen{now, got});
+        if (const double r = rate(); r > 0.0) {
+            const double ahead = std::chrono::duration<double>(kAhead).count(), far = trip();
+            const double more = rising ? std::clamp(2.0 * far / (far + ahead), 1.0, 2.0) : rate_n % 8 == 0 ? 1.25 : 1.0;
+            most = std::clamp(static_cast<std::uint64_t>(r * (far + ahead) * more), known ? kFlightMin : kFlightStart, kFlightMax);
+        }
+    }
+    [[nodiscard]] double rate() const noexcept { return *std::ranges::max_element(rates); }
+    [[nodiscard]] double trip() const noexcept {
+        double t = 0.0;
+        for (std::size_t i = 0; i < std::min(trip_n, trips.size()); ++i) t = i == 0 ? trips[i] : std::min(t, trips[i]);
+        return t;
     }
     void close(const char* w) {
         if (!closed) why = w;
@@ -290,9 +457,10 @@ struct SavedLink {
     std::uint8_t places = 0, prompts = 0, yields = 0;
     std::uint8_t held = 0, lent = 0;
     std::string from;
+    std::uint8_t local = 0, parts = 0, paced = 0;
     auto fields(this auto& s) {
         return std::tie(s.id, s.fd, s.unsent, s.pending, s.who, s.greeted, s.quiet, s.window, s.shown, s.places, s.prompts, s.yields,
-                        s.held, s.lent, s.from);
+                        s.held, s.lent, s.from, s.local, s.parts, s.paced);
     }
 };
 struct SavedTab {
@@ -588,6 +756,11 @@ struct Keeper::Impl final : Relay::Host {
             l.yields = sl.yields != 0;
             l.held = sl.held != 0;
             l.lent = sl.lent != 0;
+            l.local = sl.local != 0;
+            l.parts = sl.parts != 0;
+            // (an image before 0.6.3 did not say: a link that reads x-hand-lent is
+            // hand's relay on another computer, and that has always answered ping)
+            l.paced = sl.paced != 0 || (l.lent && !l.local);
             l.from = std::move(sl.from);
             l.who = std::move(sl.who);
             l.window = sl.window;
@@ -997,10 +1170,14 @@ struct Keeper::Impl final : Relay::Host {
         return t.cwd;
     }
 
-    void disk_write(Tab& t) {
+    /// `behind`: its program is printing right now and megabytes of that are
+    /// not in the keeper's screen yet -- it is written as that screen has it,
+    /// with no tail (disk_tick).
+    void disk_write(Tab& t, bool behind) {
         // a long tail since the checkpoint: fold it in (as the ring would)
         if (t.at < t.held()) cover(t, t.held());
-        if (t.end() - t.at > (1u << 20)) cover(t, t.end());
+        if (!behind && t.end() - t.at > (1u << 20)) cover(t, t.end());
+        const std::uint64_t upto = behind ? t.at : t.end();
         disk::Tab d;
         d.id = static_cast<std::uint64_t>(t.id);
         d.cols = t.cols;
@@ -1010,7 +1187,7 @@ struct Keeper::Impl final : Relay::Host {
         d.program = t.program;
         d.place = t.place;
         d.pack = t.model ? toe::term::pack(*t.model) : t.pack;
-        d.tail = t.since(t.at, static_cast<std::size_t>(t.end() - t.at));
+        d.tail = t.since(t.at, static_cast<std::size_t>(upto - t.at));
         d.saved = unix_now();
         d.argv = t.argv;
         d.env = t.env;
@@ -1018,7 +1195,7 @@ struct Keeper::Impl final : Relay::Host {
         if (!t.place.empty() && t.pty) {
             int unread = 0;   // dev's bytes in the socket the screen does not have yet
             if (::ioctl(t.pty->fd(), FIONREAD, &unread) != 0) unread = 0;
-            d.upstream = relay->upstream_at(t.id, static_cast<std::size_t>(std::max(unread, 0)));
+            d.upstream = relay->upstream_at(t.id, static_cast<std::size_t>(std::max(unread, 0)) + static_cast<std::size_t>(t.end() - upto));
         }
 #endif
         t.disk_when = Clock::now();
@@ -1027,7 +1204,7 @@ struct Keeper::Impl final : Relay::Host {
             if (!failed) note("tab %llu: could not be kept on disk", static_cast<unsigned long long>(t.id));
             return;
         }
-        t.disk_end = t.end();
+        t.disk_end = upto;   // (behind: it has printed since, and is written again in its time)
         t.disk_sig = sig(t);
     }
 
@@ -1061,7 +1238,28 @@ struct Keeper::Impl final : Relay::Host {
                     unborn = unborn || !t.disk_when;
                     continue;
                 }
-                disk_write(t);
+                // A tail of megabytes is folded into the screen before the write,
+                // through the emulator, on this thread: a ring's worth (8 MB) of a tab
+                // in full flood was a turn of 57 to 64 ms in which nothing went to any
+                // link (a Dev build; every other turn of that flood is 3). Of a program
+                // printing right now the file is out of date
+                // before it is closed: it is written as the screen has it. Of one that
+                // has stopped, the tail is folded in a little a turn, then written.
+                bool behind = false;
+                if (!all && t.end() - std::max(t.at, t.held()) > (1u << 20)) {
+                    behind = now - t.printed < kQuiet;
+                    if (!behind) {
+                        cover(t, std::min<std::uint64_t>(t.end(), std::max(t.at, t.held()) + std::max<std::size_t>(t.ring.cap() / 32, kChunk)));
+                        wrote = true;
+                        if (t.end() - t.at > (1u << 20)) {
+                            busy = true;
+                            disk_at = now;
+                            unborn = unborn || !t.disk_when;
+                            continue;
+                        }
+                    }
+                }
+                disk_write(t, behind);
                 wrote = true;
             }
         }
@@ -1511,8 +1709,10 @@ struct Keeper::Impl final : Relay::Host {
         l.lent = h.cap(ext::kLentCap).has_value();
         l.local = h.cap("handoff").has_value();
         l.parts = h.cap(ext::kPartsCap).has_value();
+        l.paced = !l.local && h.cap("ping").has_value();
         l.from = h.place.substr(0, 64);
         l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
+        if (l.paced) l.mark(true);   // its round trip, before anything is in the way
         // the windows' layouts first: a window reading up to the listing has them
         for (const auto& [who, blob] : layouts) l.send(Layout{.who = who, .data = {blob}});
         l.send(listing(l.lent));
@@ -1778,7 +1978,7 @@ struct Keeper::Impl final : Relay::Host {
             if (Tab* t = tab(s.tab); t != nullptr && t->handed == l.id) (void)handed_ended(*t);
         l.send(Pong{.id = p.id});
     }
-    void on(Link&, const Pong&) {}
+    void on(Link& l, const Pong& p) { l.answered(p.id); }
 
     // x-hand-place (keep_wire.hpp)
     void on(Link& l, const ext::Reach& r) {
@@ -1978,12 +2178,13 @@ struct Keeper::Impl final : Relay::Host {
     /// The next of a snapshot going in parts, as far as the link takes it now
     /// (`all`: whatever it takes). True: none is on its way (any more).
     bool send_parts(Link& l, Shown& s, bool all) {
-        while (s.going && !l.closed && (all || l.conn.queued() < kQueued)) {
+        while (s.going && !l.closed && (all || (l.conn.queued() < kQueued && l.room()))) {
             std::string& d = s.going->data.data;
+            const std::size_t most = all ? kChunk : l.chunk();
             // (a thin one is said to be by a part, if an empty one)
-            if (const bool first = !std::exchange(s.begun, true); first || d.size() - s.gone > kChunk) {
-                if (!first || s.thin || d.size() > kChunk) {
-                    const std::size_t n = d.size() - s.gone > kChunk ? kChunk : 0;
+            if (const bool first = !std::exchange(s.begun, true); first || d.size() - s.gone > most) {
+                if (!first || s.thin || d.size() > most) {
+                    const std::size_t n = d.size() - s.gone > most ? most : 0;
                     l.send(ext::Part{.tab = static_cast<std::uint64_t>(s.tab), .first = first, .thin = s.thin, .data = {d.substr(s.gone, n)}});
                     s.gone += n;
                     continue;
@@ -2004,13 +2205,41 @@ struct Keeper::Impl final : Relay::Host {
         // on a link slower than the flood, turn after turn: its echo waited for
         // the flood to pause.
         pump_order.clear();
+        std::uint64_t waiting_out = 0;
         for (std::uint32_t i = 0; i < l.shown.size(); ++i) {
             const Shown& s = l.shown[i];
             const Tab* t = tab(s.tab);
             const std::uint64_t screen = s.going ? s.going->data.data.size() - s.gone + 1 : 0;
             pump_order.emplace_back(screen + (t == nullptr || s.handed || s.sent >= t->end() ? 0 : t->end() - s.sent), i);
+            waiting_out += pump_order.back().first;
         }
         if (pump_order.size() > 1) std::ranges::sort(pump_order);   // (least first; as shown among equals)
+        if (l.paced) {
+            const auto now = Clock::now();
+            if (!l.marks.empty() && now - l.marks.front().at >= kMarkLost) l.answered(l.marks.front().id);
+            if (l.known && (l.most > 2 * l.noted || 2 * l.most < l.noted) && now - l.noted_at >= 5s) {
+                note("link %llu (%s): it carries %.0f KB/s, round trip %.1f ms: %llu KB on its way at most", static_cast<unsigned long long>(l.id), l.who.c_str(),
+                     l.rate() / 1e3, l.trip() * 1e3, static_cast<unsigned long long>(l.most >> 10));
+                l.noted = l.most;
+                l.noted_at = now;
+            }
+            // The round trip is timed by a mark with nothing before it. On a link
+            // that is never empty (a flood) there is no such mark, and one timed
+            // behind what is on its way says a longer trip, which lets more be on
+            // its way, which says a longer one still: so, now and then, the link is
+            // let run empty first -- kAhead of it, every kTripAge. Not for long: a
+            // link another tab's frames keep busy is timed another time.
+            if (l.stale(now)) {
+                if (l.put == l.got) {
+                    if (waiting_out != 0) l.mark(true);
+                } else if (l.trip_n != 0 && !std::exchange(l.emptying, true)) {
+                    l.emptying_since = now;
+                } else if (l.emptying && now - l.emptying_since >= 500ms) {
+                    l.emptying = false;
+                    l.trip_at = now;
+                }
+            }
+        }
         for (const auto& [waits, at] : pump_order) {
             Shown& s = l.shown[at];
             Tab* t = tab(s.tab);
@@ -2036,7 +2265,7 @@ struct Keeper::Impl final : Relay::Host {
             // It is skipped ahead again once it has taken all it was sent and has been
             // heard from since: it reads. One that does not is sent nothing more.)
             const bool free = s.owed == kNothing || (lapped && l.conn.queued() == 0 && l.heard > s.owed_since + kOwedWait);
-            if ((behind || whole) && free && l.conn.queued() < kQueued && !l.closed) {
+            if ((behind || whole) && free && l.conn.queued() < kQueued && l.room() && !l.closed) {
                 if (whole && t->at < t->end()) {
                     cover(*t, std::min<std::uint64_t>(t->end(), std::max(t->at, t->held()) + std::max<std::size_t>(t->ring.cap() / 32, kChunk)));
                     busy = true;
@@ -2049,12 +2278,30 @@ struct Keeper::Impl final : Relay::Host {
             }
             const bool little = waits != 0 && waits <= kLittle;
             while (s.sent < t->end() && s.sent >= t->held() && s.sent - s.acked < l.window &&
-                   (l.conn.queued() < kQueued || (little && l.conn.queued() < kQueued + kLittleRoom)) && !l.closed) {
-                const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>({t->end() - s.sent, kChunk, l.window - (s.sent - s.acked)}));
+                   ((l.conn.queued() < kQueued && l.room()) || (little && l.conn.queued() < kQueued + kLittleRoom)) && !l.closed) {
+                const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>({t->end() - s.sent, l.chunk(), l.window - (s.sent - s.acked)}));
                 std::string bytes = t->since(s.sent, n);
                 if (bytes.size() != n) break;   // lapped while copying: resync next turn
                 l.send(Out{.tab = s.tab, .data = {std::move(bytes)}});
                 s.sent += n;
+            }
+        }
+        if (l.paced && !l.closed) {
+            // (it stood all but empty and we had no more for it: what arrives over a
+            // span with this in it is what we sent, the least the link carries.
+            // Full of the round trip's worth it carries all it can, room or no room.)
+            if (l.room() && l.conn.queued() < kQueued && static_cast<double>(l.put - l.got) < l.rate() * l.trip() + static_cast<double>(kFlightMin / 2))
+                l.slack_at = l.put;
+            // a mark for every quarter of what may be on its way; the first at once,
+            // and the last of it when the link is to run empty
+            if (const std::uint64_t fresh = l.put - l.marked;
+                fresh != 0 && (fresh >= std::max<std::uint64_t>(l.most / 4, 2048) || (l.marks.empty() && (fresh >= kMarkLeast || l.emptying)))) {
+                l.mark(false);
+            } else if (fresh != 0 && l.marks.empty()) {
+                // (a key's echo, and nothing else out: as good as there -- else the
+                // link never counts as empty, and is never timed alone)
+                l.got = l.marked = l.put;
+                l.empty_at = Clock::now();
             }
         }
         // a finished tab says so after its last byte
@@ -2266,6 +2513,9 @@ struct Keeper::Impl final : Relay::Host {
             sl.yields = l.yields;
             sl.held = l.held;
             sl.lent = l.lent;
+            sl.local = l.local;
+            sl.parts = l.parts;
+            sl.paced = l.paced;
             sl.from = l.from;
             sl.window = l.window;
             for (const Shown& sh : l.shown)

@@ -1282,7 +1282,8 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
     {
         using SClock = std::chrono::steady_clock;
         const std::string addr5 = address("fair");
-        keep::Keeper kk{keep::Options{.address = addr5, .linger_ms = -1}};
+        const std::filesystem::path fair_disk = std::filesystem::temp_directory_path() / ("hand-keep-fair-" + std::to_string(self_pid()));
+        keep::Keeper kk{keep::Options{.address = addr5, .linger_ms = -1, .disk = fair_disk.string()}};
         Window w = connect(kk, addr5);
         w.send(thp::Open{.req = 1, .cols = 80, .rows = 24, .argv = lines(40000000)});
         w.send(thp::Open{.req = 2, .cols = 80, .rows = 24, .argv = cat()});
@@ -1386,9 +1387,27 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         spin(300);
         ok(keys("a link of 4 MB/s", 400.0), "keep: ...nor on a link slower than the flood: the echo goes in ahead of it");
         rate = 0.0;
+        // ...nor does keeping it on disk. The flooding tab changes size, so it is
+        // written again two seconds on, megabytes of what it printed since not in
+        // the keeper's screen yet -- which the write folded in first, all at once
+        // (a ring's worth through the emulator: nothing went to any link meanwhile).
+        w.send(thp::Size{.tab = flood, .cols = 100, .rows = 30});
+        spin(300);   // (the resize itself folds the tail in: not what is asked here)
+        worst_step = 0.0;
+        flooded = 0;
+        spin(2600);
+        {
+            const auto on_disk = keep::disk::read_tab(fair_disk.string(), static_cast<std::uint64_t>(flood));
+            const bool written = on_disk && on_disk->cols == 100;
+            std::printf("    (the flooding tab on disk at its new size: %s; %.1f MB of it came meanwhile; the keeper's longest turn %.1f ms)\n", written ? "yes" : "no",
+                        static_cast<double>(flooded) / 1e6, worst_step);
+            ok(written && flooded != 0 && worst_step < step_limit, "keep/disk: a tab in full flood is kept on disk without the keeper's loop standing still for it");
+        }
         w.send(thp::End{.tab = flood});
         w.send(thp::End{.tab = echo});
         for (int i = 0; i < 40; ++i) (void)kk.step(5);
+        std::error_code gone;
+        std::filesystem::remove_all(fair_disk, gone);
     }
 }
 

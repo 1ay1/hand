@@ -826,6 +826,30 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   one after another for as long as the program prints. The relay acks a
   snapshot the moment the tab's socket has all of it: a program that has run
   past that screen leaves no output to follow it, and no other ack to give.
+- **What is on its way.** The window is what a relay lets dev send ahead of
+  what it has processed, the same on every link. What a network takes ahead
+  of what it has carried is megabytes (a TCP send buffer, ssh's channel),
+  and 128 KiB of it is 11 ms of a LAN and seconds of a phone. So dev
+  measures the link (THP §7): a `ping` in its stream is a mark, the `pong`
+  says all before it has arrived; what arrives over a span (a round trip, or
+  50 ms: links pass bursts) is what the link carries, and a mark sent with
+  nothing before it times the round trip. No more of a flood or a screen is
+  on its way than the link carries in the round trip and 12 ms, between 8
+  KiB and 1 MiB; frames and parts are half of that at most; a little (16
+  KiB: an echo, a prompt) goes whatever is. While each span says more than
+  the last, twice as much goes. Every 10 s a link that is never empty is let
+  run empty for a moment and timed again (a trip timed behind what is on its
+  way would let more be on its way). A mark not answered in 10 s counts as
+  answered. Links to windows of the same computer are not measured. The
+  keeper's log says what it found (`link 3 (hand): it carries 959 KB/s,
+  round trip 2.4 ms: 27 KB on its way at most`).
+- **A flood and the disk.** A tab is written to disk as its screen and the
+  bytes since (THP §6.1), and a tail of more than a megabyte is folded into
+  the screen first. Of a tab printing right now that was a ring's worth at
+  once on the keeper's one thread (a turn of 57 to 64 ms in a Dev build,
+  where every other turn is 3): it is written as the screen has it, with no
+  tail, and again in its time. Of one that has stopped the tail is folded in
+  a 32nd of the ring a turn, then written.
 - **A screen in parts, and the screen alone** (`x-hand-parts`, which the
   relay lists). A snapshot is one frame, and with ten thousand wide lines
   above the screen it is megabytes in front of every other tab. dev sends it

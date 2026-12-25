@@ -88,6 +88,7 @@ struct Win {
                 after.clear();
             }
             if (const auto* e = std::get_if<thp::Ended>(&*m)) ended[static_cast<std::uint64_t>(e->tab)] = e->code;
+            if (const auto* p = std::get_if<thp::Ping>(&*m)) send(thp::Pong{.id = p->id});   // (§7.1: at once)
             got.push_back(std::move(*m));
         }
     }
