@@ -231,26 +231,28 @@ tools/bench/mac.py old/hand build-rel/hand
   the window had taken it, with nothing to send next: sixty wakes a
   second under a spinner. And the minimap follows a stream a quarter of a
   second behind, its thousands of bars written once in the few colours a
-  palette comes to.
+  palette comes to. A new row was painted and sent twice, the frame it
+  appeared and again the frame after, to be kept: it is kept as it is first
+  painted.
 
   The same window and loads as above, on a machine far busier than it was
-  for that table (thirty jobs on twelve cores: read a row across, not
+  for that table (forty jobs on twelve cores: read a row across, not
   against the table above). "Before" is hand as that table left it:
 
   | | instructions, M a second | | CPU, ms a second | | | | |
   |---|---:|---:|---:|---:|---:|---:|---:|
   | | before | now | before | now | alacritty | kitty | foot |
-  | one cell changing (a spinner) | 59 | 41 | 92 | 85 | 84 | 72 | 31 |
-  | typing, a character a frame | 88 | 51 | 102 | 84 | 77 | 67 | 32 |
-  | scrolling, 60 lines a second | 157 | 80 | 171 | 107 | 86 | 73 | 60 |
+  | one cell changing (a spinner) | 58 | 38 | 95 | 79 | 81 | 73 | 30 |
+  | typing, a character a frame | 85 | 42 | 97 | 63 | 70 | 65 | 27 |
+  | scrolling, 60 lines a second | 143 | 56 | 135 | 81 | 75 | 72 | 53 |
 
-  Under a spinner hand's own work is now kitty's (41 against 39 M
-  instructions a second); typing and scrolling it is one and a half times
-  and twice kitty's (33, 37), and a fifth to a third of alacritty's (201,
-  247, 271). Much of what it still pays over them is not its own work:
-  twice kitty's wake-ups a frame (417 against 207 a second), most of them
-  the Vulkan driver's presenting threads and the thread that reads the
-  shell beside the one that draws.
+  That is about what kitty costs (39, 48 and 49 M instructions a second)
+  and between a sixth and a quarter of alacritty's instructions (201, 268,
+  210); foot,
+  which draws without the GPU, uses the least CPU at all three. The CPU
+  columns move by ten or twenty per cent from run to run on a machine this
+  busy. hand still wakes twice as often as kitty (about 400 times a second
+  against 200): the difference is the Vulkan driver's own two threads.
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme
