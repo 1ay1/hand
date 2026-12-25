@@ -50,7 +50,15 @@ constexpr std::size_t kMaxUnsent = 16u << 20;        ///< what waits to go to it
 constexpr std::size_t kMaxOpens = 64;                ///< opens asked of it and not answered
 constexpr auto kOpenWait = 30s;                      ///< ...one not answered by then: its window hears no
 constexpr auto kHelloWait = 120s;                    ///< reached, and no hello by then (ssh asking the user aside): not a keeper
-constexpr std::uint64_t kWindow = 4u << 20;          ///< what we let dev send unacked (a 100 ms link at 40 MB/s)
+// What we let dev send unacked, per tab. All of it can be in the one stream every
+// tab of the place shares -- in ssh's window, in a send buffer, on the wire -- in
+// front of another tab's echo, and on a link the flood fills that is time: at
+// 100 Mbit/s (a wired LAN that is not gigabit: measured, 11.5 MB/s) the 4 MB this
+// was put every key in every other tab of the place a third of a second behind a
+// flood, and a spinner there into three bursts a second. 128 KB is 11 ms of that
+// link; a 100 ms link still carries 1.3 MB/s of one tab's output, and what a
+// flood outruns is skipped ahead of anyway (§7).
+constexpr std::uint64_t kWindow = 128u << 10;
 constexpr std::uint64_t kAckEvery = kWindow / 4;     ///< acks only keep dev's window open: rarely
 constexpr std::size_t kQueueCap = kWindow + (1u << 20);   ///< a tab's output not yet in its socket (dev respects the window)
 constexpr std::size_t kErrTail = 2048;               ///< what we keep of the command's stderr
@@ -124,13 +132,47 @@ void close_fd(int& fd) {
     fd = -1;
 }
 
+/// Bytes waiting for a socket, taken from the front as it takes them. What was
+/// taken stays in place until it is half of the string, then goes in one move:
+/// erased at every write, megabytes behind a slow reader moved once per 64 KB
+/// the socket took.
+class Queue {
+  public:
+    Queue() = default;
+    explicit Queue(std::string s) : s_(std::move(s)) {}
+    [[nodiscard]] std::size_t size() const noexcept { return s_.size() - at_; }
+    [[nodiscard]] bool empty() const noexcept { return at_ == s_.size(); }
+    [[nodiscard]] const char* data() const noexcept { return s_.data() + at_; }
+    [[nodiscard]] std::string str() const { return s_.substr(at_); }
+    Queue& operator+=(std::string_view more) {
+        s_.append(more);
+        return *this;
+    }
+    void clear() noexcept {
+        s_.clear();
+        at_ = 0;
+    }
+    void take(std::size_t n) {
+        at_ += std::min(n, size());
+        if (at_ == s_.size()) clear();
+        else if (at_ >= (64u << 10) && at_ * 2 >= s_.size()) {
+            s_.erase(0, at_);
+            at_ = 0;
+        }
+    }
+
+  private:
+    std::string s_;
+    std::size_t at_ = 0;
+};
+
 /// One of a place's tabs: its remote id, our end of its socket, and where
 /// dev's stream stands.
 struct RTab {
     TabId local{};
     std::uint64_t remote = 0;
     int k = -1;                    ///< our end of the tab's socket (the keeper holds the other)
-    std::string kq;                ///< dev's output not yet taken by the socket
+    Queue kq;                      ///< dev's output not yet taken by the socket
     std::uint64_t rat = 0;         ///< dev's offset of the next byte we get: `have` on reattach
     std::uint64_t acked = 0;       ///< the last ack sent
     bool attached = false;         ///< on this link
@@ -607,7 +649,7 @@ struct Relay::Impl {
         while (!t.kq.empty() && t.k >= 0) {
             const ssize_t n = ::send(t.k, t.kq.data(), t.kq.size(), MSG_NOSIGNAL);
             if (n > 0) {
-                t.kq.erase(0, static_cast<std::size_t>(n));
+                t.kq.take(static_cast<std::size_t>(n));
                 continue;
             }
             if (n < 0 && errno == EINTR) continue;
@@ -1448,7 +1490,7 @@ std::string Relay::save(std::vector<std::intptr_t>& carry) const {
         sp.tries = p.tries;
         sp.retry_ms = std::chrono::duration_cast<std::chrono::milliseconds>(p.retry_at - now).count();
         for (const RTab& t : p.tabs) {
-            sp.tabs.push_back(SavedRTab{.local = static_cast<std::uint64_t>(t.local), .remote = t.remote, .k = t.k, .kq = t.kq,
+            sp.tabs.push_back(SavedRTab{.local = static_cast<std::uint64_t>(t.local), .remote = t.remote, .k = t.k, .kq = t.kq.str(),
                                         .rat = t.rat, .acked = t.acked, .fresh = t.fresh, .ended = t.ended, .code = t.code,
                                         .cols = t.cols, .rows = t.rows, .title = t.title, .cwd = t.cwd, .program = t.program,
                                         .counted = t.counted, .mine = t.mine, .sent = t.sent, .attached = t.attached, .far_shown = t.far_shown, .far_by = t.far_by});
@@ -1533,7 +1575,7 @@ bool Relay::restore(std::string_view blob, std::string* why) {
             t.remote = st.remote;
             t.k = static_cast<int>(st.k);
             if (t.k >= 0) (void)ipc::set_inherit(t.k, false);
-            t.kq = std::move(st.kq);
+            t.kq = Queue{std::move(st.kq)};
             t.rat = st.rat;
             t.acked = st.acked;
             t.attached = p.greeted && !st.ended && st.attached != 0;   // still shown on the link that carried over
@@ -1707,15 +1749,44 @@ int bridge(const std::string& address) {
         return 1;
     }
     for (const int fd : {0, 1}) (void)::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
-    constexpr std::size_t kHigh = 4u << 20;   // backlog either way before we stop taking more
-    std::string down;                          // keeper -> stdout, not yet written
+    constexpr std::size_t kHigh = 4u << 20;   // what ssh sent that the keeper has not taken, before we stop reading ssh
+    // The keeper's bytes not yet in ssh's pipe: little. Every tab of this link
+    // goes through here in one line, so what waits here waits in front of every
+    // other tab's next byte -- a key's echo behind another tab's flood. The
+    // keeper holds what ssh is not ready for (each tab's own, where it can be
+    // sent in turn); this is only what one read brought. (It was 4 MB, taken
+    // from the front with an erase that moved the rest at every write: the pipe
+    // took 64 KB, 4 MB moved, the link ran at 12 MB/s on a LAN and every key
+    // in every tab of it came back a third of a second late beside a flood.)
+    constexpr std::size_t kDownHigh = 128u << 10;
+    std::string down;                          // keeper -> stdout, not yet written: down[at..]
+    std::size_t at = 0;
+    const auto waiting = [&] { return down.size() - at; };
+    /// As much of `down` as ssh's pipe takes now. False: ssh is gone.
+    const auto write_down = [&] {
+        while (waiting() != 0) {
+            const ssize_t n = ::write(1, down.data() + at, waiting());
+            if (n > 0) at += static_cast<std::size_t>(n);
+            else if (n < 0 && errno == EINTR) continue;
+            else if (n < 0 && errno == EAGAIN) break;
+            else return false;
+        }
+        if (at == down.size()) {
+            down.clear();
+            at = 0;
+        } else if (at >= (64u << 10) && at * 2 >= down.size()) {
+            down.erase(0, at);
+            at = 0;
+        }
+        return true;
+    };
     bool in_open = true;
     std::vector<char> buf(256u << 10);
     for (;;) {
         std::vector<ipc::Wait> ws;
         ws.push_back({in_open && c.queued() < kHigh ? 0 : -1, false});
-        ws.push_back({down.size() < kHigh ? c.readable() : -1, false});
-        ws.push_back({down.empty() ? -1 : 1, true});
+        ws.push_back({waiting() < kDownHigh ? c.readable() : -1, false});
+        ws.push_back({waiting() == 0 ? -1 : 1, true});
         ws.push_back({c.writable(), true});
         std::vector<char> ready;
         ipc::wait_any(ws, -1, ready);
@@ -1727,23 +1798,18 @@ int bridge(const std::string& address) {
                 in_open = false;   // ssh's side is done: what is queued still goes
             }
         }
-        if (ready[1] && c.read(down) < 0) {
+        if (ready[1] && c.read(down, kDownHigh) < 0) {
             // the keeper went: say what we have, then go
-            while (!down.empty()) {
-                const ssize_t n = ::write(1, down.data(), down.size());
-                if (n > 0) down.erase(0, static_cast<std::size_t>(n));
-                else if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+            while (waiting() != 0) {
+                if (!write_down()) break;
+                if (waiting() != 0) {
                     pollfd pf{1, POLLOUT, 0};
                     (void)::poll(&pf, 1, 1000);
-                } else break;
+                }
             }
             return 0;
         }
-        if (!down.empty()) {
-            const ssize_t n = ::write(1, down.data(), down.size());
-            if (n > 0) down.erase(0, static_cast<std::size_t>(n));
-            else if (n < 0 && errno != EAGAIN && errno != EINTR) return 0;   // ssh is gone
-        }
+        if (!write_down()) return 0;   // ssh is gone
         if (ready[3] && !c.flush()) return 0;
         if (!in_open && c.queued() == 0) return 0;   // all of ssh's bytes delivered; the keeper sees us go
     }

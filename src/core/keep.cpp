@@ -65,7 +65,9 @@ using namespace std::chrono_literals;
 constexpr std::string_view kPack = "x-toe-pack-1";
 constexpr std::string_view kVt = "vt";
 constexpr std::size_t kChunk = 64u << 10;        ///< one `out` frame at most
-constexpr std::size_t kQueued = 256u << 10;      ///< a link's socket backlog before we stop feeding it output
+constexpr std::size_t kQueued = 64u << 10;       ///< a link's backlog past its socket before we stop feeding it output (every tab of the link waits behind it)
+constexpr std::size_t kLittle = 16u << 10;       ///< a tab with this little to say (an echo, a prompt, a frame of a spinner)...
+constexpr std::size_t kLittleRoom = 256u << 10;  ///< ...is sent though that backlog is full, this far past it
 constexpr std::size_t kBacklog = 64u << 20;      ///< ...and before we drop it: it stopped reading altogether
 constexpr std::uint64_t kWindow = 1u << 20;      ///< §7 default flow window
 constexpr std::size_t kMaxLinks = 256;
@@ -469,6 +471,7 @@ struct Keeper::Impl final : Relay::Host {
     Clock::time_point idle_since = Clock::now();
     Clock::time_point probe_at = Clock::now() + kProbe;
     bool titled = false;   ///< a tab was named since the last listing (ext named)
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> pump_order;   ///< pump's scratch: what each shown tab has to send, and which
     std::string scratch;
     std::FILE* log = nullptr;
     std::string refused;   ///< the last upgrade this keeper refused, and why
@@ -1024,14 +1027,29 @@ struct Keeper::Impl final : Relay::Host {
         disk::Index idx;
         idx.instance = instance;
         idx.next_tab = next_tab;
+        // One tab a turn (half a second): writing a tab is covering its tail,
+        // packing its screen and history and an fsync of megabytes, all on the
+        // one thread that carries every tab's output to its links -- every tab
+        // that had printed went at the same turn, thirty seconds after the
+        // last, and a keeper another machine reads through stood still for all
+        // of them at once.
+        bool wrote = false, unborn = false;
         for (Tab& t : tabs) {
             if (!keeps(t)) continue;
             idx.tabs.push_back(static_cast<std::uint64_t>(t.id));
             if (t.restored && t.disk_when) continue;   // as it came back: on disk already
             const bool moved = t.disk_sig != sig(t);
             const bool printed = t.end() != t.disk_end;
-            if (!t.disk_when || ((moved || printed) && (all || now - *t.disk_when >= (moved ? kDiskSoon : kDiskOutput)))) disk_write(t);
+            if (!t.disk_when || ((moved || printed) && (all || now - *t.disk_when >= (moved ? kDiskSoon : kDiskOutput)))) {
+                if (wrote && !all) {   // (it stays due: the next turn's)
+                    unborn = unborn || !t.disk_when;
+                    continue;
+                }
+                disk_write(t);
+                wrote = true;
+            }
         }
+        if (unborn) return;   // (the index names no tab that has no file yet)
         for (const auto& [who, data] : layouts) idx.layouts.push_back(disk::Layout{who, data});
         idx.relay = relay->save_cold();
         // the index without its stamp: written only when it says something new
@@ -1276,7 +1294,11 @@ struct Keeper::Impl final : Relay::Host {
                 else keep_from = std::min(keep_from, s.sent);
             }
         const std::uint64_t base = t.held();
-        const std::uint64_t want = base + std::max<std::size_t>(t.ring.cap() / 4, kChunk);
+        // (a little at a time: covering is reading it as a terminal does, on the one
+        // thread every tab and link of this keeper is served by -- a quarter of the
+        // ring, 2 MB, was that thread away for tens of milliseconds every time a
+        // flooding tab filled its ring, and every other tab's output waited)
+        const std::uint64_t want = base + std::max<std::size_t>(t.ring.cap() / 32, kChunk);
         const std::uint64_t to = std::min(keep_from, want);
         if (to <= base) return false;
         cover(t, to);
@@ -1906,7 +1928,21 @@ struct Keeper::Impl final : Relay::Host {
     // ── output to the links ────────────────────────────────────────────────
 
     void pump(Link& l) {
-        for (Shown& s : l.shown) {
+        // Who has least to say goes first, and a little is sent whatever waits in
+        // the socket: a key's echo, a prompt, a spinner's frame go in ahead of a
+        // flood's next chunk. In the order the tabs were shown, a flood shown
+        // first filled the queue every turn and the tab after it found it full --
+        // on a link slower than the flood, turn after turn: its echo waited for
+        // the flood to pause.
+        pump_order.clear();
+        for (std::uint32_t i = 0; i < l.shown.size(); ++i) {
+            const Shown& s = l.shown[i];
+            const Tab* t = tab(s.tab);
+            pump_order.emplace_back(t == nullptr || s.handed || s.sent >= t->end() ? 0 : t->end() - s.sent, i);
+        }
+        if (pump_order.size() > 1) std::ranges::sort(pump_order);   // (least first; as shown among equals)
+        for (const auto& [waits, at] : pump_order) {
+            Shown& s = l.shown[at];
             Tab* t = tab(s.tab);
             if (t == nullptr || s.handed) continue;
             // behind what the keeper still holds (or marked so): skip ahead (§7),
@@ -1918,8 +1954,9 @@ struct Keeper::Impl final : Relay::Host {
                 s.owed = snap.at;
                 l.send(snap);
             }
-            while (s.sent < t->end() && s.sent >= t->held() && s.sent - s.acked < l.window && l.conn.queued() < kQueued &&
-                   !l.closed) {
+            const bool little = waits != 0 && waits <= kLittle;
+            while (s.sent < t->end() && s.sent >= t->held() && s.sent - s.acked < l.window &&
+                   (l.conn.queued() < kQueued || (little && l.conn.queued() < kQueued + kLittleRoom)) && !l.closed) {
                 const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>({t->end() - s.sent, kChunk, l.window - (s.sent - s.acked)}));
                 std::string bytes = t->since(s.sent, n);
                 if (bytes.size() != n) break;   // lapped while copying: resync next turn

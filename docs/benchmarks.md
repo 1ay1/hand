@@ -258,6 +258,22 @@ tools/bench/mac.py old/hand build-rel/hand
   left is spread thin here too). A plain screen costs what it did, and so does a
   screen whose every row is redrawn every frame (830 → 809 M; kitty 509)
   (`tools/bench/frames.py`, `LOADS="bg tui"`, medians of 3).
+- **A flood in one tab on another machine no longer holds up the others
+  there.** Every tab of a machine comes through one ssh stream, so what one
+  tab has on its way is in front of the next tab's next byte. hand kept up to
+  8 MB of a flooding tab in that stream (a 4 MB window, and 4 MB more waiting
+  in the bridge on the far side, moved a megabyte at a time for every 64 KB
+  ssh took). On a 100 Mbit/s LAN, with one tab running `seq` without end and
+  shown here: a key typed in another tab there echoed after 342 ms (worst
+  709), and a third tab's 60 frames a second arrived in bursts up to 354 ms
+  apart. Now 128 KB is in flight per tab, the bridge holds what one read
+  brought, and the far keeper sends the tab with least to say first: the echo
+  comes after 24 ms (worst 32), the frames at most 41 ms apart. Through a link
+  of 1 MB/s the echo took a second and takes a quarter. The keeper also reads
+  a flood into its own screen 256 KB at a time, not 2 MB (its loop stood
+  still for 26 ms each time; now 4), and writes one tab to disk a turn, not
+  every tab that printed at once (`hand --headless` suites keep and
+  keep/places; with `HAND_LIVE_SSH=host`, over a real ssh).
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme

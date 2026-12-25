@@ -974,6 +974,143 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 p.end();
             }
 
+            // ── how evenly a far tab's output arrives here ──
+            // A program there writes a frame number 60 times a second; here, the
+            // window's end of the tab (handoff) says when each read came.
+            {
+                const std::string tick = "import sys,time\nt=time.monotonic()\nfor i in range(1000000):\n sys.stdout.write('%06d\\r'%i); sys.stdout.flush()\n"
+                                         " t+=1/60; time.sleep(max(0,t-time.monotonic()))\n";
+                const auto far_py = [&](const std::string& code) {
+                    return kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "python3", .args = {"-u", "-c", code}}, kept::Want{.address = laddr, .place = dest}, &why);
+                };
+                struct Gaps { std::vector<double> ms; std::vector<double> at; std::size_t bytes = 0; double worst_at = 0.0; };
+                const auto listen = [&](Pty& p, double secs, const std::function<void(double)>& during = {}, int wait_ms = 20) {
+                    Gaps g;
+                    const auto t0 = Clock::now();
+                    auto last = t0;
+                    bool first = true;
+                    for (;;) {
+                        const double el = std::chrono::duration<double>(Clock::now() - t0).count();
+                        if (el >= secs) break;
+                        if (during) during(el);
+                        std::string got;
+                        if (!pty_read(p.fd(), got, wait_ms)) break;
+                        if (got.empty()) continue;
+                        p.tee(got);
+                        const auto now = Clock::now();
+                        if (!first) {
+                            g.ms.push_back(std::chrono::duration<double, std::milli>(now - last).count());
+                            g.at.push_back(std::chrono::duration<double>(now - t0).count());
+                        }
+                        first = false;
+                        last = now;
+                        g.bytes += got.size();
+                    }
+                    return g;
+                };
+                const auto say = [&](const char* what, const Gaps& g) {
+                    if (g.ms.empty()) { std::printf("    (%s: nothing arrived)\n", what); return 1e9; }
+                    std::vector<double> s = g.ms;
+                    std::ranges::sort(s);
+                    int late = 0;
+                    std::string when;
+                    for (std::size_t i = 0; i < g.ms.size(); ++i)
+                        if (g.ms[i] > 34.0) {
+                            ++late;
+                            if (late <= 8) when += " " + std::to_string(static_cast<int>(g.ms[i])) + "ms@" + std::to_string(g.at[i]).substr(0, 5) + "s";
+                        }
+                    std::printf("    (%s: %zu arrivals, %zu frames; gap median %.1f, p99 %.1f, worst %.1f ms; gaps over two frames: %d%s)\n", what, g.ms.size() + 1,
+                                g.bytes / 7, s[s.size() / 2], s[std::min(s.size() - 1, s.size() * 99 / 100)], s.back(), late, when.c_str());
+                    return s.back();
+                };
+                auto a = far_py(tick);
+                if (a) {
+                    Pty p{a->pty};
+                    (void)p.prelude();
+                    (void)listen(p, 0.5);   // python starting
+                    const double alone = say("60 Hz from there, alone", listen(p, 4.0));
+                    ok(alone < 50.0, "places: a far program's 60 frames a second arrive evenly");
+
+                    // ...while another tab there floods into a window here that reads it
+                    {
+                        auto f = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "sh", .args = {"-c", "while :; do seq 1 200000; done"}},
+                                            kept::Want{.address = laddr, .place = dest}, &why);
+                        if (f) {
+                            Pty fp{f->pty};
+                            (void)fp.prelude();
+                            std::size_t flooded = 0;
+                            // (this one thread is the window's two readers: the flood is taken between looks at the other tab)
+                            const auto drain = [&](double) {
+                                for (std::size_t took = 0; took < (512u << 10);) {
+                                    std::string got;
+                                    if (!pty_read(fp.fd(), got, 0) || got.empty()) break;
+                                    fp.tee(got);
+                                    took += got.size();
+                                    flooded += got.size();
+                                }
+                            };
+                            (void)listen(p, 0.5, drain, 2);
+                            const std::size_t f0 = flooded;
+                            const double beside = say("60 Hz from there, beside a flood shown here", listen(p, 4.0, drain, 2));
+                            std::printf("    (the flood meanwhile: %.1f MB/s)\n", static_cast<double>(flooded - f0) / 4e6);
+                            // a key's round trip in a third tab, beside the flood
+                            if (auto c2 = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "cat"}, kept::Want{.address = laddr, .place = dest}, &why)) {
+                                Pty cp{c2->pty};
+                                (void)cp.prelude();
+                                std::vector<long long> us;
+                                for (int i = 0; i < 40; ++i) {
+                                    const char k = static_cast<char>('a' + i % 26);
+                                    std::string echo;
+                                    const auto kt = Clock::now();
+                                    cp.write(std::string(1, k));
+                                    while (echo.find(k) == std::string::npos && Clock::now() - kt < std::chrono::seconds(3)) {
+                                        drain(0.0);
+                                        std::string got;
+                                        (void)pty_read(cp.fd(), got, 1);
+                                        cp.tee(got);
+                                        echo += got;
+                                    }
+                                    if (echo.find(k) != std::string::npos) us.push_back(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - kt).count());
+                                    for (const auto until_t = Clock::now() + std::chrono::milliseconds(25); Clock::now() < until_t;) {
+                                        drain(0.0);
+                                        std::string rest;
+                                        (void)pty_read(cp.fd(), rest, 1);
+                                        cp.tee(rest);
+                                    }
+                                }
+                                std::ranges::sort(us);
+                                if (!us.empty())
+                                    std::printf("    (key to echo beside the flood: median %lld us, p90 %lld us, worst %lld us, %zu of 40)\n", us[us.size() / 2],
+                                                us[us.size() * 9 / 10], us.back(), us.size());
+                                ok(us.size() == 40 && us[us.size() * 9 / 10] < 50000, "places: keys in one far tab echo promptly while another floods");
+                                cp.end();
+                            }
+                            fp.end();
+                            ok(beside < 100.0, "places: ...and a third tab's 60 frames a second still arrive evenly");
+                        }
+                    }
+                    (void)listen(p, 1.0);
+                    // ...through a window edge being dragged: a size 30 times a second
+                    {
+                        int n = 0;
+                        const Gaps g = listen(p, 3.0, [&](double el) {
+                            const int want = static_cast<int>(el * 30.0);
+                            if (want > n && el < 2.0) { n = want; p.resize(80 + n % 40, 24 + n % 10); }
+                        });
+                        const double dragged = say("60 Hz from there, the window resized 30 times a second for 2 s", g);
+                        std::printf("    (%zu bytes arrived for %d sizes: %.0f a size)\n", g.bytes, n, static_cast<double>(g.bytes) / std::max(n, 1));
+                        ok(dragged < 150.0, "places: ...and through a resize drag");
+                    }
+                    // ...and over half a minute: what the keepers do by the clock (their probes, their disk)
+                    if (std::getenv("HAND_LIVE_LONG") != nullptr) {
+                        const double longest = say("60 Hz from there, 33 s", listen(p, 33.0));
+                        ok(longest < 50.0, "places: ...and for half a minute");
+                    }
+                    p.end();
+                } else {
+                    std::printf("    (no python3 there, or: %s)\n", why.c_str());
+                }
+            }
             // the same round trip in a plain ssh tab, run the way hand runs one
             // (its own connection here): no keystroke-timing decoys holding keys
             {

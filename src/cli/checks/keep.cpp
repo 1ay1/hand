@@ -1273,6 +1273,108 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         for (int i = 0; i < 10; ++i) rt.tick();
         ok(rt.model().tab_count() >= 1 && !rt.model().tab().kept, "keep: the window lives on with a tab of its own");
     }
+
+    // ── a tab that floods does not hold the keeper's other tabs up ───────────────
+    // A link that reads its tabs through the keeper (another machine's keeper,
+    // a terminal that takes no pty): one tab prints without end, a key goes to
+    // another. The keeper serves both in turn -- no turn of its loop may be the
+    // flood's alone.
+    {
+        using SClock = std::chrono::steady_clock;
+        const std::string addr5 = address("fair");
+        keep::Keeper kk{keep::Options{.address = addr5, .linger_ms = -1}};
+        Window w = connect(kk, addr5);
+        w.send(thp::Open{.req = 1, .cols = 80, .rows = 24, .argv = lines(40000000)});
+        w.send(thp::Open{.req = 2, .cols = 80, .rows = 24, .argv = cat()});
+        thp::TabId flood = thp::TabId::none, echo = thp::TabId::none;
+        (void)until(kk, w, [&] {
+            for (const auto& m : w.got)
+                if (const auto* o = std::get_if<thp::Opened>(&m)) (o->req == 1 ? flood : echo) = o->tab;
+            return flood != thp::TabId::none && echo != thp::TabId::none;
+        }, 5000);
+        w.send(thp::Attach{.tab = flood, .cols = 80, .rows = 24, .formats = {"vt"}});
+        w.send(thp::Attach{.tab = echo, .cols = 80, .rows = 24, .formats = {"vt"}});
+        std::size_t seen = w.got.size();
+        std::uint64_t flood_at = 0, flood_acked = 0, flooded = 0, skipped = 0;
+        int skips = 0;
+        std::string echoed;
+        double worst_step = 0.0;
+        // (`rate`: the link takes this many bytes a second at most -- 0: all there is)
+        double rate = 0.0, budget = 0.0;
+        auto fed = SClock::now();
+        const auto turn = [&] {
+            const auto s0 = SClock::now();
+            (void)kk.step(0);
+            worst_step = std::max(worst_step, std::chrono::duration<double, std::milli>(SClock::now() - s0).count());
+            if (rate <= 0.0) {
+                w.take();
+            } else {
+                const auto now = SClock::now();
+                budget = std::min(budget + std::chrono::duration<double>(now - fed).count() * rate, 65536.0);
+                fed = now;
+                (void)w.conn.flush();
+                if (budget >= 4096.0) {
+                    std::string bytes;
+                    if (w.conn.read(bytes, static_cast<std::size_t>(budget)) > 0) w.in.feed(bytes);
+                    budget -= static_cast<double>(bytes.size());
+                    while (auto m = w.in.next()) w.got.push_back(std::move(*m));
+                }
+            }
+            for (; seen < w.got.size(); ++seen) {
+                if (const auto* s = std::get_if<thp::Snapshot>(&w.got[seen]); s && s->tab == flood) {
+                    flood_at = flood_acked = s->at;
+                    ++skips;
+                    skipped += s->data.data.size();
+                    w.send(thp::Ack{.tab = flood, .upto = flood_at});   // read: the next may follow
+                }
+                if (const auto* o = std::get_if<thp::Out>(&w.got[seen])) {
+                    if (o->tab == flood) { flood_at += o->data.data.size(); flooded += o->data.data.size(); }
+                    else echoed += o->data.data;
+                }
+            }
+            if (flood_at - flood_acked >= (256u << 10)) {   // it reads as fast as it is sent to
+                flood_acked = flood_at;
+                w.send(thp::Ack{.tab = flood, .upto = flood_at});
+            }
+            w.got.clear();
+            seen = 0;
+            w.out.clear();
+        };
+        const auto spin = [&](int ms) { for (const auto end = SClock::now() + std::chrono::milliseconds(ms); SClock::now() < end;) turn(); };
+        spin(300);   // the flood under way
+        const auto keys = [&](const char* what, double limit_ms) {
+            worst_step = 0.0;
+            flooded = skipped = 0;
+            skips = 0;
+            std::vector<double> lat;
+            const auto t0 = SClock::now();
+            for (int i = 0; i < 40; ++i) {
+                const std::string mark = "k" + std::to_string(1000 + i) + "!";
+                const auto kt = SClock::now();
+                w.send(thp::In{.tab = echo, .data = {mark}});
+                while (echoed.find(mark) == std::string::npos && SClock::now() - kt < std::chrono::seconds(3)) turn();
+                if (echoed.find(mark) != std::string::npos) lat.push_back(std::chrono::duration<double, std::milli>(SClock::now() - kt).count());
+                echoed.clear();
+                spin(15);
+            }
+            const double secs = std::chrono::duration<double>(SClock::now() - t0).count();
+            std::ranges::sort(lat);
+            const double med = lat.empty() ? 1e9 : lat[lat.size() / 2], worst = lat.empty() ? 1e9 : lat.back();
+            std::printf("    (%s, the flood at %.1f MB/s and %d skips ahead of %.0f KB each: a key's echo median %.2f ms, worst %.1f ms, %zu of 40; the keeper's longest turn %.1f ms)\n", what,
+                        static_cast<double>(flooded) / 1e6 / std::max(secs, 1e-3), skips, skips != 0 ? static_cast<double>(skipped) / 1e3 / skips : 0.0, med, worst, lat.size(), worst_step);
+            return lat.size() == 40 && worst < limit_ms && worst_step < 40.0;
+        };
+        ok(keys("a link that takes all it is sent", 60.0), "keep: a tab that floods does not hold another tab's keys up, nor the keeper's loop");
+        // the flood faster than the link: what waits in front of the echo is what the socket holds, not the flood
+        rate = 4e6;
+        fed = SClock::now();
+        spin(300);
+        ok(keys("a link of 4 MB/s", 400.0), "keep: ...nor on a link slower than the flood: the echo goes in ahead of it");
+        rate = 0.0;
+        w.send(thp::End{.tab = flood});
+        w.send(thp::End{.tab = echo});
+        for (int i = 0; i < 40; ++i) (void)kk.step(5);
+    }
 }
 
 }  // namespace hand::cli::checks

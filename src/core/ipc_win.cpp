@@ -186,7 +186,7 @@ void close_handle(std::intptr_t h) noexcept {
     if (h != -1 && h != 0) ::CloseHandle(reinterpret_cast<HANDLE>(h));
 }
 
-int Conn::read(std::string& out) {
+int Conn::read(std::string& out, std::size_t most) {
     if (!ok()) return -1;
     const std::size_t before = out.size();
     for (;;) {
@@ -194,7 +194,7 @@ int Conn::read(std::string& out) {
         const int r = p_->harvest(out);
         if (r < 0) break;
         if (r == 0) return out.size() > before ? 1 : 0;   // in flight: its event will say
-        if (out.size() - before >= (1u << 20)) return 1;
+        if (out.size() - before >= most) return 1;
     }
     return out.size() > before ? 1 : -1;   // what arrived before the break first; -1 next call
 }

@@ -43,7 +43,8 @@ class Conn {
     [[nodiscard]] bool ok() const noexcept;
     /// Append what has arrived, never blocking. 1: bytes appended,
     /// 0: nothing yet, -1: the other end is gone.
-    int read(std::string& out);
+    /// (`most`: stop once about this many bytes came -- the next call has the rest)
+    int read(std::string& out, std::size_t most = 1u << 20);
     /// What to wait on for "read() has something" (arms a read on Windows).
     [[nodiscard]] std::intptr_t readable();
 

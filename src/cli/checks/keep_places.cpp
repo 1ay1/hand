@@ -793,6 +793,104 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)dv.conn.flush();
     }
 
+    // ── a slow link: a key in one tab there, beside another tab's flood ────────────
+    // Every tab of a place shares one stream. What is in it of the flood when a
+    // key's echo is written there is in front of the echo, and on a slow link
+    // that is time: the keepers must keep little of it in flight.
+    {
+        const std::string raddr = address("slowdev"), laddr = address("slowhere");
+        const bool both = keep::ensure(raddr) && keep::ensure(laddr);
+        Win w = hello(laddr);
+        const Step none = [&] {
+            (void)w.conn.flush();
+            std::string b;
+            if (w.conn.read_wait(b, 5) > 0) w.in.feed(b);
+        };
+        // 1 MB/s, and a megabyte of it taken ahead (a send buffer, ssh's window)
+        w.send(ext::Reach{.name = "slow", .argv = {self_exe(), "--slow-link", "1000000", "1000000", raddr}});
+        const bool up = until(none, {&w}, [&] {
+            const auto p = w.place("slow");
+            return p && p->state == S::up;
+        }, 10000);
+        std::string why;
+        std::optional<kept::Taken> f, c;
+        if (both && up) {
+            f = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--lines", "40000000"}}, kept::Want{.address = laddr, .place = "slow"}, &why);
+            c = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = laddr, .place = "slow"}, &why);
+        }
+        if (f && c) {
+            Pty fp{f->pty}, cp{c->pty};
+            (void)fp.prelude();
+            (void)cp.prelude();
+            std::size_t flooded = 0;
+            const auto drain = [&] {   // the window's reader of the flooding tab
+                for (std::size_t took = 0; took < (256u << 10);) {
+                    std::string got;
+                    if (!pty_read(fp.fd(), got, 0) || got.empty()) break;
+                    fp.tee(got);
+                    took += got.size();
+                    flooded += got.size();
+                }
+            };
+            const auto run_for = [&](int ms) {
+                for (const auto end = Clock::now() + std::chrono::milliseconds(ms); Clock::now() < end;) {
+                    drain();
+                    std::string got;
+                    (void)pty_read(cp.fd(), got, 2);
+                    cp.tee(got);
+                }
+            };
+            run_for(2500);   // the flood under way, the link full
+            const std::size_t f0 = flooded;
+            const auto t0 = Clock::now();
+            std::vector<double> lat;
+            for (int i = 0; i < 12; ++i) {
+                const std::string mark = "k" + std::to_string(100 + i) + "!";
+                std::string echo;
+                const auto kt = Clock::now();
+                cp.write(mark);
+                while (echo.find(mark) == std::string::npos && Clock::now() - kt < std::chrono::seconds(8)) {
+                    drain();
+                    std::string got;
+                    (void)pty_read(cp.fd(), got, 2);
+                    cp.tee(got);
+                    echo += got;
+                }
+                if (echo.find(mark) != std::string::npos) lat.push_back(std::chrono::duration<double, std::milli>(Clock::now() - kt).count());
+                run_for(60);
+            }
+            const double secs = std::chrono::duration<double>(Clock::now() - t0).count();
+            std::ranges::sort(lat);
+            const double med = lat.empty() ? 1e9 : lat[lat.size() / 2], worst = lat.empty() ? 1e9 : lat.back();
+            std::printf("    (a link of 1 MB/s with a megabyte held in it, the flood arriving at %.2f MB/s: a key's echo in another tab median %.0f ms, worst %.0f ms, %zu of 12)\n",
+                        static_cast<double>(flooded - f0) / 1e6 / std::max(secs, 1e-3), med, worst, lat.size());
+            ok(lat.size() == 12 && med < 450.0 && worst < 800.0, "keep/places: on a slow link, a key in one tab there is not held behind another tab's flood");
+            fp.end();
+            cp.end();
+        } else {
+            ok(false, "keep/places: on a slow link, a key in one tab there is not held behind another tab's flood");
+            std::printf("    (both %d, up %d: %s)\n", both ? 1 : 0, up ? 1 : 0, why.c_str());
+        }
+        w.send(ext::Leave{.name = "slow"});
+        w.send(thp::Bye{});
+        (void)until(none, {&w}, [] { return false; }, 100);
+        Win dv = hello(raddr, {});
+        const Step wait_dv = [&] {
+            (void)dv.conn.flush();
+            std::string b;
+            if (dv.conn.read_wait(b, 5) > 0) dv.in.feed(b);
+        };
+        (void)until(wait_dv, {&dv}, [&] { return dv.last<thp::Tabs>() != nullptr; }, 3000);
+        if (const auto* ts = dv.last<thp::Tabs>())
+            for (const auto& i : ts->list) dv.send(thp::End{.tab = thp::TabId{i.id}});
+        (void)until(wait_dv, {&dv}, [&] {
+            const auto* ts = dv.last<thp::Tabs>();
+            return ts != nullptr && ts->list.empty();
+        }, 5000);
+        dv.send(thp::Bye{});
+        (void)dv.conn.flush();
+    }
+
     // ── two machines on one far keeper: neither takes the other's tab unasked ──
     {
         const std::string raddr = address("dev5"), aaddr = address("laptop"), baddr = address("desk");

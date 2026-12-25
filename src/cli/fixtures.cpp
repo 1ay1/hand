@@ -32,6 +32,8 @@
 #if MAYAG_OS_WINDOWS
 #  include <windows.h>   // --cat-v puts the console in raw mode
 #else
+#  include <csignal>
+#  include <poll.h>
 #  include <termios.h>
 #  include <sys/wait.h>
 #  include <unistd.h>
@@ -79,6 +81,74 @@ std::optional<int> fixture(int argc, char** argv) {
         const std::string self = plat::self_exe();
         ::execl(self.c_str(), self.c_str(), "keep", "--stdio", "--address", argv[2], static_cast<char*>(nullptr));
         return 127;
+    }
+    // ── --slow-link RATE HELD ADDR: the keeper at ADDR over a slow network ───
+    // `hand keep --stdio --address ADDR`, its answers passed on at RATE bytes
+    // a second, with up to HELD bytes of them taken ahead and waiting in the
+    // way (what a TCP send buffer and ssh's channel window hold on a real
+    // link: whatever is in there is in front of the next byte, whose ever it
+    // is). What we are sent goes to it as it comes.
+    if (argc >= 5 && std::string_view{argv[1]} == "--slow-link") {
+        const double rate = std::strtod(argv[2], nullptr);
+        const std::size_t held = static_cast<std::size_t>(std::strtoull(argv[3], nullptr, 10));
+        int to[2], from[2];
+        if (::pipe(to) != 0 || ::pipe(from) != 0) return 127;
+        const pid_t pid = ::fork();
+        if (pid == 0) {
+            ::dup2(to[0], 0);
+            ::dup2(from[1], 1);
+            for (const int fd : {to[0], to[1], from[0], from[1]}) ::close(fd);
+            const std::string self = plat::self_exe();
+            ::execl(self.c_str(), self.c_str(), "keep", "--stdio", "--address", argv[4], static_cast<char*>(nullptr));
+            ::_exit(127);
+        }
+        ::close(to[0]);
+        ::close(from[1]);
+        std::signal(SIGPIPE, SIG_IGN);
+        std::string in_net, up;   // its answers on their way; ours on theirs
+        std::size_t at = 0;
+        double budget = 0.0;
+        auto fed = std::chrono::steady_clock::now();
+        std::vector<char> buf(64u << 10);
+        bool up_open = true;
+        for (;;) {
+            const auto now = std::chrono::steady_clock::now();
+            budget = std::min(budget + std::chrono::duration<double>(now - fed).count() * rate, std::max(rate / 50.0, 1500.0));   // (a packet or 20 ms of the link at once)
+            fed = now;
+            pollfd p[3] = {{up_open ? 0 : -1, POLLIN, 0}, {in_net.size() - at < held ? from[0] : -1, POLLIN, 0}, {up.empty() ? -1 : to[1], POLLOUT, 0}};
+            (void)::poll(p, 3, in_net.size() != at ? 2 : 200);
+            if ((p[0].revents & (POLLIN | POLLHUP)) != 0) {
+                const ssize_t n = ::read(0, buf.data(), buf.size());
+                if (n > 0) up.append(buf.data(), static_cast<std::size_t>(n));
+                else if (n == 0) up_open = false;
+            }
+            if (!up.empty()) {
+                const ssize_t n = ::write(to[1], up.data(), up.size());
+                if (n > 0) up.erase(0, static_cast<std::size_t>(n));
+                else if (n < 0 && errno != EAGAIN && errno != EINTR) break;
+            }
+            if (!up_open && up.empty()) break;
+            if ((p[1].revents & (POLLIN | POLLHUP)) != 0) {
+                const ssize_t n = ::read(from[0], buf.data(), std::min(buf.size(), held - (in_net.size() - at)));
+                if (n > 0) in_net.append(buf.data(), static_cast<std::size_t>(n));
+                else if (n == 0) break;
+            }
+            if (const std::size_t go = std::min(in_net.size() - at, static_cast<std::size_t>(std::max(budget, 0.0))); go != 0) {
+                const ssize_t n = ::write(1, in_net.data() + at, go);
+                if (n > 0) {
+                    at += static_cast<std::size_t>(n);
+                    budget -= static_cast<double>(n);
+                } else if (n < 0 && errno != EAGAIN && errno != EINTR) break;
+                if (at == in_net.size()) { in_net.clear(); at = 0; }
+                else if (at >= (64u << 10) && at * 2 >= in_net.size()) { in_net.erase(0, at); at = 0; }
+            }
+        }
+        ::close(to[1]);
+        ::close(from[0]);
+        (void)::kill(pid, SIGTERM);
+        int status = 0;
+        (void)::waitpid(pid, &status, 0);
+        return 0;
     }
 #endif
     // ── --emit-red: the colour-through-the-pty fixture ──────────────────

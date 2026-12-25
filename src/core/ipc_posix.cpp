@@ -77,8 +77,16 @@ std::string keep_address(std::string_view name) {
 
 struct Conn::Impl {
     int fd = -1;
-    std::string wq;   ///< queued, not yet taken by the socket
-    /// fds to ride the byte at `at` in wq (SCM_RIGHTS), in order; owned dups
+    /// Queued, not yet taken by the socket: wq[head..]. What the socket took
+    /// stays at the front until it is half of the string, then goes in one
+    /// move -- erasing it at every write moved the rest each time, and a
+    /// queue of megabytes (a snapshot, a checkpoint, a flood behind a slow
+    /// pipe) that a socket takes 64 KB at a time was megabytes moved per write.
+    std::string wq;
+    std::size_t head = 0;
+    [[nodiscard]] std::size_t left() const noexcept { return wq.size() - head; }
+    [[nodiscard]] char* next() noexcept { return wq.data() + head; }
+    /// fds to ride the byte at `at` of what is left (SCM_RIGHTS), in order; owned dups
     struct Ride { std::size_t at = 0; std::vector<int> fds; };
     std::vector<Ride> rides;
     std::vector<int> got;   ///< fds received, not yet taken, in arrival order
@@ -94,7 +102,14 @@ struct Conn::Impl {
 
     /// Drop `n` written bytes off the queue (and the rides with them).
     void consumed(std::size_t n) {
-        wq.erase(0, n);
+        head += n;
+        if (head == wq.size()) {
+            wq.clear();
+            head = 0;
+        } else if (head >= (64u << 10) && head * 2 >= wq.size()) {
+            wq.erase(0, head);
+            head = 0;
+        }
         for (Ride& r : rides) r.at -= n;
     }
 };
@@ -140,7 +155,7 @@ std::uint32_t Conn::peer_pid() const noexcept {
 
 std::vector<std::uint64_t> Conn::give(std::span<const std::intptr_t> hs) {
     if (!ok() || hs.empty()) return {};
-    Impl::Ride r{.at = p_->wq.size(), .fds = {}};
+    Impl::Ride r{.at = p_->left(), .fds = {}};
     std::vector<std::uint64_t> names;
     for (const std::intptr_t h : hs) {
         const int d = ::fcntl(static_cast<int>(h), F_DUPFD_CLOEXEC, 0);   // ours to close once sent
@@ -174,7 +189,7 @@ void close_handle(std::intptr_t h) noexcept {
     if (h >= 0) ::close(static_cast<int>(h));
 }
 
-int Conn::read(std::string& out) {
+int Conn::read(std::string& out, std::size_t most) {
     if (!ok()) return -1;
     const std::size_t before = out.size();
     char buf[65536];
@@ -204,7 +219,7 @@ int Conn::read(std::string& out) {
                 }
         if (n > 0) {
             out.append(buf, static_cast<std::size_t>(n));
-            if (out.size() - before >= (1u << 20)) return 1;
+            if (out.size() - before >= most) return 1;
             continue;
         }
         if (n < 0 && errno == EINTR) continue;
@@ -217,10 +232,10 @@ std::intptr_t Conn::readable() { return ok() ? p_->fd : -1; }
 
 bool Conn::flush() {
     if (!ok()) return false;
-    while (!p_->wq.empty()) {
+    while (p_->left() != 0) {
         // a write stops short of the next byte that carries fds, and that
         // byte goes in a sendmsg of its own with them attached
-        std::size_t len = p_->wq.size();
+        std::size_t len = p_->left();
         Impl::Ride* ride = nullptr;
         for (Impl::Ride& r : p_->rides) {
             if (r.at == 0) { ride = &r; break; }
@@ -229,7 +244,7 @@ bool Conn::flush() {
         }
         ssize_t n = 0;
         if (ride != nullptr) {
-            iovec iov{p_->wq.data(), 1};
+            iovec iov{p_->next(), 1};
             msghdr mh{};
             mh.msg_iov = &iov;
             mh.msg_iovlen = 1;
@@ -247,7 +262,7 @@ bool Conn::flush() {
                 p_->rides.erase(p_->rides.begin());
             }
         } else {
-            n = ::send(p_->fd, p_->wq.data(), len, kSendFlags);
+            n = ::send(p_->fd, p_->next(), len, kSendFlags);
         }
         if (n > 0) {
             p_->consumed(static_cast<std::size_t>(n));
@@ -266,9 +281,9 @@ bool Conn::send(std::string_view bytes) {
     return flush();
 }
 
-std::size_t Conn::queued() const noexcept { return ok() ? p_->wq.size() : 0; }
+std::size_t Conn::queued() const noexcept { return ok() ? p_->left() : 0; }
 
-std::intptr_t Conn::writable() const noexcept { return ok() && !p_->wq.empty() ? p_->fd : -1; }
+std::intptr_t Conn::writable() const noexcept { return ok() && p_->left() != 0 ? p_->fd : -1; }
 
 bool Conn::send_all(std::string_view bytes, int timeout_ms) {
     if (!send(bytes)) return false;
@@ -376,7 +391,7 @@ std::optional<Conn> Listener::accept() {
 // ── surviving an exec ─────────────────────────────────────────────────────────────
 
 std::intptr_t Conn::native() const noexcept { return ok() ? p_->fd : -1; }
-std::string_view Conn::unsent() const noexcept { return ok() ? std::string_view{p_->wq} : std::string_view{}; }
+std::string_view Conn::unsent() const noexcept { return ok() ? std::string_view{p_->wq}.substr(p_->head) : std::string_view{}; }
 bool Conn::passing() const noexcept { return ok() && !p_->rides.empty(); }
 
 Conn Conn::resume(std::intptr_t fd, std::string unsent) {
