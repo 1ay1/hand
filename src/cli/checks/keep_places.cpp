@@ -1012,7 +1012,10 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         // ...and when the flood ends: skipped ahead with screens alone while it ran, the
         // tab has its history again -- every line the far keeper kept, none missing
         {
-            w.send(ext::Reach{.name = "lan2", .argv = {self_exe(), "--slow-link", "10000000", "1000000", raddr}});
+            // (a quarter of what a sanitizer build prints: at 10 MB/s such a build never
+            // outran the link, nothing was skipped, and the claim below had no subject)
+            constexpr long kRate = 2000000;
+            w.send(ext::Reach{.name = "lan2", .argv = {self_exe(), "--slow-link", std::to_string(kRate), "1000000", raddr}});
             const bool up = until(none, {&w}, [&] {
                 const auto p = w.place("lan2");
                 return p && p->state == S::up;
@@ -1060,8 +1063,8 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                     (void)toe::term::feed_output(m, got);
                 }
                 const double secs = std::chrono::duration<double>(Clock::now() - t0).count();
-                std::printf("    (%ld lines 180 wide printed there, some %.0f MB; %.1f MB of it came over 10 MB/s in %.1f s, the screen started over %zu times; history here %d rows)\n",
-                            kLines, static_cast<double>(kLines) * 190.0 / 1e6, static_cast<double>(got_bytes) / 1e6, secs, resets, m.screen.history_rows());
+                std::printf("    (%ld lines 180 wide printed there, some %.0f MB; %.1f MB of it came over %ld MB/s in %.1f s, the screen started over %zu times; history here %d rows)\n",
+                            kLines, static_cast<double>(kLines) * 190.0 / 1e6, static_cast<double>(got_bytes) / 1e6, kRate / 1000000, secs, resets, m.screen.history_rows());
                 ok(all, "keep/places: a flood that outran the link has ended: the tab has its last line and all the history above it, none missing");
                 if (!all) {
                     const std::int64_t n = m.screen.total_rows();
