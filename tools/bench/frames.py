@@ -21,7 +21,13 @@ Per run a window fills the output and a program inside it makes the load:
   * tick   -- the same, one cell changing 60 times a second (a spinner);
   * type   -- a character 60 times a second at the foot of the screen;
   * scroll -- a line of output 60 times a second, the whole screen moving;
-  * flood  -- lines as fast as the program can write them.
+  * flood  -- lines as fast as the program can write them;
+  * bg     -- a program that owns the screen, every cell with a background
+              colour of its own (an editor with a theme), one cell changing
+              60 times a second;
+  * tui    -- the same screen, every row of it redrawn 60 times a second.
+
+bg and tui are not in the default LOADS: name them.
 
 Columns: `cpu`, ms of CPU a second, every thread of the terminal (not the
 program inside it); `Minstr`, millions of instructions a second (the steadiest
@@ -51,6 +57,20 @@ words = "the quick brown fox jumps over the lazy dog and keeps going until the l
 cols, rows = os.get_terminal_size()
 def line(i):
     return "".join(f"\x1b[{31 + (i + k) % 7}m{x} " for k, x in enumerate((words * 9)[:max(cols // 6, 4)])) + "\x1b[0m"
+def filled(i):   # a row of words, each on a background of its own, to the right edge
+    return "".join(f"\x1b[48;5;{17 + (i + k) % 6};{31 + (i + k) % 7}m{x} " for k, x in enumerate((words * 9)[:max(cols // 6, 4)])) + "\x1b[48;5;236m\x1b[K\x1b[0m"
+if load in ("bg", "tui"):
+    w("\x1b[?1049h\x1b[?7l\x1b[H" + "\r\n".join(filled(i) for i in range(rows)))
+    sys.stdout.flush()
+    open(ready, "w").write(str(time.time_ns()))
+    i = 0
+    t = time.monotonic()
+    while True:
+        i += 1
+        t += 1 / 60
+        time.sleep(max(0, t - time.monotonic()))
+        w("\x1b[H" + "|/-\\"[i % 4] if load == "bg" else "\x1b[H" + "\r\n".join(filled(i + r) for r in range(rows)))
+        sys.stdout.flush()
 w("\x1b[?7l" + "\r\n".join(line(i) for i in range(rows * 3)) + "\r\n")
 sys.stdout.flush()
 open(ready, "w").write(str(time.time_ns()))

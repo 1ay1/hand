@@ -242,6 +242,22 @@ tools/bench/mac.py old/hand build-rel/hand
   a frame. CPU time depends on what else the machine does: with a load of
   eighteen the GPU terminals here took two to three times as long, and hand 9
   to 28 per cent longer than kitty.
+- **A screen of coloured cells is two GPU passes, not seventeen.** A program
+  that owns the screen and gives every cell a background (an editor with a
+  theme, a file manager) had each row's backgrounds drawn over the text of
+  the row above, so the frame went to the GPU as a pass a row until the
+  passes ran out, was planned anew every frame and presented whole. Every
+  row's backgrounds are drawn now, then every row's text: the backgrounds'
+  pass and the text's (four with a cursor), and only what changed is
+  presented. A letter that reaches a pixel into the row below is no longer
+  cut off where that row has a colour, and every row's letters have the same
+  edges: below the first few rows the passes had run out and text was
+  blended the way shapes are, a shade off. 1600×1000 of such a screen with one
+  cell changing 60 times a second: 166 → 146 M instructions a second (kitty
+  takes 20 to 40 for it, and about the same CPU time as hand: what is left is
+  spread thin here too). A plain screen costs what it did, and so does a
+  screen whose every row is redrawn every frame (830 → 809 M; kitty 509)
+  (`tools/bench/frames.py`, `LOADS="bg tui"`, medians of 3).
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme
