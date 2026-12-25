@@ -232,6 +232,23 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             mm.tab().proc = "zsh";  idle = hand::view::tab_info(mm, mm.active()); }}});
         ok(prog.title == "fp-check" && prog.detail == "nvim" && idle.title == "fp-check" && idle.detail.empty(),
            "tabs.title folder_program: the folder, then the program in it (an idle shell: the folder alone)");
+        {   // a program started with a long line, that then draws over the line: the tab still says its name alone
+            rt.send(A::Msg{A::Output{std::string{"\x1b[2J\x1b[H\x1b]133;A\a$ \x1b]133;B\aNO_COLOR=1 /usr/bin/xibe --resume last\r\n\x1b]133;C\a"}}});
+            rt.tick();
+            rt.send(A::Msg{A::Output{std::string{"\x1b[2J\x1b[H\xe2\x96\x88 306 \xc2\xb7 // pull the latest\r\nloaded: project\r\n"}}});
+            rt.tick();
+            dsl::TermTabInfo seen, unseen;
+            std::string line;
+            rt.send(A::Msg{E7{[&](A::Model& mm) {
+                const auto cs = mm.tab().term->commands();
+                line = cs.empty() ? std::string{} : mm.tab().term->command_text(cs.back());
+                mm.tab().proc = "xibe"; seen = hand::view::tab_info(mm, mm.active());
+                mm.tab().proc = "zsh";  unseen = hand::view::tab_info(mm, mm.active()); }}});
+            ok(line == "NO_COLOR=1 /usr/bin/xibe --resume last" && seen.detail == "xibe" && unseen.detail == "xibe",
+               "...by its name alone, whatever line started it and whatever it drew over that line (" + seen.detail + " | " + unseen.detail + " | " + line + ")");
+            rt.send(A::Msg{A::Output{std::string{"\x1b]133;D;0\a\x1b[2J\x1b[H"}}});
+            rt.tick();
+        }
         {
             const auto& pal = rt.model().palette;
             bool scheme = prog.hue != 0;

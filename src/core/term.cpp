@@ -765,6 +765,7 @@ std::string Term::command_text(const Command& c) const {
     for (const auto& b : p_->m.commands.blocks()) {
         if (!block_valid(b)) continue;
         if (b.id != c.id) continue;
+        if (!b.line.empty()) return trim(b.line);   // as it was typed, whatever stands on those rows now
         if (b.input_row < 0 || b.output_row < 0) return {};
         return trim(p_->m.screen.text_between_abs(b.input_row, std::max(b.output_row, b.input_row + 1), b.input_col));
     }

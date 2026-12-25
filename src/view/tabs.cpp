@@ -39,12 +39,28 @@ std::string title_of(const Model& m, const Session& se, const std::string& proc,
     return folder;
 }
 
-/// folder_program: what runs in the folder, after its name -- the command
-/// going now (its first line), else a program that is not the shell.
+/// folder_program: what runs in the folder, after its name -- the program,
+/// by its name alone (`hand · nvim`, not the line it was started with). A
+/// shell that runs something of its own (a loop, a function) or a tab whose
+/// program this side cannot see: the first word of the command going now.
 std::string detail_of(const Model& m, const std::string& proc, const std::string& running) {
     if (m.cfg.tab_title != TabTitle::folder_program) return {};
-    if (!running.empty()) return running.substr(0, running.find('\n'));
-    return is_shell(proc) ? std::string{} : proc;
+    if (!proc.empty() && !is_shell(proc)) return proc;
+    std::string_view line{running};
+    line = line.substr(0, line.find('\n'));
+    for (;;) {   // past `A=b` in front of it
+        const auto b = line.find_first_not_of(" \t");
+        if (b == std::string_view::npos) return {};
+        line.remove_prefix(b);
+        const std::string_view word = line.substr(0, line.find_first_of(" \t"));
+        const auto eq = word.find('=');
+        if (eq == std::string_view::npos || eq == 0 || word.find('/') < eq) {
+            const auto slash = word.find_last_of('/');
+            const std::string_view name = slash == std::string_view::npos || slash + 1 == word.size() ? word : word.substr(slash + 1);
+            return is_shell(std::string{name}) ? std::string{} : std::string{name};
+        }
+        line.remove_prefix(word.size());
+    }
 }
 
 /// One tab, as the strip shows it.
