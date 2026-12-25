@@ -254,8 +254,8 @@ tools/bench/mac.py old/hand build-rel/hand
   edges: below the first few rows the passes had run out and text was
   blended the way shapes are, a shade off. 1600×1000 of such a screen with one
   cell changing 60 times a second: 166 → 146 M instructions a second (kitty
-  takes 20 to 40 for it, and about the same CPU time as hand: what is left is
-  spread thin here too). A plain screen costs what it did, and so does a
+  takes 20 to 40 for it, and half to four fifths of hand's CPU time: what is
+  left is spread thin here too). A plain screen costs what it did, and so does a
   screen whose every row is redrawn every frame (830 → 809 M; kitty 509)
   (`tools/bench/frames.py`, `LOADS="bg tui"`, medians of 3).
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
