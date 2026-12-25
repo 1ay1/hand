@@ -253,6 +253,10 @@ bool tell(const std::string& address, std::string_view who, const std::string& w
 
 bool take_back(const std::string& address, std::uint64_t tab) { return tell(address, "hand take", thp::encode(ext::Take{.tab = tab})); }
 bool end_tab(const std::string& address, std::uint64_t tab) { return tab != 0 && tell(address, "hand end", thp::encode(thp::End{.tab = thp::TabId{tab}})); }
+void leave_place(const std::string& address, const std::string& place) {
+    for (const std::string& a : {address.empty() ? ipc::keep_address() : address, beside(address)})
+        (void)tell(a, "hand leave", thp::encode(ext::Leave{.name = place}));   // (one that does not know it: nothing to do)
+}
 
 void watch_wanted(const std::string& address, const std::function<bool(std::intptr_t, int)>& wait,
                   const std::function<void(std::uint64_t, std::string)>& wanted, const std::function<void(std::uint64_t)>& gone,

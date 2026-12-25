@@ -394,6 +394,15 @@ struct TabsNav {
     bool erase = false, clear = false;
     bool all = false;
     bool window = false;   ///< every tab of the row's machine (another one), in a window of their own
+    bool hover = false;    ///< `to` is the row the pointer came onto: the list stays where it is scrolled
+};
+/// The tabs page's list scrolled, the selected row left as it is: by the wheel
+/// (`wheel`), a press on its scrollbar `y` down it, or the bar dragged (`drag`).
+struct TabsScroll {
+    enum class Do : std::uint8_t { wheel, press, drag } what = Do::wheel;
+    mayag::Vec2 wheel{};
+    float y = 0.0f;
+    mayag::DragTravel drag{};
 };
 /// What is done to tabs from the tabs page, without opening them: to row `row`
 /// (a click on it), else to the marked rows, else to the selected one.
@@ -405,16 +414,22 @@ struct TabsNav {
 ///   away    a pane of this window goes to the background, running on
 ///   window  into a new window of their own (taken from the windows that show them)
 ///   disarm  an armed end lapses (`serial`: the one it was armed with)
+/// `all` (end): every tab listed of that row's machine -- of this computer, those
+/// in the background: what a window shows is ended one by one, or marked.
 struct TabsAct {
     enum class Do : std::uint8_t { mark, end, away, window, disarm };
     Do what = Do::mark;
     int row = -1;
     int mark = 0;
     std::uint64_t serial = 0;
+    bool all = false;
 };
 /// A machine this one has been to, linked again without opening a tab on it:
 /// its keeper is reached (ssh), and its tabs are listed on the tabs page.
 struct LinkPlace { std::string alias; };
+/// ...and let go of, by every name it is linked under: its tabs run on there,
+/// and are listed here no more.
+struct UnlinkPlace { std::string place; };
 /// ...done (`ok`), or why not.
 struct PlaceLinked { std::string alias; bool ok = false; std::string why; };
 /// A keeper's tabs, as it lists them now (each change): `address` as a
@@ -456,7 +471,7 @@ struct QuestionAct {
 };
 using SshMsg = std::variant<ToggleHosts, Manager, ConnectHost, Reconnect, RetryTick, HostsLoaded, TunnelProbe, TunnelScan, LinkProbed,
                             TabLinkProbe, PlaceNews, RetryPlace, TakeBack, TabWanted, TabGone, BringOpen, LentNews, TakeHome, InstallHand, HandInstalled, PlaceAsks, QuestionAct,
-                            ToggleTabs, TabsNav, TabsAct, KeptNews, TabLook, TabGlance, LinkPlace, PlaceLinked>;
+                            ToggleTabs, TabsNav, TabsScroll, TabsAct, KeptNews, TabLook, TabGlance, LinkPlace, UnlinkPlace, PlaceLinked>;
 
 // ── the root ───────────────────────────────────────────────────────────────
 /// A direct model edit. For the self-test and scripted shots only: the app

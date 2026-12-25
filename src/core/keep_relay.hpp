@@ -71,6 +71,8 @@ class Relay {
         /// Is ssh asking the user something on `place`'s behalf now (a password,
         /// a new host key)? Its hello is waited for as long as it is.
         [[nodiscard]] virtual bool relay_asking(const std::string& place) const = 0;
+        /// This keeper's THP `instance`: a place that answers with it is this computer.
+        [[nodiscard]] virtual const std::string& relay_instance() const = 0;
     };
 
     /// `address`: this keeper's (askpass finds it there); `exe`: hand itself.

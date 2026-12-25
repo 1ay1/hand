@@ -45,7 +45,7 @@ constexpr std::size_t kMaxPlaces = 32;
 // What a place's keeper may make this one hold: it is another machine's program, and
 // may be an older hand, a broken one, or not hand at all.
 constexpr std::size_t kMaxPlaceTabs = 128;           ///< its tabs relayed here (each is a socket pair and a ring)
-constexpr std::size_t kMaxTitle = 256, kMaxCwd = 4096, kMaxProgram = 64, kMaxFarPlace = 64;
+constexpr std::size_t kMaxTitle = 256, kMaxCwd = 4096, kMaxProgram = 64;
 constexpr std::size_t kMaxUnsent = 16u << 20;        ///< what waits to go to it: past that it is not reading, and is dropped
 constexpr std::size_t kMaxOpens = 64;                ///< opens asked of it and not answered
 constexpr auto kOpenWait = 30s;                      ///< ...one not answered by then: its window hears no
@@ -192,7 +192,6 @@ toe::thp::TabInfo tidy(toe::thp::TabInfo i) {
     i.title = tidy(i.title, kMaxTitle);
     i.cwd = tidy(i.cwd, kMaxCwd);
     i.program = tidy(i.program, kMaxProgram);
-    i.place = tidy(i.place, kMaxFarPlace);
     return i;
 }
 
@@ -551,8 +550,6 @@ struct Relay::Impl {
 
     // ── dev's tabs here ────────────────────────────────────────────────────
 
-    [[nodiscard]] static std::string label(const Place& p, const thp::TabInfo& i) { return i.place.empty() ? p.name : p.name + "/" + i.place; }
-
     /// A socket pair for a tab of dev's, its other end given to the keeper.
     RTab* adopt(Place& p, const thp::TabInfo& said) {
 #if MAYAG_OS_WINDOWS
@@ -571,7 +568,7 @@ struct Relay::Impl {
             note("place " + p.name + ": no socket for a tab: " + std::strerror(errno));
             return nullptr;
         }
-        const TabId local = host.relay_add(label(p, i), i, sv[1]);
+        const TabId local = host.relay_add(p.name, i, sv[1]);
         if (local == TabId::none) {
             ::close(sv[0]);
             return nullptr;
@@ -668,6 +665,17 @@ struct Relay::Impl {
     // ── dev's messages ─────────────────────────────────────────────────────
 
     void on(Place& p, const thp::Hello& h) {
+        // our own keeper answers there (this computer by another name, a port
+        // forwarded back): its tabs are here already
+        if (const auto inst = h.cap("instance"); inst && !inst->empty() && *inst == host.relay_instance()) {
+            for (RTab& t : p.tabs) gone(p, t);
+            p.ever_up = false;   // never tried again by itself
+            drain_err(p);
+            p.errtail.clear();
+            drop(p, "it is this computer");
+            host.relay_changed();
+            return;
+        }
         if (p.greeted) {
             // again: dev's keeper was replaced in place (or answers ours, said
             // again after our own upgrade) -- what it can do is what it says now
@@ -751,9 +759,30 @@ struct Relay::Impl {
         note("place " + p.name + ": it restarted; " + std::to_string(kept) + " tabs come back, " + std::to_string(gone) + " are gone");
     }
 
-    void on(Place& p, const thp::Tabs& ts) {
-        if (p.reborn) reborn(p, ts);
+    /// It is not a tab of ours any more, though it may run on there.
+    void gone(Place& p, RTab& t) {
+        if (t.ended) return;
+        if (t.attached && p.up()) p.send(thp::Detach{.tab = TabId{t.remote}});
+        t.attached = false;
+        t.ended = true;
+        push(p, t);
+    }
+
+    void on(Place& p, const thp::Tabs& said_all) {
+        // Only what runs on dev itself. What dev relays from elsewhere is that
+        // machine's to list to us: two keepers that reach each other would list
+        // each other's copies as new tabs, round and round, and ending a copy
+        // ends the one real program (0.6.0). An older dev still says them, and
+        // the copies taken from it before go now.
+        thp::Tabs ts = said_all;
+        std::erase_if(ts.list, [](const thp::TabInfo& i) { return !i.place.empty(); });
         bool changed = false;
+        for (const thp::TabInfo& i : said_all.list)
+            if (RTab* t = i.place.empty() ? nullptr : p.remote(i.id); t != nullptr && !t->ended) {
+                gone(p, *t);
+                changed = true;
+            }
+        if (p.reborn) reborn(p, ts);
         for (const thp::TabInfo& said : ts.list) {
             RTab* t = p.remote(said.id);
             if (t == nullptr && said.state == thp::TabInfo::State::ended) continue;   // never ours: nothing to show
@@ -1119,9 +1148,7 @@ void Relay::leave(const std::string& name) {
 }
 
 void Relay::open(std::uint64_t link, const toe::thp::Open& o) {
-    // "dev/pi": dev opens it at its place "pi"
-    const auto slash = o.place.find('/');
-    const std::string name = o.place.substr(0, slash);
+    const std::string& name = o.place;
     Place* p = p_->place(name);
     if (p == nullptr || !p->up()) {
         p_->host.relay_opened(link, o.req, TabId::none, p == nullptr ? name + " is not a place this keeper reaches" : name + " is not connected");
@@ -1135,7 +1162,7 @@ void Relay::open(std::uint64_t link, const toe::thp::Open& o) {
     p->opens[req] = Place::Pending{link, o.req, Clock::now()};
     toe::thp::Open up = o;
     up.req = req;
-    up.place = slash == std::string::npos ? std::string{} : o.place.substr(slash + 1);
+    up.place.clear();   // dev's own
     up.flags &= static_cast<std::uint8_t>(~toe::thp::Open::kEphemeral);   // ephemeral here: our link to dev is not the window's
     p->send(up);
 }

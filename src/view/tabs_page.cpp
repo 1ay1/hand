@@ -18,8 +18,7 @@ Node tabs_page(const Ctx& c, const Model& m) {
     const auto paper = rgb(m.palette.bg), ink = rgb(m.palette.fg);
     const auto accent = rgb(m.palette.ansi[4]), green = rgb(m.palette.ansi[2]), amber = rgb(m.palette.ansi[3]), red = rgb(m.palette.ansi[1]);
     const auto muted = ink.fade(0.62f), faint = ink.fade(0.42f), line = mix(paper, ink, 0.12f);
-    const float fs = t.type_at(t.font_size, Tier::small);
-    const float row_h = std::round(fs * 2.5f), head_h = std::round(fs * 3.1f);
+    const auto [fs, row_h, head_h] = tabs_sizes(t);
     // wide enough: the list, and beside it the selected tab's screen, live. Narrow and
     // tall: the screen under the list (tabs.preview off: the list alone)
     const float full = std::max(m.size.x - fs * 3.0f, 120.0f);
@@ -64,23 +63,11 @@ Node tabs_page(const Ctx& c, const Model& m) {
                          text_owned("\u232B erases \u00B7 esc clears") | font(fs * 0.9f) | fg(faint))
                        | gap(fs * 0.5f) | align(Align::center) | width(pct(100)) | pad(0, 0, fs * 0.5f, 0)).build());
 
-    // ── the rows: as many as fit, the selected one among them ────────────────
-    const float used = fs * (1.6f + 1.55f * 1.3f + 0.35f + 1.3f + 0.5f) + fs * 5.4f;   // head above, the keys below (two lines of them)
-    const float room = std::max(m.size.y - used - stack_h, row_h * 3.0f);
-    const auto tall = [&](std::size_t i) { return row_h + (rows[i].head ? head_h : 0.0f); };
-    std::size_t first = 0;
-    if (sel >= 0) {
-        float hgt = 0.0f;
-        for (std::size_t i = 0; i <= static_cast<std::size_t>(sel); ++i) hgt += tall(i);
-        while (hgt > room && first < static_cast<std::size_t>(sel)) hgt -= tall(first++);
-    }
-    std::size_t end = first;
-    for (float hgt = 0.0f; end < rows.size() && hgt + row_h <= room; ++end) hgt += row_h + (rows[end].head || end == first ? head_h : 0.0f);
-    end = std::max(end, std::min(first + 1, rows.size()));
-
+    // ── the rows: a list that scrolls ───────────────────────────────────────────
     // a machine's rows, as listed: where they start, how many are tabs, how many of those
-    // could come here, and whether its hand is too old to hand one over
-    struct Of { std::size_t first = 0, tabs = 0, can = 0; bool stuck = false; };
+    // could come here, how many its head ends (this computer's: those in the background),
+    // and whether its hand is too old to hand one over
+    struct Of { std::size_t first = 0, tabs = 0, can = 0, ends = 0, armed = 0; bool stuck = false; };
     const auto of = [&](const std::string& machine) {
         Of o;
         bool seen = false;
@@ -93,6 +80,9 @@ Node tabs_page(const Ctx& c, const Model& m) {
             ++o.tabs;
             o.can += k.where != W::here && !k.verb().empty() ? 1 : 0;
             o.stuck = o.stuck || k.where == W::stuck;
+            if (!k.endable() || k.ending || (machine.empty() && k.where != W::background)) continue;
+            ++o.ends;
+            o.armed += k.armed ? 1 : 0;
         }
         return o;
     };
@@ -102,13 +92,13 @@ Node tabs_page(const Ctx& c, const Model& m) {
         const auto p = m.ssh.places.find(machine);
         return p != m.ssh.places.end() && p->second.now.state == kept::PlaceNow::State::up;
     };
-    const auto head_chip = [&](std::uint64_t id, std::string label_) {
-        const bool hot = c.hovered(id);
-        return (h(text_owned(std::move(label_)) | font(fs * 0.88f) | fg(hot ? readable_on(accent) : accent))
-                | center | height(fs * 1.55f) | pad(0, fs * 0.7f) | radius(t.rounded(5.0f)) | bg(hot ? accent : accent.fade(0.12f))
+    const auto head_chip = [&](std::uint64_t id, std::string label_, auto tint, bool full = false) {
+        const bool hot = c.hovered(id) || full;
+        return (h(text_owned(std::move(label_)) | font(fs * 0.88f) | fg(hot ? readable_on(tint) : tint))
+                | center | height(fs * 1.55f) | pad(0, fs * 0.7f) | radius(t.rounded(5.0f)) | bg(hot ? tint : tint.fade(0.12f))
                 | pointer_cursor | role(a11y::Role::button) | id_of_raw(id)).build();
     };
-    const auto machine_head = [&](const TabRow& r, std::size_t) {
+    const auto machine_head = [&](const TabRow& r) {
         const Of o = of(r.machine);
         const std::size_t n = o.tabs;
         std::string name = r.machine.empty() ? std::string{"THIS COMPUTER"} : r.machine;
@@ -135,33 +125,31 @@ Node tabs_page(const Ctx& c, const Model& m) {
         cells.push_back(spacer().build());
         // its hand is from before tabs could be asked for: this one goes there (its keeper takes it up by itself)
         if (o.stuck && m.ssh.book.find(r.machine) != nullptr)
-            cells.push_back(head_chip(part_id("tabsup", o.first), m.ssh.installing.contains(r.machine) ? "updating hand there\u2026" : "update hand there"));
-        if (o.can > 1) cells.push_back(head_chip(part_id("tabsall", o.first), (r.machine.empty() ? "bring all " : "open all ") + std::to_string(o.can) + " here"));
-        if (windowed(r.machine)) cells.push_back(head_chip(part_id("tabswin", o.first), n == 1 ? "in a new window" : "all in a new window"));
+            cells.push_back(head_chip(part_id("tabsup", o.first), m.ssh.installing.contains(r.machine) ? "updating hand there\u2026" : "update hand there", accent));
+        if (o.can > 1) cells.push_back(head_chip(part_id("tabsall", o.first), (r.machine.empty() ? "bring all " : "open all ") + std::to_string(o.can) + " here", accent));
+        if (windowed(r.machine)) cells.push_back(head_chip(part_id("tabswin", o.first), n == 1 ? "in a new window" : "all in a new window", accent));
+        // all of them ended, asked twice (this computer's: the ones no window shows)
+        if (o.ends > 1) {
+            const bool asked = o.armed == o.ends;
+            const std::string many = std::to_string(o.ends);
+            cells.push_back(head_chip(part_id("tabsend", o.first), asked ? "again: end all " + many : r.machine.empty() ? "end " + many + " in the background" : "end all " + many, red, asked));
+        }
+        if (!r.machine.empty() && m.ssh.places.contains(r.machine)) cells.push_back(head_chip(part_id("tabsun", o.first), "unlink", ink.fade(0.62f)));
         if (n > 0) cells.push_back((text_owned(std::to_string(n) + (n == 1 ? " tab" : " tabs")) | font(fs * 0.9f) | fg(faint)).build());
         return (h(std::move(cells))
-                | gap(fs * 0.7f) | align(Align::end) | width(pct(100)) | height(head_h) | pad(0, fs * 0.6f, fs * 0.45f, fs * 0.6f)).build();
+                | gap(fs * 0.7f) | align(Align::end) | width(pct(100)) | height(head_h) | pad(0, fs * 0.6f, fs * 0.45f, fs * 0.6f) | bg(paper)).build();
     };
+    const auto blank = [](float tall) { return (box() | width(pct(100)) | height(tall)).build(); };
 
     if (rows.empty()) {
         col.push_back((v(text_owned(pg.filter.empty() ? std::string{"no tab runs"} : "no tab matches \u201C" + pg.filter + "\u201D") | font(fs * 1.1f) | fg(muted))
                        | center | width(pct(100)) | height(row_h * 4.0f)).build());
     }
-    std::vector<Node> card;
-    const auto flush = [&] {
-        if (card.empty()) return;
-        col.push_back((v(std::move(card)) | width(pct(100)) | radius(t.rounded(8.0f)) | bg(mix(paper, ink, 0.035f)) | border(1.0f, line) | clip).build());
-        card.clear();
-    };
     const auto tone_of = [&](const TabRow& r) {
         return r.where == W::here ? green : r.where == W::background || r.where == W::offline || r.where == W::unlinked ? muted : r.where == W::lent || r.where == W::third ? amber : accent;
     };
-    for (std::size_t i = first; i < end; ++i) {
+    const auto row_node = [&](std::size_t i) -> Node {
         const TabRow& r = rows[i];
-        if (r.head || i == first) {
-            flush();
-            col.push_back(machine_head(r, i));
-        }
         const std::uint64_t id = part_id("tabsp", i);
         const bool on = static_cast<int>(i) == sel, hot = c.hovered(id);
         const auto tone = tone_of(r);
@@ -212,19 +200,49 @@ Node tabs_page(const Ctx& c, const Model& m) {
                       | center | width(fs * 1.7f) | height(fs * 1.7f) | radius(t.rounded(5.0f)) | bg(r.armed ? red : xhot ? red.fade(0.16f) : paper.fade(0.0f))).build();
             cells.push_back(show ? (h(std::move(x)) | pointer_cursor | role(a11y::Role::button) | label(r.armed ? "end it now" : "end this tab") | id_of_raw(xid)).build() : std::move(x));
         }
-        card.push_back((h(std::move(cells)) | gap(fs * 0.55f) | align(Align::center) | height(row_h) | width(pct(100)) | pad(0, fs * 0.45f, 0, fs * 0.35f)
+        return (h(std::move(cells)) | gap(fs * 0.55f) | align(Align::center) | height(row_h) | width(pct(100)) | pad(0, fs * 0.45f, 0, fs * 0.35f)
                         | bg(r.armed ? red.fade(0.10f) : on ? accent.fade(0.13f) : r.marked ? accent.fade(0.07f) : hot ? mix(paper, ink, 0.06f) : paper.fade(0.0f))
                         | inner_shadow(0.0f, r.armed ? red : on ? accent : paper.fade(0.0f), {2.0f, 0.0f})
                         | opacity(r.ending ? 0.55f : 1.0f)
                         | cursor(verb.empty() ? mayag::CursorShape::arrow : mayag::CursorShape::pointer)
-                        | role(a11y::Role::button) | label((verb.empty() ? std::string{} : verb + " ") + r.name + ", " + r.state(m.tab_count())) | id_of_raw(id)).build());
-    }
-    flush();
-    if (first > 0 || end < rows.size()) {
-        std::string more;
-        if (first > 0) more = "\u2191 " + std::to_string(first) + " above";
-        if (end < rows.size()) more += (more.empty() ? "" : "  \u00B7  ") + std::string{"\u2193 "} + std::to_string(rows.size() - end) + " below";
-        col.push_back((text_owned(std::move(more)) | font(fs * 0.9f) | fg(faint) | pad(fs * 0.5f, fs * 0.6f, 0, fs * 0.6f)).build());
+                        | role(a11y::Role::button) | label((verb.empty() ? std::string{} : verb + " ") + r.name + ", " + r.state(m.tab_count())) | id_of_raw(id)).build();
+    };
+    if (!rows.empty()) {
+        // The machine whose rows are at the top has its line above the list, where it stays;
+        // each other machine's is in the list, over a card of its rows. Rows far from what
+        // is in view are only their height.
+        const float seen = pg.scroll.offset.y, view_h = pg.scroll.viewport.y > 0.0f ? pg.scroll.viewport.y : m.size.y;
+        const float from = seen - row_h * 6.0f, to = seen + view_h + row_h * 6.0f;
+        std::vector<Node> list;
+        std::size_t top_group = 0;
+        float y = 0.0f;
+        for (std::size_t g = 0, past = 0; g < rows.size(); g = past) {
+            for (past = g + 1; past < rows.size() && !rows[past].head;) ++past;
+            const float top = y, head = g == 0 ? 0.0f : head_h, body = static_cast<float>(past - g) * row_h;
+            y += head + body;
+            if (seen >= top + head) top_group = g;   // (its own line in the list has gone under the one above: that one says it now)
+            if (y < from || top > to) {
+                list.push_back(blank(head + body));
+                continue;
+            }
+            if (g > 0) list.push_back(machine_head(rows[g]));
+            const auto at = [&](float want) { return g + static_cast<std::size_t>(std::clamp((want - top - head) / row_h, 0.0f, static_cast<float>(past - g))); };
+            const std::size_t lo = at(from), hi = std::max(at(to), lo);
+            std::vector<Node> card;
+            if (lo > g) card.push_back(blank(static_cast<float>(lo - g) * row_h));
+            for (std::size_t i = lo; i < hi; ++i) card.push_back(row_node(i));
+            if (hi < past) card.push_back(blank(static_cast<float>(past - hi) * row_h));
+            list.push_back((v(std::move(card)) | width(pct(100)) | height(body) | radius(t.rounded(8.0f)) | bg(mix(paper, ink, 0.035f)) | border(1.0f, line) | clip).build());
+        }
+        col.push_back((node(machine_head(rows[top_group])) | width(cw)).build());
+        // (its bar stands beside the cards, in the margin)
+        const float bar = 12.0f + t.spaced(2);
+        using To = App::TabsScroll::Do;
+        static constexpr auto bar_id = part_id("tabs.list", part_bar);
+        col.push_back((node(scroll_view(c, "tabs.list", pg.scroll, v(std::move(list)) | width(pct(100))).build()) | width(cw + bar) | grow() | shrink() | min_size(0, 0)
+                       | on_scroll([](const Scrolled& s) { return App::Msg{App::TabsScroll{.what = To::wheel, .wheel = s.delta}}; })
+                       | on_press([](const Pressed& p) { return p.node == bar_id ? std::optional<App::Msg>{App::TabsScroll{.what = To::press, .y = p.local.y}} : std::nullopt; })
+                       | on_drag([](const Dragged& d) { return d.node == bar_id ? std::optional<App::Msg>{App::TabsScroll{.what = To::drag, .drag = d.travel}} : std::nullopt; })).build());
     }
 
     // ── the keys ─────────────────────────────────────────────────────────────
@@ -265,11 +283,13 @@ Node tabs_page(const Ctx& c, const Model& m) {
         if (r.tab != 0 && r.where != W::offline && r.where != W::stuck && r.where != W::unlinked) keys.push_back(key(chord(m, "alt \u23CE", "\u2325\u23CE"), "in a new window"));
         if (r.sid != kNoSession && r.where == W::here) keys.push_back(key(chord(m, "ctrl B", "\u2303B"), "to the background"));
         if (r.endable() && !r.ending) keys.push_back(key(del, "end it"));
+        if (const std::size_t n = of(r.machine).ends; n > 1) keys.push_back(key(chord(m, "shift del", "\u21E7\u2326"), "end " + (r.machine.empty() ? std::to_string(n) + " in the background" : "all " + std::to_string(n))));
     }
     keys.push_back(key("esc", pg.filter.empty() ? "done" : "clear"));
     }
-    col.push_back(spacer().build());
-    col.push_back((h(std::move(keys)) | gap(fs * 1.3f) | align(Align::center) | mayag::dsl::wrap | width(pct(100)) | pad(fs * 0.6f, 0, fs * 1.0f, 0)).build());
+    if (rows.empty()) col.push_back(spacer().build());
+    // (two lines of them, always: the list above does not move when the keys change)
+    col.push_back((h(std::move(keys)) | gap(fs * 1.3f) | align(Align::start) | mayag::dsl::wrap | width(pct(100)) | height(std::round(fs * 5.9f)) | pad(fs * 0.6f, 0, fs * 1.0f, 0) | clip).build());
 
     // ── the preview: the selected tab as it is now ─────────────────────────────────────
     // A tab of this window is drawn from its own screen; any other from its keeper's

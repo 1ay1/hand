@@ -548,6 +548,9 @@ struct Keeper::Impl final : Relay::Host {
             if (st.ephemeral_of != 0) t.ephemeral_of = st.ephemeral_of;
             t.inq = std::move(st.inq);
             t.place = std::move(st.place);
+            // a tab at a place has no pid here, and keepers up to 0.6.0 saved that as reaped:
+            // `end` was then ignored for it for good (hang_up)
+            if (!t.place.empty() && t.alive) t.reaped = false;
             t.argv = std::move(st.argv);
             t.env = std::move(st.env);
             t.took = st.took;
@@ -696,10 +699,13 @@ struct Keeper::Impl final : Relay::Host {
         return c;
     }
 
-    [[nodiscard]] Tabs listing() const {
+    /// `own`: this computer's alone, for another machine's keeper -- it reaches
+    /// the other places itself (passed on, two that reach each other never stop).
+    [[nodiscard]] Tabs listing(bool own = false) const {
         Tabs out;
         for (const Tab& t : tabs) {
             if (t.ephemeral_of) continue;   // a window's spare shell: nobody's tab yet (claim lists it)
+            if (own && !t.place.empty()) continue;
             bool shown = false;
             for (const Link& l : links) shown = shown || std::ranges::any_of(l.shown, [&](const Shown& s) { return s.tab == t.id; });
             if (!shown && !t.place.empty()) shown = relay->elsewhere(t.id);   // a window on another machine has it
@@ -716,8 +722,9 @@ struct Keeper::Impl final : Relay::Host {
     }
     void announce() {
         const Tabs now = listing();
+        const Tabs own = listing(true);
         for (Link& l : links)
-            if (l.greeted && !l.quiet) l.send(now);
+            if (l.greeted && !l.quiet) l.send(l.lent ? own : now);
         if (std::vector<ext::OpenTab> out = lent(); out != lent_told) {
             lent_told = std::move(out);
             for (Link& l : links)
@@ -811,6 +818,7 @@ struct Keeper::Impl final : Relay::Host {
     [[nodiscard]] bool relay_asking(const std::string& place) const override {
         return std::ranges::any_of(questions, [&](const Question& q) { return q.prompt.place == place; });
     }
+    [[nodiscard]] const std::string& relay_instance() const override { return instance; }
 
     // ── a look at a tab (ext peek) ───────────────────────────────────────────────────
 
@@ -1460,7 +1468,7 @@ struct Keeper::Impl final : Relay::Host {
         l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
         // the windows' layouts first: a window reading up to the listing has them
         for (const auto& [who, blob] : layouts) l.send(Layout{.who = who, .data = {blob}});
-        l.send(listing());
+        l.send(listing(l.lent));
         if (l.yields || l.lent) l.send(ext::Lent{.list = lent()});
         // a window whose ear came up after its tab was asked for (it took the
         // tab this instant): it hears the asks still waiting
@@ -2088,7 +2096,7 @@ struct Keeper::Impl final : Relay::Host {
             st.pty_fd = t.pty ? t.pty->fd() : -1;
             st.pid = static_cast<std::int32_t>(t.pid());
             st.alive = t.alive;
-            st.reaped = t.reaped || t.pid() <= 0;
+            st.reaped = t.reaped || (t.place.empty() && t.pid() <= 0);
             st.hung_up = t.hung_up;
             st.killed = t.killed;
             st.gave_up = t.gave_up;

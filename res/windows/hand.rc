@@ -20,11 +20,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "hand"
             VALUE "FileDescription",  "hand terminal"
-            VALUE "FileVersion",      "0.6.0"
+            VALUE "FileVersion",      "0.6.1"
             VALUE "InternalName",     "hand"
             VALUE "OriginalFilename", "hand.exe"
             VALUE "ProductName",      "hand"
-            VALUE "ProductVersion",   "0.6.0"
+            VALUE "ProductVersion",   "0.6.1"
         END
     END
     BLOCK "VarFileInfo"

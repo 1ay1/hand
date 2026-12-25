@@ -934,13 +934,18 @@ App::Cmd App::update(Model& m, KeptTabs k) {
     }
     Session& home = m.at(0);
     const bool home_free = !home.pty && !home.launch;
-    if (k.tabs.empty()) {
+    // the last window's tabs as it had them -- in order, split -- then any loose
+    // ones of this computer's. Another machine's that it did not have are not
+    // taken: they are that machine's background tabs, and the tabs page lists them
+    const std::size_t all = k.tabs.size();
+    const std::size_t laid = k.layout.empty() || k.tabs.empty() ? 0 : restore_layout(m, k.tabs, k.layout, *first, home_free);
+    const std::size_t had = all - k.tabs.size();
+    std::erase_if(k.tabs, [](const msg::KeptTab& t) { return !t.place.empty(); });
+    const std::size_t n = had + k.tabs.size();
+    if (n == 0) {
         if (home_free) home.launch = std::move(first);
         return {};
     }
-    const std::size_t n = k.tabs.size();
-    // the last window's tabs as it had them -- in order, split -- then any loose ones
-    const std::size_t laid = k.layout.empty() ? 0 : restore_layout(m, k.tabs, k.layout, *first, home_free);
     const bool home_still_free = !m.at(0).pty && !m.at(0).launch;
     std::size_t i = 0;
     if (home_still_free && i < k.tabs.size()) adopt(m.at(0), k.tabs[i++], *first);

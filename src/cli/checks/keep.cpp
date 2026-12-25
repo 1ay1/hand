@@ -1207,7 +1207,10 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 l.keep_address = addr4;
                 mm.first_launch = l;
             }}});
-            rt.send(A::Msg{A::KeptTabs{.tabs = {{.id = id, .title = "lines", .address = addr4}}}});
+            rt.send(A::Msg{A::KeptTabs{.tabs = {{.id = id, .title = "lines", .address = addr4}, {.id = 777, .title = "theirs", .place = "dev", .address = addr4}}}});
+            bool theirs = false;
+            rt.model().each_session([&](const hand::Session& se) { theirs = theirs || (se.launch && se.launch->adopt == 777); });
+            ok(rt.model().tab_count() == before && !theirs, "keep: ...and a tab in the background of another machine, which that window did not have, is left there");
             const auto adopted = [&]() -> const hand::Session* {
                 const auto& m = rt.model();
                 for (std::size_t i = 0; i < m.tab_count(); ++i)

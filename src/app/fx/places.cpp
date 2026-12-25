@@ -90,6 +90,9 @@ void watch_glances(Sink out, std::stop_token st, std::string address) {
 void retry_place(Sink /*out*/, std::string address, std::string place) { (void)kept::retry_place(address, place); }
 void take_back(Sink /*out*/, std::string address, std::uint64_t tab) { (void)kept::take_back(address, tab); }
 void end_tab(Sink /*out*/, std::string address, std::uint64_t tab) { (void)kept::end_tab(address, tab); }
+void unlink_place(Sink /*out*/, std::string address, std::vector<std::string> names) {
+    for (const std::string& n : names) kept::leave_place(address, n);
+}
 void answer_question(Sink /*out*/, std::string address, std::uint32_t id, std::string text, bool cancel) {
     (void)kept::answer(address, id, text, cancel);
     std::ranges::fill(text, '\0');   // a password: not left lying in freed memory

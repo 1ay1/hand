@@ -144,6 +144,9 @@ bool answer(const std::string& address, std::uint32_t id, const std::string& tex
 /// Ask the keeper that reaches `place` (of `address` and the one beside it)
 /// to try it again now. False: no keeper knows it.
 bool retry_place(const std::string& address, const std::string& place);
+/// ...and to drop its link to it, and forget it: its tabs run on there, and
+/// are listed here no more.
+void leave_place(const std::string& address, const std::string& place);
 /// Follow relayed tab `tab` of the keeper at `address` here again: a window
 /// on another machine took it (PlaceNow::elsewhere). False: not sent.
 bool take_back(const std::string& address, std::uint64_t tab);

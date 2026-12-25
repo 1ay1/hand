@@ -692,6 +692,13 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         if (p) {
             p.reset();   // detach: the tab stays (at dev, and relayed here)
         }
+        // ...and it can still be ended from here (0.6.0: a keeper that had been replaced in place ignored it)
+        const bool asked = up && kept::end_tab(laddr, static_cast<std::uint64_t>(l1));
+        const bool ended = until(step, {&w, &d}, [&] {
+            const auto* ts = d.last<thp::Tabs>();
+            return ts != nullptr && std::ranges::none_of(ts->list, [](const thp::TabInfo& i) { return i.state != thp::TabInfo::State::ended; });
+        }, 5000);
+        ok(asked && ended, "keep/places: ...and the tab can still be ended from here, at dev");
         w.send(ext::Leave{.name = "dev3"});
         w.send(thp::Bye{});
         (void)until(step, {&w, &d}, [] { return false; }, 200);
@@ -849,6 +856,38 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)until(step, {&a, &b}, [&] { return a.ended.contains(static_cast<std::uint64_t>(ta)); }, 5000);
         a.send(ext::Leave{.name = "dev5"});
         b.send(ext::Leave{.name = "dev5"});
+        (void)until(step, {&a, &b}, [] { return false; }, 100);
+    }
+
+    // ── two machines that reach each other: each lists the other's own tabs, once ──
+    {
+        const std::string aaddr = address("loop-a"), baddr = address("loop-b");
+        Keeper ka{Options{.address = aaddr, .ring = 64u << 10, .linger_ms = -1}};
+        Keeper kb{Options{.address = baddr, .ring = 64u << 10, .linger_ms = -1}};
+        const Step step = [&] {
+            (void)ka.step(1);
+            (void)kb.step(1);
+        };
+        Win a = hello(aaddr), b = hello(baddr);
+        (void)until(step, {&a, &b}, [&] { return a.last<thp::Tabs>() && b.last<thp::Tabs>(); }, 3000);
+        a.send(ext::Reach{.name = "b", .argv = stdio_to(baddr)});
+        b.send(ext::Reach{.name = "a", .argv = stdio_to(aaddr)});
+        a.send(thp::Open{.req = 1, .cols = 80, .rows = 24, .argv = cat()});
+        b.send(thp::Open{.req = 1, .cols = 80, .rows = 24, .argv = cat()});
+        const auto count = [](const Win& w) { return w.last<thp::Tabs>() != nullptr ? w.last<thp::Tabs>()->list.size() : std::size_t{0}; };
+        const bool both = until(step, {&a, &b}, [&] { return a.tabs_at("b").size() == 1 && b.tabs_at("a").size() == 1; }, 10000);
+        (void)until(step, {&a, &b}, [&] { return count(a) > 2 || count(b) > 2; }, 700);   // (0.6.0: a copy of a copy every few ms)
+        ok(both && count(a) == 2 && count(b) == 2, "keep/places: two machines that reach each other list each other's tab once, not its copies round and round");
+        if (count(a) != 2 || count(b) != 2) std::printf("    (%zu here, %zu there)\n", count(a), count(b));
+        // this computer by another name: no link, and it says why
+        a.send(ext::Reach{.name = "me", .argv = stdio_to(aaddr)});
+        const bool self = until(step, {&a, &b}, [&] { return a.place("me") && a.place("me")->state == S::failed; }, 10000);
+        ok(self && a.place("me")->detail == "it is this computer" && count(a) == 2, "keep/places: ...and a name that leads back to this computer is not linked");
+        for (Win* w : {&a, &b})
+            for (const auto& i : w->last<thp::Tabs>()->list)
+                if (i.place.empty()) w->send(thp::End{.tab = thp::TabId{i.id}});
+        a.send(ext::Leave{.name = "b"});
+        b.send(ext::Leave{.name = "a"});
         (void)until(step, {&a, &b}, [] { return false; }, 100);
     }
 

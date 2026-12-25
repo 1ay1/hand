@@ -99,7 +99,7 @@ struct App {
     using TabWanted = msg::TabWanted; using TabGone = msg::TabGone; using BringOpen = msg::BringOpen;
     using LentNews = msg::LentNews; using TakeHome = msg::TakeHome;
     using ToggleTabs = msg::ToggleTabs; using TabsNav = msg::TabsNav; using TabsAct = msg::TabsAct; using KeptNews = msg::KeptNews; using TabLook = msg::TabLook; using TabGlance = msg::TabGlance;
-    using LinkPlace = msg::LinkPlace; using PlaceLinked = msg::PlaceLinked;
+    using TabsScroll = msg::TabsScroll; using LinkPlace = msg::LinkPlace; using UnlinkPlace = msg::UnlinkPlace; using PlaceLinked = msg::PlaceLinked;
     using InstallHand = msg::InstallHand; using HandInstalled = msg::HandInstalled;
     using PlaceAsks = msg::PlaceAsks; using QuestionAct = msg::QuestionAct;
 
@@ -275,11 +275,13 @@ struct App {
     // the tabs page (src/app/tabs_page.cpp)
     static Cmd update(Model& m, ToggleTabs);
     static Cmd update(Model& m, TabsNav n);
+    static Cmd update(Model& m, TabsScroll s);
     static Cmd update(Model& m, TabsAct a);
     static Cmd update(Model& m, KeptNews n);
     static Cmd update(Model& m, TabLook l);
     static Cmd update(Model& m, TabGlance g);
     static Cmd update(Model& m, LinkPlace l);
+    static Cmd update(Model& m, UnlinkPlace u);
     static Cmd update(Model& m, PlaceLinked d);
     static Cmd update(Model& m, InstallHand i);
     static Cmd update(Model& m, HandInstalled h);

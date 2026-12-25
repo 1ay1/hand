@@ -43,7 +43,8 @@ std::optional<App::Msg> App::on(const Model& m, const Entered& e) {
     if (!m.tab().tabs_page || m.menu.open || m.dialog.ask.has_value()) return std::nullopt;
     const auto rows = tab_rows(m);
     for (std::size_t i = 0, n = rows.size(); i < n; ++i)
-        if (e.node == part_id("tabsp", i)) return static_cast<int>(i) == m.ssh.tabs_page.sel ? std::nullopt : std::optional<Msg>{TabsNav{.to = static_cast<int>(i)}};
+        if (e.node == part_id("tabsp", i))
+            return static_cast<int>(i) == m.ssh.tabs_page.sel ? std::nullopt : std::optional<Msg>{TabsNav{.to = static_cast<int>(i), .hover = true}};
     return std::nullopt;
 }
 
@@ -107,6 +108,8 @@ std::optional<App::Msg> App::on(const Model& m, const Clicked& c) {
             if (c.node == part_id("tabsp", i)) return TabsNav{.to = static_cast<int>(i), .go = true};
             if (c.node == part_id("tabsall", i)) return TabsNav{.to = static_cast<int>(i), .all = true};
             if (c.node == part_id("tabswin", i)) return TabsNav{.to = static_cast<int>(i), .window = true};
+            if (c.node == part_id("tabsend", i)) return TabsAct{.what = TabsAct::Do::end, .row = static_cast<int>(i), .all = true};
+            if (c.node == part_id("tabsun", i)) return UnlinkPlace{rows[i].machine};
             if (c.node == part_id("tabsup", i)) return InstallHand{rows[i].machine};
         }
     }

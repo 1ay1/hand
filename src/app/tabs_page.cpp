@@ -267,6 +267,31 @@ std::vector<TabRow> tab_rows(const Model& m) {
     return out;
 }
 
+TabsSizes tabs_sizes(const mayag::Theme& t) {
+    const float text = t.type_at(t.font_size, mayag::Tier::small);
+    return {.text = text, .row = std::round(text * 2.5f), .head = std::round(text * 3.1f)};
+}
+
+namespace {
+/// Where row `i` starts in the list: above it the rows before, and the line of each machine
+/// but the first (the machine at the top has its line over the list, not in it).
+float row_top(const TabsSizes& z, const std::vector<TabRow>& rows, std::size_t i) {
+    float y = static_cast<float>(i) * z.row;
+    for (std::size_t k = 1; k <= i && k < rows.size(); ++k) y += rows[k].head ? z.head : 0.0f;
+    return y;
+}
+/// The list scrolled as little as brings the selected row in.
+void reveal(Model& m, const std::vector<TabRow>& rows) {
+    auto& pg = m.ssh.tabs_page;
+    if (rows.empty() || pg.scroll.viewport.y <= 0.0f) return;
+    const TabsSizes z = tabs_sizes(App::theme(m));
+    const float top = row_top(z, rows, static_cast<std::size_t>(std::clamp(pg.sel, 0, static_cast<int>(rows.size()) - 1)));
+    const float low = top + z.row * 1.5f - pg.scroll.viewport.y;   // (half a row more shows that it goes on)
+    float& y = pg.scroll.offset.y;   // (the layout holds it to what there is)
+    y = std::max(std::clamp(y, low, std::max(top, low)), 0.0f);
+}
+}  // namespace
+
 KeepSelected::KeepSelected(Model& m) : m_(m) {
     bool page = false;
     for (std::size_t i = 0; i < m.tab_count(); ++i) page = page || m.at(i).tabs_page;
@@ -279,6 +304,7 @@ KeepSelected::KeepSelected(Model& m) : m_(m) {
     tab_ = r.tab;
     address_ = r.address;
     machine_ = r.machine;
+    top_ = row_top(tabs_sizes(App::theme(m)), rows, static_cast<std::size_t>(&r - rows.data()));
 }
 
 KeepSelected::~KeepSelected() {
@@ -289,6 +315,9 @@ KeepSelected::~KeepSelected() {
         const bool same = sid_ != kNoSession ? r.sid == sid_ : tab_ != 0 ? r.tab == tab_ && r.address == address_ : r.tab == 0 && r.sid == kNoSession && r.machine == machine_;
         if (same) {
             m_.ssh.tabs_page.sel = static_cast<int>(i);
+            // rows came or went above it: it stays where it is on the screen (scrolled to the top, the list does)
+            float& y = m_.ssh.tabs_page.scroll.offset.y;
+            if (y > 0.0f) y = std::max(y + row_top(tabs_sizes(App::theme(m_)), rows, i) - top_, 0.0f);
             return;
         }
     }
@@ -453,6 +482,7 @@ App::Cmd App::update(Model& m, ToggleTabs) {
         pg.sel = 0;
         for (std::size_t i = 0; i < rows.size(); ++i)
             if (rows[i].sid == from) pg.sel = static_cast<int>(i);
+        reveal(m, rows);
     };
     if (const auto at = tabs_tab(m)) {
         if (*at == m.active()) return update(m, CloseTab{TabIndex{*at}, Confirm::given});   // on it: done
@@ -555,6 +585,7 @@ App::Cmd App::update(Model& m, TabsNav n) {
     if (n.clear || n.erase || !n.type.empty()) pg.sel = 0;
     if (n.to >= 0) pg.sel = n.to;
     pg.sel = last < 0 ? 0 : std::clamp(pg.sel + n.by, 0, last);
+    if (!n.hover) reveal(m, rows);
     if (!(n.go || n.all || n.window) || last < 0) return {};
     // enter, with tabs marked: each of them as enter on its row would have it, the first in front
     if (n.go && n.to < 0 && std::ranges::any_of(rows, &TabRow::marked)) {
@@ -709,15 +740,21 @@ App::Cmd App::update(Model& m, TabsAct a) {
                 if (on && pg.marks.size() < 1024) pg.marks.push_back(r.key());
             }
             if (a.row < 0) pg.sel = std::clamp(pg.sel + (a.mark > 0 ? 1 : a.mark < 0 ? -1 : 0), 0, last);
+            if (a.row < 0) reveal(m, rows);
         }
         return {};
     }
-    // whom: the row clicked, else the marked ones, else the one the keys are on
+    // whom: all of a machine's, or the row clicked, else the marked ones, else the one the keys are on
     std::vector<TabRow> whom;
-    if (a.row < 0)
+    if (a.all) {
+        const std::string& machine = rows[static_cast<std::size_t>(at)].machine;
+        for (const TabRow& r : rows)
+            if (r.machine == machine && (!machine.empty() || r.where == W::background)) whom.push_back(r);
+    } else if (a.row < 0) {
         for (const TabRow& r : rows)
             if (r.marked) whom.push_back(r);
-    if (whom.empty()) whom.push_back(rows[static_cast<std::size_t>(at)]);
+    }
+    if (whom.empty() && !a.all) whom.push_back(rows[static_cast<std::size_t>(at)]);
     const auto word = [&](std::string title, std::string body) {
         m.toast.card = Toast{.title = std::move(title), .body = std::move(body), .kind = Toast::Kind::info};
         ++m.toast.serial;
@@ -725,7 +762,9 @@ App::Cmd App::update(Model& m, TabsAct a) {
     };
     if (a.what == D::end) {
         std::erase_if(whom, [](const TabRow& r) { return !r.endable() || r.ending; });
-        if (whom.empty()) return word("nothing to end here", "a tab whose machine is out of reach ends once it is back");
+        if (whom.empty())
+            return a.all && rows[static_cast<std::size_t>(at)].machine.empty() ? word("no tab in the background", "mark the ones to end (tab, or ctrl+a for all of them), then del")
+                                                                              : word("nothing to end here", "a tab whose machine is out of reach ends once it is back");
         std::vector<Key> keys;
         for (const TabRow& r : whom) keys.push_back(r.key());
         if (pg.armed != keys) {   // asked once: said on the row, and it lapses
@@ -764,6 +803,29 @@ App::Cmd App::update(Model& m, TabsAct a) {
     pg.marks.clear();
     if (m.cfg.demo) return {};
     return Cmd::run(fx::new_window, std::move(picks));
+}
+
+/// The wheel over the list, or its scrollbar.
+App::Cmd App::update(Model& m, TabsScroll s) {
+    auto& at = m.ssh.tabs_page.scroll;
+    switch (s.what) {
+        case TabsScroll::Do::wheel: at.scroll_by(s.wheel); break;
+        case TabsScroll::Do::press: mayag::dsl::scrollbar_press(at, s.y); break;
+        case TabsScroll::Do::drag: mayag::dsl::scrollbar_drag(at, s.drag); break;
+    }
+    return {};
+}
+
+/// A linked machine let go of: its keeper is reached no more, its tabs run on there.
+App::Cmd App::update(Model& m, UnlinkPlace u) {
+    if (!m.ssh.places.contains(u.place)) return {};
+    std::vector<std::string> names{u.place};
+    for (const auto& [name, link] : m.ssh.places)   // (its other names: the next of them would list its tabs instead)
+        if (link.now.same == u.place) names.push_back(name);
+    m.toast.card = Toast{.title = u.place + " is unlinked", .body = "its tabs run on there \u00B7 link it again from the tabs page", .kind = Toast::Kind::info};
+    ++m.toast.serial;
+    if (m.cfg.demo) return {};
+    return Cmd::task(fx::unlink_place, m.env.keep_address, std::move(names));
 }
 
 /// The tabs page links a machine: its keeper is reached as a tab kept there

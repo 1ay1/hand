@@ -225,14 +225,14 @@ std::optional<App::Msg> App::on(const Model& m, const KeyEvent& k_in) {
         const Key kk = k_in.key;
         const Mods md0 = k_in.mods;
         if (kk == Key::ctrl || kk == Key::shift || kk == Key::alt || kk == Key::super) return std::nullopt;
-        const int page = 10;
         const auto& pg = m.ssh.tabs_page;
+        const int page = pg.scroll.viewport.y > 0.0f ? std::max(static_cast<int>(pg.scroll.viewport.y / tabs_sizes(theme(m)).row) - 2, 1) : 10;
         const bool plain = !md0.ctrl && !md0.alt && !md0.super;
         // tab marks a row and moves on (shift: unmarks, and back), as fzf does; ctrl+a: all of them
         if (kk == Key::tab && plain) return TabsAct{.what = TabsAct::Do::mark, .mark = md0.shift ? -1 : 1};
         if (kk == Key::a && md0.ctrl && !md0.shift && !md0.alt) return TabsAct{.what = TabsAct::Do::mark, .mark = 2};
-        // del ends it (asked twice); ctrl+b: to the background; alt+enter: a window of its own
-        if (kk == Key::del && !md0.ctrl && !md0.alt) return TabsAct{.what = TabsAct::Do::end};
+        // del ends it, shift+del all of its machine's (asked twice); ctrl+b: to the background; alt+enter: a window of its own
+        if (kk == Key::del && !md0.ctrl && !md0.alt) return TabsAct{.what = TabsAct::Do::end, .all = md0.shift};
         if (kk == Key::b && md0.ctrl && !md0.shift && !md0.alt) return TabsAct{.what = TabsAct::Do::away};
         if (kk == Key::enter && md0.alt && !md0.ctrl) return TabsAct{.what = TabsAct::Do::window};
         if (kk == Key::enter && (md0.ctrl || md0.super) && !pg.marks.empty()) return TabsAct{.what = TabsAct::Do::window};

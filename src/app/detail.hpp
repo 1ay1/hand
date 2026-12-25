@@ -265,6 +265,9 @@ struct TabRow {
 /// computer's keeper's and each place's -- this computer first, narrowed by
 /// what was typed on the page.
 std::vector<TabRow> tab_rows(const Model& m);
+/// The tabs page's text, a row's height, and that of a machine's head: as they are drawn, and scrolled by.
+struct TabsSizes { float text = 0.0f, row = 0.0f, head = 0.0f; };
+TabsSizes tabs_sizes(const mayag::Theme& t);
 /// The tab the page's preview follows through its keeper (fx::watch_look):
 /// the selected row's, when a keeper holds it, it can be reached, and this
 /// window has no live screen of it. None: the page is not in front, or the
@@ -298,6 +301,7 @@ class KeepSelected {
     SessionId sid_ = kNoSession;
     std::uint64_t tab_ = 0;
     std::string address_, machine_;
+    float top_ = 0.0f;   ///< where in the list its row was
 };
 /// The book as the hosts page shows it: every host, with its live tabs,
 /// link and tunnels.

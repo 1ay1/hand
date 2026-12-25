@@ -136,6 +136,8 @@ void install_hand(Sink out, Host h, HostBook book);
 /// lists its tabs from then on; PlaceLinked. ssh's questions go to the window
 /// (PlaceAsks). A Cmd::task.
 void link_place(Sink out, Host h, HostBook book, std::string keep_address);
+/// ...and lets go of it, under each of `names` (kept::leave_place). A Cmd::task.
+void unlink_place(Sink out, std::string address, std::vector<std::string> names);
 
 // ── the desktop (src/app/fx/os.cpp) ────────────────────────────────────────
 /// A desktop notification (proc::notify), off the UI thread.

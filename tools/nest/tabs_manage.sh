@@ -30,7 +30,7 @@ else
   far() { sh -c "$1"; }
   there="$bin"
 fi
-# the window first: one that starts later takes the free tabs of its keeper's places with it
+# the window first, then the tabs there: none of them is its own
 XDG_CONFIG_HOME="$T/cfg" setsid "$bin" </dev/null >"$T/log" 2>&1 &
 win=$!
 n=0; while [ "$(windows)" -lt 1 ] && [ $n -lt 100 ]; do n=$((n+1)); nap 0.05; done

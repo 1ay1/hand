@@ -235,6 +235,9 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
   a machine with no link yet gets a row that links it (no tab is opened
   there), and its tabs are listed. A machine whose hand is too old to hand
   a tab over says so, with a button that puts this hand there.
+  The list scrolls, by the wheel or its bar, under the line of the machine
+  you are looking at. A machine lists only the tabs that run on it: to see
+  a third machine's, link that one.
   The other computer's page says the same of the same tabs, from its side.
 - **...and managed from it.** Nothing has to be opened to be dealt with.
   `del` ends a tab where it runs -- on this computer, in another window,
@@ -247,7 +250,10 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
   `ctrl`+click does too), and then `enter`, `del`, `ctrl+b` and
   `alt+enter` act on everything marked: three tabs from two machines into
   one new window is `tab tab tab alt+enter`. With the pointer, each row
-  has a **×**. From a shell: `hand keep --end ID` (ids as `hand keep
+  has a **×**. **end all** on a machine's line (`shift+del`) ends every
+  tab of that machine, asked twice too -- of this computer, the ones in
+  the background -- and **unlink** lets go of the machine: its tabs run on
+  there, and are listed here no more. From a shell: `hand keep --end ID` (ids as `hand keep
   --status` lists them), `hand --tab '#ID'`.
 - **Even a reboot.** The keeper keeps every tab on disk (owner-only, in
   `~/.local/state/hand/keep`; `HAND_KEEP_DISK=0` turns it off). After a

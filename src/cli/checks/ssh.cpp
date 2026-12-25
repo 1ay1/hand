@@ -793,6 +793,71 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             rt.send(A::Msg{A::TabsNav{.to = was}});
             rt.tick();
         }
+        {   // a long list: it scrolls, its machine's head stays, all of a machine's tabs end at once (asked twice), and it is unlinked
+            using Act = A::TabsAct;
+            const auto before = rt.model().ssh.listed;
+            const int was = rt.model().ssh.tabs_page.sel;
+            const auto frames = [&] { for (int i = 0; i < 4; ++i) rt.tick(); };
+            const auto& pg = rt.model().ssh.tabs_page;
+            std::vector<R> many{R{.id = 901, .title = "build", .cwd = "/src", .shown = true}, R{.id = 902, .program = "htop"}};
+            for (std::uint64_t i = 0; i < 80; ++i) many.push_back(R{.id = 2000 + i, .title = "far-" + std::to_string(i), .place = "dev"});
+            rt.send(A::Msg{A::KeptNews{"", many}});
+            rt.send(A::Msg{A::TabsNav{.to = 0}});
+            frames();
+            const bool long_ = pg.scroll.scrollable_y() && pg.scroll.offset.y == 0.0f && has_text(rt, "far-0") && !has_text(rt, "far-79");
+            const Vec2 mid = rt.host().center_of(dsl::node_id("tabs.list"));
+            rt.window().move_to(mid);
+            frames();
+            const int sel0 = pg.sel;
+            for (int i = 0; i < 12; ++i) { rt.window().scroll(mid, Vec2{0.0f, -60.0f}); rt.tick(); }
+            frames();
+            ok(long_ && pg.scroll.offset.y > 300.0f && pg.sel == sel0 && has_text(rt, "DEV") && has_text(rt, "80 tabs"),
+               "a list longer than the window scrolls with the wheel, its bar beside it: the selected row stays selected, the machine's head stays at the top");
+            if (pg.scroll.offset.y <= 300.0f || pg.sel != sel0) std::printf("    (long %d, at %.0f of %.0f, sel %d was %d)\n", long_, pg.scroll.offset.y, pg.scroll.max_offset.y, pg.sel, sel0);
+            rt.press_key(K::end);
+            frames();
+            const bool bottom = has_text(rt, "far-79") && !has_text(rt, "far-0 ") && pg.scroll.offset.y > pg.scroll.max_offset.y - 40.0f;
+            rt.press_key(K::up);
+            rt.press_key(K::page_up);
+            frames();
+            const float sel_y = rt.host().center_of(dsl::part_id("tabsp", static_cast<std::size_t>(pg.sel))).y;
+            rt.press_key(K::home);
+            frames();
+            ok(bottom && sel_y > 0.0f && sel_y < rt.model().size.y && pg.sel == 0 && pg.scroll.offset.y == 0.0f, "...and the keys take it along: end, page up, home");
+            const auto rows_now = [&] { return hand::detail::tab_rows(rt.model()); };
+            const auto count = [&](auto what) { return static_cast<int>(std::ranges::count_if(rows_now(), what)); };
+            const auto all0 = rows_now();
+            const std::size_t dev0 = static_cast<std::size_t>(std::ranges::find(all0, "dev", &hand::detail::TabRow::machine) - all0.begin());
+            const auto click_end = [&] {
+                rt.window().click(rt.host().center_of(dsl::part_id("tabsend", dev0)));
+                rt.tick();
+                rt.tick();
+            };
+            const bool offered = has_text(rt, "end all 80");
+            click_end();
+            const int armed = count(&hand::detail::TabRow::armed);
+            const bool asks = has_text(rt, "again: end all 80") && count(&hand::detail::TabRow::ending) == 0;
+            click_end();
+            const int ending = count([](const auto& r) { return r.ending && r.machine == "dev"; });
+            ok(offered && armed == 80 && asks && ending == 80 && count(&hand::detail::TabRow::ending) == 80,
+               "...a machine's head ends all of its tabs, asked twice, and no other's");
+            if (!(offered && armed == 80 && asks && ending == 80)) std::printf("    (offered %d, armed %d, asks %d, ending %d)\n", offered, armed, asks, ending);
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.ssh.tabs_page.ending.clear(); }}});
+            rt.send(A::Msg{A::TabsNav{.to = 0}});
+            rt.press_key(K::del, Mods{.shift = true});
+            const auto held = rows_now();
+            const bool background = std::ranges::all_of(held, [](const auto& r) { return r.armed == (r.machine.empty() && r.where == W::background); }) && std::ranges::any_of(held, &hand::detail::TabRow::armed);
+            rt.send(A::Msg{Act{.what = Act::Do::disarm}});
+            ok(background, "...shift+del, on this computer's, asks to end only those in the background: none a window shows");
+            const auto un = A::on(rt.model(), mayag::Clicked{.node = dsl::part_id("tabsun", dev0)});
+            const auto* group = un ? std::get_if<hand::msg::SshMsg>(&*un) : nullptr;
+            const auto* leave = group != nullptr ? std::get_if<A::UnlinkPlace>(group) : nullptr;
+            ok(has_text(rt, "unlink") && leave != nullptr && leave->place == "dev", "...and its head unlinks the machine");
+            rt.window().move_to(mayag::Vec2{3.0f, 3.0f});
+            rt.send(A::Msg{E{[before](A::Model& mm) { mm.ssh.listed = before; mm.toast.card.reset(); }}});
+            rt.send(A::Msg{A::TabsNav{.to = was}});
+            frames();
+        }
         {   // a machine whose hand is from before tabs could be asked for: its tab in a window there is stuck, and its line offers this hand
             const auto dev_now = rt.model().ssh.places.at("dev").now;
             const auto book0 = rt.model().ssh.book;

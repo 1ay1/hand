@@ -1623,6 +1623,12 @@ if (shot == "hosts" || shot == "hosts-ssh" || shot == "hosts-kept" || shot == "a
                                                                           .open = {O{.tab = 21, .title = "train.py"}, O{.tab = 22, .program = "nvtop", .by = "laptop"}}},
                                                     hand::kept::PlaceNow{.name = "prod-db", .state = S::retrying, .tabs = 1}}}});
         rt.send(hand::App::Msg{hand::App::ToggleTabs{}});
+        if (const char* n = std::getenv("HAND_SHOT_MANY"))   // that many more on gpu-box: a list that scrolls
+            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[k = std::atoi(n)](hand::App::Model& m) {
+                for (int i = 0; i < k; ++i) m.ssh.listed[""].push_back(R{.id = 1000 + static_cast<std::uint64_t>(i), .title = "job " + std::to_string(i), .cwd = "/root/jobs", .place = "gpu-box"});
+            }}});
+        if (const char* y = std::getenv("HAND_SHOT_SCROLL"))   // the list scrolled that far down (the selected row wherever that leaves it)
+            rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[to = static_cast<float>(std::atof(y))](hand::App::Model& m) { m.ssh.tabs_page.scroll.offset.y = to; }}});
         if (std::getenv("HAND_SHOT_NOGLANCE") == nullptr) {   // what each shows now, as its keeper would say it (TabGlance)
             using G = hand::App::TabGlance;
             rt.send(hand::App::Msg{G{.address = "", .tab = 3, .at = 1, .text = "\u276F git push\nTo github.com:you/hand.git\n   7b3266f..7cf5e92  main -> main\n\u276F"}});

@@ -56,6 +56,7 @@ struct SshModel {
     struct TabsPage {
         int sel = 0;
         std::string filter;
+        mayag::ScrollState scroll;
         /// The screens of the tabs last selected, each as its keeper had it
         /// (TabLook; the selected one's is followed while the page is in front):
         /// the preview beside the list. Newest last, a few kept so going back to
