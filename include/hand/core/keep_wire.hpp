@@ -35,6 +35,10 @@
 //                 changes. Nothing is attached, resized or taken (x-hand-peek)
 //   peeked  H->T  ...the answer: the screen alone as a toe pack, `same`, or none
 //                 and why. Of a relayed tab, its place's answer passed on
+//   part    H->T  what the data of `tab`'s next snapshot begins with: a screen
+//                 with its history goes in parts, other tabs' output between
+//                 them; `thin`: it is the screen alone (a skip ahead), and the
+//                 whole follows. To a terminal that lists x-hand-parts
 //
 // Kept in hand, not toe: a THP host that is not hand never sees them.
 
@@ -77,8 +81,13 @@ inline constexpr std::string_view kPeekCap = "x-hand-peek";
 /// One that does not list it is asked for a snapshot whenever another window
 /// had the tab meanwhile.
 inline constexpr std::string_view kSizedCap = "x-hand-sized";
+/// A terminal that lists it takes a snapshot in pieces (`part`s, then the
+/// snapshot with the last of it), and a snapshot of the screen alone when it
+/// is skipped ahead (the whole follows once it has caught up): another
+/// machine's keeper, whose every tab comes through the one link.
+inline constexpr std::string_view kPartsCap = "x-hand-parts";
 
-enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86, yield = 0x87, lent = 0x88, named = 0x89, peek = 0x8a, peeked = 0x8b };
+enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86, yield = 0x87, lent = 0x88, named = 0x89, peek = 0x8a, peeked = 0x8b, part = 0x8c };
 constexpr thp::Type type_of(Ext e) { return static_cast<thp::Type>(e); }
 
 struct Reach {
@@ -221,6 +230,22 @@ struct Peeked {
     auto fields(this auto& s) { return std::tie(s.req, s.tab, s.state, s.at, s.cols, s.rows, s.why, s.data); }
     friend bool operator==(const Peeked&, const Peeked&) = default;
 };
+/// H->T, before a `snapshot` of `tab`: what its data begins with. A screen with
+/// its history is megabytes, and one frame of that is in front of every other
+/// tab's next byte for as long as the link takes to carry it; in parts, the
+/// other tabs' output goes between them. `first` 1 starts over (parts of a
+/// snapshot never finished are forgotten). `thin` 1: the snapshot is the
+/// screen without the history above it -- the terminal was skipped ahead (THP
+/// §7), and the whole follows once it has caught up; a terminal that loses the
+/// link before then asks for the whole (attach with no `have`).
+struct Part {
+    static constexpr thp::Type type = type_of(Ext::part);
+    std::uint64_t tab = 0;
+    std::uint8_t first = 0, thin = 0;
+    thp::Bytes data;
+    auto fields(this auto& s) { return std::tie(s.tab, s.first, s.thin, s.data); }
+    friend bool operator==(const Part&, const Part&) = default;
+};
 
 // ── the keeper's message sets: THP's own, then the extension ───────────────
 
@@ -233,7 +258,7 @@ struct cat<std::variant<A...>, B...> {
 /// Terminal -> keeper.
 using Up = cat<thp::Up, Reach, Leave, Ask, Answer, Take, Named, Peek>::type;
 /// Keeper -> terminal.
-using Down = cat<thp::Down, Places, Prompt, Answer, Yield, Lent, Peeked>::type;
+using Down = cat<thp::Down, Places, Prompt, Answer, Yield, Lent, Peeked, Part>::type;
 
 static_assert(thp::wire::set_ok<Up>::value, "keep Up: well-formed, each type once");
 static_assert(thp::wire::set_ok<Down>::value, "keep Down: well-formed, each type once");

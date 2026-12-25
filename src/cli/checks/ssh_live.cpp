@@ -1031,9 +1031,14 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                     const double alone = say("60 Hz from there, alone", listen(p, 4.0));
                     ok(alone < 50.0, "places: a far program's 60 frames a second arrive evenly");
 
-                    // ...while another tab there floods into a window here that reads it
-                    {
-                        auto f = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "sh", .args = {"-c", "while :; do seq 1 200000; done"}},
+                    // ...while another tab there floods into a window here that reads it: numbers
+                    // (a history of 10000 short lines), then lines as wide as a wide window, in
+                    // colour (the same history is twenty times the bytes -- and when the flood
+                    // outruns the link, the keeper there skips ahead with screens, THP §7)
+                    for (const bool wide : {false, true}) {
+                        auto f = kept::open(wide ? PtySpec{.cols = 200, .rows = 50, .shell = "sh",
+                                                           .args = {"-c", "yes \"$(printf '\\033[32m%0180d\\033[0m' 7)\""}}
+                                                 : PtySpec{.cols = 80, .rows = 24, .shell = "sh", .args = {"-c", "while :; do seq 1 200000; done"}},
                                             kept::Want{.address = laddr, .place = dest}, &why);
                         if (f) {
                             Pty fp{f->pty};
@@ -1051,8 +1056,8 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                             };
                             (void)listen(p, 0.5, drain, 2);
                             const std::size_t f0 = flooded;
-                            const double beside = say("60 Hz from there, beside a flood shown here", listen(p, 4.0, drain, 2));
-                            std::printf("    (the flood meanwhile: %.1f MB/s)\n", static_cast<double>(flooded - f0) / 4e6);
+                            const double beside = say(wide ? "60 Hz from there, beside a flood of wide lines" : "60 Hz from there, beside a flood shown here", listen(p, 4.0, drain, 2));
+                            std::printf("    (the flood meanwhile: %.1f MB/s; %zu bytes before that)\n", static_cast<double>(flooded - f0) / 4e6, f0);
                             // a key's round trip in a third tab, beside the flood
                             if (auto c2 = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "cat"}, kept::Want{.address = laddr, .place = dest}, &why)) {
                                 Pty cp{c2->pty};
@@ -1082,11 +1087,12 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                                 if (!us.empty())
                                     std::printf("    (key to echo beside the flood: median %lld us, p90 %lld us, worst %lld us, %zu of 40)\n", us[us.size() / 2],
                                                 us[us.size() * 9 / 10], us.back(), us.size());
-                                ok(us.size() == 40 && us[us.size() * 9 / 10] < 50000, "places: keys in one far tab echo promptly while another floods");
+                                ok(us.size() == 40 && us[us.size() * 9 / 10] < 50000,
+                                   wide ? "places: ...and while it floods wide lines in colour" : "places: keys in one far tab echo promptly while another floods");
                                 cp.end();
                             }
                             fp.end();
-                            ok(beside < 100.0, "places: ...and a third tab's 60 frames a second still arrive evenly");
+                            ok(beside < 100.0, wide ? "places: ...and beside wide lines in colour" : "places: ...and a third tab's 60 frames a second still arrive evenly");
                         }
                     }
                     (void)listen(p, 1.0);

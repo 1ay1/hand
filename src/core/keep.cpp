@@ -80,6 +80,8 @@ constexpr auto kProbe = 1000ms;
 constexpr auto kGreet = 5s;                      ///< a link that has not said hello by then is not THP
 constexpr auto kGrace = 3s;                      ///< SIGHUP -> SIGKILL; a closed tty -> reported anyway
 constexpr auto kYieldWait = 3s;                  ///< a window asked for a tab lets go of it by then, or keeps it
+constexpr auto kOwedWait = 250ms;                ///< a link lapped under a screen it never acked is skipped ahead again once it has been heard from this long after
+constexpr auto kQuiet = 100ms;                   ///< a tab that printed nothing for this long has stopped for now: a link behind it is brought to where it stands
 constexpr auto kReapPoll = 20ms;
 #if !MAYAG_OS_WINDOWS
 constexpr auto kSettle = 3s;                     ///< a changed binary must sit still this long
@@ -175,6 +177,7 @@ struct Tab {
     // this keeper holds for another machine's keeper
     CommandWatch watch;
     bool watching = false;
+    Clock::time_point printed{};   ///< when it last printed
     bool was_shown = false;
     // what started it, to start it again after a restart (THP §6.1)
     std::vector<std::string> argv;
@@ -217,6 +220,16 @@ struct Shown {
     /// that stops reading is owed one snapshot and one window, not one after
     /// another for as long as the program prints.
     std::uint64_t owed = kNothing;
+    Clock::time_point owed_since{};   ///< when that screen was begun
+    /// Its last snapshot was the screen alone (it was skipped ahead, and a
+    /// screen with its history is megabytes): the whole follows once it has
+    /// caught up.
+    bool thin = false;
+    /// A snapshot on its way in parts (the link lists x-hand-parts): `gone` of
+    /// its data has been sent. The tab's output goes on after the last of it.
+    std::optional<Snapshot> going;
+    std::size_t gone = 0;
+    bool begun = false;
 };
 
 struct Link {
@@ -232,6 +245,8 @@ struct Link {
     bool held = false;    ///< it lists x-hand-held: the tabs it holds can be asked for (its window hears yield)
     bool lent = false;    ///< it lists x-hand-lent: told which tabs only another computer shows, and which
     bool local = false;   ///< it lists handoff: a window of this computer (a pty is handed to no other)
+    bool parts = false;   ///< it lists x-hand-parts: a snapshot goes to it in parts, and a skip ahead is the screen alone
+    Clock::time_point heard = Clock::now();   ///< when it last said anything
     std::string from;     ///< its hello's place: the computer it comes from, as it names itself ("": a window here)
     std::string who;
     std::uint64_t window = kWindow;
@@ -262,8 +277,8 @@ struct Link {
 
 struct SavedShown {
     std::uint64_t tab = 0, sent = 0, acked = 0;
-    std::uint8_t handed = 0, packs = 0, resync = 0;
-    auto fields(this auto& s) { return std::tie(s.tab, s.sent, s.acked, s.handed, s.packs, s.resync); }
+    std::uint8_t handed = 0, packs = 0, resync = 0, thin = 0;
+    auto fields(this auto& s) { return std::tie(s.tab, s.sent, s.acked, s.handed, s.packs, s.resync, s.thin); }
 };
 struct SavedLink {
     std::uint64_t id = 0;
@@ -471,6 +486,7 @@ struct Keeper::Impl final : Relay::Host {
     Clock::time_point idle_since = Clock::now();
     Clock::time_point probe_at = Clock::now() + kProbe;
     bool titled = false;   ///< a tab was named since the last listing (ext named)
+    bool busy = false;     ///< pump has more to do without anything arriving (a ring being read up to its end, for a screen): the next turn does not wait
     std::vector<std::pair<std::uint64_t, std::uint32_t>> pump_order;   ///< pump's scratch: what each shown tab has to send, and which
     std::string scratch;
     std::FILE* log = nullptr;
@@ -577,7 +593,7 @@ struct Keeper::Impl final : Relay::Host {
             l.window = sl.window;
             for (const SavedShown& ss : sl.shown)
                 l.shown.push_back(Shown{.tab = TabId{ss.tab}, .sent = ss.sent, .acked = ss.acked, .handed = ss.handed != 0,
-                                        .packs = ss.packs != 0, .resync = ss.resync != 0});
+                                        .packs = ss.packs != 0, .resync = ss.resync != 0, .thin = ss.thin != 0});
             if (!l.conn.ok()) l.close("its socket did not carry over");
             // ssh's askpass waits on a question this image does not carry: it
             // hears "no" and ssh asks again on its next try
@@ -1254,19 +1270,26 @@ struct Keeper::Impl final : Relay::Host {
 
     /// The screen a link starts from, in a format it reads: a pack if it
     /// lists x-toe-pack-1, else `vt` -- which any terminal reads (THP §6).
-    Snapshot snapshot_of(Tab& t, bool packs) {
+    /// `thin` (a `vt` one): the screen alone, none of the history above it --
+    /// set false when there is none to leave out.
+    Snapshot snapshot_of(Tab& t, bool packs, bool* thin = nullptr) {
         // the checkpoint must reach the ring -- and the grid's last change: what
         // is sent after it is then all drawn for the size the tab has
         if (const std::uint64_t need = std::max(t.held(), std::min(t.sized_at, t.end())); t.at < need) cover(t, need);
         Snapshot s{.tab = t.id, .at = t.at, .cols = t.cols, .rows = t.rows};
         if (packs) {
+            if (thin != nullptr) *thin = false;
             s.format = std::string{kPack};
             s.data.data = t.model ? toe::term::pack(*t.model) : t.pack;
             return s;
         }
         s.format = std::string{kVt};
+        const auto vt = [&](const toe::term::Model& m) {
+            if (thin != nullptr && *thin && m.screen.history_rows() == 0 && !m.screen.on_alt_screen()) *thin = false;
+            return thin != nullptr && *thin ? toe::term::vt_snapshot(m, 0) : toe::term::vt_snapshot(m);
+        };
         if (t.model) {
-            s.data.data = toe::term::vt_snapshot(*t.model);
+            s.data.data = vt(*t.model);
         } else {
             toe::term::Model m{toe::term::Config{}, toe::Extent{t.cols, t.rows}};
             if (!t.pack.empty()) (void)toe::term::unpack(m, t.pack);
@@ -1275,7 +1298,7 @@ struct Keeper::Impl final : Relay::Host {
             if (m.screen.size().cols != t.cols || m.screen.size().rows != t.rows) toe::term::resize(m, toe::Extent{t.cols, t.rows});
             s.cols = static_cast<std::uint16_t>(m.screen.size().cols);
             s.rows = static_cast<std::uint16_t>(m.screen.size().rows);
-            s.data.data = toe::term::vt_snapshot(m);
+            s.data.data = vt(m);
         }
         return s;
     }
@@ -1372,6 +1395,7 @@ struct Keeper::Impl final : Relay::Host {
             if (const auto f = t.watch.take(kTellAfterMs)) tell_finished(t, *f);
         }
         // a program that prints a prompt has just set its tty how it wants it
+        if (t.end() > before) t.printed = Clock::now();
         if (t.end() > before) check_mode(t);
         if (!alive) {   // the tty closed: the program is leaving (reaped in bury)
             t.alive = false;
@@ -1486,6 +1510,7 @@ struct Keeper::Impl final : Relay::Host {
         l.held = h.cap(ext::kHeldCap).has_value();
         l.lent = h.cap(ext::kLentCap).has_value();
         l.local = h.cap("handoff").has_value();
+        l.parts = h.cap(ext::kPartsCap).has_value();
         l.from = h.place.substr(0, 64);
         l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
         // the windows' layouts first: a window reading up to the listing has them
@@ -1606,20 +1631,23 @@ struct Keeper::Impl final : Relay::Host {
         // of it was drawn for this size: what was drawn for another window's is
         // a scrambled screen in this one, so that comes as a snapshot
         std::uint64_t from = 0;
+        std::optional<Snapshot> snap;
         if (a.have != kNothing && a.have >= t->held() && a.have <= t->end() && a.have >= t->sized_at) {
             from = a.have;
         } else if (t->at == 0 && t->pack.empty() && !t->model && t->held() == 0 && t->sized_at == 0) {
             from = 0;   // nothing to rebuild: all of it is here, drawn for this size
         } else {
-            Snapshot s = snapshot_of(*t, packs);
-            from = s.at;
-            l.send(s);
+            snap = snapshot_of(*t, packs);
+            from = snap->at;
         }
-        if ((a.flags & Attach::kHandoff) && handoff(l, *t, from)) {
+        const bool hand = (a.flags & Attach::kHandoff) != 0;
+        if (snap && (hand || !l.parts)) l.send(*std::exchange(snap, std::nullopt));
+        if (hand && handoff(l, *t, from)) {
             l.shown.push_back(Shown{.tab = a.tab, .sent = t->end(), .acked = t->end(), .handed = true, .packs = packs});
             l.quiet = true;
         } else {
-            l.shown.push_back(Shown{.tab = a.tab, .sent = from, .acked = from, .packs = packs, .owed = from});
+            l.shown.push_back(Shown{.tab = a.tab, .sent = from, .acked = from, .packs = packs, .owed = from, .owed_since = Clock::now()});
+            if (snap) start(l, l.shown.back(), std::move(*snap), false);   // (in parts: pump sends them)
             if (t->mode >= 0) l.send(Mode{.tab = a.tab, .flags = static_cast<std::uint8_t>(t->mode)});   // §5.3
         }
         announce();
@@ -1904,6 +1932,7 @@ struct Keeper::Impl final : Relay::Host {
             return;
         }
         l.in.feed(scratch);
+        if (r > 0) l.heard = Clock::now();
         while (auto m = l.in.next()) {
             // §4.1: hello first, nothing before it
             if (!l.greeted && !std::holds_alternative<Hello>(*m)) {
@@ -1927,6 +1956,46 @@ struct Keeper::Impl final : Relay::Host {
 
     // ── output to the links ────────────────────────────────────────────────
 
+    /// A snapshot to a link: its stream starts over at it. Whole, or -- to a
+    /// link that takes it so -- in parts that pump() sends as the link takes
+    /// them, the other tabs' output between them: one frame of a screen with
+    /// ten thousand lines above it is megabytes in front of every other tab's
+    /// next byte.
+    void start(Link& l, Shown& s, Snapshot&& snap, bool thin) {
+        s.sent = s.acked = snap.at;
+        s.resync = false;
+        s.owed = snap.at;
+        s.owed_since = Clock::now();
+        s.thin = thin;
+        if (!l.parts) {
+            l.send(snap);
+            return;
+        }
+        s.going = std::move(snap);
+        s.gone = 0;
+        s.begun = false;
+    }
+    /// The next of a snapshot going in parts, as far as the link takes it now
+    /// (`all`: whatever it takes). True: none is on its way (any more).
+    bool send_parts(Link& l, Shown& s, bool all) {
+        while (s.going && !l.closed && (all || l.conn.queued() < kQueued)) {
+            std::string& d = s.going->data.data;
+            // (a thin one is said to be by a part, if an empty one)
+            if (const bool first = !std::exchange(s.begun, true); first || d.size() - s.gone > kChunk) {
+                if (!first || s.thin || d.size() > kChunk) {
+                    const std::size_t n = d.size() - s.gone > kChunk ? kChunk : 0;
+                    l.send(ext::Part{.tab = static_cast<std::uint64_t>(s.tab), .first = first, .thin = s.thin, .data = {d.substr(s.gone, n)}});
+                    s.gone += n;
+                    continue;
+                }
+            }
+            d.erase(0, s.gone);
+            l.send(*s.going);
+            s.going.reset();
+        }
+        return !s.going;
+    }
+
     void pump(Link& l) {
         // Who has least to say goes first, and a little is sent whatever waits in
         // the socket: a key's echo, a prompt, a spinner's frame go in ahead of a
@@ -1938,21 +2007,45 @@ struct Keeper::Impl final : Relay::Host {
         for (std::uint32_t i = 0; i < l.shown.size(); ++i) {
             const Shown& s = l.shown[i];
             const Tab* t = tab(s.tab);
-            pump_order.emplace_back(t == nullptr || s.handed || s.sent >= t->end() ? 0 : t->end() - s.sent, i);
+            const std::uint64_t screen = s.going ? s.going->data.data.size() - s.gone + 1 : 0;
+            pump_order.emplace_back(screen + (t == nullptr || s.handed || s.sent >= t->end() ? 0 : t->end() - s.sent), i);
         }
         if (pump_order.size() > 1) std::ranges::sort(pump_order);   // (least first; as shown among equals)
         for (const auto& [waits, at] : pump_order) {
             Shown& s = l.shown[at];
             Tab* t = tab(s.tab);
             if (t == nullptr || s.handed) continue;
+            if (!send_parts(l, s, false)) continue;   // its screen first: what printed since follows it
             // behind what the keeper still holds (or marked so): skip ahead (§7),
-            // once it has acked what its stream last started with
-            if ((s.resync || s.sent < t->held()) && s.owed == kNothing && l.conn.queued() < kQueued && !l.closed) {
-                Snapshot snap = snapshot_of(*t, s.packs);
-                s.sent = s.acked = snap.at;
-                s.resync = false;
-                s.owed = snap.at;
-                l.send(snap);
+            // once it has acked what its stream last started with. To a link that
+            // takes it so, with the screen alone: a flood that outruns the link is
+            // one skip after another, and the history each time is megabytes that
+            // the next skip throws away -- the whole comes once, when it has caught up.
+            const bool lapped = s.sent < t->held();
+            const bool behind = s.resync || lapped;
+            // Its program has stopped for now, or it has caught up: where the tab
+            // stands, whole. At the END of what was printed -- the checkpoint is as
+            // much as a ring behind that (8 MB: most of a second of a LAN, eight of a
+            // slow link, all of it scrolling by after the program had stopped), so
+            // the ring is read up to its end first, a little a turn.
+            const bool quiet = Clock::now() - t->printed >= kQuiet;
+            const bool whole = (s.thin && (quiet || (!behind && s.sent == t->end()))) || (behind && quiet);
+            // (lapped under a screen never acked: nothing can follow that screen, so a
+            // terminal that acks only output -- THP before it said a snapshot is acked,
+            // hand before 0.6.3 -- has nothing to ack and the tab stood still for good.
+            // It is skipped ahead again once it has taken all it was sent and has been
+            // heard from since: it reads. One that does not is sent nothing more.)
+            const bool free = s.owed == kNothing || (lapped && l.conn.queued() == 0 && l.heard > s.owed_since + kOwedWait);
+            if ((behind || whole) && free && l.conn.queued() < kQueued && !l.closed) {
+                if (whole && t->at < t->end()) {
+                    cover(*t, std::min<std::uint64_t>(t->end(), std::max(t->at, t->held()) + std::max<std::size_t>(t->ring.cap() / 32, kChunk)));
+                    busy = true;
+                    if (t->at < t->end()) continue;
+                }
+                bool thin = !whole && l.parts;
+                Snapshot snap = snapshot_of(*t, s.packs, &thin);
+                start(l, s, std::move(snap), thin);
+                if (!send_parts(l, s, false)) continue;
             }
             const bool little = waits != 0 && waits <= kLittle;
             while (s.sent < t->end() && s.sent >= t->held() && s.sent - s.acked < l.window &&
@@ -1968,7 +2061,7 @@ struct Keeper::Impl final : Relay::Host {
         std::erase_if(l.shown, [&](const Shown& s) {
             const Tab* t = tab(s.tab);
             if (t == nullptr) return true;
-            if (!t->finished() || (!s.handed && s.sent < t->end())) return false;
+            if (!t->finished() || s.going || (!s.handed && (s.sent < t->end() || s.thin))) return false;
             l.send(Ended{.tab = s.tab, .code = t->code});
             return true;
         });
@@ -2177,7 +2270,7 @@ struct Keeper::Impl final : Relay::Host {
             sl.window = l.window;
             for (const Shown& sh : l.shown)
                 sl.shown.push_back(SavedShown{.tab = static_cast<std::uint64_t>(sh.tab), .sent = sh.sent, .acked = sh.acked,
-                                              .handed = sh.handed, .packs = sh.packs, .resync = sh.resync});
+                                              .handed = sh.handed, .packs = sh.packs, .resync = sh.resync, .thin = sh.thin});
             s.links.push_back(std::move(sl));
         }
         for (const auto& [who, data] : layouts) s.layouts.push_back(SavedLayout{who, data});
@@ -2202,6 +2295,7 @@ struct Keeper::Impl final : Relay::Host {
         if (!waiting.empty()) return fail("a tab is moving to another window right now: try again");
         for (Link& l : links) {
             if (l.closed) continue;
+            for (Shown& sh : l.shown) (void)send_parts(l, sh, true);   // a screen half sent: the rest of it, for the next image's socket
             (void)l.conn.flush();
             if (l.conn.passing()) return fail("a tab is being handed to a window right now: try again");
         }
@@ -2314,6 +2408,7 @@ struct Keeper::Impl final : Relay::Host {
     /// How long the wait may last: until the next probe, a dying tab's next
     /// reap check, or a silent link's hello deadline.
     [[nodiscard]] int wait_ms(int timeout_ms) const {
+        if (busy) return 0;
         auto due = probe_at;
         const auto now = Clock::now();
         for (const Tab& t : tabs)
@@ -2415,6 +2510,7 @@ struct Keeper::Impl final : Relay::Host {
         for (Tab& t : tabs) bury(t, now);
         // a pty a link-less ring had stopped reading may have room again;
         // finished tabs say so after their last byte
+        busy = false;
         for (Link& l : links) {
             try {
                 pump(l);

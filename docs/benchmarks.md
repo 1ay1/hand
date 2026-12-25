@@ -274,6 +274,27 @@ tools/bench/mac.py old/hand build-rel/hand
   still for 26 ms each time; now 4), and writes one tab to disk a turn, not
   every tab that printed at once (`hand --headless` suites keep and
   keep/places; with `HAND_LIVE_SSH=host`, over a real ssh).
+- **A tab on another machine that prints faster than the link no longer
+  stands still, and its screens no longer hold the other tabs up.** When a
+  program outruns the link, the keeper there skips the link ahead with the
+  screen as it is. That screen came with its whole history, in one frame: 170
+  KB for ten thousand short lines, 1.7 MB for lines as wide as a wide window
+  in colour, each one in front of every other tab's next byte. And once the
+  program had run past such a screen before any output could follow it, the
+  keeper waited for an ack that nothing was left to earn: the tab stood still
+  for good, whatever the program printed after. On the same LAN, `yes` of a
+  190-byte coloured line in one tab there: 4.4 MB arrived and then nothing;
+  now it arrives at the link's 11.7 MB/s, a key in another tab echoes after
+  22 ms (worst 23), and a third tab's 60 frames a second come at most 28 ms
+  apart. A skip ahead is now the screen alone (9 KB), the history follows
+  once, when the program has stopped or the link has caught up, in parts of
+  64 KB that other tabs' output goes between, and it is taken at the end of
+  what was printed rather than as much as 8 MB before it. Through a link of
+  10 MB/s, 48 MB of such lines printed in a burst are on the screen here,
+  with all ten thousand lines of history above the last, 1.3 s after the
+  first (8.8 MB carried); a key beside it echoes after 23 ms, 138 with the
+  0.6.2 keeper at the far end (suites keep/places and keep/robust;
+  `HAND_CHECK_FAR=`/`HAND_CHECK_HERE=` put an older hand at either end).
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme

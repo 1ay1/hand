@@ -1342,6 +1342,21 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         };
         const auto spin = [&](int ms) { for (const auto end = SClock::now() + std::chrono::milliseconds(ms); SClock::now() < end;) turn(); };
         spin(300);   // the flood under way
+        // What a turn may take is what it takes this build to read what one turn
+        // covers of a flood (a 32nd of the ring, 256 KB), several times over: 2 ms
+        // as shipped, twenty under a thread sanitizer -- where 40 ms was a limit
+        // on the sanitizer (41.5 on CI), not on the keeper.
+        double step_limit = 40.0;
+        {
+            std::string text;
+            for (int i = 0; text.size() < (256u << 10); ++i) text += "line " + std::to_string(i) + "\r\n";
+            toe::term::Model m{toe::term::Config{}, toe::Extent{80, 24}};
+            const auto c0 = SClock::now();
+            (void)toe::term::feed_output(m, text);
+            const double ms = std::chrono::duration<double, std::milli>(SClock::now() - c0).count();
+            step_limit = std::max(step_limit, ms * 6.0);
+            if (step_limit > 40.0) std::printf("    (this build reads 256 KB in %.1f ms: a turn may take %.0f)\n", ms, step_limit);
+        }
         const auto keys = [&](const char* what, double limit_ms) {
             worst_step = 0.0;
             flooded = skipped = 0;
@@ -1362,7 +1377,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             const double med = lat.empty() ? 1e9 : lat[lat.size() / 2], worst = lat.empty() ? 1e9 : lat.back();
             std::printf("    (%s, the flood at %.1f MB/s and %d skips ahead of %.0f KB each: a key's echo median %.2f ms, worst %.1f ms, %zu of 40; the keeper's longest turn %.1f ms)\n", what,
                         static_cast<double>(flooded) / 1e6 / std::max(secs, 1e-3), skips, skips != 0 ? static_cast<double>(skipped) / 1e3 / skips : 0.0, med, worst, lat.size(), worst_step);
-            return lat.size() == 40 && worst < limit_ms && worst_step < 40.0;
+            return lat.size() == 40 && worst < limit_ms && worst_step < step_limit;
         };
         ok(keys("a link that takes all it is sent", 60.0), "keep: a tab that floods does not hold another tab's keys up, nor the keeper's loop");
         // the flood faster than the link: what waits in front of the echo is what the socket holds, not the flood

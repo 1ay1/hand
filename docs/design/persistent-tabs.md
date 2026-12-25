@@ -815,13 +815,28 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   window here reads it, a `size` said while an attach waits for a window
   to let go is the size the attach is granted at, and the relay says its
   window's size again once dev grants the tab.
-- **Flow.** dev's window is 4 MiB, acked every 1 MiB, and only for bytes
-  the tab's socket has taken: a window that reads slowly slows dev's sends,
-  never the keeper. A peer that sends past its window is dropped. A keeper
-  never sends past a link's window by so much as a byte, and skips ahead
-  with a snapshot only once the link has acked where its stream last
-  started (THP §7): a link that stops reading is owed one snapshot and one
-  window, not one after another for as long as the program prints.
+- **Flow.** dev's window is 128 KiB a tab, acked every 32, and only for
+  bytes the tab's socket has taken: a window that reads slowly slows dev's
+  sends, never the keeper. (Every tab of dev shares the one stream: what one
+  tab has in flight is in front of every other tab's next byte, so little
+  is.) A peer that sends past its window is dropped. A keeper never sends
+  past a link's window by so much as a byte, and skips ahead with a
+  snapshot only once the link has acked where its stream last started (THP
+  §7): a link that stops reading is owed one snapshot and one window, not
+  one after another for as long as the program prints. The relay acks a
+  snapshot the moment the tab's socket has all of it: a program that has run
+  past that screen leaves no output to follow it, and no other ack to give.
+- **A screen in parts, and the screen alone** (`x-hand-parts`, which the
+  relay lists). A snapshot is one frame, and with ten thousand wide lines
+  above the screen it is megabytes in front of every other tab. dev sends it
+  as `part`s of 64 KiB and the snapshot with the last of it, the other
+  tabs' output between them (the tab with least to say goes first). A skip
+  ahead is `thin`: the screen without its history, a few KB, because a
+  flood that outruns the link is one skip after another. The whole follows
+  once, when the program has stopped for a moment or the link has caught
+  up, made at the end of what was printed (the ring is read up to there
+  first, 256 KiB a turn). A relay whose link drops while its last snapshot
+  was thin attaches again with no `have`.
 - **Held to the spec.** `ctest -R thp_conformance` runs toe's `thp-check`
   against `hand keep --stdio` (a scratch keeper): THP's rules as a
   terminal with no window sees them, byte for byte (THP §12.3).

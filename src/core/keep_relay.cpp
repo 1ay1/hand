@@ -61,6 +61,7 @@ constexpr auto kHelloWait = 120s;                    ///< reached, and no hello 
 constexpr std::uint64_t kWindow = 128u << 10;
 constexpr std::uint64_t kAckEvery = kWindow / 4;     ///< acks only keep dev's window open: rarely
 constexpr std::size_t kQueueCap = kWindow + (1u << 20);   ///< a tab's output not yet in its socket (dev respects the window)
+constexpr std::size_t kMaxSnap = 256u << 20;         ///< a screen in parts: all of them at most
 constexpr std::size_t kErrTail = 2048;               ///< what we keep of the command's stderr
 constexpr std::size_t kInputChunk = 64u << 10;
 constexpr auto kFirstRetry = 250ms;
@@ -191,6 +192,16 @@ struct RTab {
     /// for that window's size. A dev that knows (ext::kSizedCap) answers our
     /// `have` with a snapshot when it must; an older one is asked for one.
     bool lost = false;
+    /// dev's last snapshot was the screen alone (it skipped us ahead, ext part):
+    /// the whole follows once we have caught up -- or is asked for, if the link
+    /// drops before then.
+    bool thin = false;
+    std::string parts;             ///< the next snapshot's data so far (ext part)
+    bool parts_thin = false;
+    /// A snapshot is in kq: acked (its `at`) once the socket has all of it. dev
+    /// may not skip ahead again before (THP §7), and nothing may ever follow a
+    /// screen the tab has run past: with no ack for it, the tab stood still.
+    bool snap_ack = false;
     // THP §5.2: our keys in dev's count (from its `took`), and the ones sent lately
     bool counted = false;          ///< `sent` is in dev's count
     std::uint64_t sent = 0;
@@ -207,6 +218,8 @@ struct RTab {
     std::uint16_t look_cols = 0, look_rows = 0;   ///< the size of the last screen of it passed on to a look here (0: none yet)
     std::string title, cwd, program;
     [[nodiscard]] std::uint64_t written() const noexcept { return rat > kq.size() ? rat - kq.size() : 0; }
+    /// dev's output (not its screens) that this end has and the tab's socket does not.
+    [[nodiscard]] std::uint64_t unread() const noexcept { return rat - std::min(rat, std::max(written(), acked)); }
 };
 
 /// A name from another machine, as this keeper will list it: no control bytes
@@ -330,9 +343,11 @@ struct SavedRTab {
     std::uint64_t sent = 0;
     std::uint8_t attached = 2, far_shown = 0;   ///< 2: from a keeper that did not say
     std::string far_by;
+    std::uint8_t thin = 0, parts_thin = 0, snap_ack = 0;
+    std::string parts;
     auto fields(this auto& s) {
         return std::tie(s.local, s.remote, s.k, s.kq, s.rat, s.acked, s.fresh, s.ended, s.code, s.cols, s.rows, s.title, s.cwd, s.program,
-                        s.counted, s.mine, s.sent, s.attached, s.far_shown, s.far_by);
+                        s.counted, s.mine, s.sent, s.attached, s.far_shown, s.far_by, s.thin, s.parts_thin, s.snap_ack, s.parts);
     }
 };
 struct SavedPlace {
@@ -413,7 +428,7 @@ struct Relay::Impl {
     /// reads. Said again after an upgrade in place: it is this binary's.
     [[nodiscard]] static thp::Hello hello() {
         return thp::Hello{.who = "hand", .place = proc::host_name().substr(0, 64),
-                          .caps = {"window=" + std::to_string(kWindow), "snap=vt", "ping", std::string{ext::kLentCap}}};
+                          .caps = {"window=" + std::to_string(kWindow), "snap=vt", "ping", std::string{ext::kLentCap}, std::string{ext::kPartsCap}}};
     }
 
     Place* place(std::string_view name) {
@@ -532,7 +547,11 @@ struct Relay::Impl {
         // looks on their way: their windows hear there will be no answer
         for (const auto& [id, o] : std::exchange(p.peeks_out, {}))
             for (const Place::PeekAsk& a : o.asks) host.relay_peeked(a.link, ext::Peeked{.req = a.req, .tab = o.local, .why = "its link is down"});
-        for (RTab& t : p.tabs) t.attached = false;
+        for (RTab& t : p.tabs) {
+            t.attached = false;
+            t.parts.clear();   // a screen half here: the next link brings it again
+            t.parts_thin = false;
+        }
 #if !MAYAG_OS_WINDOWS
         if (p.pid > 0) {
             // its link just closed: ssh sends what was queued, sees the EOF and
@@ -638,7 +657,8 @@ struct Relay::Impl {
         // a window has it: only the user asking gets here (want, a key), so
         // that window is asked for it
         if (t.far_shown && p.yields) p.send(ext::Take{.tab = t.remote});
-        const bool whole = t.fresh || t.anew || (t.lost && !p.sizes);
+        // (thin: the screen we have is without its history, which dev owes us still)
+        const bool whole = t.fresh || t.anew || t.thin || (t.lost && !p.sizes);
         p.send(thp::Attach{.tab = TabId{t.remote}, .cols = t.cols, .rows = t.rows, .have = whole ? thp::kNothing : t.rat,
                            .formats = {std::string{kVt}}});
     }
@@ -659,8 +679,10 @@ struct Relay::Impl {
         }
 #endif
         // keep dev's window open -- acks only as what it sent is truly taken (a screen
-        // still queued is before the offset it stands for: nothing to ack yet)
-        if (t.attached && p.up() && t.written() >= t.acked + kAckEvery) {
+        // still queued is before the offset it stands for: nothing to ack yet). A
+        // screen is acked the moment the socket has it all.
+        if (t.attached && p.up() && (t.written() >= t.acked + kAckEvery || (t.snap_ack && t.written() >= t.acked))) {
+            t.snap_ack = false;
             t.acked = t.written();
             p.send(thp::Ack{.tab = TabId{t.remote}, .upto = t.acked});
         }
@@ -885,10 +907,29 @@ struct Relay::Impl {
         host.relay_opened(w.link, w.req, t->local, {});
     }
 
-    void on(Place& p, const thp::Snapshot& s) {
-        RTab* t = p.remote(static_cast<std::uint64_t>(s.tab));
+    /// The beginning of dev's next snapshot of a tab (ext part): kept until it comes.
+    void on(Place& p, const ext::Part& k) {
+        RTab* t = p.remote(k.tab);
+        if (t == nullptr || t->ended || !t->attached) return;
+        if (k.first != 0) t->parts.clear();
+        if (t->parts.size() + k.data.data.size() > kMaxSnap) {
+            drop(p, "it sent a screen larger than any is");
+            return;
+        }
+        t->parts += k.data.data;
+        t->parts_thin = k.thin != 0;
+    }
+    void on(Place& p, const thp::Snapshot& said) {
+        RTab* t = p.remote(static_cast<std::uint64_t>(said.tab));
         // (one for a tab not shown on this link was never asked for)
-        if (t == nullptr || t->ended || !t->attached || s.format != kVt) return;
+        if (t == nullptr || t->ended || !t->attached || said.format != kVt) return;
+        thp::Snapshot whole;
+        if (!t->parts.empty()) {   // its data came in parts: this is the last of it
+            whole = thp::Snapshot{.tab = said.tab, .at = said.at, .format = said.format, .cols = said.cols, .rows = said.rows,
+                                  .data = {std::exchange(t->parts, {}) + said.data.data}};
+        }
+        const thp::Snapshot& s = whole.data.data.empty() ? said : whole;
+        t->thin = std::exchange(t->parts_thin, false);
         // mid-stream: what came before is replaced -- and when that is more than a tab's
         // queue may hold (a snapshot upon a snapshot the socket has not taken), it is
         // dropped unsent: the reset that follows starts the screen over either way
@@ -911,12 +952,13 @@ struct Relay::Impl {
         t->lost = false;
         t->rat = s.at;
         t->acked = s.at;   // dev counts its window from here
+        t->snap_ack = true;
         push(p, *t);
     }
     void on(Place& p, const thp::Out& o) {
         RTab* t = p.remote(static_cast<std::uint64_t>(o.tab));
         if (t == nullptr || t->ended || !t->attached) return;
-        if (t->kq.size() + o.data.data.size() > kQueueCap) {
+        if (t->unread() + o.data.data.size() > kQueueCap) {
             // dev sent past the window it was given: not a peer to keep
             drop(p, "it sent more than it was allowed");
             return;
@@ -1493,7 +1535,8 @@ std::string Relay::save(std::vector<std::intptr_t>& carry) const {
             sp.tabs.push_back(SavedRTab{.local = static_cast<std::uint64_t>(t.local), .remote = t.remote, .k = t.k, .kq = t.kq.str(),
                                         .rat = t.rat, .acked = t.acked, .fresh = t.fresh, .ended = t.ended, .code = t.code,
                                         .cols = t.cols, .rows = t.rows, .title = t.title, .cwd = t.cwd, .program = t.program,
-                                        .counted = t.counted, .mine = t.mine, .sent = t.sent, .attached = t.attached, .far_shown = t.far_shown, .far_by = t.far_by});
+                                        .counted = t.counted, .mine = t.mine, .sent = t.sent, .attached = t.attached, .far_shown = t.far_shown, .far_by = t.far_by,
+                                        .thin = t.thin, .parts_thin = t.parts_thin, .snap_ack = t.snap_ack, .parts = t.parts});
             if (t.k >= 0) carry.push_back(t.k);
         }
         for (const auto& [req, w] : p.opens) sp.opens.emplace_back(req, (w.link << 32) | w.req);
@@ -1585,6 +1628,10 @@ bool Relay::restore(std::string_view blob, std::string* why) {
             t.counted = st.counted != 0;
             t.sent = st.sent;
             t.fresh = st.fresh != 0;
+            t.thin = st.thin != 0;
+            t.parts_thin = st.parts_thin != 0;
+            t.snap_ack = st.snap_ack != 0;
+            t.parts = std::move(st.parts);
             t.ended = st.ended != 0;
             t.code = st.code;
             t.cols = st.cols;

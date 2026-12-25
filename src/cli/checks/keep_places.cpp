@@ -793,36 +793,153 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)dv.conn.flush();
     }
 
+    // ── a screen in parts, and the screen alone for a skip ahead (ext part) ──────────
+    // What another machine's keeper asks of this one: its every tab comes
+    // through one link, and a screen with its history in one frame is megabytes
+    // in front of them all.
+    {
+        const std::string paddr = address("parts");
+        Keeper pk{Options{.address = paddr, .ring = 64u << 10, .linger_ms = -1}};
+        const Step pstep = [&] { (void)pk.step(1); };
+        Win pw = hello(paddr, {std::string{ext::kPartsCap}, "window=65536"});
+        // the next snapshot of `tab` after got[from], and the parts before it
+        struct Screen { std::vector<ext::Part> parts; const thp::Snapshot* snap = nullptr; std::string data; };
+        const auto screen_after = [&](std::size_t from, thp::TabId tab) {
+            Screen s;
+            (void)until(pstep, {&pw}, [&] {
+                for (std::size_t i = from; i < pw.got.size(); ++i)
+                    if (const auto* x = std::get_if<thp::Snapshot>(&pw.got[i]); x != nullptr && x->tab == tab) return true;
+                return false;
+            }, 10000);
+            for (std::size_t i = from; i < pw.got.size() && s.snap == nullptr; ++i) {
+                if (const auto* p = std::get_if<ext::Part>(&pw.got[i]); p != nullptr && p->tab == static_cast<std::uint64_t>(tab)) s.parts.push_back(*p);
+                if (const auto* x = std::get_if<thp::Snapshot>(&pw.got[i]); x != nullptr && x->tab == tab) s.snap = x;
+            }
+            for (const ext::Part& p : s.parts) s.data += p.data.data;
+            if (s.snap != nullptr) s.data += s.snap->data.data;
+            return s;
+        };
+        const auto model_of = [](const std::string& vt) {
+            toe::term::Model m{toe::term::Config{}, toe::Extent{200, 50}};
+            (void)toe::term::feed_output(m, vt);
+            return m;
+        };
+        {   // a program that prints without end, and a link it has run past
+            pw.send(thp::Open{.req = 1, .cols = 200, .rows = 50, .argv = {self_exe(), "--lines", "400000000", "150"}});
+            (void)until(pstep, {&pw}, [&] { return has_opened(pw, 1); }, 5000);
+            const thp::TabId ft = opened(pw, 1);
+            pw.send(thp::Attach{.tab = ft, .cols = 200, .rows = 50, .have = 0, .formats = {"vt"}});   // ...and no ack
+            (void)until(pstep, {&pw}, [&] { return pw.seen(ft).size() >= 65536; }, 5000);
+            (void)until(pstep, {&pw}, [] { return false; }, 300);   // thousands of lines on, and ten thousand above the screen
+            const std::size_t g0 = pw.got.size();
+            pw.send(thp::Ack{.tab = ft, .upto = pw.seen(ft).size()});
+            const Screen thin = screen_after(g0, ft);
+            const bool is_thin = thin.snap != nullptr && thin.parts.size() == 1 && thin.parts[0].first == 1 && thin.parts[0].thin == 1;
+            const toe::term::Model tm = model_of(thin.data);
+            ok(is_thin && thin.data.size() < 32000 && tm.screen.history_rows() == 0 && text_of(tm).find("line ") != std::string::npos,
+               "keep/parts: a link run past by a flood is skipped ahead with the screen alone (said so by a part): a few KB, whatever the history");
+            if (thin.snap != nullptr) std::printf("    (the screen alone: %zu bytes, %zu part(s), %d rows above it)\n", thin.data.size(), thin.parts.size(), tm.screen.history_rows());
+            pw.send(thp::End{.tab = ft});
+            (void)until(pstep, {&pw}, [&] { return pk.tabs() == 0; }, 5000);
+        }
+        // a program that has stopped, and a link far behind it: where it stands, whole, in parts
+        constexpr int kN = 60000;
+        const std::uint64_t total = std::uint64_t{kN} * 161;   // (a colour, 150 columns, the colour off, CR LF -- at least)
+        pw.send(thp::Open{.req = 2, .cols = 200, .rows = 50, .argv = {self_exe(), "--lines", std::to_string(kN), "150"}});
+        (void)until(pstep, {&pw}, [&] { return has_opened(pw, 2); }, 5000);
+        const thp::TabId pt = opened(pw, 2);
+        const auto id = static_cast<std::uint64_t>(pt);
+        pw.send(thp::Attach{.tab = pt, .cols = 200, .rows = 50, .have = 0, .formats = {"vt"}});   // ...and no ack: the program runs past it
+        std::uint64_t at_now = 0;
+        auto moved = Clock::now();
+        const bool printed = until(pstep, {&pw}, [&] {   // all of it, and its offset still
+            const auto* ts = pw.last<thp::Tabs>();
+            if (ts == nullptr) return false;
+            for (const thp::TabInfo& i : ts->list)
+                if (i.id == id && i.at != at_now) {
+                    at_now = i.at;
+                    moved = Clock::now();
+                }
+            return at_now >= total && Clock::now() - moved > std::chrono::milliseconds(1500);
+        }, 30000);
+        const std::size_t g1 = pw.got.size();
+        pw.send(thp::Ack{.tab = pt, .upto = pw.seen(pt).size()});
+        const Screen whole = screen_after(g1, pt);
+        bool in_parts = printed && whole.snap != nullptr && whole.parts.size() >= 2 && whole.snap->data.data.size() <= 65536 && whole.snap->at == at_now;
+        for (std::size_t i = 0; i < whole.parts.size(); ++i)
+            in_parts = in_parts && whole.parts[i].first == (i == 0 ? 1 : 0) && whole.parts[i].thin == 0 && whole.parts[i].data.data.size() <= 65536;
+        const toe::term::Model wm = model_of(whole.data);
+        const std::string wt = text_of(wm);
+        bool every = wm.screen.history_rows() >= 9000;
+        std::string odd;
+        {   // each row the line after the one above it, down to the last
+            std::size_t at = 0;
+            const int first = kN - (wm.screen.history_rows() + 49) + 1;   // (the cursor's row is empty, below the last line)
+            for (int n = first; n <= kN && every; ++n) {
+                const std::string want = "line " + std::to_string(n) + " =";
+                every = wt.compare(at, want.size(), want) == 0;
+                if (!every) odd = "wanted \"" + want + "\", row says \"" + wt.substr(at, 24) + "\"";
+                at = wt.find('\n', at);
+                at = at == std::string::npos ? wt.size() : at + 1;
+            }
+        }
+        ok(in_parts && every, "keep/parts: a link far behind a program that has stopped is sent where it stands, whole, in parts of a frame each: every line of the history, none missing, nothing to follow");
+        if (whole.snap != nullptr)
+            std::printf("    (the whole: %zu bytes in %zu parts and the snapshot; %d rows of history%s%s)\n", whole.data.size(), whole.parts.size(), wm.screen.history_rows(),
+                        odd.empty() ? "" : "; ", odd.c_str());
+        pw.send(thp::End{.tab = pt});
+        (void)until(pstep, {&pw}, [&] { return pk.tabs() == 0; }, 5000);
+    }
+
     // ── a slow link: a key in one tab there, beside another tab's flood ────────────
     // Every tab of a place shares one stream. What is in it of the flood when a
     // key's echo is written there is in front of the echo, and on a slow link
     // that is time: the keepers must keep little of it in flight.
     {
         const std::string raddr = address("slowdev"), laddr = address("slowhere");
-        const bool both = keep::ensure(raddr) && keep::ensure(laddr);
+        // HAND_CHECK_FAR / HAND_CHECK_HERE: another hand's binary as the keeper there / here
+        // (an older release at one end of the link, this one at the other)
+        const auto keeper = [](const char* env, const std::string& addr) {
+            const char* exe = std::getenv(env);
+            if (exe == nullptr || *exe == '\0') return keep::ensure(addr);
+            std::printf("    (%s: %s)\n", env, exe);
+            spawn_detached({exe, "keep", "--address", addr});
+            for (int i = 0; i < 100; ++i) {
+                mayag::pause_for(std::chrono::milliseconds(20));
+                if (ipc::Conn::connect(addr).ok()) return true;
+            }
+            return false;
+        };
+        const bool mixed = std::getenv("HAND_CHECK_FAR") != nullptr || std::getenv("HAND_CHECK_HERE") != nullptr;
+        const bool both = keeper("HAND_CHECK_FAR", raddr) && keeper("HAND_CHECK_HERE", laddr);
         Win w = hello(laddr);
         const Step none = [&] {
             (void)w.conn.flush();
             std::string b;
             if (w.conn.read_wait(b, 5) > 0) w.in.feed(b);
         };
-        // 1 MB/s, and a megabyte of it taken ahead (a send buffer, ssh's window)
-        w.send(ext::Reach{.name = "slow", .argv = {self_exe(), "--slow-link", "1000000", "1000000", raddr}});
+        struct Link { const char* name; const char* says; long rate, held; int width; std::uint16_t cols, rows; double med, worst, still; };
+        const auto beside = [&](const Link& k, const char* claim, const char* claim_flood) {
+        w.send(ext::Reach{.name = k.name, .argv = {self_exe(), "--slow-link", std::to_string(k.rate), std::to_string(k.held), raddr}});
         const bool up = until(none, {&w}, [&] {
-            const auto p = w.place("slow");
+            const auto p = w.place(k.name);
             return p && p->state == S::up;
         }, 10000);
         std::string why;
         std::optional<kept::Taken> f, c;
         if (both && up) {
-            f = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--lines", "40000000"}}, kept::Want{.address = laddr, .place = "slow"}, &why);
-            c = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = laddr, .place = "slow"}, &why);
+            std::vector<std::string> args{"--lines", "400000000"};
+            if (k.width != 0) args.push_back(std::to_string(k.width));
+            f = kept::open(PtySpec{.cols = k.cols, .rows = k.rows, .shell = self_exe(), .args = args}, kept::Want{.address = laddr, .place = k.name}, &why);
+            c = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = laddr, .place = k.name}, &why);
         }
         if (f && c) {
             Pty fp{f->pty}, cp{c->pty};
             (void)fp.prelude();
             (void)cp.prelude();
             std::size_t flooded = 0;
+            auto flood_seen = Clock::now();
+            double still = 0.0;   // the longest the flooding tab itself brought nothing
             const auto drain = [&] {   // the window's reader of the flooding tab
                 for (std::size_t took = 0; took < (256u << 10);) {
                     std::string got;
@@ -830,7 +947,9 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                     fp.tee(got);
                     took += got.size();
                     flooded += got.size();
+                    flood_seen = Clock::now();
                 }
+                still = std::max(still, std::chrono::duration<double, std::milli>(Clock::now() - flood_seen).count());
             };
             const auto run_for = [&](int ms) {
                 for (const auto end = Clock::now() + std::chrono::milliseconds(ms); Clock::now() < end;) {
@@ -842,6 +961,8 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             };
             run_for(2500);   // the flood under way, the link full
             const std::size_t f0 = flooded;
+            still = 0.0;
+            flood_seen = Clock::now();
             const auto t0 = Clock::now();
             std::vector<double> lat;
             for (int i = 0; i < 12; ++i) {
@@ -859,19 +980,109 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                 if (echo.find(mark) != std::string::npos) lat.push_back(std::chrono::duration<double, std::milli>(Clock::now() - kt).count());
                 run_for(60);
             }
+            run_for(1500);
             const double secs = std::chrono::duration<double>(Clock::now() - t0).count();
             std::ranges::sort(lat);
             const double med = lat.empty() ? 1e9 : lat[lat.size() / 2], worst = lat.empty() ? 1e9 : lat.back();
-            std::printf("    (a link of 1 MB/s with a megabyte held in it, the flood arriving at %.2f MB/s: a key's echo in another tab median %.0f ms, worst %.0f ms, %zu of 12)\n",
-                        static_cast<double>(flooded - f0) / 1e6 / std::max(secs, 1e-3), med, worst, lat.size());
-            ok(lat.size() == 12 && med < 450.0 && worst < 800.0, "keep/places: on a slow link, a key in one tab there is not held behind another tab's flood");
+            std::printf("    (%s, the flood arriving at %.2f MB/s and never still for longer than %.0f ms: a key's echo in another tab median %.0f ms, worst %.0f ms, %zu of 12)\n",
+                        k.says, static_cast<double>(flooded - f0) / 1e6 / std::max(secs, 1e-3), still, med, worst, lat.size());
+            ok(lat.size() == 12 && med < k.med && worst < k.worst, claim);
+            ok(flooded > f0 && still < k.still, claim_flood);
             fp.end();
             cp.end();
         } else {
-            ok(false, "keep/places: on a slow link, a key in one tab there is not held behind another tab's flood");
+            ok(false, claim);
             std::printf("    (both %d, up %d: %s)\n", both ? 1 : 0, up ? 1 : 0, why.c_str());
         }
-        w.send(ext::Leave{.name = "slow"});
+        w.send(ext::Leave{.name = k.name});
+        (void)until(none, {&w}, [&] { return !w.place(k.name).has_value(); }, 3000);
+        };
+        // 1 MB/s, and a megabyte of it taken ahead (a send buffer, ssh's window)
+        beside(Link{.name = "slow", .says = "a link of 1 MB/s with a megabyte held in it", .rate = 1000000, .held = 1000000, .width = 0, .cols = 80, .rows = 24,
+                    .med = 450.0, .worst = 800.0, .still = 1500.0},
+               "keep/places: on a slow link, a key in one tab there is not held behind another tab's flood",
+               "keep/places: ...and the flood itself keeps arriving");
+        // a LAN, and lines as wide as a wide window, in colour: the flood outruns the
+        // link, so dev skips ahead with screens (§7) -- and a screen with its history is
+        // megabytes here, each one in front of every other tab's next byte
+        beside(Link{.name = "lan", .says = "a link of 10 MB/s, lines 180 wide in colour", .rate = 10000000, .held = 1000000, .width = 180, .cols = 200, .rows = 50,
+                    .med = 150.0, .worst = 300.0, .still = 500.0},
+               "keep/places: ...nor behind a flood of wide lines, whose screen with its history is megabytes",
+               "keep/places: ...which keeps arriving too (the tab is not left standing while the program prints)");
+        // ...and when the flood ends: skipped ahead with screens alone while it ran, the
+        // tab has its history again -- every line the far keeper kept, none missing
+        {
+            w.send(ext::Reach{.name = "lan2", .argv = {self_exe(), "--slow-link", "10000000", "1000000", raddr}});
+            const bool up = until(none, {&w}, [&] {
+                const auto p = w.place("lan2");
+                return p && p->state == S::up;
+            }, 10000);
+            std::string why;
+            constexpr long kLines = 250000;   // (some 50 MB: five seconds of this link, a fraction of one for the program)
+            auto f = both && up ? kept::open(PtySpec{.cols = 200, .rows = 50, .shell = self_exe(), .args = {"--lines", std::to_string(kLines), "180"}},
+                                             kept::Want{.address = laddr, .place = "lan2"}, &why)
+                                : std::nullopt;
+            if (f) {
+                Pty fp{f->pty};
+                toe::term::Model m{toe::term::Config{}, toe::Extent{200, 50}};
+                (void)toe::term::feed_output(m, fp.prelude());
+                std::size_t got_bytes = 0, resets = 0;
+                const auto text = [&](std::int64_t r) {
+                    std::string line;
+                    for (const auto& c : m.screen.abs_row_cells(r)) line.push_back(c.cp > 0 && c.cp < 0x80 ? static_cast<char>(c.cp) : ' ');
+                    while (!line.empty() && line.back() == ' ') line.pop_back();
+                    return line.substr(0, line.find(" ="));
+                };
+                const auto whole = [&] {   // the last line on the screen, ten thousand above it, each the one after the last
+                    const std::int64_t n = m.screen.total_rows();
+                    if (m.screen.history_rows() < 10000) return false;
+                    std::int64_t last = n - 1;
+                    while (last > 0 && text(last).empty()) --last;
+                    if (text(last) != "line " + std::to_string(kLines)) return false;
+                    for (std::int64_t r = 0; r <= last; ++r)
+                        if (text(r) != "line " + std::to_string(kLines - (last - r))) return false;
+                    return true;
+                };
+                const auto t0 = Clock::now();
+                auto quiet = t0;
+                bool all = false;
+                while (Clock::now() - t0 < std::chrono::seconds(30)) {
+                    std::string got;
+                    if (!pty_read(fp.fd(), got, 20)) break;
+                    if (got.empty()) {
+                        if (Clock::now() - quiet > std::chrono::milliseconds(400) && (all = whole())) break;
+                        continue;
+                    }
+                    quiet = Clock::now();
+                    fp.tee(got);
+                    got_bytes += got.size();
+                    for (std::size_t i = got.find("\x1b" "c"); i != std::string::npos; i = got.find("\x1b" "c", i + 2)) ++resets;
+                    (void)toe::term::feed_output(m, got);
+                }
+                const double secs = std::chrono::duration<double>(Clock::now() - t0).count();
+                std::printf("    (%ld lines 180 wide printed there, some %.0f MB; %.1f MB of it came over 10 MB/s in %.1f s, the screen started over %zu times; history here %d rows)\n",
+                            kLines, static_cast<double>(kLines) * 190.0 / 1e6, static_cast<double>(got_bytes) / 1e6, secs, resets, m.screen.history_rows());
+                ok(all, "keep/places: a flood that outran the link has ended: the tab has its last line and all the history above it, none missing");
+                if (!all) {
+                    const std::int64_t n = m.screen.total_rows();
+                    std::int64_t last = n - 1;
+                    while (last > 0 && text(last).empty()) --last;
+                    std::int64_t bad = -1;
+                    for (std::int64_t r = 0; r <= last && bad < 0; ++r)
+                        if (text(r) != "line " + std::to_string(kLines - (last - r))) bad = r;
+                    std::printf("    (%lld rows; the first says \"%s\", the last \"%s\"; row %lld says \"%s\")\n", static_cast<long long>(n), text(0).c_str(), text(last).c_str(),
+                                static_cast<long long>(bad), bad >= 0 ? text(bad).c_str() : "");
+                }
+                ok(resets >= 2 && (mixed || static_cast<double>(got_bytes) < static_cast<double>(kLines) * 190.0 * 0.8),
+                   "keep/places: ...having been skipped ahead while it ran (the screen alone each time, the history once at the end)");
+                fp.end();
+            } else {
+                ok(false, "keep/places: a flood that outran the link has ended: the tab has its last line and all the history above it, none missing");
+                std::printf("    (both %d, up %d: %s)\n", both ? 1 : 0, up ? 1 : 0, why.c_str());
+            }
+            w.send(ext::Leave{.name = "lan2"});
+            (void)until(none, {&w}, [&] { return !w.place("lan2").has_value(); }, 3000);
+        }
         w.send(thp::Bye{});
         (void)until(none, {&w}, [] { return false; }, 100);
         Win dv = hello(raddr, {});

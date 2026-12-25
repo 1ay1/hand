@@ -226,12 +226,17 @@ std::optional<int> fixture(int argc, char** argv) {
     }
     // --lines N first prints "line 1" .. "line N" (the keeper's "nobody
     // watching" flood, no shell needed), then is --cat: it stays, so its tab does.
+    // --lines N WIDTH: each of them WIDTH wide and in a colour (a build's log,
+    // a wide window: the same history is many times the bytes).
     const bool lines = argc >= 3 && std::string_view{argv[1]} == "--lines";
     if (lines) {
         const long n = std::strtol(argv[2], nullptr, 10);
+        const std::size_t width = argc >= 4 ? static_cast<std::size_t>(std::strtoul(argv[3], nullptr, 10)) : 0;
         std::string chunk;
         for (long i = 1; i <= n; ++i) {
-            chunk += "line " + std::to_string(i) + "\r\n";
+            std::string line = "line " + std::to_string(i);
+            if (width > line.size()) line = "\x1b[3" + std::to_string(1 + i % 6) + "m" + line + " " + std::string(width - line.size() - 1, '=') + "\x1b[0m";
+            chunk += line + "\r\n";
             if (chunk.size() > 4096 || i == n) {
                 plat::write_stdout(chunk.data(), chunk.size());
                 chunk.clear();

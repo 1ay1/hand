@@ -408,6 +408,36 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)until(k, slow, [&] { return slow.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);
     }
 
+    // ── lapped under a screen it never acked: not left standing for good ───────
+    // A skip ahead is owed an ack before the next (§7). A program that runs
+    // past that screen before any output could follow it leaves a terminal that
+    // acks only output with nothing to ack: the tab stood still from then on,
+    // whatever the program printed (hand through 0.6.2, another machine's tab
+    // whose flood outran the link). A terminal heard from since it took all it
+    // was sent is reading: it is skipped ahead again. One that says nothing is
+    // sent nothing.
+    {
+        const std::string addr = address("lapped");
+        keep::Keeper k{keep::Options{.address = addr, .ring = 16u << 10, .linger_ms = -1}};
+        Win w = connect(k, addr, {"window=65536", "ping"});
+        const thp::TabId t = open(&k, w, lines(400000000), 1);
+        w.send(thp::Attach{.tab = t, .cols = 80, .rows = 24, .have = 0, .formats = {"vt"}});
+        (void)until(k, w, [&] { return w.out.size() >= 65536; }, 5000);   // its window, and the program far past it
+        (void)until(k, w, [] { return false; }, 100);
+        w.send(thp::Ack{.tab = t, .upto = w.out.size()});
+        const bool skipped = until(k, w, [&] { return w.snapshots >= 1; }, 5000);
+        // it acks nothing from here on (a screen was never acked, and no output of its own may follow one run past)
+        (void)until(k, w, [] { return false; }, 700);
+        const int silent = w.snapshots;
+        w.send(thp::Ping{.id = 7});
+        const bool again = until(k, w, [&] { return w.snapshots > silent; }, 3000);
+        ok(skipped && silent == 1 && again,
+           "keep/flow: a terminal lapped under a screen it never acked is sent nothing while it says nothing, and the screen as it is now once it is heard from");
+        if (!(skipped && silent == 1 && again)) std::printf("    (skipped %d, %d screens while silent, again %d)\n", skipped ? 1 : 0, silent, again ? 1 : 0);
+        w.send(thp::End{.tab = t});
+        (void)until(k, w, [&] { return w.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);
+    }
+
 #if !MAYAG_OS_WINDOWS
     // ── upgrade in place: a real keeper process becomes a new binary ──────
     {
