@@ -194,28 +194,11 @@ tools/bench/mac.py old/hand build-rel/hand
   passes in order looked into every one of the ninety tiles a line of text
   crosses: a wide box is kept by its band of tiles, once (37 → 2 µs for a
   screen of text).
-
-  A 1600×1000 window of coloured text with a few hundred
-  lines of history, the stock look, 60 changes a second, medians of 3 on a
-  machine busy with other work (`tools/bench/frames.py`). Instructions are
-  hand's own, millions a second; the CPU time is every thread of each
-  terminal, the GPU driver's and the kernel's share included:
-
-  | | instructions, M a second | | CPU, ms a second | | | | |
-  |---|---:|---:|---:|---:|---:|---:|---:|
-  | | before | now | before | now | alacritty | kitty | foot |
-  | one cell changing (a spinner) | 113 | 63 | 36 | 34 | 34 | 27 | 19 |
-  | typing, a character a frame | 173 | 90 | 50 | 43 | 33 | 35 | 19 |
-  | scrolling, 60 lines a second | 518 | 150 | 87 | 62 | 33 | 28 | 36 |
-
-  hand runs fewer instructions than alacritty does (210 M a second in all
-  three) and still takes longer over a scrolling frame: what is left is
-  memory, not work. Every glyph on the screen is 128 bytes in the frame's list with its
-  place in the window written into it, so a screen that moves is written
-  again and sent to the GPU again, 700 kB a line here. That is the next
-  thing to go.
-- **A screen that moves is the rows it was, somewhere else (Linux).** That
-  went. A row that was drawn before stays in the GPU's memory as it was
+- **A screen that moves is the rows it was, somewhere else (Linux).** Every
+  glyph is 128 bytes in the frame's list with its place in the window written
+  into it, so a screen that moved was written again and sent to the GPU
+  again, 700 kB a line. Now a row that was drawn before stays in the GPU's
+  memory as it was
   drawn, and is drawn again with one offset for all of it: the sum that
   moved each glyph on the CPU is made by the vertex shader, on the same
   numbers, so the pixels are the same to the bit (260 frames of rows moved,
@@ -235,24 +218,30 @@ tools/bench/mac.py old/hand build-rel/hand
   appeared and again the frame after, to be kept: it is kept as it is first
   painted.
 
-  The same window and loads as above, on a machine far busier than it was
-  for that table (forty jobs on twelve cores: read a row across, not
-  against the table above). "Before" is hand as that table left it:
+  All of it together, 0.5.1 against 0.6.0 and three other terminals: a
+  1600×1000 window of coloured text with a few hundred lines of history, the
+  stock look, 60 changes a second, medians of 5 (`tools/bench/frames.py`, on
+  twelve cores with a load of ten from other work). CPU time is every thread
+  of each terminal, the GPU driver's and the kernel's share included:
 
-  | | instructions, M a second | | CPU, ms a second | | | | |
-  |---|---:|---:|---:|---:|---:|---:|---:|
-  | | before | now | before | now | alacritty | kitty | foot |
-  | one cell changing (a spinner) | 58 | 38 | 95 | 79 | 81 | 73 | 30 |
-  | typing, a character a frame | 85 | 42 | 97 | 63 | 70 | 65 | 27 |
-  | scrolling, 60 lines a second | 143 | 56 | 135 | 81 | 75 | 72 | 53 |
+  | CPU, ms a second | 0.5.1 | 0.6.0 | alacritty | kitty | foot |
+  |---|---:|---:|---:|---:|---:|
+  | one cell changing (a spinner) | 89 | 29 | 33 | 29 | 27 |
+  | typing, a character a frame | 114 | 37 | 45 | 36 | 29 |
+  | scrolling, 60 lines a second | 144 | 41 | 33 | 39 | 35 |
 
-  That is about what kitty costs (39, 48 and 49 M instructions a second)
-  and between a sixth and a quarter of alacritty's instructions (201, 268,
-  210); foot,
-  which draws without the GPU, uses the least CPU at all three. The CPU
-  columns move by ten or twenty per cent from run to run on a machine this
-  busy. hand still wakes twice as often as kitty (about 400 times a second
-  against 200): the difference is the Vulkan driver's own two threads.
+  | instructions, M a second | 0.5.1 | 0.6.0 | alacritty | kitty | foot |
+  |---|---:|---:|---:|---:|---:|
+  | one cell changing (a spinner) | 426 | 40 | 209 | 32 | 3 |
+  | typing, a character a frame | 477 | 44 | 211 | 30 | 3 |
+  | scrolling, 60 lines a second | 1022 | 60 | 210 | 50 | 78 |
+
+  hand is level with kitty now. foot, which draws without the GPU, uses the
+  least CPU for a spinner and for typing, alacritty for scrolling. What is left
+  is spread thin: no function of hand's takes more than about two per cent of
+  a frame. CPU time depends on what else the machine does: with a load of
+  eighteen the GPU terminals here took two to three times as long, and hand 9
+  to 28 per cent longer than kitty.
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme
