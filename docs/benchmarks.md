@@ -337,6 +337,18 @@ tools/bench/mac.py old/hand build-rel/hand
   does). What is on its way is bounded; a stream cannot deliver around a
   hole. The one key of 111 ms was not seen again in 400 more. No link over
   the internet was measured.
+- **A Mac whose radio leaves the channel is not a link hand can smooth.** A
+  MacBook on Wi-Fi (5 GHz, channel 36, -48 dBm) with AirDrop/Handoff's own
+  network up (`awdl0` active): `ping -i 0.02` to it, 400 packets, some 55 of
+  them over 30 ms, in runs -- every 25th or so is held 85 to 95 ms and the
+  three after it 75, 54 and 33: nothing reaches the Mac for a tenth of a
+  second, twice a second. With `awdl0` down the next 274 packets (5.5 s) had
+  none over 30 ms, then macOS did something else to the same effect (held
+  100 to 140 ms every 160) until it was up again. A tab there drawing 60
+  frames a second beside a flood, hand 0.6.6 at both ends: gaps of 88 to
+  113 ms, 0.52 s apart; a key's echo between them 4.6 ms at the
+  median, 6.2 at the worst of 20. AWDL uses channels 6, 44 and 149: a
+  router on one of those is said not to make the Mac leave it. Not tried.
 - **A tab of another machine does not wait for this keeper's disk, nor
   behind another tab's lost packet** (0.6.5). Those measures all ran with
   no disk, as every check does. A keeper with one wrote each tab's file

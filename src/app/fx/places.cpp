@@ -124,8 +124,9 @@ void install_hand(Sink out, Host h, HostBook book) {
         // old one there upgrades itself when the file changes
         const proc::Result put =
             bin.empty() ? proc::Result{}
-                        : there("mkdir -p ~/.local/bin && cat > ~/.local/bin/.hand.new && chmod +x ~/.local/bin/.hand.new && "
-                                "mv -f ~/.local/bin/.hand.new ~/.local/bin/hand && ~/.local/bin/hand --version",
+                        // (through sh: the login shell there may read none of this -- fish before 3, nushell)
+                        : there("sh -c 'mkdir -p ~/.local/bin && cat > ~/.local/bin/.hand.new && chmod +x ~/.local/bin/.hand.new && "
+                                "mv -f ~/.local/bin/.hand.new ~/.local/bin/hand && ~/.local/bin/hand --version'",
                                 bin);
         done.ok = put.started && put.code == 0;
         done.what = done.ok ? trim(put.out) : "it did not take (" + trim(put.err.empty() ? put.out : put.err) + ")";

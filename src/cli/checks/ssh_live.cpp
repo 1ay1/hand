@@ -129,8 +129,17 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
     // tabs already there are somebody's work: every link this makes is to a keeper of
     // its own there (HAND_KEEP_THERE, keep::ssh_recipe), which starts with none.
     const std::string there_dir = "/tmp/hand-live-keep-" + std::to_string(self_pid()), there_addr = there_dir + "/keep.sock";
+    // (through sh, whatever the login shell there is: fish reads no `A=b; command`)
+    const auto in_sh = [](const std::string& cmd) {
+        std::string q = "sh -c '";
+        for (const char c : cmd) {
+            if (c == '\'') q += "'\\''";
+            else q += c;
+        }
+        return q + "'";
+    };
     const auto there_sh = [&](const std::string& cmd) {
-        return proc::run({"ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", dest, "PATH=\"$PATH:$HOME/.local/bin:$HOME/bin\"; " + cmd}, {}, 20000);
+        return proc::run({"ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", dest, in_sh("PATH=\"$PATH:$HOME/.local/bin:$HOME/bin\"; " + cmd)}, {}, 20000);
     };
     if (const auto made = there_sh("mkdir -m 700 " + there_dir); made.code != 0) {
         ok(false, "ssh live: not run: no folder could be made on " + dest + " (" + made.err + ")");
@@ -206,7 +215,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         ok(answered && rt.model().tab().remote->alias == dest && rt.model().tab_count() == tabs0 + 2,
            "live: enter connects in a new tab and the far side answers");
         if (answered) std::printf("    (first bytes after %lld ms, over the shared connection)\n", ms_since(t_conn));
-        type("echo LIVE_$((6*7)) R=$(uname -n)=\r");
+        type("echo LIVE_$(expr 6 \\* 7) R=$(uname -n)=\r");
         const bool echoed = pump_until(8000, [&] { return shows("LIVE_42"); });
         const std::string scr = screen_of(rt.model().tab());
         std::string far;
@@ -239,7 +248,8 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             const auto ask_far = [&](const std::string& osc, const std::string& mark) {
                 // raw and silent while it waits (a second of quiet ends it), then the reply one field a line, ESC/BEL out
                 rt.send(A::Msg{E{[](A::Model& mm) { mm.tab().paste_key_ms = mm.wall_ms; }}});
-                type("r=$(stty raw -echo min 0 time 10; printf '" + osc + "' >/dev/tty; cat); stty sane; printf '%s' \"$r\" | tr -d '\\033\\007' | head -c 400 | tr '\\\\;' '\\n\\n'; echo; echo " + mark + "$((1+1))\r");
+                // (no `r=...` and no `\\` in quotes: the shell there may be fish, which reads neither as sh does)
+                type("printf '%s\\n' \"$(stty raw -echo min 0 time 10; printf '" + osc + "' >/dev/tty; cat; stty sane)\" | tr -d '\\033\\007' | head -c 400 | tr '\\134;' '\\n\\n'; echo; echo " + mark + "$(expr 1 + 1)\r");
                 return pump_until(8000, [&] { return shows(mark + "2"); });   // the output's, not the typed line's
             };
             const bool r52 = ask_far("\\033]52;c;?\\007", "CLIP52") && shows("aGFuZC1saXZlLWNsaXA=");
@@ -270,7 +280,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         // a split: another shell there, beside it
         rt.send(A::Msg{A::SplitPane{true}});
         const bool sp = pump_until(15000, [&] { return rt.model().split() && rt.model().tab().sid != sid && rt.model().tab().remote && rt.model().tab().link.answered; });
-        type("echo SPLIT_$((5*5)) P=$(pwd)=\r");
+        type("echo SPLIT_$(expr 5 \\* 5) P=$(pwd)=\r");
         ok(sp && pump_until(8000, [&] { return shows("SPLIT_25") && shows("P=/tmp="); }), "live: a split of it: a shell there, in /tmp, beside it");
         const SessionId sid3 = rt.model().tab().sid;
         type("exit\r");
@@ -279,7 +289,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
 
         // the connection dies (the shared one, as a network would): the tab
         // stays with its screen, and reconnects by itself
-        type("echo BEFORE_$((7*7))\r");
+        type("echo BEFORE_$(expr 7 \\* 7)\r");
         (void)pump_until(5000, [&] { return shows("BEFORE_49"); });
         if (master > 0) (void)::kill(master, SIGKILL);
         const auto t_drop = Clock::now();
@@ -288,7 +298,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         if (dropped) std::printf("    (noticed after %lld ms)\n", ms_since(t_drop));
         else std::printf("    (link: dropped %d answered %d attempts %d)\n", rt.model().tab().link.dropped, rt.model().tab().link.answered, rt.model().tab().link.attempts);
         const bool back = pump_until(20000, [&] { return !rt.model().tab().link.dropped && rt.model().tab().link.answered && rt.model().tab().sid == sid; });
-        type("echo AGAIN_$((8*8))\r");
+        type("echo AGAIN_$(expr 8 \\* 8)\r");
         const bool again = back && pump_until(8000, [&] { return shows("AGAIN_64"); });
         ok(again, "live: ...and reconnects by itself, in the same tab, and types again");
         if (back) std::printf("    (back %lld ms after the kill)\n", ms_since(t_drop));
@@ -411,11 +421,11 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 const std::string me = std::to_string(self_pid());
                 const std::string fdir = "/tmp/hand-live-far-" + me, faddr = fdir + "/keep.sock", box = "farlive";
                 const std::string path = "PATH=\"$PATH:$HOME/.local/bin:$HOME/bin\"; ";
-                const auto far_sh = [&](const std::string& cmd) { return proc::run({"ssh", "-T", dest, path + cmd}, {}, 20000); };
+                const auto far_sh = [&](const std::string& cmd) { return proc::run({"ssh", "-T", dest, in_sh(path + cmd)}, {}, 20000); };
                 bool made = true;
                 for (const char* sub : {"one", "two", "three"})
                     made = made && far_sh("mkdir -p " + fdir + "/" + sub + " && cd " + fdir + "/" + sub + " && hand keep --address " + faddr +
-                                          " --open -- sh -c 'echo FAR_" + sub + "_$((6*7)); exec sh'").code == 0;
+                                          " --open -- sh -c 'echo FAR_" + sub + "_$(expr 6 \\* 7); exec sh'").code == 0;
                 std::string why;
                 const auto t_r = Clock::now();
                 const bool reached = made && kept::reach(box, {"ssh", "-T", dest, path + "exec hand keep --stdio --address " + faddr},
@@ -469,7 +479,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 rt.send(A::Msg{E{[](A::Model& mm) { mm.ssh.gather.clear(); mm.first_launch.reset(); }}});
                 // one of them: its screen as it was, typing, its size, where it is
                 const bool screen = gathered && pump_until(8000, [&] { return shows("FAR_") && shows("_42"); });
-                type("echo T=$((40+2))= S=$(stty size)= D=$(basename $PWD)=\r");
+                type("echo T=$(expr 40 + 2)= S=$(stty size)= D=$(basename $PWD)=\r");
                 const hand::Session& ft = rt.model().tab();
                 const std::string size_there = "S=" + std::to_string(ft.term->rows()) + " " + std::to_string(ft.term->cols()) + "=";
                 const bool typed = screen && pump_until(8000, [&] { return shows("T=42="); });
@@ -527,7 +537,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                         const auto ready_by = Clock::now() + std::chrono::seconds(5);
                         while (Clock::now() < ready_by && typer.seen(thp::TabId{far_id}).find("FAR_three_42") == std::string::npos) typer.take_wait(20);
                         const auto t_u = Clock::now();
-                        typer.send(thp::In{.tab = thp::TabId{far_id}, .data = {"echo LIVE_$((20+3))_PREVIEW\r"}});
+                        typer.send(thp::In{.tab = thp::TabId{far_id}, .data = {"echo LIVE_$(expr 20 + 3)_PREVIEW\r"}});
                         typer.take_wait(1);   // (sent)
                         follows = seen && pump_until(8000, [&] { return grid_text().find("LIVE_23_PREVIEW") != std::string::npos; });
                         live_ms = ms_since(t_u);
@@ -590,7 +600,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             ok(kept_there && rt.model().tab().kept && rt.model().tab().remote, "keep there: connecting opens the tab in " + dest + "'s own keeper");
             if (kept_there) std::printf("    (open there in %lld ms, the keeper reaching it first)\n", ms_since(t_k));
             else dump();
-            type("cd /tmp; echo KEPT_$((3*4)) R=$(uname -n)=\r");
+            type("cd /tmp; echo KEPT_$(expr 3 \\* 4) R=$(uname -n)=\r");
             ok(kept_there && pump_until(8000, [&] { return shows("KEPT_12") && shows("R=" + far + "="); }),
                "keep there: ...typing runs there (" + far + ")");
             if (!shows("KEPT_12")) {
@@ -616,7 +626,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 const bool relinked = down && pump_until(20000, [&] { return hand::detail::place_down(rt.model(), rt.model().tab()) == nullptr; });
                 ok(relinked && !rt.node_rect(dsl::node_id("place.reconnect")).has_value(), "keep there: ...and back by itself, the card gone");
                 if (relinked) std::printf("    (back in %lld ms)\n", ms_since(t_back));
-                type("echo AFTER_$((6*7))\r");
+                type("echo AFTER_$(expr 6 \\* 7)\r");
                 ok(relinked && pump_until(8000, [&] { return shows("AFTER_42"); }) && shows("KEPT_12"), "keep there: ...the same shell, its screen as it was, typing works again");
             }
             // a new tab from it: there too
@@ -662,7 +672,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 ok(free, "keep there: ctrl+shift+d puts the tab away: no window shows it, it runs on at " + dest);
                 rt.press_key(K::r, cs);
                 const bool brought = free && pump_until(15000, [&] { return at_place().size() == 1 && rt.model().tab().place == dest && shows("P=/tmp="); });
-                type("echo AWAY_$((6*7))\r");
+                type("echo AWAY_$(expr 6 \\* 7)\r");
                 ok(brought && pump_until(8000, [&] { return shows("AWAY_42"); }), "keep there: ...ctrl+shift+r brings it back, screen and shell as they were");
                 // another computer (a second keeper here, reaching the same host) takes the tab
                 const std::string oaddr = ipc::keep_address("keep-test-live-other-" + std::to_string(self_pid()));
@@ -681,7 +691,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                         std::printf("    (take back: skipped, %zu tabs at %s, not only this test's)\n", o.tabs_at(dest).size(), dest.c_str());
                     } else {
                         o.send(thp::Attach{.tab = ot, .cols = 100, .rows = 30, .formats = {"vt"}});
-                        o.send(thp::In{.tab = ot, .data = {"echo OTHER_$((7*6))\r"}});
+                        o.send(thp::In{.tab = ot, .data = {"echo OTHER_$(expr 7 \\* 6)\r"}});
                         (void)until(owait, {}, [&] { return o.seen(ot).find("OTHER_42") != std::string::npos; }, 8000);
                         const bool card = pump_until(8000, [&] {
                             return hand::detail::taken_elsewhere(rt.model(), rt.model().tab()) && rt.node_rect(dsl::node_id("place.take")).has_value();
@@ -689,7 +699,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                         ok(card, "keep there: another computer's window takes the tab: this one shows a card, take back");
                         rt.press_key(K::enter, {});
                         const bool mine = card && pump_until(8000, [&] { return !hand::detail::taken_elsewhere(rt.model(), rt.model().tab()); });
-                        type("echo MINE_$((7*6))\r");
+                        type("echo MINE_$(expr 7 \\* 6)\r");
                         ok(mine && pump_until(8000, [&] { return shows("MINE_42"); }) && shows("OTHER_42"),
                            "keep there: ...enter takes it back: typing works again, and what the other typed is on screen");
                         const auto gone_there = [&] {
@@ -818,7 +828,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         w.send(thp::Attach{.tab = l1, .cols = 80, .rows = 24, .formats = {"vt"}});
         const auto seen_text = [&](thp::TabId t) { return text_of(w.seen(t)); };
         const auto k0 = Clock::now();
-        w.send(thp::In{.tab = l1, .data = {"echo THP_$((6*7)) R=$(uname -n)=\r"}});
+        w.send(thp::In{.tab = l1, .data = {"echo THP_$(expr 6 \\* 7) R=$(uname -n)=\r"}});
         const bool rt1 = until(wait, {}, [&] { return seen_text(l1).find("THP_42") != std::string::npos; }, 10000);
         const std::string t1 = seen_text(l1);
         const auto rp = t1.rfind("R=");
@@ -832,7 +842,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         ok(until(wait, {}, [&] { return seen_text(l1).find("SZ=31 101=") != std::string::npos; }, 8000), "places: its size here is its size there (31x101)");
 
         // history: a second window gets all of it
-        w.send(thp::In{.tab = l1, .data = {"seq 1 3000; echo SEQ_$((1+1))\r"}});
+        w.send(thp::In{.tab = l1, .data = {"seq 1 3000; echo SEQ_$(expr 1 + 1)\r"}});
         (void)until(wait, {}, [&] { return w.seen(l1).find("SEQ_2") != std::string::npos; }, 15000);
         {
             Win w2 = hello(laddr);
@@ -850,13 +860,13 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         }
         // one window shows a tab at a time (§8): the first takes it back
         w.send(thp::Attach{.tab = l1, .cols = 101, .rows = 31, .formats = {"vt"}});
-        w.send(thp::In{.tab = l1, .data = {"echo BACK_$((2+3))\r"}});
+        w.send(thp::In{.tab = l1, .data = {"echo BACK_$(expr 2 + 3)\r"}});
         ok(until(wait, {}, [&] { return w.seen(l1).find("BACK_5") != std::string::npos; }, 8000), "places: ...and the first window takes it back");
 
         // the link dies mid-command: it comes back, and what printed meanwhile arrives
         {
             const std::size_t before = w.seen(l1).size();
-            w.send(thp::In{.tab = l1, .data = {"sleep 2; echo AFTER_$((3*3))\r"}});
+            w.send(thp::In{.tab = l1, .data = {"sleep 2; echo AFTER_$(expr 3 \\* 3)\r"}});
             (void)until(wait, {}, [] { return false; }, 300);
             pid_t ssh_pid = 0;
             for (const auto& p : procs())
@@ -888,7 +898,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             if (h) {
                 Pty p{h->pty};
                 seen = p.prelude();
-                p.write("echo HANDOFF_$((40+2))\r");
+                p.write("echo HANDOFF_$(expr 40 + 2)\r");
                 const auto end = Clock::now() + std::chrono::seconds(8);
                 while (seen.find("HANDOFF_42") == std::string::npos && Clock::now() < end) {
                     std::string got;
@@ -1141,7 +1151,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
             {
                 hand::Host plain;
                 plain.alias = plain.hostname = dest;
-                plain.command = "stty raw -echo; echo READY_$((40+2)); exec cat";
+                plain.command = "stty raw -echo; echo READY_$(expr 40 + 2); exec cat";
                 const auto argv = hand::ssh_argv(plain, hand::HostBook{}, {.multiplex = false, .keepalive = false});
                 Pty p{PtySpec{.cols = 80, .rows = 24, .shell = "ssh", .args = {argv.begin() + 1, argv.end()}}};
                 std::string seen;
