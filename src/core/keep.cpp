@@ -344,10 +344,14 @@ struct Link {
     /// gives them has no processor to spare, or this one. Then less on its way
     /// is a link that stands empty for longer, which arrives as less again,
     /// and so on down (hand built with a thread sanitizer: a link of 1 MB/s
-    /// brought 0.50). So the forgetting is tried: if the answers of the next
-    /// while are late by as much with less on its way, it was not what stood in
+    /// brought 0.50). So the forgetting is tried: if the answers to marks sent
+    /// since are all late still, with less on its way, it was not what stood in
     /// the link, what was forgotten is remembered again, and for kLateOff an
-    /// answer is late only by more than that. And if a trial fails again in
+    /// answer is late only by more than they were. (An answer in time ends the
+    /// trial the other way: what was forgotten stays so. Not "less late than
+    /// before": the least of many answers is less than the least of few, and a
+    /// trial that could pass on that can pass, and be made again, on a machine
+    /// where every answer is late.) And if a trial fails again in
     /// that time (answers late by anything, a moment apart), none is made for
     /// as long: each is a third of a second with less on its way for nothing.
     std::optional<Clock::time_point> late_since;
@@ -355,7 +359,6 @@ struct Link {
     double late_least = 0.0;          ///< the least any answer was late by, since late_since: seconds (of marks sent since `tried`, if any)
     struct Tried {
         std::array<double, 8> rates{};   ///< what the spans said before
-        double late = 0.0;               ///< ...and the least the answers were late by then
         Clock::time_point at{};          ///< when: marks sent before it were answered behind what was on its way then
     };
     std::optional<Tried> tried;       ///< forgotten a while ago, and the answers have been late ever since
@@ -425,12 +428,21 @@ struct Link {
     /// come later than that lasts, and a LAN that carries 11.6 MB/s was empty a
     /// third of the time and taken to carry 7.5.)
     /// Where `most` is more than the link carries in all that (the least there
-    /// may be, on a link of 100 KB/s), the rest goes between marks too.
+    /// may be, on a link of 100 KB/s), the rest goes between marks too -- once
+    /// the link is known. Until a span has said what it carries, `most` is
+    /// kFlightStart at least, and on a slow link nearly all of that was
+    /// "the rest": one mark in 62 KiB, an answer every 0.6 s of a link of 100
+    /// KB/s, and the link not known for as long as it took a program that
+    /// prints a little more than it carries to fill those 64 KiB -- four
+    /// seconds with up to 80 KB in front of a key (0.8 s of that link; a key's
+    /// echo after 420 ms at the median on a machine where the program printed
+    /// 120 KB/s). A mark every kFlightMin until then.
     [[nodiscard]] std::uint64_t quantum() const noexcept {
         const double r = rate();
-        if (r <= 0.0) return std::max<std::uint64_t>(most / 4, 2048);
+        const std::uint64_t unknown = known ? ~std::uint64_t{0} : kFlightMin;
+        if (r <= 0.0) return std::min(std::max<std::uint64_t>(most / 4, 2048), unknown);
         const double keep = r * (trip() + std::chrono::duration<double>(kAhead).count() * 3 / 4);
-        return std::clamp<std::uint64_t>(static_cast<double>(most) > keep ? most - static_cast<std::uint64_t>(keep) : 0, 2048, std::max<std::uint64_t>(most, 2048));
+        return std::min(std::clamp<std::uint64_t>(static_cast<double>(most) > keep ? most - static_cast<std::uint64_t>(keep) : 0, 2048, std::max<std::uint64_t>(most, 2048)), unknown);
     }
     /// One frame of a flood or a screen: what goes between two marks, at most,
     /// and no more than there is room for (a frame over is that much more in
@@ -496,7 +508,7 @@ struct Link {
                 const bool judged_yet = tried && late_least < 1e9 && now - tried->at >= 3 * kLateFor && now - tried->at >= trips_long(4);
                 if (tried && !judged_yet) {
                     again();
-                } else if (tried && late_least >= 0.7 * tried->late) {
+                } else if (tried) {
                     rates = tried->rates;
                     judged = rate();
                     if (now < late_anyway_until) late_off = now + kLateOff;
@@ -505,9 +517,8 @@ struct Link {
                     tried.reset();
                     late_since.reset();
                 } else {
-                    tried.reset();
                     if (now_carries > 0.0 && now_carries < rate()) {
-                        tried = Tried{.rates = rates, .late = late_least, .at = now};
+                        tried = Tried{.rates = rates, .at = now};
                         for (double& r : rates) r = std::min(r, now_carries);
                         judged = now_carries;
                         rising = false;

@@ -855,7 +855,11 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   much more go. (Three quarters between marks left a quarter standing, and
   the answers of a link that is full the other way come later than that
   lasts: a wireless LAN that carries 11.6 MB/s stood empty a third of the
-  time and was taken to carry 7.5.) (Until 0.6.7
+  time and was taken to carry 7.5.) Until a span has said what a link
+  carries, a mark goes every 8 KiB: 64 KiB may be on its way till then, and
+  with one mark in nearly all of that a link of 100 KB/s under a program
+  printing 120 was not known for four seconds, up to 80 KB in front of a
+  key (after 0.6.8: macOS's CI, a key's echo 420 ms at the median). (Until 0.6.7
   one mark followed a turn's whole burst and the next burst waited for its
   answer: nothing was on its way for a round trip in every burst, and a link
   of 2 MB/s, 40 ms each way, was taken to carry the 1.2 it was given.) While each span says more than
@@ -887,8 +891,8 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   lost and sent again: the marks sent after it are answered in time. And
   answers can be late whatever stands in the link (a machine with no
   processor to spare gives them late): the forgetting is tried, and if the
-  marks sent since, over 300 ms and four round trips, are answered no
-  sooner for less on its way, what was forgotten is remembered again and
+  marks sent since, over 300 ms and four round trips, are all answered late
+  still with less on its way, what was forgotten is remembered again and
   for 10 s an answer is late only by more than that (and a second trial that fails in that time is the last for 10 s) -- else less on its way is a link that stands
   empty for longer, which arrives as less again. Links to windows of the same computer are
   not measured. The

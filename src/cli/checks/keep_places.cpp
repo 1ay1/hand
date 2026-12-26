@@ -1197,6 +1197,17 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                     .med = 350.0, .worst = 900.0, .still = 2500.0, .least = 0.4, .every = 10},
                "keep/places: ...nor behind a program there that prints a little at a time, all the time",
                "keep/places: ...which fills the link too");
+        // ...nor behind one that prints a little more than the link carries: 4 KB every
+        // 35 ms, 120 KB/s. Until a span has said what a link carries, 64 KiB may be on
+        // its way, and such a program fills them a fifth of a second's worth a second:
+        // with one mark in all of it the link was not known for four seconds, and a
+        // key was behind up to 80 KB (macOS's CI at 0.6.8, where the program above
+        // prints this slowly: a key's echo after 420 ms at the median, 611 at the
+        // worst; here, with this program, 81 and 642).
+        beside(Link{.name = "seep", .says = "a link of 100 KB/s, beside 4 KB printed every 35 ms", .rate = 100000, .held = 1000000, .width = 0, .cols = 80, .rows = 24,
+                    .med = 350.0, .worst = 400.0, .still = 2500.0, .least = 0.4, .every = 35},
+               "keep/places: ...nor behind one that prints a little more than the link carries: a link is known in a moment, not when 64 KiB are on its way",
+               "keep/places: ...which fills the link too");
         // far as well as slow: every byte 40 ms on its way, each way. What is on its
         // way is the trip's worth and a moment's -- less, and the link stands empty
         // most of the time; the trip mistaken for a queue, and it carries nothing.
