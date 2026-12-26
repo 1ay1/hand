@@ -1546,7 +1546,7 @@ struct Keeper::Impl final : Relay::Host {
                 toe::term::Model m{toe::term::Config{}, toe::Extent{t.cols, t.rows}};
                 if (!d.pack.empty()) (void)toe::term::unpack(m, d.pack);
                 (void)toe::term::feed_output(m, d.tail);
-                if (t.place.empty()) (void)toe::term::feed_output(m, restart_note());
+                if (t.place.empty()) (void)toe::term::feed_output(m, restart_note(m.screen.on_alt_screen()));
                 t.pack = toe::term::pack(m);
             } catch (const std::exception& e) {
                 note("tab %llu: its screen did not come back (%s)", static_cast<unsigned long long>(d.id), e.what());
@@ -1567,8 +1567,15 @@ struct Keeper::Impl final : Relay::Host {
     }
 
     /// What a restored tab's screen ends with: the old program's modes let
-    /// go (the alternate screen, mouse, paste, keyboard), then a line that says so.
-    [[nodiscard]] static std::string restart_note() {
+    /// go (the alternate screen, mouse, paste, keyboard), then a line that says so,
+    /// below where the old program left the cursor. `alt`: it was on the
+    /// alternate screen. Only then is that left: `?1049l` puts the cursor where
+    /// DECSC last left it -- home, for a shell that never saved one -- on the
+    /// main screen too, and the line then went over the screen's second row
+    /// and the new shell's prompt over its third, whatever was there. (78
+    /// cells: with a rule after it too it was 81, a row and one cell of the
+    /// next at the width most terminals open with.)
+    [[nodiscard]] static std::string restart_note(bool alt) {
         char when[32] = "";
         const std::time_t now = std::time(nullptr);
         std::tm tm{};
@@ -1578,8 +1585,8 @@ struct Keeper::Impl final : Relay::Host {
         (void)localtime_r(&now, &tm);
 #endif
         (void)std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
-        return std::string{"\x1b[?1049l\x1b[!p\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1004l\x1b[<99u\x1b]8;;\x1b\\"} +
-               "\r\n\x1b[2m── restarted " + when + ": the program before this ended with the computer ──\x1b[0m\r\n";
+        return std::string{alt ? "\x1b[?1049l" : ""} + "\x1b[!p\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1004l\x1b[<99u\x1b]8;;\x1b\\" +
+               "\r\n\x1b[2m── restarted " + when + ": the program before this ended with the computer\x1b[0m\r\n";
     }
 
     /// A restored tab's program starts again, in its folder (THP §6.1): its
@@ -2548,7 +2555,12 @@ struct Keeper::Impl final : Relay::Host {
         for (Link& l : links) {
             if (!l.closed) continue;
             changed = true;
-            if (l.why != nullptr) note("link %llu (%s) dropped: %s", static_cast<unsigned long long>(l.id), l.who.c_str(), l.why);
+            // (said for a link that had a tab, or that was closed for what it did: one that
+            // said its piece and went before our answer -- a window saving its layout, a look,
+            // `hand keep --status` -- is every other line of a day's log otherwise: 2398 of 4430)
+            const bool had = !l.shown.empty() || std::ranges::any_of(tabs, [&](const Tab& t) { return t.handed == l.id || t.ephemeral_of == l.id; });
+            if (l.why != nullptr && (had || std::string_view{l.why} != "its socket broke"))
+                note("link %llu (%s) dropped: %s", static_cast<unsigned long long>(l.id), l.who.c_str(), l.why);
             // a window that went without a word (closed, crashed, updated):
             // what was handed to it comes back, the program lives on
             for (Tab& t : tabs)
@@ -2946,6 +2958,7 @@ struct Keeper::Impl final : Relay::Host {
         std::vector<char> ready;
         ipc::wait_any(ws, wait_ms(timeout_ms), ready);
         const auto turn_began = Clock::now();
+        const std::uint64_t cpu_began = plat::thread_cpu_ns();
         std::array<Clock::duration, 6> spent{};   // by Kind: what the reading and serving went to
         slow_msg = {};
 
@@ -3037,8 +3050,13 @@ struct Keeper::Impl final : Relay::Host {
                 // (which message: a look at a tab, a checkpoint, an attach -- THP's type number)
                 char which[48] = "";
                 if (most == 1 && slow_msg >= 1ms) std::snprintf(which, sizeof which, ", %.0f of it one message of type 0x%02x", ms(slow_msg), slow_type);
-                note("a turn of the loop took %.0f ms: reading and serving %.0f (%s %.0f%s), sending %.0f, the probe %.0f, disk %.0f (%u such since the last said)", ms(done - turn_began),
-                     ms(served - turn_began), kinds[most], ms(spent[most]), which, ms(pumped - served), ms(probed - pumped), ms(done - probed), slow_turns);
+                // (whose time: this thread's on a processor, or the machine's that gave the
+                // processor to others -- a turn of 30 ms beside a build is not this keeper's)
+                char mine[64] = "";
+                if (const std::uint64_t cpu = plat::thread_cpu_ns(); cpu_began != 0 && cpu >= cpu_began)
+                    std::snprintf(mine, sizeof mine, "; %.0f of it on a processor", static_cast<double>(cpu - cpu_began) / 1e6);
+                note("a turn of the loop took %.0f ms: reading and serving %.0f (%s %.0f%s), sending %.0f, the probe %.0f, disk %.0f%s (%u such since the last said)", ms(done - turn_began),
+                     ms(served - turn_began), kinds[most], ms(spent[most]), which, ms(pumped - served), ms(probed - pumped), ms(done - probed), mine, slow_turns);
                 slow_said = done;
                 slow_turns = 0;
             }

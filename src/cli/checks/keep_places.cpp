@@ -211,7 +211,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             const bool no = until(step, {&v, &w, &d}, [&] { return peeked(v, 10) != nullptr; }, 5000);
             ok(no && peeked(v, 10)->state == ext::Peeked::State::none && !peeked(v, 10)->why.empty(), "keep/peek: a look at a tab that is not there is answered: none, and why");
             // a window that asks a thousand times: asked again before its answer, the look on its way is the new one's
-            for (std::uint32_t i = 0; i < 1000; ++i) v.send(ext::Peek{.req = 100 + i, .tab = static_cast<std::uint64_t>(l1), .have = peeked(v, 9)->at});
+            for (std::uint32_t i = 0; i < 1000; ++i) v.send(ext::Peek{.req = 100 + i, .tab = static_cast<std::uint64_t>(l1), .have = at9});
             const bool all = until(step, {&v, &w, &d}, [&] { return peeked(v, 1099) != nullptr; }, 10000);
             w.send(thp::In{.tab = l1, .data = {"still-here\r"}});
             ok(all && until(step, {&v, &w, &d}, [&] { return w.seen(l1).find("still-here") != std::string::npos; }, 5000),

@@ -90,6 +90,10 @@ bool write_stdout(const char* buf, std::size_t n);
 // ── 3. how much memory we used ──────────────────────────────────────────
 /// Peak resident set size in bytes, 0 when the OS will not say.
 [[nodiscard]] std::uint64_t peak_rss();
+/// How long the calling thread has had a processor, in nanoseconds (0 when
+/// the OS will not say): beside a clock, what of a wait was this thread's own
+/// work and what was the machine giving the processor to others.
+[[nodiscard]] std::uint64_t thread_cpu_ns();
 
 /// The user's home, with '/' separators: what `~` means to hand AND to ssh.
 /// $HOME on POSIX. %USERPROFILE% on Windows, ALWAYS: Microsoft's OpenSSH

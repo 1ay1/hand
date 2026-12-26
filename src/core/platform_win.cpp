@@ -183,6 +183,13 @@ std::uint64_t peak_rss() {
     return static_cast<std::uint64_t>(c.peak_working_set);
 }
 
+std::uint64_t thread_cpu_ns() {
+    FILETIME made{}, gone{}, kernel{}, user{};
+    if (::GetThreadTimes(::GetCurrentThread(), &made, &gone, &kernel, &user) == FALSE) return 0;
+    const auto of = [](const FILETIME& f) { return (static_cast<std::uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
+    return (of(kernel) + of(user)) * 100u;   // (100 ns each)
+}
+
 Waker::Ends Waker::open() {
     // a manual-reset event: signal() sets it, drain() resets it
     const HANDLE h = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);

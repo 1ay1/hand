@@ -107,6 +107,12 @@ std::uint64_t peak_rss() {
 #endif
 }
 
+std::uint64_t thread_cpu_ns() {
+    timespec ts{};
+    if (::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) return 0;
+    return static_cast<std::uint64_t>(ts.tv_sec) * 1'000'000'000ull + static_cast<std::uint64_t>(ts.tv_nsec);
+}
+
 Waker::Ends Waker::open() {
     int p[2] = {-1, -1};
     if (::pipe(p) != 0) return {};

@@ -197,8 +197,9 @@ plus the ring, which recreates the screen exactly.
 - **Reboot:** the programs are gone and the screens are not. The next keeper
   lists each tab `restored`, same id; a window attaching one starts it
   again: its screen and history as they were, the old program's modes let
-  go (alternate screen, mouse, keyboard), a dim line `── restarted <when>:
-  the program before this ended with the computer ──`, and a fresh shell in
+  go (mouse, keyboard; the alternate screen if it was on it), a dim line
+  `── restarted <when>: the program before this ended with the computer`
+  below where its cursor was, and a fresh shell in
   the folder it was in -- the tab's own shell or `ssh` login if that is what
   it ran, never another command. Ending a restored tab discards it; one
   nobody opens for a month is dropped.
@@ -941,6 +942,10 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   gone every slow turn of that keeper was one of these). A frame that ends
   the buffer takes the buffer, a message's bytes take the frame's, the tab
   takes the message's (toe `thp.hpp`, `Decoder::next`).
+- **Whose time a slow turn was.** The line a turn of 25 ms or more leaves
+  in the log ends with how long the keeper's thread had a processor in it
+  (`plat::thread_cpu_ns`): a turn that was the machine's -- every core
+  compiling -- is not looked for in the keeper (0.6.6).
 - **A screen in parts, and the screen alone** (`x-hand-parts`, which the
   relay lists). A snapshot is one frame, and with ten thousand wide lines
   above the screen it is megabytes in front of every other tab. dev sends it

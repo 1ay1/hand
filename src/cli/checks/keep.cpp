@@ -376,6 +376,44 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         }
         fs::remove_all(disk, ec);
         fs::remove_all(folder, ec);
+        {   // the line that says it restarted is below what the screen had, wherever its cursor was
+            namespace d = keep::disk;
+            fs::create_directories(disk, ec);
+            const auto today = static_cast<std::uint64_t>(std::time(nullptr));
+            const d::Tab shell{.id = 3, .cols = 80, .rows = 24, .tail = "one\r\ntwo\r\nthree\r\n$ ", .saved = today, .argv = cat()};
+            const d::Tab full{.id = 4, .cols = 80, .rows = 24, .tail = "uno\r\ndos\r\n\x1b[?1049h\x1b[2J\x1b[Hfull-screen", .saved = today, .argv = cat()};
+            const d::Index i{.instance = "run", .next_tab = 5, .tabs = {3, 4}};
+            const bool put = d::write(disk.string(), shell) && d::write(disk.string(), full) && d::write(disk.string(), i);
+            keep::Keeper k{keep::Options{.address = addr2, .linger_ms = -1, .disk = disk.string()}};
+            Window w = connect(k, addr2);
+            const auto screen_of = [&](std::uint64_t id) {
+                w.snapshot = false;
+                w.send(thp::Attach{.tab = thp::TabId{id}, .cols = 80, .rows = 24, .formats = {"vt"}});
+                return until(k, w, [&] { return w.snapshot; }, 5000) ? w.snap.data.data : std::string{};
+            };
+            const auto in_order = [](const std::string& s, std::initializer_list<std::string_view> parts) {
+                std::size_t at = 0;
+                for (const std::string_view p : parts) {
+                    at = s.find(p, at);
+                    if (at == std::string::npos) return false;
+                    at += p.size();
+                }
+                return true;
+            };
+            const char* sh = std::getenv("SHELL");   // (a shell starts in each as it is shown: plain sh)
+            const std::string users = sh != nullptr ? sh : "";
+            plat::set_env("SHELL", "/bin/sh");
+            const std::string s3 = screen_of(3), s4 = screen_of(4);
+            if (!users.empty()) plat::set_env("SHELL", users);
+            ok(put && in_order(s3, {"one", "two", "three", "$", "restarted"}) && s3.find("computer\x1b[0m\x1b[K\r\n") != std::string::npos,
+               "keep/disk: the line that says it restarted is below what the screen had: no row of it is written over, and it is one row at 80 columns");
+            ok(in_order(s4, {"uno", "dos", "restarted"}) && s4.find("full-screen") == std::string::npos,
+               "keep/disk: ...and of a full-screen program, below what its shell had before it (the alternate screen is left)");
+            if (!in_order(s3, {"one", "two", "three", "$", "restarted"})) std::printf("    (the screen: %s)\n", s3.substr(0, 300).c_str());
+            for (const std::uint64_t id : {3u, 4u}) w.send(thp::End{.tab = thp::TabId{id}});
+            (void)until(k, w, [&] { return k.tabs() == 0; }, 5000);
+        }
+        fs::remove_all(disk, ec);
         if (posix) {   // a nested session: its own runtime folder, the same home
             namespace d = keep::disk;
             const std::string nest = "/tmp/some-nest/hand/keep.sock", other = "/tmp/other-nest/hand/keep.sock";
@@ -824,9 +862,16 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                             for (const auto& c : l.cells) s += c.text;
                     return s;
                 };
-                if (lent2) far2.send(thp::In{.tab = thp::TabId{id}, .data = {"seen-live\r"}});
+                // (typed once it shows the tab there: this window is `lent` the moment it is asked,
+                // before it has let go, and what a link types into a tab it does not show yet is
+                // dropped -- THP §5.1)
+                const bool shown2 = lent2 && pump_until(5000, [&] {
+                    far2.take();
+                    return far2.snapshot;
+                });
+                if (shown2) far2.send(thp::In{.tab = thp::TabId{id}, .data = {"seen-live\r"}});
                 const auto t_live = std::chrono::steady_clock::now();
-                const bool live = lent2 && pump_until(8000, [&] {
+                const bool live = shown2 && pump_until(8000, [&] {
                     far2.take();
                     return mirrored().find("seen-live") != std::string::npos;
                 });
@@ -835,7 +880,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                 ok(live && rt.model().tab().lent && !rt.model().tab().pty && rt.node_rect(mayag::dsl::node_id("place.take")).has_value(),
                    "keep: a tab another computer has is live here too (tabs.mirror): what is typed there shows here, and the tab stays there");
                 if (live) std::printf("    (typed there, on the screen here %lld ms later)\n", static_cast<long long>(live_ms));
-                else std::printf("    (lent %d, mirror %d: \"%s\")\n", lent2 ? 1 : 0, rt.model().tab().mirror ? 1 : 0, mirrored().substr(0, 80).c_str());
+                else std::printf("    (lent %d, shown there %d, mirror %d: \"%s\")\n", lent2 ? 1 : 0, shown2 ? 1 : 0, rt.model().tab().mirror ? 1 : 0, mirrored().substr(0, 80).c_str());
                 // the tab follows the keyboard (tabs.type_takes): typed in here, it is here, and what was typed is its program's
                 rt.type("typed-here");
                 rt.send(A::Msg{mayag::Edit<A::Model>{[](A::Model& mm) { mm.tab().input += "\r"; }}});
