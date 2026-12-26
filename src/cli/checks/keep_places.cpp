@@ -1156,7 +1156,11 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                     std::printf("    (%lld rows; the first says \"%s\", the last \"%s\"; row %lld says \"%s\")\n", static_cast<long long>(n), text(0).c_str(), text(last).c_str(),
                                 static_cast<long long>(bad), bad >= 0 ? text(bad).c_str() : "");
                 }
-                ok(resets >= 2 && (mixed || static_cast<double>(got_bytes) < static_cast<double>(kLines) * 190.0 * 0.8),
+                // (fewer bytes than were printed: the history with each skip would be megabytes
+                // more than that, 96 times over. Not "under four fifths of it": how much a flood
+                // outruns the link is how fast this build prints -- under ASan on a CI runner
+                // 41.8 of 48 MB came, the screen started over 96 times)
+                ok(resets >= 2 && (mixed || static_cast<double>(got_bytes) < static_cast<double>(kLines) * 190.0),
                    "keep/places: ...having been skipped ahead while it ran (the screen alone each time, the history once at the end)");
                 fp.end();
             } else {
