@@ -377,6 +377,36 @@ tools/bench/mac.py old/hand build-rel/hand
   quarter standing, that LAN carried 7.8 and 8.5 MB/s: the answers of a
   wireless link full the other way come later than 3 ms' worth lasts.) No
   link over the internet was measured.
+- **A far link that loses packets** (0.6.8). `tools/bench/wan.sh`: a keeper
+  here, a keeper "there", and between them a real ssh (compressed, as a
+  keeper's link is) through a veth pair with `netem` on both ends, in
+  namespaces of its own -- 30 ms each way, 20 Mbit/s, one packet in 200 lost
+  each way unless said. The round trip is 60 ms. A key typed in a tab there
+  beside another tab's flood, median of 12 (worst), two rounds of each of
+  three floods (short lines; lines 180 wide in colour; 4 KB every ms), six
+  links at the same time on a machine busy with other work, a Release
+  build. By two links, as a keeper makes of a flooding tab by itself: 64 to
+  71 ms (70 to 129), and 62 to 68 (78 to 351) with 0.6.7's keeper there. By
+  one link: 101 to 154 ms (197 to 278), and 133 to 259 (168 to 795) with
+  0.6.7's, whose keeper took the link to carry the most its last eight
+  spans said for as long as it remembered them; 0.6.8's forgets them when
+  every answer has come late for a tenth of a second. By one link with no
+  packet lost: 64 to 94 ms (68 to 120) and 66 to 90 (74 to 124) with
+  0.6.7's. What arrived of the floods, one link, packets lost: 0.45 and 0.80
+  MB/s of short lines, 2.9 and 1.5 of wide ones, and plain ssh brought 0.7
+  and 3.5 MB/s of the same two over the same link with nothing else in it
+  (0.4 to 1.4 and 2.9 to 4.9 over the four links that lost packets: what TCP
+  brings through such a link depends on which it loses); none lost: 3.2 and
+  7.6 to 7.9 MB/s, plain ssh 2.9 and 12.0. A flood that outruns its link is
+  skipped ahead in, screen by screen (THP §7): what arrives of it is not
+  what the link carries. The live ssh checks through the same link (`LIVE=1`,
+  one run): a third tab's 60 frames a second alone, one gap of more than two
+  frames in 4 s (36 ms); with a flood in another tab, 2 gaps in 4 s and 7 in
+  the next 8, the worst 194 ms, and a key's echo meanwhile 64 ms at the
+  median, 75 at the ninth of ten, 144 at the worst of 40; with wide lines
+  flooding, 21 gaps and 47, the worst 254 ms, the key 75, 220 and 403. No link over the
+  internet was measured: this one is a real ssh over a real TCP on one
+  computer, and what it loses and how long it is are numbers given to it.
 - **A tab of another machine does not wait for this keeper's disk, nor
   behind another tab's lost packet** (0.6.5). Those measures all ran with
   no disk, as every check does. A keeper with one wrote each tab's file

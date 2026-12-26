@@ -828,8 +828,8 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   carries in a round trip and a moment whatever the window, and a window is
   then only what a round trip lets through: 128 KiB every 200 ms is 640
   KB/s, on a link of any speed. The relay's hello says a second window for
-  such a keeper (`x-hand-window=2097152`, 0.6.7; an older keeper does not
-  read it), which is what the relay will hold of a tab, twice what a keeper
+  such a keeper (`x-hand-window=8388608`; 2 MiB in 0.6.7, and an older keeper
+  does not read it), which is what the relay will hold of a tab, twice what a keeper
   ever has on a link's way. A peer that sends past its window is dropped. A keeper never sends
   past a link's window by so much as a byte, and skips ahead with a
   snapshot only once the link has acked where its stream last started (THP
@@ -846,7 +846,7 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   50 ms: links pass bursts) is what the link carries, and a mark sent with
   nothing before it times the round trip. No more of a flood or a screen is
   on its way than the link carries in the round trip and 12 ms, between 8
-  KiB and 1 MiB; a little (16
+  KiB and 4 MiB (1 MiB until 0.6.8: 5 MB/s at 200 ms there and back); a little (16
   KiB: an echo, a prompt) goes though the link is full, 16 KiB past that at
   most, all told (0.6.7: a program that prints a few KB at a time has little
   to say in every turn). A mark goes after every frame or
@@ -874,7 +874,23 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   at 8 KiB (one pong late by 50 ms under a listing) kept it there, a flood at
   7 MB/s on a LAN that carries 11.5. A span
   with a moment in it when dev had no more to send says the least the link
-  carries, and lowers nothing. Links to windows of the same computer are
+  carries, and lowers nothing. What a link is taken to carry is the most any
+  of its last eight spans said: right for a link that passes bursts, and for
+  half a second wrong for one that has come to carry less -- a TCP stream
+  after a lost packet, an ssh that compresses when the lines printed stop
+  being all alike. What is on its way is then the round trip's worth of a
+  link that is no more, in front of every key. So (0.6.8): an answer more
+  than 36 ms later than the round trip is late, and when every answer has
+  been late for 100 ms and two round trips, with the link kept full all
+  that while, what arrived meanwhile is what it carries and the spans that
+  said more are forgotten. One late answer, or a burst of them, is a packet
+  lost and sent again: the marks sent after it are answered in time. And
+  answers can be late whatever stands in the link (a machine with no
+  processor to spare gives them late): the forgetting is tried, and if the
+  marks sent since, over 300 ms and four round trips, are answered no
+  sooner for less on its way, what was forgotten is remembered again and
+  for 10 s an answer is late only by more than that (and a second trial that fails in that time is the last for 10 s) -- else less on its way is a link that stands
+  empty for longer, which arrives as less again. Links to windows of the same computer are
   not measured. The
   keeper's log says what it found (`link 3 (hand): it carries 959 KB/s,
   round trip 2.4 ms: 27 KB on its way at most`), and with `HAND_LINK_TRACE`
@@ -918,7 +934,12 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   to 276 ms by one link, 37 to 38 by two (`keep/places`, three runs). Plain
   ssh on a LAN with Wi-Fi at one end, a far tab's 60 frames a second beside a
   flood: a gap of 39 to 280 ms in 4 runs of 11 with both in one connection,
-  none in 7 with the flood in its own (`tools/bench/ssh_gaps.py`).
+  none in 7 with the flood in its own (`tools/bench/ssh_gaps.py`). Over a
+  real ssh through netem (`tools/bench/wan.sh`: 30 ms each way, 20 Mbit/s,
+  one packet in 200 lost each way), a key's echo beside a flood, median of
+  12, two rounds of three floods: 64 to 71 ms by two links (worst 70 to 129),
+  101 to 154 by one (worst 197 to 278) -- and 133 to 259 by one (worst 168 to
+  795) with 0.6.7's keeper there, which knew no late answers.
 - **A turn of the loop.** One thread reads every program and serves every
   link. No more than 256 KiB of one program is read in a turn (a program
   that prints as fast as it is read never runs dry, and an empty ring has 8
@@ -926,7 +947,8 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   more is a line in the log with where it went (`a turn of the loop took 47
   ms: reading and serving 47 (a place 47), sending 0, the probe 0, disk 0`;
   for what a link said, also which message: `what a link said 54, 37 of it
-  one message of type 0x0c`).
+  one message of type 0x0c`; timed from its decoding since 0.6.8, where a
+  checkpoint's megabytes are moved).
 - **A flood and the disk.** A tab is written to disk as its screen and the
   bytes since (THP §6.1), and a tail of more than a megabyte is folded into
   the screen first. Of a tab printing right now that was a ring's worth at

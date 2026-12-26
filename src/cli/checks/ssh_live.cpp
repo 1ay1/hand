@@ -428,7 +428,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                                           " --open -- sh -c 'echo FAR_" + sub + "_$(expr 6 \\* 7); exec sh'").code == 0;
                 std::string why;
                 const auto t_r = Clock::now();
-                const bool reached = made && kept::reach(box, {"ssh", "-T", dest, path + "exec hand keep --stdio --address " + faddr},
+                const bool reached = made && kept::reach(box, {"ssh", "-T", dest, in_sh(path + "exec hand keep --stdio --address " + faddr)},
                                                          kept::Want{.address = kaddr}, &why, 20000);
                 if (!reached) std::printf("    (far tabs made %d; reach: %s)\n", made, why.c_str());
                 using W = hand::detail::TabRow::Where;

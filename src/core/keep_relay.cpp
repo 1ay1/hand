@@ -68,7 +68,7 @@ constexpr auto kHelloWait = 120s;                    ///< reached, and no hello 
 // such a one the window is kPacedWindow (keep_wire.hpp, x-hand-window), which
 // an older keeper does not read.
 constexpr std::uint64_t kWindow = 128u << 10;
-constexpr std::uint64_t kPacedWindow = 2u << 20;     ///< (twice what such a keeper ever has on a link's way: never what holds it)
+constexpr std::uint64_t kPacedWindow = 8u << 20;     ///< (twice what such a keeper ever has on a link's way: never what holds it)
 constexpr std::uint64_t kAckEvery = kWindow / 4;     ///< acks only keep dev's window open: rarely
 constexpr std::size_t kQueueCap = kPacedWindow + (1u << 20);   ///< a tab's output not yet in its socket (dev respects the window)
 constexpr std::size_t kMaxSnap = 256u << 20;         ///< a screen in parts: all of them at most

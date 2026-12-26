@@ -17,6 +17,7 @@
 #include <pty.h>
 #endif
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -73,6 +74,12 @@ Pty::Started Pty::adopt(const PtyAdopt& a) {
     const int fd = static_cast<int>(a.handles.front());
     ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+#ifdef SO_NOSIGPIPE
+    {   // (put_now: where send() has no flag for it; a pty is no socket and takes none)
+        const int one = 1;
+        (void)::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    }
+#endif
     for (std::size_t i = 1; i < a.handles.size(); ++i) ::close(static_cast<int>(a.handles[i]));
     return Started{fd, a.pid, a.kept};
 }
@@ -146,13 +153,27 @@ Pty::Started Pty::start(const PtySpec& spec) {
 
 namespace {
 enum class Put { all, some, none, gone };
+#ifdef MSG_NOSIGNAL
+constexpr int kNoSignal = MSG_NOSIGNAL;
+#else
+constexpr int kNoSignal = 0;   // (SO_NOSIGPIPE, set where the descriptor was taken: Pty::adopt)
+#endif
 /// As much of the waiting input as the pty takes now. The lock is held for
 /// the (nonblocking) writes only: two writers' bytes never interleave.
+///
+/// A tab the keeper carries from another machine is a socket here, not a
+/// pty, and the keeper closes its end when the tab's link goes. A pty
+/// written to after its program left says EIO; a socket raises SIGPIPE,
+/// and nothing of a window ignores that -- a key typed in the moment
+/// between the link going and the window reading that it had was the end
+/// of the window and every tab in it. So: send(), which says EPIPE; a pty
+/// is no socket, and is written as ever.
 Put put_now(int pty, mayag::Cell<PtyUnsent>& cell) {
     return cell.with([](PtyUnsent& u, int fd) {
         bool moved = false;
         while (u.at < u.bytes.size()) {
-            const ssize_t n = ::write(fd, u.bytes.data() + u.at, u.bytes.size() - u.at);
+            ssize_t n = ::send(fd, u.bytes.data() + u.at, u.bytes.size() - u.at, kNoSignal);
+            if (n < 0 && errno == ENOTSOCK) n = ::write(fd, u.bytes.data() + u.at, u.bytes.size() - u.at);
             if (n > 0) { u.at += static_cast<std::size_t>(n); moved = true; continue; }
             if (n < 0 && errno == EINTR) continue;
             if (n < 0 && errno == EAGAIN) {

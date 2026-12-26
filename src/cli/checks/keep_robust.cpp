@@ -597,6 +597,14 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         fs::remove_all(dir, ec);
     }
 
+    // ── a program that leaves without reading what it was given ──────────────
+    // (megabytes down a pipe nobody reads any more is SIGPIPE at the writer, and
+    // by default that ends it: this very process, were it so again)
+    {
+        const auto r = proc::run({self_exe(), "--version"}, std::string(4u << 20, 'x'), 15000);
+        ok(r.started && r.code == 0 && !r.timed_out, "proc: a program that leaves without reading what it was given ends alone, not the one that ran it");
+    }
+
     // ── `hand keep --open`: a tab with no window, there for the first that asks ─
     {
         const std::string addr = address("open");

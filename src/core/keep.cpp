@@ -101,10 +101,13 @@ constexpr auto kAhead = 12ms;                    ///< ...a key's echo waits behi
 constexpr auto kSpan = 50ms;                     ///< what a link carries is counted over this long at least (links pass bursts)
 constexpr std::uint64_t kFlightMin = 8u << 10;   ///< (a screen is a few KB: never less than one)
 constexpr std::uint64_t kFlightStart = 64u << 10;   ///< ...before the link has said what it carries
-constexpr std::uint64_t kFlightMax = 1u << 20;
+constexpr std::uint64_t kFlightMax = 4u << 20;      ///< (20 MB/s at 200 ms there and back; a megabyte of it was 5)
 constexpr std::uint64_t kMarkLeast = 256;        ///< less than this on its way is not worth a mark (a key's echo)
 constexpr std::size_t kMaxMarks = 256;
 constexpr auto kTripAge = 10s;                   ///< the round trip is timed again this often, on an empty link: a busy one is let run empty for it
+constexpr int kLateBy = 3;                       ///< an answer this many kAhead later than the round trip is late: more stands in the link than was meant to
+constexpr auto kLateFor = 100ms;                 ///< ...and every answer late for this long (two round trips at least) says what the link carries now
+constexpr auto kLateOff = 10s;                   ///< ...unless less on its way brought them no sooner: they are that late by themselves, for this long
 constexpr auto kMarkLost = 10s;                  ///< a mark not answered by then counts as answered: a link is never left standing for a pong
 constexpr auto kReapPoll = 20ms;
 #if !MAYAG_OS_WINDOWS
@@ -321,6 +324,44 @@ struct Link {
     bool known = false;               ///< a span it was full for has said what it carries (till then: at least kFlightStart)
     bool emptying = false;            ///< its round trip wants timing again: nothing more of a flood until what is on its way has arrived
     Clock::time_point emptying_since{};
+    /// Since when every answer has come late (kLateBy), and what had arrived
+    /// by then. What a link is taken to carry is the most any of its last
+    /// spans said, and that is right for a link that passes bursts and wrong
+    /// for one that has come to carry less: a TCP stream after a lost packet
+    /// (its sender halves what it sends), an ssh that compresses, when what is
+    /// printed turns from lines all alike to lines that differ. Then what is on
+    /// its way is the round trip's worth of a link that is no more, every key's
+    /// echo is behind all of it, and the spans go on saying so for as long as
+    /// one of the old ones is remembered -- over a real ssh, 30 ms each way,
+    /// one packet in 200 lost: a key's echo beside a flood after 133 to 259 ms
+    /// at the median, where the round trip is 60. Answers that
+    /// are all late say it at once: more stands in the link than was meant to.
+    /// What arrived while they were is what the link carries now -- if it was
+    /// kept full all that while: a link we had no more for says the least it
+    /// carries, as ever.
+    ///
+    /// Or the answers are late whatever stands in the link: the machine that
+    /// gives them has no processor to spare, or this one. Then less on its way
+    /// is a link that stands empty for longer, which arrives as less again,
+    /// and so on down (hand built with a thread sanitizer: a link of 1 MB/s
+    /// brought 0.50). So the forgetting is tried: if the answers of the next
+    /// while are late by as much with less on its way, it was not what stood in
+    /// the link, what was forgotten is remembered again, and for kLateOff an
+    /// answer is late only by more than that. And if a trial fails again in
+    /// that time (answers late by anything, a moment apart), none is made for
+    /// as long: each is a third of a second with less on its way for nothing.
+    std::optional<Clock::time_point> late_since;
+    std::uint64_t late_got = 0, late_put = 0;
+    double late_least = 0.0;          ///< the least any answer was late by, since late_since: seconds (of marks sent since `tried`, if any)
+    struct Tried {
+        std::array<double, 8> rates{};   ///< what the spans said before
+        double late = 0.0;               ///< ...and the least the answers were late by then
+        Clock::time_point at{};          ///< when: marks sent before it were answered behind what was on its way then
+    };
+    std::optional<Tried> tried;       ///< forgotten a while ago, and the answers have been late ever since
+    double late_anyway = 0.0;         ///< how late answers come whatever is on its way (a trial said): seconds...
+    Clock::time_point late_anyway_until{};   ///< ...taken so until then
+    Clock::time_point late_off{};     ///< nothing is tried before this
     std::uint64_t noted = 0;          ///< `most` as the log last said it
     Clock::time_point noted_at{};
     Clock::time_point traced_at{};    ///< (HAND_LINK_TRACE)
@@ -417,8 +458,8 @@ struct Link {
         if (paced && put - marked >= quantum()) mark(false);
     }
     /// Its answer to a mark: that much has arrived, and when.
-    void answered(std::uint64_t id) {
-        const auto it = std::ranges::find(marks, id, &Mark::id);
+    void answered(std::uint64_t mark_no) {
+        const auto it = std::ranges::find(marks, mark_no, &Mark::id);
         if (it == marks.end()) return;
         const Mark m = *it;
         marks.erase(marks.begin(), it + 1);
@@ -429,16 +470,67 @@ struct Link {
             trips[trip_n++ % trips.size()] = std::chrono::duration<double>(now - m.at).count();
             trip_at = now;
         }
+        // Late, and so has every answer been for a while (late_since): it carries
+        // what arrived meanwhile, and no more -- the spans that said more are
+        // forgotten. (One late answer, or a burst of them, is a packet lost and
+        // sent again: the marks sent after it are answered in time.)
+        const double late_by = std::chrono::duration<double>(now - m.at).count() - trip();
+        if (!m.alone && trip() > 0.0 && now >= late_off && late_by > kLateBy * std::chrono::duration<double>(kAhead).count() + (now < late_anyway_until ? late_anyway : 0.0)) {
+            const auto trips_long = [&](int n) { return n * std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(trip())); };
+            const auto again = [&] {
+                late_since = now;
+                late_got = got;
+                late_put = put;
+                if (!tried) late_least = 1e9;
+            };
+            if (!tried || m.at >= tried->at) late_least = std::min(late_least, late_by);
+            if (!late_since) {
+                again();
+            } else if (slack_at > late_put) {   // (we had no more for it: nothing was tried, and nothing is said)
+                tried.reset();
+                again();
+            } else if (const auto span = now - *late_since; span >= kLateFor && span >= trips_long(2)) {
+                const double now_carries = static_cast<double>(got - late_got) / std::chrono::duration<double>(span).count();
+                // (tried: judged by marks sent since, late for three times as long -- two
+                // packets lost one behind the other are answers late for a while too)
+                const bool judged_yet = tried && late_least < 1e9 && now - tried->at >= 3 * kLateFor && now - tried->at >= trips_long(4);
+                if (tried && !judged_yet) {
+                    again();
+                } else if (tried && late_least >= 0.7 * tried->late) {
+                    rates = tried->rates;
+                    judged = rate();
+                    if (now < late_anyway_until) late_off = now + kLateOff;
+                    late_anyway = late_least;
+                    late_anyway_until = now + kLateOff;
+                    tried.reset();
+                    late_since.reset();
+                } else {
+                    tried.reset();
+                    if (now_carries > 0.0 && now_carries < rate()) {
+                        tried = Tried{.rates = rates, .late = late_least, .at = now};
+                        for (double& r : rates) r = std::min(r, now_carries);
+                        judged = now_carries;
+                        rising = false;
+                        flat = 0;
+                        late_least = 1e9;
+                    }
+                    again();
+                }
+            }
+        } else if (!m.alone) {
+            late_since.reset();
+            tried.reset();
+        }
         // What it carries: what arrived over a span of it, a round trip or
         // kSpan at least. One mark to the next says nothing: a link passes a
         // burst at once and then nothing for as long (a token bucket, a radio's
         // aggregate, 20 ms of the link in our own slow-link) -- twenty times what
         // it carries, or none of it.
         const auto span = std::max<Clock::duration>(kSpan, std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(trip())));
-        std::size_t from = seen.size();
-        for (std::size_t i = 0; i < seen.size() && now - seen[i].at >= span; ++i) from = i;   // (the last that is a span old)
-        if (from != seen.size()) {
-            seen.erase(seen.begin(), seen.begin() + static_cast<std::ptrdiff_t>(from));
+        std::size_t first = seen.size();
+        for (std::size_t i = 0; i < seen.size() && now - seen[i].at >= span; ++i) first = i;   // (the last that is a span old)
+        if (first != seen.size()) {
+            seen.erase(seen.begin(), seen.begin() + static_cast<std::ptrdiff_t>(first));
             if (const Seen& s = seen.front(); got > s.got) {
                 const double r = static_cast<double>(got - s.got) / std::chrono::duration<double>(now - s.at).count();
                 const auto before = [&] {   // the most the spans before this one said
@@ -490,6 +582,8 @@ struct Link {
         marks.erase(marks.begin());
         if (got == put) empty_at = Clock::now();
         seen.clear();
+        late_since.reset();
+        tried.reset();
     }
     [[nodiscard]] double rate() const noexcept { return *std::ranges::max_element(rates); }
     [[nodiscard]] double trip() const noexcept {
@@ -2396,7 +2490,11 @@ struct Keeper::Impl final : Relay::Host {
         }
         l.in.feed(scratch);
         if (r > 0) l.heard = Clock::now();
-        while (auto m = l.in.next()) {
+        for (;;) {
+            // (timed from its decoding: a checkpoint's megabytes are moved there)
+            const auto began = Clock::now();
+            auto m = l.in.next();
+            if (!m) break;
             // §4.1: hello first, nothing before it
             if (!l.greeted && !std::holds_alternative<Hello>(*m)) {
                 l.close("it spoke before saying hello");
@@ -2416,7 +2514,6 @@ struct Keeper::Impl final : Relay::Host {
                                   std::holds_alternative<ext::Reach>(*m);
                 if (!said || std::string_view{l.why == nullptr ? "" : l.why} != "its socket broke") return;
             }
-            const auto began = Clock::now();
             const unsigned type = std::visit([&](auto& msg) {
                 on(l, msg);
                 return static_cast<unsigned>(std::decay_t<decltype(msg)>::type);

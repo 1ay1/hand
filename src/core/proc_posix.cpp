@@ -35,9 +35,22 @@ Result run(const std::vector<std::string>& argv, std::string_view in, int timeou
     Result r;
     if (argv.empty()) return r;
     int pin[2], pout[2], perr[2];
-    if (::pipe(pin) || ::pipe(pout) || ::pipe(perr)) return r;
+    // What it is given to read goes down a socket, as a Channel's does: a child
+    // that leaves before it has read it all (ssh that could not connect, under
+    // the megabytes of hand going to a host; a shell that reads none of it) is EPIPE
+    // here. Down a pipe it was SIGPIPE, and nothing of a window ignores that: the
+    // window was gone, with the reason on nobody's screen.
+    if (in.empty() ? ::pipe(pin) != 0 : ::socketpair(AF_UNIX, SOCK_STREAM, 0, pin) != 0) return r;
+    if (::pipe(pout) != 0) { ::close(pin[0]); ::close(pin[1]); return r; }
+    if (::pipe(perr) != 0) { for (int fd : {pin[0], pin[1], pout[0], pout[1]}) ::close(fd); return r; }
+#ifdef SO_NOSIGPIPE
+    if (!in.empty()) {
+        const int one = 1;
+        (void)::setsockopt(pin[1], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    }
+#endif
     const pid_t pid = ::fork();
-    if (pid < 0) return r;
+    if (pid < 0) { for (int fd : {pin[0], pin[1], pout[0], pout[1], perr[0], perr[1]}) ::close(fd); return r; }
     if (pid == 0) {
         reset_signals();
         ::dup2(pin[0], 0); ::dup2(pout[1], 1); ::dup2(perr[1], 2);
@@ -65,9 +78,13 @@ Result run(const std::vector<std::string>& argv, std::string_view in, int timeou
         if (!e) p[1].fd = -1;
         if (::poll(p, 3, left) < 0 && errno != EINTR) break;
         if (in_open && (p[2].revents & (POLLOUT | POLLERR | POLLHUP))) {
-            const ssize_t w = ::write(pin[1], in.data() + put, in.size() - put);
+#ifdef MSG_NOSIGNAL
+            const ssize_t w = ::send(pin[1], in.data() + put, in.size() - put, MSG_NOSIGNAL);
+#else
+            const ssize_t w = ::send(pin[1], in.data() + put, in.size() - put, 0);
+#endif
             if (w > 0) put += static_cast<std::size_t>(w);
-            if (w < 0 || put == in.size()) { ::close(pin[1]); in_open = false; }
+            if ((w < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) || put == in.size()) { ::close(pin[1]); in_open = false; }
         }
         for (int k = 0; k < 2; ++k) {
             if (!(p[k].revents & (POLLIN | POLLHUP | POLLERR))) continue;

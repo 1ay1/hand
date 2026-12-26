@@ -1004,7 +1004,9 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             return false;
         };
         const bool mixed = std::getenv("HAND_CHECK_FAR") != nullptr || std::getenv("HAND_CHECK_HERE") != nullptr;
-        const bool both = keeper("HAND_CHECK_FAR", raddr, false) && keeper("HAND_CHECK_HERE", laddr, true);
+        // (HAND_CHECK_VIA, below: the keeper here as a user's is, with its second link, unless HAND_CHECK_ONE_LINK)
+        const bool one_link = std::getenv("HAND_CHECK_VIA") == nullptr || *std::getenv("HAND_CHECK_VIA") == '\0' || std::getenv("HAND_CHECK_ONE_LINK") != nullptr;
+        const bool both = keeper("HAND_CHECK_FAR", raddr, false) && keeper("HAND_CHECK_HERE", laddr, one_link);
         Win w = hello(laddr);
         const Step none = [&] {
             (void)w.conn.flush();
@@ -1012,8 +1014,48 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             if (w.conn.read_wait(b, 5) > 0) w.in.feed(b);
         };
         struct Link { const char* name; const char* says; long rate, held; int width; std::uint16_t cols, rows; double med, worst, still; int delay = 0; double least = 0.0; int every = 0; };
+        // Every tab the far keeper has, ended there. A tab's end goes by its own link
+        // and a place's leaving by the window's: an end that comes after its place has
+        // gone ends nothing, and the tab runs on there -- by the last of these checks
+        // five floods did, each with a processor to itself and the far keeper reading
+        // all of them, beside whatever was being timed.
+        const auto end_there = [&] {
+            Win far = hello(raddr, {});
+            const Step turn = [&] {
+                none();
+                (void)far.conn.flush();
+                std::string b;
+                if (far.conn.read_wait(b, 5) > 0) far.in.feed(b);
+            };
+            (void)until(turn, {&w, &far}, [&] { return far.last<thp::Tabs>() != nullptr; }, 2000);
+            if (const auto* ts = far.last<thp::Tabs>())
+                for (const thp::TabInfo& i : ts->list)
+                    if (i.state != thp::TabInfo::State::ended) far.send(thp::End{.tab = thp::TabId{i.id}});
+            (void)until(turn, {&w, &far}, [&] {
+                const auto st = keep::status(raddr);
+                return st && std::ranges::none_of(st->tabs, [](const auto& t) { return t.state != 2; });
+            }, 5000);
+            far.send(thp::Bye{});
+            (void)far.conn.flush();
+        };
+        // HAND_CHECK_VIA="ssh -T host": that command is the link, with `<this hand> keep
+        // --stdio --address <the far keeper's>` after it -- a real ssh, over whatever is
+        // between (tools/bench/wan.sh: a link that loses packets). Figures, and the one
+        // claim that keys echo; the rest of this suite is not run then.
+        const char* via = std::getenv("HAND_CHECK_VIA");
+        if (via != nullptr && *via == '\0') via = nullptr;
         const auto beside = [&](const Link& k, const char* claim, const char* claim_flood) {
-        w.send(ext::Reach{.name = k.name, .argv = {self_exe(), "--slow-link", std::to_string(k.rate), std::to_string(k.held), raddr, std::to_string(k.delay)}});
+        std::vector<std::string> link{self_exe(), "--slow-link", std::to_string(k.rate), std::to_string(k.held), raddr, std::to_string(k.delay)};
+        if (via != nullptr) {
+            link.clear();
+            for (std::string_view rest{via}; !rest.empty();) {
+                const std::size_t sp = std::min(rest.find(' '), rest.size());
+                if (sp > 0) link.emplace_back(rest.substr(0, sp));
+                rest.remove_prefix(std::min(sp + 1, rest.size()));
+            }
+            link.insert(link.end(), {self_exe(), "keep", "--stdio", "--address", raddr});
+        }
+        w.send(ext::Reach{.name = k.name, .argv = std::move(link)});
         const bool up = until(none, {&w}, [&] {
             const auto p = w.place(k.name);
             return p && p->state == S::up;
@@ -1054,6 +1096,21 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                 }
             };
             run_for(2500);   // the flood under way, the link full
+            // What the tabs there have printed, all told: the far keeper's own listing.
+            // (A program that prints so much every ms prints less on a machine with no
+            // processor to spare, and the link can bring no more than was printed.)
+            const auto printed_there = [&]() -> std::uint64_t {
+                if (k.every == 0) return 0;
+                Win ask = hello(raddr, {});
+                (void)until(none, {&w, &ask}, [&] { return ask.last<thp::Tabs>() != nullptr; }, 2000);
+                std::uint64_t at = 0;
+                if (const auto* ts = ask.last<thp::Tabs>())
+                    for (const thp::TabInfo& i : ts->list) at += i.at;
+                ask.send(thp::Bye{});
+                (void)ask.conn.flush();
+                return at;
+            };
+            const std::uint64_t p0 = printed_there();
             const std::size_t f0 = flooded;
             still = 0.0;
             flood_seen = Clock::now();
@@ -1079,12 +1136,17 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             }
             run_for(1500);
             const double secs = std::chrono::duration<double>(Clock::now() - t0).count();
+            const std::uint64_t printed = printed_there() - p0;
             std::ranges::sort(lat);
             const double med = lat.empty() ? 1e9 : lat[lat.size() / 2], worst = lat.empty() ? 1e9 : lat.back();
             std::printf("    (%s, the flood arriving at %.2f MB/s and never still for longer than %.0f ms: a key's echo in another tab median %.0f ms, worst %.0f ms, %zu of 12)\n",
                         k.says, static_cast<double>(flooded - f0) / 1e6 / std::max(secs, 1e-3), still, med, worst, lat.size());
+            if (printed != 0) std::printf("    (the program there printed %.2f MB/s meanwhile)\n", static_cast<double>(printed) / 1e6 / std::max(secs, 1e-3));
             ok(lat.size() == 12 && med < k.med && worst < k.worst, claim);
-            ok(flooded > f0 && still < k.still && static_cast<double>(flooded - f0) / std::max(secs, 1e-3) >= k.least * static_cast<double>(k.rate), claim_flood);
+            ok(flooded > f0 && still < k.still &&
+               (static_cast<double>(flooded - f0) / std::max(secs, 1e-3) >= k.least * static_cast<double>(k.rate) ||
+                (printed != 0 && static_cast<double>(flooded - f0) >= 0.8 * static_cast<double>(printed))),
+               claim_flood);
             fp.end();
             cp.end();
         } else {
@@ -1093,7 +1155,23 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         }
         w.send(ext::Leave{.name = k.name});
         (void)until(none, {&w}, [&] { return !w.place(k.name).has_value(); }, 3000);
+        end_there();
         };
+        if (via != nullptr) {
+            const int rounds = std::getenv("HAND_CHECK_ROUNDS") != nullptr ? std::clamp(std::atoi(std::getenv("HAND_CHECK_ROUNDS")), 1, 100) : 1;
+            for (int round = 0; round < rounds; ++round) {
+                beside(Link{.name = "via", .says = "by HAND_CHECK_VIA, beside a flood of short lines", .rate = 0, .held = 0, .width = 0, .cols = 80, .rows = 24,
+                            .med = 8000.0, .worst = 8000.0, .still = 1e9},
+                       "keep/places: by the given link, a key in one tab there has its echo beside another tab's flood", "keep/places: ...which arrives");
+                beside(Link{.name = "via", .says = "by HAND_CHECK_VIA, beside lines 180 wide in colour", .rate = 0, .held = 0, .width = 180, .cols = 200, .rows = 50,
+                            .med = 8000.0, .worst = 8000.0, .still = 1e9},
+                       "keep/places: ...and beside a flood of wide lines", "keep/places: ...which arrives");
+                beside(Link{.name = "via", .says = "by HAND_CHECK_VIA, beside 4 KB printed every ms", .rate = 0, .held = 0, .width = 0, .cols = 80, .rows = 24,
+                            .med = 8000.0, .worst = 8000.0, .still = 1e9, .every = 1},
+                       "keep/places: ...and beside a program that prints steadily", "keep/places: ...which arrives");
+            }
+            return;
+        }
         // 1 MB/s, and a megabyte of it taken ahead (a send buffer, ssh's window): what
         // the far keeper has on its way is what the link carries in a moment (kAhead),
         // whatever it carries -- a window of 128 KiB was a quarter of a second of this
@@ -1129,6 +1207,15 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                     .med = 220.0, .worst = 500.0, .still = 1500.0, .delay = 40, .least = 0.2},
                "keep/places: ...nor on a far one: a key's echo takes the round trip and little more",
                "keep/places: ...and the flood comes through that link too (what is on its way is the trip's worth, not a moment's)");
+        // ...and far and fast: 8 MB/s, a quarter of a second each way, under a program
+        // that prints 4 KB every ms. What that takes on its way is megabytes: with one
+        // megabyte there at most (0.6.7) this link gave such a program 2 MB/s. No claim
+        // of how much arrives: the keeper there takes seconds to find what a link this
+        // long carries, and how many depends on the machine.
+        beside(Link{.name = "long", .says = "a link of 8 MB/s, 250 ms each way, beside 4 KB printed every ms", .rate = 8000000, .held = 1000000, .width = 0, .cols = 80, .rows = 24,
+                    .med = 900.0, .worst = 2000.0, .still = 2500.0, .delay = 250, .every = 1},
+               "keep/places: ...nor on a far and fast one, beside a program that prints steadily",
+               "keep/places: ...which keeps arriving");
         // a LAN, and lines as wide as a wide window, in colour: the flood outruns the
         // link, so dev skips ahead with screens (§7) -- and a screen with its history is
         // megabytes here, each one in front of every other tab's next byte
@@ -1136,6 +1223,36 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                     .med = 150.0, .worst = 300.0, .still = 500.0},
                "keep/places: ...nor behind a flood of wide lines, whose screen with its history is megabytes",
                "keep/places: ...which keeps arriving too (the tab is not left standing while the program prints)");
+        // ...and a key typed into a tab there the moment its link has gone. Such a tab is
+        // a socket in the window, and the keeper has closed its end: written as a pty
+        // is, that was SIGPIPE, and the end of the window -- of this process, here.
+        {
+            w.send(ext::Reach{.name = "gone", .argv = {self_exe(), "--slow-link", "1000000", "1000000", raddr}});
+            const bool up = until(none, {&w}, [&] {
+                const auto p = w.place("gone");
+                return p && p->state == S::up;
+            }, 10000);
+            std::string why;
+            auto c = both && up ? kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = laddr, .place = "gone"}, &why)
+                                : std::nullopt;
+            bool closed = false;
+            if (c) {
+                Pty cp{c->pty};
+                (void)cp.prelude();
+                w.send(ext::Leave{.name = "gone"});
+                (void)until(none, {&w}, [&] {
+                    std::string got;
+                    closed = !pty_read(cp.fd(), got, 5);
+                    cp.write("typed as it went\r");
+                    return closed;
+                }, 5000);
+                cp.write("typed after it had gone\r");
+            }
+            ok(closed, "keep/places: a key typed into a tab there as its link goes is a key lost, not the end of the window");
+            if (!closed) std::printf("    (both %d, up %d, opened %d: %s)\n", both ? 1 : 0, up ? 1 : 0, c ? 1 : 0, why.c_str());
+            (void)until(none, {&w}, [&] { return !w.place("gone").has_value(); }, 3000);
+            end_there();
+        }
         // ...and when the flood ends: skipped ahead with screens alone while it ran, the
         // tab has its history again -- every line the far keeper kept, none missing
         {
@@ -1218,6 +1335,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             }
             w.send(ext::Leave{.name = "lan2"});
             (void)until(none, {&w}, [&] { return !w.place("lan2").has_value(); }, 3000);
+            end_there();
         }
         // ...and a link that never carried more than a screenful now and then: a
         // prompt, a build's last lines, a screen redrawn. That says little of what it
@@ -1277,6 +1395,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             }
             w.send(ext::Leave{.name = "idle"});
             (void)until(none, {&w}, [&] { return !w.place("idle").has_value(); }, 3000);
+            end_there();
         }
         // ...and a second link. One link is one stream: a packet lost in it holds
         // every tab's bytes behind it until it is sent again, whatever the keepers
@@ -1470,6 +1589,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             if (here) {
                 w2.send(ext::Leave{.name = "two"});
                 (void)until(none2, {&w2}, [&] { return !w2.place("two").has_value(); }, 3000);
+                end_there();
             }
             // ...which is what it is for. A link that loses a packet stands still until
             // it is sent again, with every tab's bytes behind it: here one that carries
@@ -1546,6 +1666,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                     }
                     win.send(ext::Leave{.name = name});
                     (void)until(turn, {&win}, [&] { return !win.place(name).has_value(); }, 3000);
+                    end_there();
                     return e;
                 };
                 const Echo one = lossy(laddr, w, none, "lossy1", false), two = lossy(taddr, w2, none2, "lossy2", true);
