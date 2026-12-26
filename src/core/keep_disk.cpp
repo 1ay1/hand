@@ -53,8 +53,8 @@ std::uint64_t fnv(std::string_view s) {
     return h;
 }
 
-/// A whole file, or nothing: a new file renamed over the old one.
-bool put(const std::string& folder, const std::string& name, const std::string& bytes) {
+/// The bytes in a new file beside `name`: written, not synced, not in its place.
+Staged put_new(const std::string& folder, const std::string& name, const std::string& bytes) {
     std::error_code ec;
     fs::create_directories(folder, ec);
     const fs::path dst = fs::path{folder} / name;
@@ -62,15 +62,15 @@ bool put(const std::string& folder, const std::string& name, const std::string& 
 #if MAYAG_OS_WINDOWS
     {
         std::ofstream o{tmp, std::ios::binary | std::ios::trunc};
-        if (!o) return false;
+        if (!o) return {};
         o.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         o.flush();
-        if (!o) return false;
+        if (!o) return {};
     }
 #else
     (void)::chmod(folder.c_str(), 0700);
     const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (fd < 0) return false;
+    if (fd < 0) return {};
     std::size_t at = 0;
     while (at < bytes.size()) {
         const ssize_t n = ::write(fd, bytes.data() + at, bytes.size() - at);
@@ -81,22 +81,20 @@ bool put(const std::string& folder, const std::string& name, const std::string& 
         if (n < 0 && errno == EINTR) continue;
         ::close(fd);
         (void)::unlink(tmp.c_str());
-        return false;
+        return {};
     }
-    // on disk before it replaces the old one: a power cut keeps one whole
-    // state, and a write that failed late (no space, a bad disk) the old one
-    const bool synced = ::fsync(fd) == 0 || errno == EINVAL || errno == ENOTSUP;   // (a filesystem without it)
-    if (::close(fd) != 0 || !synced) {
+    if (::close(fd) != 0) {
         (void)::unlink(tmp.c_str());
-        return false;
+        return {};
     }
 #endif
-    fs::rename(tmp, dst, ec);
-    if (ec) {
-        fs::remove(tmp, ec);
-        return false;
-    }
-    return true;
+    return Staged{.tmp = tmp.string(), .dst = dst.string()};
+}
+
+/// A whole file, or nothing: a new file renamed over the old one.
+bool put(const std::string& folder, const std::string& name, const std::string& bytes) {
+    const Staged s = put_new(folder, name, bytes);
+    return s && commit(s.tmp, s.dst);
 }
 
 std::optional<std::string> get(const std::string& folder, const std::string& name) {
@@ -195,6 +193,39 @@ std::string encode(const Tab& t) {
 
 bool write(const std::string& folder, const Index& i) { return !folder.empty() && put(folder, "index", encode(i)); }
 bool write(const std::string& folder, const Tab& t) { return !folder.empty() && put(folder, tab_name(t.id), encode(t)); }
+Staged stage(const std::string& folder, const Index& i) { return folder.empty() ? Staged{} : put_new(folder, "index", encode(i)); }
+Staged stage(const std::string& folder, const Tab& t) { return folder.empty() ? Staged{} : put_new(folder, tab_name(t.id), encode(t)); }
+
+bool commit(const std::string& tmp, const std::string& dst) {
+    std::error_code ec;
+#if !MAYAG_OS_WINDOWS
+    // on disk before it replaces the old one: a power cut keeps one whole
+    // state, and a write that failed late (no space, a bad disk) the old one
+    int fd = -1;
+    do {
+        fd = ::open(tmp.c_str(), O_RDONLY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    bool synced = fd >= 0;
+    if (synced) {
+        int r = 0;
+        do {
+            r = ::fsync(fd);
+        } while (r != 0 && errno == EINTR);
+        synced = r == 0 || errno == EINVAL || errno == ENOTSUP;   // (a filesystem without it)
+        if (::close(fd) != 0) synced = false;
+    }
+    if (!synced) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+#endif
+    fs::rename(tmp, dst, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
 
 void erase(const std::string& folder, std::uint64_t id) {
     if (folder.empty()) return;

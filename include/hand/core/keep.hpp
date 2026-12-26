@@ -75,6 +75,14 @@ struct Options {
     /// life, in its memory: never on disk, never across an upgrade.
     /// HAND_KEEP_REMEMBER=0: every one is asked for every time.
     bool remember = true;
+    /// A place gets a second link while one of its tabs floods beside
+    /// another (keep_relay.hpp). HAND_KEEP_SECOND=0: one link a place, always.
+    bool second = true;
+    /// This process is the keeper and nothing else (`hand keep`): it writes
+    /// its tabs to disk in a child of its own (POSIX: a fork), so the thread
+    /// that serves every link does not wait for a disk. A keeper inside
+    /// another program (the self-test's) writes them itself.
+    bool alone = false;
 };
 
 class Keeper {

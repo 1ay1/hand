@@ -490,7 +490,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
     {
         const std::string raddr = address("dev2"), laddr = address("here2");
         Keeper dev{Options{.address = raddr, .place = "dev2", .linger_ms = -1}};
-        Keeper here{Options{.address = laddr, .linger_ms = -1}};
+        Keeper here{Options{.address = laddr, .linger_ms = -1, .log = laddr + ".log"}};
         const Step step = [&] {
             (void)dev.step(1);
             (void)here.step(1);
@@ -537,6 +537,35 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             }, 10000);
             ok(back && w.prompts.empty(), "keep/places: the link drops: it is back by itself, the password given again from the keeper's memory (no window asked)");
             if (!back || !w.prompts.empty()) std::printf("    (down %d, back %d, prompts %zu)\n", down, back, w.prompts.size());
+            // a tab there floods beside another: the place's second link is ssh once
+            // more, which asks for the password once more -- given from the keeper's
+            // memory too, and no window hears of it
+            w.prompts.clear();
+            w.send(thp::Open{.req = 31, .cols = 80, .rows = 24, .argv = cat(), .place = "dev2"});
+            w.send(thp::Open{.req = 32, .cols = 80, .rows = 24, .argv = {self_exe(), "--yes"}, .place = "dev2"});
+            const bool two = back && until(step, {&w}, [&] { return has_opened(w, 31) && has_opened(w, 32); }, 8000);
+            const thp::TabId tq = two ? opened(w, 31) : thp::TabId::none, tf = two ? opened(w, 32) : thp::TabId::none;
+            const auto said = [&](std::string_view what) {
+                std::ifstream log{laddr + ".log"};
+                for (std::string line; std::getline(log, line);)
+                    if (line.find(what) != std::string::npos) return true;
+                return false;
+            };
+            if (two) {
+                w.send(thp::Attach{.tab = tq, .cols = 80, .rows = 24, .formats = {"vt"}});
+                w.send(thp::Attach{.tab = tf, .cols = 80, .rows = 24, .formats = {"vt"}});
+            }
+            int turn = 0;
+            const bool second = two && until(step, {&w}, [&] { return ++turn % 64 == 0 && (said("it goes by the second link") || said("no second link")); }, 20000) &&
+                                said("it goes by the second link");
+            ok(second && w.prompts.empty(),
+               "keep/places: a tab there floods beside another: the place's second link is let in with the password from the keeper's memory (no window asked)");
+            if (!second || !w.prompts.empty()) std::printf("    (two tabs %d, prompts %zu, refused %d)\n", two ? 1 : 0, w.prompts.size(), said("no second link") ? 1 : 0);
+            if (two) {
+                w.send(thp::End{.tab = tf});
+                w.send(thp::End{.tab = tq});
+                (void)until(step, {&w}, [&] { return w.ended.contains(static_cast<std::uint64_t>(tf)) && w.ended.contains(static_cast<std::uint64_t>(tq)); }, 5000);
+            }
         }
         w.send(ext::Leave{.name = "dev2"});
         (void)until(step, {&w}, [&] { return !w.place("dev2"); }, 3000);
@@ -922,11 +951,16 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const std::string raddr = address("slowdev"), laddr = address("slowhere");
         // HAND_CHECK_FAR / HAND_CHECK_HERE: another hand's binary as the keeper there / here
         // (an older release at one end of the link, this one at the other)
-        const auto keeper = [](const char* env, const std::string& addr) {
+        // (`one`: with one link to a place whatever its tabs print -- what these
+        // checks are of; the second link has its own, below)
+        const auto keeper = [](const char* env, const std::string& addr, bool one) {
             const char* exe = std::getenv(env);
-            if (exe == nullptr || *exe == '\0') return keep::ensure(addr);
-            std::printf("    (%s: %s)\n", env, exe);
-            spawn_detached({exe, "keep", "--address", addr});
+            const bool other = exe != nullptr && *exe != '\0';
+            if (!other && !one) return keep::ensure(addr);
+            if (other) std::printf("    (%s: %s)\n", env, exe);
+            std::vector<std::string> argv{other ? std::string{exe} : self_exe(), "keep", "--address", addr};
+            if (!other) argv.emplace_back("--one-link");
+            spawn_detached(argv);
             for (int i = 0; i < 100; ++i) {
                 mayag::pause_for(std::chrono::milliseconds(20));
                 if (ipc::Conn::connect(addr).ok()) return true;
@@ -934,7 +968,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             return false;
         };
         const bool mixed = std::getenv("HAND_CHECK_FAR") != nullptr || std::getenv("HAND_CHECK_HERE") != nullptr;
-        const bool both = keeper("HAND_CHECK_FAR", raddr) && keeper("HAND_CHECK_HERE", laddr);
+        const bool both = keeper("HAND_CHECK_FAR", raddr, false) && keeper("HAND_CHECK_HERE", laddr, true);
         Win w = hello(laddr);
         const Step none = [&] {
             (void)w.conn.flush();
@@ -1187,6 +1221,277 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             }
             w.send(ext::Leave{.name = "idle"});
             (void)until(none, {&w}, [&] { return !w.place("idle").has_value(); }, 3000);
+        }
+        // ...and a second link. One link is one stream: a packet lost in it holds
+        // every tab's bytes behind it until it is sent again, whatever the keepers
+        // do about what is on its way. So a tab that floods beside another goes by
+        // a link of its own (the place's command, run once more) and comes back when
+        // it is quiet -- every byte of it once and in order across each change, and
+        // every key typed into it meanwhile. The far keeper knows nothing of it: it
+        // gives a tab to the link that asked last.
+        {
+            const std::string taddr = address("twohere");
+            const bool raw = std::filesystem::exists("/bin/sh") && !plat::find_program("stty").empty();
+            const bool here = raw && both && keep::ensure(taddr);
+            Win w2 = here ? hello(taddr) : Win{};
+            const Step none2 = [&] {
+                (void)w2.conn.flush();
+                std::string b;
+                if (w2.conn.read_wait(b, 5) > 0) w2.in.feed(b);
+            };
+            constexpr long kRate = 8000000;
+            // (100 ms each way: keys typed as the second link dies are on their way in it, and
+            // die with it; and when the tab changes links, a quarter of a megabyte of it is
+            // still to come by the old one -- more than the new one's first acks cover)
+            if (here) w2.send(ext::Reach{.name = "two", .argv = {self_exe(), "--slow-link", std::to_string(kRate), "1000000", raddr, "100"}});
+            const bool up = here && until(none2, {&w2}, [&] {
+                const auto p = w2.place("two");
+                return p && p->state == S::up;
+            }, 10000);
+            std::string why;
+            std::optional<kept::Taken> f, q;
+            if (up) {
+                // (a program that says back exactly what it is told: no echo of the tty's, no lines)
+                f = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "/bin/sh", .args = {"-c", "stty raw -echo; printf ready; exec \"$0\" --cat", self_exe()}},
+                               kept::Want{.address = taddr, .place = "two"}, &why);
+                q = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = taddr, .place = "two"}, &why);
+            }
+            if (!raw) {
+                ok(true, "keep/places: a tab that floods beside another goes by a second link (not checked: no sh or stty here)");
+            } else if (f && q) {
+                Pty fp{f->pty}, qp{q->pty};
+                std::string out = fp.prelude(), sent, quiet = qp.prelude();
+                // (while `timing`: the longest wait for more of the flood, with more of it due)
+                bool timing = false;
+                auto last_came = Clock::now();
+                double worst_wait = 0.0;
+                const auto read = [&](int ms) {
+                    (void)fp.flush();
+                    (void)qp.flush();
+                    std::size_t all = 0;
+                    for (std::size_t took = 0; took < (512u << 10);) {
+                        std::string got;
+                        if (!pty_read(fp.fd(), got, 0) || got.empty()) break;
+                        fp.tee(got);
+                        took += got.size();
+                        all += got.size();
+                        out += got;
+                    }
+                    if (all != 0) {
+                        const auto now = Clock::now();
+                        if (timing) worst_wait = std::max(worst_wait, std::chrono::duration<double, std::milli>(now - last_came).count());
+                        last_came = now;
+                    }
+                    std::string got;
+                    (void)pty_read(qp.fd(), got, ms);
+                    qp.tee(got);
+                    quiet += got;
+                };
+                const auto t_ready = Clock::now();
+                while (out.find("ready") == std::string::npos && Clock::now() - t_ready < std::chrono::seconds(10)) read(5);
+                const bool ready = out.find("ready") != std::string::npos;
+                std::uint64_t n = 0;
+                const auto say = [&](std::size_t bytes) {   // the next of what is typed: numbered, so a byte lost or twice shows where
+                    std::string chunk;
+                    while (chunk.size() < bytes) {
+                        char rec[32];
+                        std::snprintf(rec, sizeof rec, "<%010llu>", static_cast<unsigned long long>(n++));
+                        chunk += rec;
+                    }
+                    fp.write(chunk);
+                    sent += chunk;
+                };
+                const auto type_for = [&](int ms, std::size_t bytes, int every_ms) {
+                    const auto end = Clock::now() + std::chrono::milliseconds(ms);
+                    for (auto next = Clock::now(); Clock::now() < end;) {
+                        if (Clock::now() >= next) {
+                            say(bytes);
+                            next += std::chrono::milliseconds(every_ms);
+                        }
+                        read(1);
+                    }
+                };
+                int keys = 0;
+                const auto key = [&] {   // the other tab, typed into meanwhile: it stays on the first link, and answers
+                    const std::string mark = "q" + std::to_string(100 + keys++) + "!";
+                    qp.write(mark);
+                };
+                const auto count = [&](std::string_view what) {   // lines of the keeper's log here that say so
+                    std::size_t c = 0;
+                    std::ifstream in{taddr + ".log"};
+                    for (std::string line; std::getline(in, line);) c += line.find(what) != std::string::npos ? 1 : 0;
+                    return c;
+                };
+                constexpr std::string_view kMade = "a second link, for the tabs that print most (pid ", kWent = "it goes by the second link";
+                /// Type the flood until the log says `what` `n` times (or `ms` have gone).
+                const auto flood_until = [&](std::string_view what, std::size_t n, int ms) {
+                    for (const auto end = Clock::now() + std::chrono::milliseconds(ms); Clock::now() < end && count(what) < n;) type_for(100, 12000, 10);
+                    return count(what) >= n;
+                };
+                bool upgraded = false, killed = false, again = false;
+                double caught_ms = -1.0;
+                if (ready) {
+                    last_came = Clock::now();
+                    timing = true;
+                    type_for(2500, 12000, 10);   // 1.2 MB a second: a flood, and what makes it typed all the while
+                    // ...which keeps coming while it changes links. (It stood still: the new
+                    // link was never acked for what the old one had brought, the keeper there
+                    // waited, and three seconds on the tab was "quiet" and went back.)
+                    {
+                        const auto t0 = Clock::now();
+                        while (out.size() < 5 + sent.size() && Clock::now() - t0 < std::chrono::seconds(8)) read(2);
+                        if (out.size() >= 5 + sent.size()) caught_ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                    }
+                    timing = false;
+                    key();
+                    type_for(4500, 12, 50);      // quiet: back on the first link, keys still going
+                    key();
+                    (void)flood_until(kWent, 2, 4000);   // and a flood again: the second link is there already
+                    type_for(500, 12000, 10);
+                    // the keeper here becomes a new binary under it: the second link does not
+                    // carry over (its tab is asked of the first, from where it stood, with the
+                    // keys of the last moments), and the new image makes its own
+                    std::string said;
+                    upgraded = keep::request_upgrade(taddr, &said);
+                    if (!upgraded) std::printf("    (not upgraded: %s)\n", said.c_str());
+                    again = flood_until(kWent, 3, 6000);
+                    type_for(500, 12000, 10);
+                    // ...and the second link's command dies under the flood (as its network
+                    // would): the tab goes on by the first
+                    {
+                        std::ifstream in{taddr + ".log"};
+                        pid_t pid = 0;
+                        for (std::string line; std::getline(in, line);)
+                            if (const auto at = line.find(kMade); at != std::string::npos) pid = static_cast<pid_t>(std::strtol(line.c_str() + at + kMade.size(), nullptr, 10));
+                        killed = pid > 0 && ::kill(pid, SIGKILL) == 0;
+                    }
+                    type_for(1500, 12000, 10);
+                    key();
+                    const auto t_end = Clock::now();
+                    while (out.size() < 5 + sent.size() && Clock::now() - t_end < std::chrono::seconds(20)) read(5);
+                    for (int i = 0; i < 100; ++i) read(2);   // (nothing more may come)
+                }
+                const std::size_t at = out.find("ready");
+                const std::string_view came = at == std::string::npos ? std::string_view{} : std::string_view{out}.substr(at + 5);
+                std::size_t same = 0;
+                while (same < came.size() && same < sent.size() && came[same] == sent[same]) ++same;
+                const std::size_t made = count(kMade), went = count(kWent), back = count("back on the first link"), dropped = count("its second link dropped"),
+                                  resent = count("sent again");
+                std::printf("    (%.1f MB typed into a tab there that says it back, 1.2 MB/s, then little, then 1.2 MB/s again, over a link of %ld MB/s, 100 ms each way; %zu bytes came back, "
+                            "the first %zu as typed; the keeper here made a second link %zu times, the tab went by it %zu times and came back %zu times; that link dropped %zu times, "
+                            "and keys that went with a link were sent again %zu times; the first flood was all back %.0f ms after the last of it was typed, and never waited "
+                            "more than %.0f ms for more of it)\n",
+                            static_cast<double>(sent.size()) / 1e6, kRate / 1000000, came.size(), same, made, went, back, dropped, resent, caught_ms, worst_wait);
+                ok(ready && !sent.empty() && came == sent,
+                   "keep/places: a tab that floods beside another changes links and back, its keeper here is replaced in place, its second link dies: every byte of it once "
+                   "and in order, every key typed into it meanwhile");
+                if (came != sent && same < came.size())
+                    std::printf("    (at %zu it says \"%s\", where \"%s\" was typed)\n", same, std::string{came.substr(same, 40)}.c_str(),
+                                std::string{std::string_view{sent}.substr(same, 40)}.c_str());
+                ok(mixed || (made >= 2 && went >= 3 && back >= 1 && upgraded && again),
+                   "keep/places: ...by a second link to its place while it floods, by the first again when it is quiet, and by a second link of the new keeper's after that");
+                ok(mixed || (killed && dropped >= 1), "keep/places: ...and by the first when the second link dies under it");
+                ok(caught_ms >= 0.0 && worst_wait < 2000.0, "keep/places: ...and it does not stand still when it changes links: more of the flood keeps coming");
+                ok(keys == 3 && quiet.find("q100!") != std::string::npos && quiet.find("q101!") != std::string::npos && quiet.find("q102!") != std::string::npos,
+                   "keep/places: ...and the tab beside it answers its keys all the while");
+                fp.end();
+                qp.end();
+            } else {
+                ok(false, "keep/places: a tab that floods beside another changes links and back, its keeper here is replaced in place, its second link dies: every byte of it once "
+                          "and in order, every key typed into it meanwhile");
+                std::printf("    (both %d, here %d, up %d: %s)\n", both ? 1 : 0, here ? 1 : 0, up ? 1 : 0, why.c_str());
+            }
+            if (here) {
+                w2.send(ext::Leave{.name = "two"});
+                (void)until(none2, {&w2}, [&] { return !w2.place("two").has_value(); }, 3000);
+            }
+            // ...which is what it is for. A link that loses a packet stands still until
+            // it is sent again, with every tab's bytes behind it: here one that carries
+            // nothing for 1.2 s after every megabyte of a flood. By one link, a key's
+            // echo in the tab beside the flood waits out what is left of that; by two,
+            // the flood's link stands still and the other does not (it carries little,
+            // and loses little).
+            if (here) {
+                struct Echo { double med = 1e9, worst = 1e9; std::size_t n = 0; double mbs = 0.0; };
+                const auto lossy = [&](const std::string& addr, Win& win, const Step& turn, const char* name, bool second) {
+                    Echo e;
+                    win.send(ext::Reach{.name = name, .argv = {self_exe(), "--slow-link", "8000000", "1000000", raddr, "5", "1000000", "1200"}});
+                    const bool reached = until(turn, {&win}, [&] {
+                        const auto p = win.place(name);
+                        return p && p->state == S::up;
+                    }, 10000);
+                    std::string said;
+                    auto fl = reached ? kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--lines", "400000000"}}, kept::Want{.address = addr, .place = name}, &said)
+                                      : std::nullopt;
+                    auto ct = fl ? kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = addr, .place = name}, &said) : std::nullopt;
+                    if (fl && ct) {
+                        Pty fp{fl->pty}, cp{ct->pty};
+                        (void)fp.prelude();
+                        (void)cp.prelude();
+                        std::size_t flooded = 0;
+                        const auto run_for = [&](int ms, std::string* echo = nullptr) {
+                            for (const auto end = Clock::now() + std::chrono::milliseconds(ms); Clock::now() < end;) {
+                                for (std::size_t took = 0; took < (256u << 10);) {
+                                    std::string got;
+                                    if (!pty_read(fp.fd(), got, 0) || got.empty()) break;
+                                    fp.tee(got);
+                                    took += got.size();
+                                    flooded += got.size();
+                                }
+                                std::string got;
+                                (void)pty_read(cp.fd(), got, 2);
+                                cp.tee(got);
+                                if (echo != nullptr) *echo += got;
+                            }
+                        };
+                        const auto went = [&] {
+                            std::size_t c = 0;
+                            std::ifstream in{addr + ".log"};
+                            for (std::string line; std::getline(in, line);)
+                                c += line.find(std::string{"place "} + name + ": tab") != std::string::npos && line.find("it goes by the second link") != std::string::npos ? 1 : 0;
+                            return c;
+                        };
+                        // the flood under way (and, by two links, on its own)
+                        for (const auto end = Clock::now() + std::chrono::seconds(second ? 15 : 3); Clock::now() < end && !(second && went() != 0);) run_for(100);
+                        run_for(500);
+                        const std::size_t f0 = flooded;
+                        const auto t0 = Clock::now();
+                        std::vector<double> lat;
+                        for (int i = 0; i < 20; ++i) {
+                            const std::string mark = "k" + std::to_string(100 + i) + "!";
+                            std::string echo;
+                            const auto kt = Clock::now();
+                            cp.write(mark);
+                            while (echo.find(mark) == std::string::npos && Clock::now() - kt < std::chrono::seconds(5)) run_for(2, &echo);
+                            if (echo.find(mark) != std::string::npos) lat.push_back(std::chrono::duration<double, std::milli>(Clock::now() - kt).count());
+                            run_for(40 + (i * 37) % 61);   // (not in step with the link's stops)
+                        }
+                        e.mbs = static_cast<double>(flooded - f0) / 1e6 / std::max(std::chrono::duration<double>(Clock::now() - t0).count(), 1e-3);
+                        std::ranges::sort(lat);
+                        e.n = lat.size();
+                        if (!lat.empty()) {
+                            e.med = lat[lat.size() / 2];
+                            e.worst = lat.back();
+                        }
+                        fp.end();
+                        cp.end();
+                    } else {
+                        std::printf("    (%s: reached %d: %s)\n", name, reached ? 1 : 0, said.c_str());
+                    }
+                    win.send(ext::Leave{.name = name});
+                    (void)until(turn, {&win}, [&] { return !win.place(name).has_value(); }, 3000);
+                    return e;
+                };
+                const Echo one = lossy(laddr, w, none, "lossy1", false), two = lossy(taddr, w2, none2, "lossy2", true);
+                std::printf("    (a link of 8 MB/s that carries nothing for 1.2 s after every megabyte of a flood: a key's echo in the tab beside one, by one link: median %.0f ms, worst %.0f ms, "
+                            "%zu of 20, the flood at %.2f MB/s; by two: median %.0f ms, worst %.0f ms, %zu of 20, the flood at %.2f MB/s)\n",
+                            one.med, one.worst, one.n, one.mbs, two.med, two.worst, two.n, two.mbs);
+                // (half a stop: a sanitizer build on a busy machine took 358 ms for an echo with no stop in it)
+                ok(two.n == 20 && two.worst < 600.0, "keep/places: a link that stands still under a flood (a lost packet) does not hold the tab beside it: that one is on the place's other link");
+                ok(mixed || (one.n == 20 && one.worst > two.worst), "keep/places: ...where by one link its keys waited the stop out");
+                w2.send(thp::Bye{});
+                (void)until(none2, {&w2}, [] { return false; }, 100);
+            }
         }
         w.send(thp::Bye{});
         (void)until(none, {&w}, [] { return false; }, 100);

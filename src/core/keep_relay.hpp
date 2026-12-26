@@ -18,6 +18,11 @@
 // no network; a dropped network costs no redraw here; when dev skips ahead
 // (a slow link) its snapshot arrives as output: reset, then the `vt` bytes.
 //
+// One link is one stream: a tab that floods beside another goes by a second
+// link to its place (the command run once more), so a packet lost under the
+// flood does not hold the other tab's bytes too. dev's keeper needs to know
+// nothing of it: it gives a tab to the link that asked for it last.
+//
 // The link drops: tabs stay, keys are dropped (a late `rm` is worse than a
 // lost one), and the relay retries with backoff (0.25 s, then 1 s .. 30 s) once a link
 // that WAS up drops. One that never came up (a wrong password, no hand on
@@ -80,6 +85,13 @@ class Relay {
     ~Relay();
     Relay(const Relay&) = delete;
     Relay& operator=(const Relay&) = delete;
+
+    /// A second link to a place while one of its tabs floods beside another
+    /// (on, unless told otherwise): one link is one stream, and a packet lost
+    /// in it holds every tab's bytes behind it. The place's command is run once
+    /// more, asking nobody anything; the tab that floods goes by that link and
+    /// comes back when it has gone quiet.
+    void second(bool on);
 
     /// Reach `name` by running `argv` -- or, already known, retry it now
     /// (argv empty: with the recipe it has). False with `why`.

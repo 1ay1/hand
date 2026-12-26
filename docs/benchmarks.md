@@ -335,9 +335,39 @@ tools/bench/mac.py old/hand build-rel/hand
   one link: 3 of 10 (37, 48, 59 ms), and in none of the ten did either
   keeper's loop take 25 ms for anything (it says so in its log when it
   does). What is on its way is bounded; a stream cannot deliver around a
-  hole, and a second connection for the quiet tabs is not built. The one key
-  of 111 ms was not seen again in 400 more. No link over the internet was
-  measured.
+  hole. The one key of 111 ms was not seen again in 400 more. No link over
+  the internet was measured.
+- **A tab of another machine does not wait for this keeper's disk, nor
+  behind another tab's lost packet** (0.6.5). Those measures all ran with
+  no disk, as every check does. A keeper with one wrote each tab's file
+  (screen packed, checksum, write, fsync) on the thread that carries such
+  tabs to their windows: in one keeper's log, three hours of ordinary use,
+  1214 turns of 25 ms or more, 1118 of them the disk (61 ms at the median, a
+  tenth over 130, the longest 658). A keeper process now forks for each
+  file; the child packs and writes, then becomes `hand keep --sync` for the
+  fsync (a process that shares no memory with the keeper: while a copy of it
+  lives, every page the keeper writes to is copied first). Through a keeper
+  with a real disk, a far tab's 60 frames a second beside a flood there, 4 s
+  windows, three runs each: 0.6.4, a gap over 34 ms in 5 of 6 windows (65
+  gaps, the worst 207 ms; the keeper logged 40 slow turns, the disk's part
+  up to 182 ms); 0.6.5 (before the fsync had a process of its own), in 2 of 6
+  (5 gaps, worst 228 ms, not explained; 5 slow turns, the disk's part up to
+  91 ms). A flooding tab also goes by a second ssh connection while another
+  tab of its machine is open. Over `--slow-link` with stops (nothing carried
+  for 1.2 s after each megabyte of a flood: a lost packet, made long), a
+  key's echo beside the flood is 1139 to 1164 ms at the median by one link
+  and 21 to 24 by two. On the LAN, HAND_KEEP_SECOND=0 against the default,
+  three runs of six floods each in turn, 60 frames a second beside the
+  flood: by one link a gap over 34 ms in 16 of 36 windows (64 gaps, worst 175
+  ms), by two in 6 of 36 (10 gaps, worst 60 ms); a key's echo 11.6 and 10.0
+  ms at the median; the flood 9.9 MB/s with either. Few runs, on a machine
+  busy with other builds (load 20 to 30), and a bad stretch of the network
+  fell in two of the one-link runs: plain ssh that night had a gap in 3 of 8
+  runs with the flood in the same connection (worst 125 ms) and in 2 of 8
+  with it in its own (53 ms). And the far keeper's measure of a link no
+  longer stays where one late answer put it: held to 8 KB on its way, a
+  near link ran empty between measures, each span started anew, and a flood
+  ran at 7 MB/s on a LAN that carries 11.5 for that link's life.
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme

@@ -16,9 +16,11 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <concepts>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <optional>
 
@@ -77,6 +79,25 @@ constexpr std::size_t kMaxPeekData = 1u << 20;
 constexpr std::string_view kVt = "vt";
 constexpr std::string_view kReset = "\x1b" "c" "\x1b[3J";   ///< before a mid-stream snapshot: RIS, then the history too
 constexpr std::uint16_t kMaxSnapCols = 2000, kMaxSnapRows = 1000;   ///< a snapshot's size we will rewrap from
+// A second link to a place, for the tabs that print most. One link is one TCP
+// stream: a packet lost in it holds back every tab's bytes behind it until it
+// is sent again, and on a network that loses some (Wi-Fi) a tab drawing 60
+// frames a second beside another tab's flood stood still for 40 to 280 ms now
+// and then, whatever the keepers did about what was on its way. So a tab that
+// floods while another tab of its place is shown goes by a link of its own --
+// the place's command run once more, asking nobody anything -- and comes back
+// when it has gone quiet.
+constexpr std::size_t kLoud = 256u << 10;   ///< a tab that brings this much in kLoudSpan floods...
+constexpr auto kLoudSpan = 500ms;
+constexpr auto kCalm = 3s;                  ///< ...until it has not for this long
+constexpr auto kSecondIdle = 60s;           ///< the second link with no tab on it for this long is closed
+constexpr auto kSecondAgain = 30s;          ///< one that dropped is not made again before
+constexpr auto kSecondLater = 10min;        ///< ...and one that never came up (ssh would have to ask the user: it does not), not before this
+constexpr int kSecondTries = 2;             ///< ...and after this many, not on this first link at all
+constexpr auto kSecondHello = 30s;          ///< its hello is due by then (it asks nobody: nothing to wait for)
+constexpr auto kStay = 60s;                 ///< a tab whose move was called off stays where it is this long
+constexpr auto kHoldMost = 10s;             ///< keys held for a tab changing links go by then, on whichever link has it
+constexpr std::size_t kMaxHeld = 64u << 10; ///< keys typed while a tab changes links: past that no more are read until they go
 
 /// dev's `vt` snapshot, made at `from`, for a window that is `to`: a `vt`
 /// snapshot means what it says only at the size it was made at (its screen is
@@ -114,7 +135,7 @@ int pipe_cloexec(int (&fds)[2]) {
 }
 #endif
 
-enum class Tag : std::uint8_t { link_in, link_out, err_in, tab_in, tab_out };
+enum class Tag : std::uint8_t { link_in, link_out, err_in, tab_in, tab_out, second_in, second_out, second_err };
 std::uint64_t tag(Tag t, std::size_t place, std::size_t tab = 0) {
     return (static_cast<std::uint64_t>(t) << 56) | (static_cast<std::uint64_t>(place & 0xffffff) << 32) | (tab & 0xffffffffu);
 }
@@ -202,6 +223,32 @@ struct RTab {
     /// may not skip ahead again before (THP §7), and nothing may ever follow a
     /// screen the tab has run past: with no ack for it, the tab stood still.
     bool snap_ack = false;
+    // ── which of the place's links shows it (Second) ──
+    int lane = 0;                  ///< 0: the first; 1: the second
+    /// Changing links: the other one was asked for it (`attach`, from `join`), and
+    /// what that link brings of it waits in `ahead` until this one says `taken` --
+    /// dev's keeper gave it to the other, and this link's stream of it is whole.
+    int to = -1;
+    std::uint64_t join = 0;        ///< where the other link's stream of it starts (kNothing: with a screen)
+    std::vector<ext::Down> ahead;
+    std::size_t ahead_n = 0;       ///< ...its bytes
+    std::uint64_t skip = 0;        ///< the new link's next bytes that the old one brought already
+    /// Its keys wait (`held`) from the ask until the new link's `took`: sent on
+    /// the old link meanwhile they may arrive after dev's keeper gave the tab to
+    /// the new one, and be dropped there.
+    bool hold = false;
+    std::string held;
+    Clock::time_point hold_at{};      ///< ...since then
+    Clock::time_point ours_until{};   ///< a `taken` on its link before then is from a move called off: asked for again, not another machine's
+    Clock::time_point stay_until{};   ///< not moved before
+    /// After an upgrade in place, for a tab the last image had on its second
+    /// link or was moving: what the first link still brings of it was asked for
+    /// by that image, from another offset -- not heard until this ping of ours
+    /// is answered (the attach that follows it is this image's).
+    std::uint64_t deaf = 0;
+    std::uint64_t span_n = 0;         ///< the output it brought in the span now counted...
+    Clock::time_point span_at{};      ///< ...which began then
+    Clock::time_point loud_at{};      ///< when it last flooded (kLoud in a span, or dev skipped it ahead)
     // THP §5.2: our keys in dev's count (from its `took`), and the ones sent lately
     bool counted = false;          ///< `sent` is in dev's count
     std::uint64_t sent = 0;
@@ -220,6 +267,20 @@ struct RTab {
     [[nodiscard]] std::uint64_t written() const noexcept { return rat > kq.size() ? rat - kq.size() : 0; }
     /// dev's output (not its screens) that this end has and the tab's socket does not.
     [[nodiscard]] std::uint64_t unread() const noexcept { return rat - std::min(rat, std::max(written(), acked)); }
+    /// Off whatever link it was on (the link went, another window took it): the first again, when it is shown again.
+    void loose() {
+        attached = false;
+        lane = 0;
+        to = -1;
+        ahead.clear();
+        ahead_n = 0;
+        skip = 0;
+        hold = false;
+        held.clear();
+        deaf = 0;
+        parts.clear();   // a screen half here: the next link brings it again
+        parts_thin = false;
+    }
 };
 
 /// A name from another machine, as this keeper will list it: no control bytes
@@ -250,6 +311,25 @@ toe::thp::TabInfo tidy(toe::thp::TabInfo i) {
     return i;
 }
 
+/// A place's second link (kLoud): the same command, run again.
+struct Second {
+    std::int64_t pid = -1;
+    ipc::Conn conn;
+    int err = -1;
+    std::string errtail;
+    thp::Decoder<ext::Down> in;
+    bool greeted = false;
+    bool pings = false;
+    bool ping_out = false;
+    std::uint64_t ping_id = 0;
+    std::string gen;
+    Clock::time_point heard{}, hello_by{};
+    Clock::time_point idle_since{};   ///< since when no tab is on it
+    Clock::time_point again_at{};     ///< not made again before
+    bool cannot = false;              ///< it cannot be (the command does not start, another keeper answers it, it never came up kSecondTries times): not tried again on this link
+    int fails = 0;                    ///< times it never came up, on this first link
+};
+
 struct Place {
     std::string name;
     std::vector<std::string> argv;
@@ -263,6 +343,7 @@ struct Place {
     std::string errtail;
     thp::Decoder<ext::Down> in;
     bool greeted = false;
+    Second second;
     bool ever_up = false;
     bool reborn = false;           ///< its hello named a new instance: its `tabs` say which of ours it restored
     // THP §7.1
@@ -312,8 +393,8 @@ struct Place {
         return nullptr;
     }
     template <thp::Message M>
-    void send(const M& m) {
-        if (conn.ok()) (void)conn.send(thp::encode(m));
+    void send(const M& m, int lane = 0) {
+        if (ipc::Conn& c = lane != 0 ? second.conn : conn; c.ok()) (void)c.send(thp::encode(m));
     }
 };
 
@@ -345,9 +426,13 @@ struct SavedRTab {
     std::string far_by;
     std::uint8_t thin = 0, parts_thin = 0, snap_ack = 0;
     std::string parts;
+    std::uint8_t again = 0;   ///< it was on the place's second link, which does not carry over: asked of the first by the next image
+    std::uint64_t keys_at = 0;   ///< ...and its keys sent lately (they may have gone with that link), and those held for it
+    std::string keys, held;
     auto fields(this auto& s) {
         return std::tie(s.local, s.remote, s.k, s.kq, s.rat, s.acked, s.fresh, s.ended, s.code, s.cols, s.rows, s.title, s.cwd, s.program,
-                        s.counted, s.mine, s.sent, s.attached, s.far_shown, s.far_by, s.thin, s.parts_thin, s.snap_ack, s.parts);
+                        s.counted, s.mine, s.sent, s.attached, s.far_shown, s.far_by, s.thin, s.parts_thin, s.snap_ack, s.parts, s.again,
+                        s.keys_at, s.keys, s.held);
     }
 };
 struct SavedPlace {
@@ -403,6 +488,8 @@ struct Relay::Impl {
     std::vector<Place> places;
     std::vector<Leaving> leaving;
     std::string scratch;
+    bool seconds = true;   ///< places get a second link when a tab floods beside another (kLoud)
+    int from = 0;          ///< the link whose message is being served (0: a place's first, 1: its second)
 
     Impl(Host& h, std::string a, std::string e) : host(h), address(std::move(a)), exe(std::move(e)) {}
 
@@ -445,49 +532,44 @@ struct Relay::Impl {
 
     // ── the command ────────────────────────────────────────────────────────
 
-    /// Run the place's command: its stdin and stdout one end of a socket
+    /// A command of a place's, run: our end of its link, its stderr, or why not.
+    struct Child {
+        std::int64_t pid = -1;
+        int fd = -1, err = -1;
+        std::string why;
+    };
+    /// Run `args` for place `name`: its stdin and stdout one end of a socket
     /// pair (the link), its stderr a pipe (what it says when it fails), no
-    /// controlling tty -- ssh asks through askpass instead.
-    bool start(Place& p) {
-        stop(p);
-        p.in = {};
-        p.greeted = false;
-        p.reborn = false;
-        p.pings = false;
-        p.ping_out = false;
-        p.heard = Clock::now();
-        p.errtail.clear();
-        p.state = ext::PlaceInfo::State::connecting;
-        p.detail = "connecting";
-        for (RTab& t : p.tabs) t.attached = false;
+    /// controlling tty -- ssh asks through askpass instead, which asks the
+    /// user, or (`quiet`) only what the keeper was given before.
+    Child spawn(const std::string& name, std::vector<std::string> args, bool quiet) {
+        Child c;
 #if MAYAG_OS_WINDOWS
-        p.state = ext::PlaceInfo::State::failed;
-        p.detail = "places are not on Windows yet";
-        return false;
+        (void)name;
+        (void)args;
+        (void)quiet;
+        c.why = "places are not on Windows yet";
+        return c;
 #else
-        if (p.argv.empty()) {
-            p.state = ext::PlaceInfo::State::failed;
-            p.detail = "no way to reach it is known";
-            return false;
+        if (args.empty()) {
+            c.why = "no way to reach it is known";
+            return c;
         }
-        const std::string path = plat::find_program(p.argv.front());
+        const std::string path = plat::find_program(args.front());
         if (path.empty()) {
-            p.state = ext::PlaceInfo::State::failed;
-            p.detail = p.argv.front() + " is not installed";
-            return false;
+            c.why = args.front() + " is not installed";
+            return c;
         }
         int sv[2] = {-1, -1}, ep[2] = {-1, -1};
         if (socket_pair(sv, false) != 0) {
-            p.state = ext::PlaceInfo::State::failed;
-            p.detail = std::string{"no socket: "} + std::strerror(errno);
-            return false;
+            c.why = std::string{"no socket: "} + std::strerror(errno);
+            return c;
         }
         if (pipe_cloexec(ep) != 0) {
             ::close(sv[0]);
             ::close(sv[1]);
-            p.state = ext::PlaceInfo::State::failed;
-            p.detail = std::string{"no pipe: "} + std::strerror(errno);
-            return false;
+            c.why = std::string{"no pipe: "} + std::strerror(errno);
+            return c;
         }
         // everything the child needs, made before fork: after it only
         // async-signal-safe calls (the keeper may live in a threaded process)
@@ -500,19 +582,18 @@ struct Relay::Impl {
         env.push_back("SSH_ASKPASS=" + exe);
         env.emplace_back("SSH_ASKPASS_REQUIRE=force");
         env.push_back("HAND_ASKPASS=" + address);
-        env.push_back("HAND_ASKPASS_PLACE=" + p.name);
+        env.push_back("HAND_ASKPASS_PLACE=" + name);
+        if (quiet) env.emplace_back("HAND_ASKPASS_QUIET=1");
         std::vector<char*> cenv, cargv;
         for (std::string& s : env) cenv.push_back(s.data());
         cenv.push_back(nullptr);
-        std::vector<std::string> args = p.argv;
         for (std::string& s : args) cargv.push_back(s.data());
         cargv.push_back(nullptr);
         const pid_t pid = ::fork();
         if (pid < 0) {
             for (int fd : {sv[0], sv[1], ep[0], ep[1]}) ::close(fd);
-            p.state = ext::PlaceInfo::State::failed;
-            p.detail = std::string{"could not start it: "} + std::strerror(errno);
-            return false;
+            c.why = std::string{"could not start it: "} + std::strerror(errno);
+            return c;
         }
         if (pid == 0) {
             (void)::setsid();   // no controlling tty: ssh asks through askpass
@@ -528,16 +609,125 @@ struct Relay::Impl {
         ::close(sv[1]);
         ::close(ep[1]);
         (void)::fcntl(ep[0], F_SETFL, ::fcntl(ep[0], F_GETFL) | O_NONBLOCK);
-        p.pid = pid;
-        ++p.run;
-        p.conn = ipc::Conn::resume(sv[0], {});
-        p.err = ep[0];
-        p.hello_by = Clock::now() + kHelloWait;
-        p.send(hello());
-        note("place " + p.name + ": reaching it (" + p.argv.front() + ", pid " + std::to_string(pid) + ")");
-        return true;
+        c.pid = pid;
+        c.fd = sv[0];
+        c.err = ep[0];
+        return c;
 #endif
     }
+
+    /// Run the place's command: the link to it.
+    bool start(Place& p) {
+        stop(p);
+        p.in = {};
+        p.greeted = false;
+        p.reborn = false;
+        p.pings = false;
+        p.ping_out = false;
+        p.heard = Clock::now();
+        p.errtail.clear();
+        p.state = ext::PlaceInfo::State::connecting;
+        p.detail = "connecting";
+        p.second.cannot = false;   // another link, maybe another network: tried again
+        p.second.again_at = {};
+        p.second.fails = 0;
+        for (RTab& t : p.tabs) t.attached = false;
+        const Child c = spawn(p.name, p.argv, false);
+        if (c.pid < 0) {
+            p.state = ext::PlaceInfo::State::failed;
+            p.detail = c.why;
+            return false;
+        }
+#if !MAYAG_OS_WINDOWS
+        p.pid = static_cast<pid_t>(c.pid);
+#endif
+        ++p.run;
+        p.conn = ipc::Conn::resume(c.fd, {});
+        p.err = c.err;
+        p.hello_by = Clock::now() + kHelloWait;
+        p.send(hello());
+        note("place " + p.name + ": reaching it (" + p.argv.front() + ", pid " + std::to_string(c.pid) + ")");
+        return true;
+    }
+
+    // ── the second link (kLoud) ────────────────────────────────────────────
+
+    /// The place's command once more. ssh: a connection of its own (one shared
+    /// with the first is the first's stream again), that asks the user nothing
+    /// -- what the first was let in with (a key, an agent, a password the
+    /// keeper still has) lets this one in, or it is not made.
+    void second_start(Place& p) {
+        Second& b = p.second;
+        second_stop(p);
+        std::vector<std::string> args = p.argv;
+        if (!args.empty() && std::filesystem::path{args.front()}.filename() == "ssh")
+            args.insert(args.begin() + 1, {"-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "NumberOfPasswordPrompts=1"});
+        const Child c = spawn(p.name, std::move(args), true);
+        const auto now = Clock::now();
+        if (c.pid < 0) {
+            b.cannot = true;
+            note("place " + p.name + ": no second link (" + c.why + ")");
+            return;
+        }
+        b.pid = c.pid;
+        b.conn = ipc::Conn::resume(c.fd, {});
+        b.err = c.err;
+        b.heard = now;
+        b.hello_by = now + kSecondHello;
+        p.send(hello(), 1);
+    }
+
+    /// Close it (if any). Its tabs are on no link.
+    void second_stop(Place& p) {
+        Second& b = p.second;
+        b.conn = {};
+        close_fd(b.err);
+        b.in = {};
+        b.errtail.clear();
+        b.greeted = false;
+        b.ping_out = false;
+#if !MAYAG_OS_WINDOWS
+        if (b.pid > 0) leaving.push_back(Leaving{.pid = static_cast<pid_t>(b.pid), .since = Clock::now()});
+#endif
+        b.pid = -1;
+        for (RTab& t : p.tabs) {
+            if (t.to == 1) call_off(p, t, true);   // dev's keeper may have given it to that link already
+            if (t.lane == 1 && t.to != 0) t.loose();
+        }
+    }
+
+    /// It dropped, or never came up: its tabs go on by the first link, from
+    /// where each stands.
+    void second_drop(Place& p, const std::string& why) {
+        Second& b = p.second;
+        if (!b.conn.ok() && b.pid < 0) return;
+        const bool was = b.greeted;
+        second_err(p);
+        const std::string said = last_line(b.errtail);
+        std::vector<std::uint64_t> back;
+        for (const RTab& t : p.tabs)
+            if (t.lane == 1 && !t.ended) back.push_back(t.remote);
+        second_stop(p);
+        const auto now = Clock::now();
+        if (was) b.again_at = now + kSecondAgain;
+        else if (++b.fails >= kSecondTries) b.cannot = true;   // (each try that ssh refuses is a failed login in that machine's log)
+        else b.again_at = now + kSecondLater;
+        note("place " + p.name + (was ? ": its second link dropped (" : ": no second link (") + (said.empty() ? why : said) + ")");
+        if (!p.up()) return;
+        for (const std::uint64_t id : back) {
+            RTab* t = p.remote(id);
+            if (t == nullptr) continue;
+            // (on its way to the first already: what that link has brought of it is its stream now)
+            if (t->to == 0) {
+                join(p, *t);
+            } else {
+                attach(p, *t);
+                if (t->attached) keep_keys(*t);   // keys on their way went with the link: its `took` says which, before more are typed after them
+            }
+        }
+    }
+
+    void second_err(Place& p) { drain_err(p.second.err, p.second.errtail); }
 
     /// Stop the command (if any): the link is gone. Tabs stay.
     void stop(Place& p) {
@@ -547,11 +737,8 @@ struct Relay::Impl {
         // looks on their way: their windows hear there will be no answer
         for (const auto& [id, o] : std::exchange(p.peeks_out, {}))
             for (const Place::PeekAsk& a : o.asks) host.relay_peeked(a.link, ext::Peeked{.req = a.req, .tab = o.local, .why = "its link is down"});
-        for (RTab& t : p.tabs) {
-            t.attached = false;
-            t.parts.clear();   // a screen half here: the next link brings it again
-            t.parts_thin = false;
-        }
+        second_stop(p);
+        for (RTab& t : p.tabs) t.loose();
 #if !MAYAG_OS_WINDOWS
         if (p.pid > 0) {
             // its link just closed: ssh sends what was queued, sees the EOF and
@@ -564,6 +751,8 @@ struct Relay::Impl {
 
     /// The link dropped (or never came up).
     void drop(Place& p, const std::string& why) {
+        // (said while serving the second link: that one is what broke)
+        if (from == 1) return second_drop(p, why);
         const bool was_up = p.up();
         // what the command said last explains it best ("Permission denied")
         drain_err(p);
@@ -589,23 +778,25 @@ struct Relay::Impl {
         host.relay_changed();
     }
 
-    void drain_err(Place& p) {
+    void drain_err(Place& p) { drain_err(p.err, p.errtail); }
+    void drain_err(int& err, std::string& tail) {
 #if !MAYAG_OS_WINDOWS
-        if (p.err < 0) return;
+        if (err < 0) return;
         char buf[4096];
         for (;;) {
-            const ssize_t n = ::read(p.err, buf, sizeof buf);
+            const ssize_t n = ::read(err, buf, sizeof buf);
             if (n > 0) {
-                p.errtail.append(buf, static_cast<std::size_t>(n));
-                if (p.errtail.size() > kErrTail) p.errtail.erase(0, p.errtail.size() - kErrTail);
+                tail.append(buf, static_cast<std::size_t>(n));
+                if (tail.size() > kErrTail) tail.erase(0, tail.size() - kErrTail);
                 continue;
             }
             if (n < 0 && errno == EINTR) continue;
-            if (n == 0) close_fd(p.err);   // the command closed it (it is leaving)
+            if (n == 0) close_fd(err);   // the command closed it (it is leaving)
             break;
         }
 #else
-        (void)p;
+        (void)err;
+        (void)tail;
 #endif
     }
 
@@ -652,6 +843,7 @@ struct Relay::Impl {
     void attach(Place& p, RTab& t) {
         if (t.attached || t.ended || !p.greeted) return;
         t.attached = true;
+        t.lane = 0;
         t.mine = true;
         t.at_attach = t.sent;
         // a window has it: only the user asking gets here (want, a key), so
@@ -661,6 +853,92 @@ struct Relay::Impl {
         const bool whole = t.fresh || t.anew || t.thin || (t.lost && !p.sizes);
         p.send(thp::Attach{.tab = TabId{t.remote}, .cols = t.cols, .rows = t.rows, .have = whole ? thp::kNothing : t.rat,
                            .formats = {std::string{kVt}}});
+    }
+
+    /// Ask its other link for it. dev's keeper gives a tab to the link that
+    /// asked last and says `taken` to the one that had it: until that comes
+    /// this link's stream of it goes on (a tab that ends first has said all
+    /// of its last output here), and what the other brings waits (hear).
+    void move(Place& p, RTab& t, int to) {
+        t.to = to;
+        t.ahead.clear();
+        t.ahead_n = 0;
+        t.at_attach = t.sent;
+        keep_keys(t);
+        // (thin: the screen we have is without its history, which dev owes us still)
+        t.join = t.fresh || t.anew || t.thin ? thp::kNothing : t.rat;
+        p.send(thp::Attach{.tab = TabId{t.remote}, .cols = t.cols, .rows = t.rows, .have = t.join, .formats = {std::string{kVt}}}, to);
+    }
+
+    /// The link it was on has said the last of it (`taken`), or is gone: it
+    /// is on the one that was asked, whose stream began at `join` -- what
+    /// came by the old link since is here already, and skipped.
+    void join(Place& p, RTab& t) {
+        const int to = std::exchange(t.to, -1);
+        if (to < 0) return;
+        t.lane = to;
+        t.parts.clear();   // a screen half here came by the old link: never finished
+        t.parts_thin = false;
+        t.skip = t.join == thp::kNothing ? 0 : t.rat - std::min(t.rat, t.join);
+        // dev counts this link's window from where it was asked: so do we (what
+        // the old link was acked for says nothing to this one)
+        if (t.join != thp::kNothing) t.acked = std::min(t.acked, t.join);
+        note("place " + p.name + ": tab " + std::to_string(t.remote) + (to == 1 ? " floods: it goes by the second link" : " is quiet: back on the first link"));
+        const std::uint64_t id = t.remote;
+        const int was = std::exchange(from, to);
+        for (const ext::Down& m : std::exchange(t.ahead, {})) {
+            RTab* now = p.remote(id);
+            if (now == nullptr || now->lane != to || !now->attached) break;   // (what it said broke its link)
+            std::visit([&](const auto& msg) { on(p, msg); }, m);
+        }
+        from = was;
+        RTab* now = p.remote(id);
+        if (now == nullptr) return;
+        now->ahead_n = 0;
+        if (now->attached && !now->ended && now->lane == to) push(p, *now);   // (its ack, if all it brought so far was here already)
+        // the old link skipped it ahead while the new one was asked from where it
+        // stood: its history is owed by a link that shows it no more -- asked for
+        // again, all of it
+        if (now->thin && now->join != thp::kNothing && now->attached && !now->ended && now->lane == to) {
+            now->at_attach = now->sent;
+            p.send(thp::Attach{.tab = TabId{now->remote}, .cols = now->cols, .rows = now->rows, .have = thp::kNothing, .formats = {std::string{kVt}}}, to);
+        }
+    }
+
+    /// The move is off: it stays on the link it is on. `maybe`: dev's keeper
+    /// may have given it to the other link before that went -- a `taken`
+    /// here soon is that, and no other machine's window.
+    void call_off(Place& p, RTab& t, bool maybe) {
+        t.to = -1;
+        t.ahead.clear();
+        t.ahead_n = 0;
+        const auto now = Clock::now();
+        t.stay_until = now + kStay;
+        if (maybe) t.ours_until = now + kStay;
+        release(p, t);
+    }
+
+    /// Its keys wait from now (it changes links, or the one it was on went).
+    static void keep_keys(RTab& t) {
+        t.hold = true;
+        t.hold_at = Clock::now();
+    }
+
+    /// Its keys go again (held while it changed links).
+    void release(Place& p, RTab& t) {
+        if (!std::exchange(t.hold, false) || t.held.empty()) return;
+        type(p, t, std::exchange(t.held, {}));
+    }
+
+    /// Keys for it, to dev.
+    void type(Place& p, RTab& t, std::string keys) {
+        if (t.counted) {   // THP §5.2: kept a moment, in case the link dies under them
+            const auto now = Clock::now();
+            std::erase_if(t.recent, [&](const RTab::Key& k) { return now - k.when > 2 * kFreshKeys; });
+            if (t.recent.size() < 256) t.recent.push_back(RTab::Key{.at = t.sent, .bytes = keys, .when = now});
+            t.sent += keys.size();
+        }
+        p.send(thp::In{.tab = TabId{t.remote}, .data = {std::move(keys)}}, t.lane);
     }
 
     /// Dev's output into the tab's socket, as far as it takes it now.
@@ -684,7 +962,7 @@ struct Relay::Impl {
         if (t.attached && p.up() && (t.written() >= t.acked + kAckEvery || (t.snap_ack && t.written() >= t.acked))) {
             t.snap_ack = false;
             t.acked = t.written();
-            p.send(thp::Ack{.tab = TabId{t.remote}, .upto = t.acked});
+            p.send(thp::Ack{.tab = TabId{t.remote}, .upto = t.acked}, t.lane);
         }
         if (t.ended && t.kq.empty() && t.k >= 0) {
             close_fd(t.k);   // EOF after the last byte
@@ -704,16 +982,11 @@ struct Relay::Impl {
                 if (!t.attached && !t.ended && p.up()) attach(p, t);
                 if (t.attached && p.up()) {
                     std::string keys{buf, static_cast<std::size_t>(n)};
-                    if (t.counted) {   // THP §5.2: kept a moment, in case the link dies under them
-                        const auto now = Clock::now();
-                        std::erase_if(t.recent, [&](const RTab::Key& k) { return now - k.when > 2 * kFreshKeys; });
-                        if (t.recent.size() < 256) t.recent.push_back(RTab::Key{.at = t.sent, .bytes = keys, .when = now});
-                        t.sent += keys.size();
-                    }
-                    p.send(thp::In{.tab = TabId{t.remote}, .data = {std::move(keys)}});
+                    if (!t.hold) type(p, t, std::move(keys));
+                    else t.held += keys;   // (changing links: after its `took`)
                 }
                 // else: dropped -- a late `rm` is worse than a lost one
-                if (static_cast<std::size_t>(n) < sizeof buf) break;
+                if (static_cast<std::size_t>(n) < sizeof buf || (t.hold && t.held.size() >= kMaxHeld)) break;
                 continue;
             }
             if (n < 0 && errno == EINTR) continue;
@@ -826,8 +1099,11 @@ struct Relay::Impl {
     /// It is not a tab of ours any more, though it may run on there.
     void gone(Place& p, RTab& t) {
         if (t.ended) return;
-        if (t.attached && p.up()) p.send(thp::Detach{.tab = TabId{t.remote}});
-        t.attached = false;
+        if (t.attached && p.up()) {
+            p.send(thp::Detach{.tab = TabId{t.remote}}, t.lane);
+            if (t.to >= 0) p.send(thp::Detach{.tab = TabId{t.remote}}, t.to);
+        }
+        t.loose();
         t.ended = true;
         push(p, t);
     }
@@ -872,17 +1148,29 @@ struct Relay::Impl {
                 changed = true;
             }
         }
-        // a tab dev no longer lists is gone there (it ended unseen)
+        changed = unlisted(p, ts, 0) || changed;
+        if (changed) host.relay_changed();
+    }
+
+    /// A tab dev no longer lists is gone there (it ended unseen) -- when the
+    /// link that shows it says so: its last output comes by that one, and the
+    /// other link's listing may come before it.
+    bool unlisted(Place& p, const thp::Tabs& ts, int lane) {
+        bool changed = false;
         for (RTab& t : p.tabs) {
-            if (t.ended) continue;
-            const bool listed = std::ranges::any_of(ts.list, [&](const thp::TabInfo& i) { return i.id == t.remote; });
+            if (t.ended || t.lane != lane) continue;
+            const bool listed = std::ranges::any_of(ts.list, [&](const thp::TabInfo& i) { return i.id == t.remote && i.place.empty(); });
             if (!listed) {
+                t.to = -1;
+                t.ahead.clear();
+                t.hold = false;
+                t.held.clear();
                 t.ended = true;
                 push(p, t);
                 changed = true;
             }
         }
-        if (changed) host.relay_changed();
+        return changed;
     }
 
     void on(Place& p, const thp::Opened& o) {
@@ -943,7 +1231,7 @@ struct Relay::Impl {
         // (THP §8 rule 3; a host that sends no `took` is told here alone)
         if (s.cols >= 2 && s.rows >= 1 && s.cols <= kMaxSnapCols && s.rows <= kMaxSnapRows && (s.cols != t->cols || s.rows != t->rows)) {
             t->kq += fit(s.data.data, toe::Extent{s.cols, s.rows}, toe::Extent{t->cols, t->rows});
-            p.send(thp::Size{.tab = s.tab, .cols = t->cols, .rows = t->rows, .px_w = t->px_w, .px_h = t->px_h});
+            p.send(thp::Size{.tab = s.tab, .cols = t->cols, .rows = t->rows, .px_w = t->px_w, .px_h = t->px_h}, t->lane);
         } else {
             t->kq += s.data.data;
         }
@@ -953,19 +1241,37 @@ struct Relay::Impl {
         t->rat = s.at;
         t->acked = s.at;   // dev counts its window from here
         t->snap_ack = true;
+        t->skip = 0;       // (its stream starts over here)
+        if (t->thin) t->loud_at = Clock::now();   // skipped ahead: it prints more than the link carries
         push(p, *t);
     }
     void on(Place& p, const thp::Out& o) {
         RTab* t = p.remote(static_cast<std::uint64_t>(o.tab));
         if (t == nullptr || t->ended || !t->attached) return;
-        if (t->unread() + o.data.data.size() > kQueueCap) {
+        std::string_view rest{o.data.data};
+        if (t->skip != 0) {   // (it changed links: the old one brought this much of the new one's stream)
+            const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(t->skip, rest.size()));
+            t->skip -= n;
+            rest.remove_prefix(n);
+            // ...which is read, as far as dev's window goes: said, or dev waits for
+            // an ack of bytes that no later one of ours would cover
+            t->acked = t->written();
+            p.send(thp::Ack{.tab = o.tab, .upto = t->acked}, t->lane);
+            if (rest.empty()) return;
+        }
+        if (t->unread() + rest.size() > kQueueCap) {
             // dev sent past the window it was given: not a peer to keep
             drop(p, "it sent more than it was allowed");
             return;
         }
         t->fresh = false;
-        t->rat += o.data.data.size();
-        std::string_view rest{o.data.data};
+        t->rat += rest.size();
+        if (const auto now = Clock::now(); now - t->span_at >= kLoudSpan) {
+            t->span_at = now;
+            t->span_n = rest.size();
+        } else if ((t->span_n += rest.size()) >= kLoud) {
+            t->loud_at = now;
+        }
 #if !MAYAG_OS_WINDOWS
         // the common case -- nothing queued -- goes straight into the socket, no copy
         while (t->kq.empty() && !rest.empty() && t->k >= 0) {
@@ -982,6 +1288,10 @@ struct Relay::Impl {
     void on(Place& p, const thp::Ended& e) {
         RTab* t = p.remote(static_cast<std::uint64_t>(e.tab));
         if (t == nullptr || t->ended) return;
+        t->to = -1;   // (asked of its other link meanwhile: nothing more comes of it there)
+        t->ahead.clear();
+        t->hold = false;
+        t->held.clear();
         t->ended = true;
         t->code = e.code;
         push(p, *t);
@@ -1010,14 +1320,14 @@ struct Relay::Impl {
             push(p, *t);
             host.relay_changed();
         } else if (e.code == thp::code::taken) {   // another window there took it (another machine): it shows there now
-            t->attached = false;
+            t->loose();
             t->mine = false;
             t->far_shown = true;
             t->lost = true;
             host.relay_changed();
             note("place " + p.name + ": tab " + std::to_string(t->remote) + " taken by another window there");
         } else if (e.code == thp::code::busy) {   // the window that has it did not let go: still there, not here
-            t->attached = false;
+            t->loose();
             t->mine = false;
             t->far_shown = true;
             // why, in its keeper's words: the window here that asked says so (PlaceInfo::refused)
@@ -1033,6 +1343,8 @@ struct Relay::Impl {
     void on(Place& p, const thp::Bye&) { drop(p, "it said goodbye"); }
     void on(Place& p, const thp::Ping& g) { p.send(thp::Pong{.id = g.id}); }
     void on(Place& p, const thp::Pong& g) {
+        for (RTab& t : p.tabs)
+            if (t.deaf == g.id) t.deaf = 0;
         if (!p.ping_out || g.id != p.ping_id) return;
         p.ping_out = false;
         const auto ms = static_cast<std::uint32_t>(std::max<std::int64_t>(
@@ -1047,11 +1359,16 @@ struct Relay::Impl {
     void on(Place& p, const thp::Took& k) {
         RTab* t = p.remote(static_cast<std::uint64_t>(k.tab));
         if (t == nullptr) return;
+        took(p, *t, k);
+        release(p, *t);   // (it changed links: what was typed meanwhile, after the keys this may have sent again)
+    }
+    void took(Place& p, RTab& tab, const thp::Took& k) {
+        RTab* t = &tab;
         // the attach is granted (it may have waited for a window there to let
         // go): the size the window here has now, in case it changed meanwhile
         // -- a size said while an attach waits is not heard by an older hand
         if (t->attached)
-            p.send(thp::Size{.tab = k.tab, .cols = t->cols, .rows = t->rows, .px_w = t->px_w, .px_h = t->px_h});
+            p.send(thp::Size{.tab = k.tab, .cols = t->cols, .rows = t->rows, .px_w = t->px_w, .px_h = t->px_h}, t->lane);
         // keys sent since the attach went on the new link, after it: they arrive
         const std::uint64_t since = t->counted ? t->sent - t->at_attach : 0;
         if (!t->counted || k.upto >= t->at_attach) {   // all of it arrived (or another window typed too)
@@ -1081,7 +1398,7 @@ struct Relay::Impl {
         }
         t->recent.clear();
         if (fresh && at == t->at_attach && !again.empty()) {
-            p.send(thp::In{.tab = k.tab, .data = {std::move(again)}});
+            p.send(thp::In{.tab = k.tab, .data = {std::move(again)}}, t->lane);
             note("place " + p.name + ": " + std::to_string(lost) + " key bytes lost in the drop, sent again");
             return;
         }
@@ -1159,6 +1476,172 @@ struct Relay::Impl {
     template <class M>
     void on(Place&, const M&) {}   // sized, layout, channels, ports: not relayed (yet)
 
+    // ── which link said it ─────────────────────────────────────────────────
+
+    /// The tab a message is of, when it is part of that tab's stream on the
+    /// link that shows it (not what a place says of itself, or of all its tabs).
+    template <class M>
+    [[nodiscard]] static std::optional<std::uint64_t> tab_of(const M& m) {
+        if constexpr (std::same_as<M, ext::Part>) {
+            return m.tab;
+        } else if constexpr (std::same_as<M, thp::Error>) {
+            if (m.tab == TabId::none) return std::nullopt;
+            return static_cast<std::uint64_t>(m.tab);
+        } else if constexpr (std::same_as<M, thp::Out> || std::same_as<M, thp::Snapshot> || std::same_as<M, thp::Took> || std::same_as<M, thp::Mode> ||
+                             std::same_as<M, thp::Ended> || std::same_as<M, thp::Meta>) {
+            return static_cast<std::uint64_t>(m.tab);
+        } else {
+            return std::nullopt;
+        }
+    }
+    template <class M>
+    [[nodiscard]] static std::size_t weight(const M& m) {
+        if constexpr (requires { m.data.data.size(); }) return m.data.data.size() + 64;
+        else return 64;
+    }
+
+    /// A message of `lane` (0: the place's first link, 1: its second). A tab's
+    /// stream is heard from the link it is on; from the one it is moving to,
+    /// kept until the one it is on says `taken` (move).
+    template <class M>
+    void hear(Place& p, int lane, const M& m) {
+        const auto id = tab_of(m);
+        if (!id) {
+            if (lane == 0) on(p, m);
+            else on_second(p, m);
+            return;
+        }
+        RTab* t = p.remote(*id);
+        if (t != nullptr && t->deaf != 0 && lane == 0) return;   // (asked for by the image before this one)
+        if (t == nullptr || (t->lane == lane && t->to < 0 && Clock::time_point{} == t->ours_until)) {   // (the common case)
+            if (lane == 0 || t != nullptr) on(p, m);
+            return;
+        }
+        if (t->lane == lane) {
+            if constexpr (std::same_as<M, thp::Error>) {
+                if (m.code == thp::code::taken && !t->ended) {
+                    if (t->to >= 0) return join(p, *t);   // by the link we asked: it goes on there
+                    if (Clock::now() < t->ours_until) {   // by a link of ours that went since: shown again here
+                        t->ours_until = {};
+                        t->loose();
+                        attach(p, *t);
+                        return;
+                    }
+                }
+            }
+            on(p, m);
+            return;
+        }
+        if (t->to != lane || t->ended) return;   // of a link it is not on: nothing of it is expected there
+        if constexpr (std::same_as<M, thp::Error>) {
+            call_off(p, *t, false);   // it is not had there: it stays here
+        } else {
+            t->ahead_n += weight(m);
+            if (t->ahead_n > kQueueCap + kMaxSnap) return drop(p, "it sent more than it was allowed");
+            t->ahead.emplace_back(m);
+        }
+    }
+
+    // What the second link says of itself. Of the place it says what the first
+    // does (its tabs, who shows them, its places): heard there.
+    void on_second(Place& p, const thp::Hello& h) {
+        Second& b = p.second;
+        std::string gen{h.cap("x-hand-gen").value_or("")};
+        if (b.greeted) {   // again: dev's keeper was replaced in place -- told what this one reads, once (as the first link is)
+            if (gen != b.gen) {
+                b.gen = std::move(gen);
+                p.send(hello(), 1);
+            }
+            return;
+        }
+        if (const auto inst = h.cap("instance"); !inst || inst->empty() || *inst != p.instance) {
+            b.cannot = true;
+            second_drop(p, "another keeper answers it");
+            return;
+        }
+        b.greeted = true;
+        b.gen = std::move(gen);
+        b.pings = h.cap("ping").has_value();
+        b.idle_since = Clock::now();
+        note("place " + p.name + ": a second link, for the tabs that print most (pid " + std::to_string(b.pid) + ")");
+    }
+    void on_second(Place& p, const thp::Ping& g) { p.send(thp::Pong{.id = g.id}, 1); }
+    void on_second(Place& p, const thp::Pong& g) {
+        if (g.id == p.second.ping_id) p.second.ping_out = false;
+    }
+    void on_second(Place& p, const thp::Bye&) { second_drop(p, "it said goodbye"); }
+    void on_second(Place& p, const thp::Tabs& ts) {
+        if (unlisted(p, ts, 1)) host.relay_changed();
+    }
+    template <class M>
+    void on_second(Place&, const M&) {}
+
+    void serve_second(Place& p) {
+        Second& b = p.second;
+        scratch.clear();
+        const int was = std::exchange(from, 1);
+        struct Back {
+            int& from;
+            int was;
+            ~Back() { from = was; }
+        } back{from, was};
+        if (b.conn.read(scratch) < 0) return second_drop(p, "it closed");
+        if (!scratch.empty()) b.heard = Clock::now();
+        b.in.feed(scratch);
+        while (b.conn.ok()) {
+            auto m = b.in.next();
+            if (!m) break;
+            if (!b.greeted && !std::holds_alternative<thp::Hello>(*m)) return second_drop(p, "it is not a THP host");
+            std::visit([&](const auto& msg) { hear(p, 1, msg); }, *m);
+        }
+        if (b.conn.ok() && b.in.bad()) return second_drop(p, "it is not speaking THP");
+        if (b.conn.ok() && b.conn.queued() > kMaxUnsent) second_drop(p, "it stopped reading");
+    }
+
+    /// Which link each of the place's tabs is on, as they print now: one that
+    /// floods while another is shown goes by the second (made when first
+    /// wanted), and back when it has gone quiet.
+    void sort(Place& p, Clock::time_point now) {
+        Second& b = p.second;
+        if (!p.up()) return;
+        // keys held for a `took` that has not come: they go, where the tab is
+        for (RTab& t : p.tabs)
+            if (t.hold && now - t.hold_at >= kHoldMost) {
+                if (t.to >= 0) call_off(p, t, true);
+                else release(p, t);
+            }
+        const auto loud = [&](const RTab& t) { return t.loud_at != Clock::time_point{} && now - t.loud_at < kCalm; };
+        const auto shown = [](const RTab& t) { return t.attached && !t.ended; };
+        const auto free = [&](const RTab& t) { return t.to < 0 && !t.hold && now >= t.stay_until; };
+        std::size_t on_it = 0, floods = 0, quiet = 0;
+        for (RTab& t : p.tabs) {
+            if (!shown(t)) continue;
+            if (t.lane == 1 && t.to < 0 && !loud(t) && free(t)) move(p, t, 0);   // gone quiet: back
+            on_it += t.lane == 1 || t.to == 1 ? 1 : 0;
+            floods += t.lane == 0 && t.to < 0 && loud(t) && free(t) ? 1 : 0;
+            quiet += t.lane == 0 && !loud(t) ? 1 : 0;
+        }
+        // a flood on the first link beside a tab that is not one: out of its way
+        if (floods != 0 && quiet != 0 && seconds && p.pings && p.sizes && !b.cannot) {
+            if (b.greeted) {
+                for (RTab& t : p.tabs)
+                    if (shown(t) && t.lane == 0 && t.to < 0 && loud(t) && free(t)) {
+                        move(p, t, 1);
+                        ++on_it;
+                    }
+            } else if (!b.conn.ok() && now >= b.again_at) {
+                second_start(p);
+            }
+        }
+        if (!b.greeted) return;
+        if (on_it != 0) {
+            b.idle_since = now;
+        } else if (now - b.idle_since >= kSecondIdle) {
+            note("place " + p.name + ": its second link is closed (nothing floods)");
+            second_stop(p);
+        }
+    }
+
     void serve(Place& p) {
         scratch.clear();
         const int r = p.conn.read(scratch);
@@ -1175,7 +1658,7 @@ struct Relay::Impl {
                 drop(p, "it is not a THP host");
                 return;
             }
-            std::visit([&](const auto& msg) { on(p, msg); }, *m);
+            std::visit([&](const auto& msg) { hear(p, 0, msg); }, *m);
         }
         if (p.conn.ok() && p.in.bad()) drop(p, "it is not speaking THP");
         // what we answer it with (pongs, acks) must be read too: a peer that sends and
@@ -1189,6 +1672,8 @@ struct Relay::Impl {
 Relay::Relay(Host& host, std::string address, std::string exe)
     : p_(std::make_unique<Impl>(host, std::move(address), std::move(exe))) {}
 Relay::~Relay() = default;
+
+void Relay::second(bool on) { p_->seconds = on; }
 
 bool Relay::reach(const std::string& name, std::vector<std::string> argv, std::string* why) {
     const auto fail = [&](std::string w) {
@@ -1267,7 +1752,7 @@ void Relay::name(TabId tab, const std::string& title) {
     auto [p, t] = p_->find(tab);
     if (t == nullptr || t->ended || t->title == title) return;
     t->title = title;
-    if (p->up() && p->names && t->attached) p->send(ext::Named{.tab = t->remote, .title = title});
+    if (p->up() && p->names && t->attached) p->send(ext::Named{.tab = t->remote, .title = title}, t->lane);
 }
 
 void Relay::peek(std::uint64_t link, std::uint32_t req, TabId tab, std::uint64_t have, bool wait) {
@@ -1323,7 +1808,10 @@ void Relay::resize(TabId tab, std::uint16_t cols, std::uint16_t rows, std::uint1
     t->rows = rows;
     if (px_w > 0) t->px_w = px_w;
     if (px_h > 0) t->px_h = px_h;
-    if (t->attached && p->up()) p->send(toe::thp::Size{.tab = TabId{t->remote}, .cols = cols, .rows = rows, .px_w = px_w, .px_h = px_h});
+    if (!t->attached || !p->up()) return;
+    const toe::thp::Size size{.tab = TabId{t->remote}, .cols = cols, .rows = rows, .px_w = px_w, .px_h = px_h};
+    p->send(size, t->lane);
+    if (t->to >= 0) p->send(size, t->to);   // (changing links: whichever has it when this arrives)
 }
 
 void Relay::end(TabId tab) {
@@ -1338,7 +1826,10 @@ void Relay::forget(TabId tab) {
         std::erase_if(p.tabs, [&](RTab& t) {
             if (t.local != tab) return false;
             close_fd(t.k);
-            if (t.attached && p.up() && !t.ended) p.send(toe::thp::Detach{.tab = TabId{t.remote}});
+            if (t.attached && p.up() && !t.ended) {
+                p.send(toe::thp::Detach{.tab = TabId{t.remote}}, t.lane);
+                if (t.to >= 0) p.send(toe::thp::Detach{.tab = TabId{t.remote}}, t.to);
+            }
             return true;
         });
 }
@@ -1397,10 +1888,23 @@ void Relay::waits(std::vector<ipc::Wait>& ws, std::vector<std::uint64_t>& tags) 
             ws.push_back({p.err, false});
             tags.push_back(tag(Tag::err_in, i));
         }
+        if (Second& b = p.second; b.conn.ok()) {
+            ws.push_back({b.conn.readable(), false});
+            tags.push_back(tag(Tag::second_in, i));
+            if (const auto h = b.conn.writable(); h != -1) {
+                ws.push_back({h, true});
+                tags.push_back(tag(Tag::second_out, i));
+            }
+        }
+        if (p.second.err >= 0) {
+            ws.push_back({p.second.err, false});
+            tags.push_back(tag(Tag::second_err, i));
+        }
         for (std::size_t j = 0; j < p.tabs.size(); ++j) {
             const RTab& t = p.tabs[j];
             if (t.k < 0) continue;
-            if (!t.shut) {
+            // (changing links with a paste held: no more is read until its keys go again)
+            if (!t.shut && !(t.hold && t.held.size() >= kMaxHeld)) {
                 ws.push_back({t.k, false});
                 tags.push_back(tag(Tag::tab_in, i, j));
             }
@@ -1425,6 +1929,13 @@ void Relay::ready(std::uint64_t tg) {
             if (p.conn.ok() && !p.conn.flush()) p_->drop(p, "the link broke");
             break;
         case Tag::err_in: p_->drain_err(p); break;
+        case Tag::second_in:
+            if (p.second.conn.ok()) p_->serve_second(p);
+            break;
+        case Tag::second_out:
+            if (p.second.conn.ok() && !p.second.conn.flush()) p_->second_drop(p, "it broke");
+            break;
+        case Tag::second_err: p_->second_err(p); break;
         case Tag::tab_in:
             if (j < p.tabs.size() && p.tabs[j].k >= 0) p_->pull(p, p.tabs[j]);
             break;
@@ -1440,6 +1951,19 @@ Relay::Clock::time_point Relay::due(Clock::time_point d) const {
         if (p.up() && p.pings) d = std::min(d, p.heard + (p.ping_out ? kDead : kQuiet));
         if (p.conn.ok() && !p.greeted) d = std::min(d, p.hello_by);
         for (const auto& [req, w] : p.opens) d = std::min(d, w.when + kOpenWait);
+        for (const RTab& t : p.tabs)
+            if (t.hold) d = std::min(d, t.hold_at + kHoldMost);
+        const Second& b = p.second;
+        if (b.conn.ok() && !b.greeted) d = std::min(d, b.hello_by);
+        if (!b.greeted) continue;
+        if (b.pings) d = std::min(d, b.heard + (b.ping_out ? kDead : kQuiet));
+        bool on_it = false;
+        for (const RTab& t : p.tabs)
+            if (t.attached && !t.ended && t.lane == 1) {
+                on_it = true;
+                if (t.to < 0 && !t.hold) d = std::min(d, std::max(t.loud_at + kCalm, t.stay_until));   // back when it has gone quiet
+            }
+        if (!on_it) d = std::min(d, b.idle_since + kSecondIdle);
     }
     if (!p_->leaving.empty()) d = std::min(d, Clock::now() + 50ms);
     return d;
@@ -1475,6 +1999,17 @@ void Relay::tick(Clock::time_point now) {
                 }
             }
         }
+    for (Place& p : p_->places)
+        if (Second& b = p.second; b.pid > 0) {
+            int status = 0;
+            if (::waitpid(static_cast<pid_t>(b.pid), &status, WNOHANG) == static_cast<pid_t>(b.pid)) {
+                b.pid = -1;
+                if (b.conn.ok()) {
+                    p_->serve_second(p);   // what it wrote before going is still to be read
+                    if (b.conn.ok()) p_->second_drop(p, WIFEXITED(status) ? "it exited (" + std::to_string(WEXITSTATUS(status)) + ")" : "it was killed");
+                }
+            }
+        }
 #endif
     // THP §7.1: a quiet link is asked; one that brings nothing at all is dead
     // (a hung keeper there, a link ssh still thinks is fine)
@@ -1498,6 +2033,20 @@ void Relay::tick(Clock::time_point now) {
         if (!p.up() || !p.pings || !p.conn.ok()) continue;
         if (now - p.heard >= kDead) p_->drop(p, "it stopped answering");
         else if (now - p.heard >= kQuiet && !p.ping_out) p_->ping(p);
+    }
+    // the second links: as the first, and which tab goes by which
+    for (Place& p : p_->places) {
+        Second& b = p.second;
+        if (b.conn.ok() && !b.greeted && now >= b.hello_by) p_->second_drop(p, "it never said hello");
+        if (b.greeted && b.pings && b.conn.ok()) {
+            if (now - b.heard >= kDead) {
+                p_->second_drop(p, "it stopped answering");
+            } else if (now - b.heard >= kQuiet && !b.ping_out) {
+                p.send(thp::Ping{.id = ++b.ping_id}, 1);
+                b.ping_out = true;
+            }
+        }
+        p_->sort(p, now);
     }
     for (Place& p : p_->places)
         if (p.state == ext::PlaceInfo::State::retrying && !p.conn.ok() && now >= p.retry_at) {
@@ -1532,11 +2081,23 @@ std::string Relay::save(std::vector<std::intptr_t>& carry) const {
         sp.tries = p.tries;
         sp.retry_ms = std::chrono::duration_cast<std::chrono::milliseconds>(p.retry_at - now).count();
         for (const RTab& t : p.tabs) {
+            // (on the second link: that does not carry over -- the next image asks the first for it, from here)
+            const bool second = t.attached && !t.ended && (t.lane == 1 || t.to == 1);
             sp.tabs.push_back(SavedRTab{.local = static_cast<std::uint64_t>(t.local), .remote = t.remote, .k = t.k, .kq = t.kq.str(),
                                         .rat = t.rat, .acked = t.acked, .fresh = t.fresh, .ended = t.ended, .code = t.code,
                                         .cols = t.cols, .rows = t.rows, .title = t.title, .cwd = t.cwd, .program = t.program,
-                                        .counted = t.counted, .mine = t.mine, .sent = t.sent, .attached = t.attached, .far_shown = t.far_shown, .far_by = t.far_by,
-                                        .thin = t.thin, .parts_thin = t.parts_thin, .snap_ack = t.snap_ack, .parts = t.parts});
+                                        .counted = t.counted, .mine = t.mine, .sent = t.sent, .attached = t.attached && !second, .far_shown = t.far_shown, .far_by = t.far_by,
+                                        .thin = t.thin, .parts_thin = second ? false : t.parts_thin, .snap_ack = t.snap_ack, .parts = second ? std::string{} : t.parts,
+                                        .again = second});
+            if (second) {
+                // (the keys sent lately, as far back as they are all here)
+                SavedRTab& st = sp.tabs.back();
+                std::size_t first = t.recent.size();
+                while (first > 0 && (first == t.recent.size() || t.recent[first - 1].at + t.recent[first - 1].bytes.size() == t.recent[first].at)) --first;
+                for (std::size_t i = first; i < t.recent.size(); ++i) st.keys += t.recent[i].bytes;
+                if (first < t.recent.size()) st.keys_at = t.recent[first].at;
+                st.held = t.held;
+            }
             if (t.k >= 0) carry.push_back(t.k);
         }
         for (const auto& [req, w] : p.opens) sp.opens.emplace_back(req, (w.link << 32) | w.req);
@@ -1553,6 +2114,9 @@ std::string Relay::save(std::vector<std::intptr_t>& carry) const {
     }
 #if !MAYAG_OS_WINDOWS
     for (const Leaving& l : p_->leaving) s.leaving.push_back(l.pid);
+    // (a second link's command: its link closes with this image, and the next one sees it out)
+    for (const Place& p : p_->places)
+        if (p.second.pid > 0) s.leaving.push_back(static_cast<std::int32_t>(p.second.pid));
 #endif
     std::string blob;
     toe::thp::wire::put_fields(blob, s);
@@ -1650,6 +2214,24 @@ bool Relay::restore(std::string_view blob, std::string* why) {
         // dev hears it again (and answers with what it can do now)
         if (p.greeted && p.conn.ok()) p.send(Impl::hello());
         p_->places.push_back(std::move(p));
+        // tabs the last image had on its second link: on the first, from where
+        // they stand -- after a ping, whose answer says the first link has
+        // brought all that the last image asked of it for them (RTab::deaf)
+        constexpr std::uint64_t kDeafPing = 0x6465'6166'0000'0001ull;
+        Place& back = p_->places.back();
+        bool pinged = false;
+        for (std::size_t i = 0; i < sp.tabs.size() && i < back.tabs.size(); ++i) {
+            if (sp.tabs[i].again == 0 || !back.up() || !back.conn.ok() || !back.pings) continue;
+            if (!std::exchange(pinged, true)) back.send(toe::thp::Ping{.id = kDeafPing});
+            RTab& t = back.tabs[i];
+            t.deaf = kDeafPing;
+            p_->attach(back, t);
+            if (!t.attached) continue;
+            // its keys of the last moments may have gone with the second link: its `took` says
+            if (!sp.tabs[i].keys.empty()) t.recent.push_back(RTab::Key{.at = sp.tabs[i].keys_at, .bytes = std::move(sp.tabs[i].keys), .when = now});
+            t.held = std::move(sp.tabs[i].held);
+            Impl::keep_keys(t);
+        }
     }
 #if !MAYAG_OS_WINDOWS
     for (const std::int32_t pid : s->leaving) p_->leaving.push_back(Leaving{.pid = pid, .since = now});
@@ -1671,7 +2253,10 @@ std::string Relay::save_cold() const {
         sp.ever_up = 1;
         for (const RTab& t : p.tabs) {
             if (t.ended || !t.mine) continue;   // only what a window here had: the rest is listed again when dev is back
-            sp.tabs.push_back(SavedRTab{.local = static_cast<std::uint64_t>(t.local), .remote = t.remote, .rat = t.written(),
+            // (not how far it has printed: that is in the tab's own file, beside the
+            // screen it goes with -- here it made the index another one with every
+            // byte a tab there printed, written and synced again every two seconds)
+            sp.tabs.push_back(SavedRTab{.local = static_cast<std::uint64_t>(t.local), .remote = t.remote,
                                         .fresh = 0, .cols = t.cols, .rows = t.rows, .title = t.title, .cwd = t.cwd,
                                         .program = t.program, .mine = 1});
         }
@@ -1747,6 +2332,7 @@ int askpass(int argc, char** argv) {
     const char* addr = std::getenv("HAND_ASKPASS");
     const char* place = std::getenv("HAND_ASKPASS_PLACE");
     if (addr == nullptr) return 1;
+    const char* quiet = std::getenv("HAND_ASKPASS_QUIET");
     const std::string text = argc > 1 ? argv[1] : "";
     ext::Asking kind = ext::Asking::secret;
     const std::string_view how = std::getenv("SSH_ASKPASS_PROMPT") != nullptr ? std::getenv("SSH_ASKPASS_PROMPT") : "";
@@ -1758,7 +2344,8 @@ int askpass(int argc, char** argv) {
     ipc::Conn c = ipc::Conn::connect(addr);
     if (!c.ok()) return 1;
     std::string out = thp::encode(thp::Hello{.who = "hand askpass", .caps = {std::string{ext::kCap}}});
-    thp::encode_into(out, ext::Ask{.id = 1, .place = place != nullptr ? place : "", .text = text, .kind = kind});
+    thp::encode_into(out, ext::Ask{.id = 1, .place = place != nullptr ? place : "", .text = text, .kind = kind,
+                                   .quiet = static_cast<std::uint8_t>(quiet != nullptr && *quiet != '\0' ? 1 : 0)});
     if (!c.send_all(out)) return 1;
     // a notice waits too: ssh ends this process when it is done showing it
     thp::Decoder<ext::Down> in;

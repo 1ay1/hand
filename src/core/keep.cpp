@@ -123,6 +123,8 @@ constexpr auto kPeekHold = 2s;                       ///< ...for this long at mo
 constexpr auto kPeekTick = 16ms;                     ///< ...looked at this often (a handed tab's ring fills without a word to the keeper)
 constexpr auto kDiskSoon = 2s;                       ///< THP §6.1: a tab opened, moved or renamed is on disk this soon...
 constexpr auto kDiskOutput = 30s;                    ///< ...one that only printed, this often
+constexpr auto kDiskChild = 60s;                     ///< a write in a child (disk_fork) not done by then is given up on
+constexpr int kSynced = 83;                          ///< what `hand keep --sync` (and that child) exits with when the file is on disk and in its place: no other program's 0
 
 using LinkId = std::uint64_t;
 
@@ -152,6 +154,11 @@ std::uint64_t unix_now() {
 /// `hand keep` tells the desktop of commands that end unseen, unless HAND_KEEP_NOTIFY=0.
 bool notify_wanted() {
     const char* v = std::getenv("HAND_KEEP_NOTIFY");
+    return v == nullptr || std::string_view{v} != "0";
+}
+/// `hand keep` reaches a place by a second link while a tab floods, unless HAND_KEEP_SECOND=0.
+bool second_wanted() {
+    const char* v = std::getenv("HAND_KEEP_SECOND");
     return v == nullptr || std::string_view{v} != "0";
 }
 
@@ -334,7 +341,14 @@ struct Link {
         const std::string frame = encode(m);
         if (paced && put == got) {   // (nothing was on its way: what it carries is counted from here)
             const auto now = Clock::now();
-            seen.assign(1, Seen{now, got});
+            // ...if it stood empty for a moment. A flood held to little on its way
+            // (`most`) empties a near link between one mark and the next: counted
+            // anew every time, no span of it was ever a span long, nothing said what
+            // the link carries, and whatever had `most` that low kept it there (one
+            // pong late by 50 ms on an idle link, under a listing: "it carries 0
+            // KB/s: 8 KB on its way at most", and a flood at 7 MB/s for the rest of
+            // that link's life where the LAN carries 11.5).
+            if (seen.empty() || now - empty_at >= kSpan) seen.assign(1, Seen{now, got});
             if (now - empty_at >= 1s) {
                 rising = true;
                 flat = 0;
@@ -519,10 +533,11 @@ struct Saved {
     std::string relay;   ///< the places (Relay::save)
     std::string instance;
     std::string disk;    ///< Options::disk
+    std::uint8_t one_link = 0;   ///< Options::second, off (`hand keep --one-link`)
     auto fields(this auto& s) {
         return std::tie(s.magic, s.format, s.address, s.place, s.who, s.exe, s.log, s.ring, s.linger_ms, s.auto_upgrade,
                         s.listen_fd, s.lock_fd, s.listen_path, s.next_tab, s.next_link, s.generation, s.since, s.tabs,
-                        s.links, s.layouts, s.graves, s.relay, s.instance, s.disk);
+                        s.links, s.layouts, s.graves, s.relay, s.instance, s.disk, s.one_link);
     }
 };
 
@@ -670,6 +685,8 @@ struct Keeper::Impl final : Relay::Host {
     bool busy = false;     ///< pump has more to do without anything arriving (a ring being read up to its end, for a screen): the next turn does not wait
     Clock::time_point slow_said{};   ///< when a slow turn was last said in the log
     unsigned slow_turns = 0;         ///< ...and how many there were since
+    Clock::duration slow_msg{};      ///< this turn: the longest any one message of a link took to serve...
+    unsigned slow_type = 0;          ///< ...and which (its THP type)
     std::vector<std::pair<std::uint64_t, std::uint32_t>> pump_order;   ///< pump's scratch: what each shown tab has to send, and which
     std::string scratch;
     std::FILE* log = nullptr;
@@ -684,6 +701,17 @@ struct Keeper::Impl final : Relay::Host {
     std::string disk_index;                       ///< what it said last (written again only when it changes)
     std::optional<Clock::time_point> disk_index_when;
     Clock::time_point disk_at = Clock::now();     ///< the next look
+#if !MAYAG_OS_WINDOWS
+    /// A write to disk under way in a child (disk_fork): one at a time.
+    struct DiskJob {
+        pid_t pid = -1;
+        std::optional<TabId> tab;   ///< a tab's file (else the index)
+        std::uint64_t upto = 0;     ///< ...as far as this
+        std::string said;           ///< ...at this size, title and program (the index: what it says)
+        Clock::time_point began{};
+    };
+    std::optional<DiskJob> disk_job;
+#endif
 
     explicit Impl(Options o) : opt(std::move(o)) {
         if (opt.address.empty()) opt.address = ipc::keep_address();
@@ -706,6 +734,8 @@ struct Keeper::Impl final : Relay::Host {
         opt.linger_ms = s.linger_ms;
         opt.auto_upgrade = s.auto_upgrade != 0;
         opt.notify = notify_wanted();   // (a keeper that upgrades is `hand keep`'s)
+        opt.second = s.one_link == 0 && second_wanted();
+        opt.alone = true;               // (and a process of its own)
         // "-": kept nowhere; "": an image from before disks -- this user's keeper keeps them now
         if (s.disk == "-") opt.disk.clear();
         else if (!s.disk.empty()) opt.disk = std::move(s.disk);
@@ -829,6 +859,7 @@ struct Keeper::Impl final : Relay::Host {
 #endif
         // askpass is this very binary: the image serving now, not a newer one on disk
         relay = std::make_unique<Relay>(*this, opt.address, self_exe());
+        relay->second(opt.second);
     }
 
     /// One line in the log: when, which image, what.
@@ -1187,40 +1218,162 @@ struct Keeper::Impl final : Relay::Host {
 
     /// `behind`: its program is printing right now and megabytes of that are
     /// not in the keeper's screen yet -- it is written as that screen has it,
-    /// with no tail (disk_tick).
-    void disk_write(Tab& t, bool behind) {
+    /// with no tail (disk_tick). `here`: by this thread, now (the keeper is
+    /// going); else in a child if this process may have one (disk_fork), and
+    /// what came of it is known at a later tick (disk_reap).
+    void disk_write(Tab& t, bool behind, bool here) {
         // a long tail since the checkpoint: fold it in (as the ring would)
         if (t.at < t.held()) cover(t, t.held());
-        if (!behind && t.end() - t.at > (1u << 20)) cover(t, t.end());
+        // (...by the child, if one writes it: megabytes through the emulator, and
+        // for a tab a window reads the unpacking of its whole screen first)
+        const bool child = !here && forks();
+        if (!child && !behind && t.end() - t.at > (1u << 20)) cover(t, t.end());
         const std::uint64_t upto = behind ? t.at : t.end();
-        disk::Tab d;
-        d.id = static_cast<std::uint64_t>(t.id);
-        d.cols = t.cols;
-        d.rows = t.rows;
-        d.title = t.title;
-        d.cwd = folder_of(t);
-        d.program = t.program;
-        d.place = t.place;
-        d.pack = t.model ? toe::term::pack(*t.model) : t.pack;
-        d.tail = t.since(t.at, static_cast<std::size_t>(upto - t.at));
-        d.saved = unix_now();
-        d.argv = t.argv;
-        d.env = t.env;
+        std::uint64_t upstream = 0;
 #if !MAYAG_OS_WINDOWS
         if (!t.place.empty() && t.pty) {
             int unread = 0;   // dev's bytes in the socket the screen does not have yet
             if (::ioctl(t.pty->fd(), FIONREAD, &unread) != 0) unread = 0;
-            d.upstream = relay->upstream_at(t.id, static_cast<std::size_t>(std::max(unread, 0)) + static_cast<std::size_t>(t.end() - upto));
+            upstream = relay->upstream_at(t.id, static_cast<std::size_t>(std::max(unread, 0)) + static_cast<std::size_t>(t.end() - upto));
         }
 #endif
+        // Packing the screen and its history, the checksum of megabytes, the
+        // write and the fsync: a turn of 61 ms with a busy disk (the median; a tenth
+        // of them over 130, the longest 658), on the one thread that carries every
+        // tab to every link -- a tab on another machine shown through this keeper
+        // stood still that long, for every tab that had printed, every thirty
+        // seconds (1118 of the 1214 slow turns a keeper's log had in three hours
+        // were these). A child is this process as it is now: it does all of that
+        // with its own copy, and this one goes on.
+        const auto stage = [&t, this, upto, upstream, child] {
+            if (child && upto - t.at > (1u << 20)) cover(t, upto);   // (its own copy of the tab: the keeper's stays as it is)
+            disk::Tab d;
+            d.id = static_cast<std::uint64_t>(t.id);
+            d.cols = t.cols;
+            d.rows = t.rows;
+            d.title = t.title;
+            d.cwd = folder_of(t);
+            d.program = t.program;
+            d.place = t.place;
+            d.pack = t.model ? toe::term::pack(*t.model) : t.pack;
+            d.tail = t.since(t.at, static_cast<std::size_t>(upto - t.at));
+            // (the ring went on under a child's feet, past what it was to write: not this time)
+            if (d.tail.size() != upto - t.at) return disk::Staged{};
+            d.upstream = upstream;
+            d.saved = unix_now();
+            d.argv = t.argv;
+            d.env = t.env;
+            return disk::stage(opt.disk, d);
+        };
         t.disk_when = Clock::now();
-        const bool failed = std::exchange(t.disk_failed, !disk::write(opt.disk, d));
+#if !MAYAG_OS_WINDOWS
+        if (!here && disk_fork(stage, DiskJob{.tab = t.id, .upto = upto, .said = sig(t)})) return;
+#else
+        (void)here;
+#endif
+        const disk::Staged s = stage();
+        disk_wrote(t, s && disk::commit(s.tmp, s.dst), upto, sig(t));
+    }
+    /// A tab's file was written (or was not).
+    void disk_wrote(Tab& t, bool ok, std::uint64_t upto, std::string said) {
+        const bool failed = std::exchange(t.disk_failed, !ok);
         if (t.disk_failed) {   // still owed: tried again as a change is, said once
             if (!failed) note("tab %llu: could not be kept on disk", static_cast<unsigned long long>(t.id));
             return;
         }
         t.disk_end = upto;   // (behind: it has printed since, and is written again in its time)
-        t.disk_sig = sig(t);
+        t.disk_sig = std::move(said);
+    }
+
+    /// This keeper writes to disk in a child (disk_fork): it is a process of
+    /// its own, where there is fork, and no child of it is writing now.
+    [[nodiscard]] bool forks() const noexcept {
+#if MAYAG_OS_WINDOWS
+        return false;
+#else
+        return opt.alone && !disk_job;
+#endif
+    }
+
+#if !MAYAG_OS_WINDOWS
+    /// Run `stage` in a child: a copy of this process as it stands (its
+    /// screens, its rings), with none of its descriptors -- no pty, link or
+    /// place is held open by it, and it answers nothing. What it staged it
+    /// does not wait for itself: while a copy of the keeper lives, every page
+    /// the keeper writes to is copied first (and on a machine short of memory
+    /// that is a wait too: turns of 88 and 128 ms beside a flood, where the
+    /// child sat out an fsync). It becomes `hand keep --sync`, which shares
+    /// nothing with the keeper, for that. False: no child (this keeper is part
+    /// of another program, or none could be had).
+    template <class Stage>
+    bool disk_fork(const Stage& stage, DiskJob job) {
+        if (!opt.alone || disk_job) return false;
+        if (log != nullptr) std::fflush(log);   // (what is buffered is this process's to write, once)
+        const pid_t pid = ::fork();
+        if (pid < 0) return false;
+        if (pid == 0) {
+            // (its file is finished whatever ends the session meanwhile)
+            for (const int sig : {SIGTERM, SIGINT, SIGHUP, SIGUSR2}) (void)std::signal(sig, SIG_IGN);
+            disk::Staged s;
+            try {
+                std::vector<int> fds;
+                std::error_code ec;
+                for (const auto& e : std::filesystem::directory_iterator{"/dev/fd", ec})
+                    if (const int fd = std::atoi(e.path().filename().c_str()); fd > 2) fds.push_back(fd);
+                for (const int fd : fds) (void)::close(fd);
+                s = stage();
+                if (s) {
+                    // this image, whatever is at its path by now (where there is such a name for it)
+                    std::string exe = std::filesystem::exists("/proc/self/exe", ec) ? std::string{"/proc/self/exe"} : self_exe();
+                    std::string keep = "keep", sync = "--sync";
+                    char* argv[] = {exe.data(), keep.data(), sync.data(), s.tmp.data(), s.dst.data(), nullptr};
+                    ::execv(exe.c_str(), argv);
+                }
+            } catch (...) {
+                s = {};
+            }
+            // (no exec: here, then. No destructor of this copy runs: its ptys are the keeper's)
+            ::_exit(s && disk::commit(s.tmp, s.dst) ? kSynced : 1);
+        }
+        job.pid = pid;
+        job.began = Clock::now();
+        disk_job = std::move(job);
+        return true;
+    }
+#endif
+
+    /// What came of the write under way in a child, if it is done (`wait`:
+    /// when it is). True: none is under way (any more).
+    bool disk_reap(bool wait) {
+#if MAYAG_OS_WINDOWS
+        (void)wait;
+        return true;
+#else
+        if (!disk_job) return true;
+        int status = 0;
+        pid_t r = 0;
+        do {
+            r = ::waitpid(disk_job->pid, &status, wait ? 0 : WNOHANG);
+        } while (r < 0 && errno == EINTR);
+        if (r == 0) {
+            if (Clock::now() - disk_job->began < kDiskChild) return false;
+            (void)::kill(disk_job->pid, SIGKILL);   // a disk that does not answer: this write is given up on
+            do {
+                r = ::waitpid(disk_job->pid, &status, 0);
+            } while (r < 0 && errno == EINTR);
+        }
+        const DiskJob job = *std::exchange(disk_job, std::nullopt);
+        const bool ok = r == job.pid && WIFEXITED(status) && WEXITSTATUS(status) == kSynced;
+        if (job.tab) {
+            if (Tab* t = tab(*job.tab)) disk_wrote(*t, ok, job.upto, job.said);
+        } else if (ok) {
+            disk_index = job.said;
+            disk_index_when = Clock::now();
+        } else {
+            note("could not keep the tabs on disk (%s)", opt.disk.c_str());
+        }
+        return true;
+#endif
     }
 
     /// What changed goes to disk: a tab that opened, moved, resized or was
@@ -1232,19 +1385,61 @@ struct Keeper::Impl final : Relay::Host {
         const auto now = Clock::now();
         if (!all && now < disk_at) return;
         disk_at = now + 500ms;
+        // one write at a time, and each file's after the one before it
+        if (!disk_reap(all)) return;
         disk::Index idx;
         idx.instance = instance;
         idx.next_tab = next_tab;
+        // The index first, when it has something new to say and every tab it names
+        // has a file: it is what says a tab is there at all, and a write is one
+        // child at a time -- behind a tab that is only written again (it printed,
+        // it was resized) a new tab was not in it for another half second.
+        bool unborn = false;
+        for (const Tab& t : tabs)
+            if (keeps(t)) {
+                idx.tabs.push_back(static_cast<std::uint64_t>(t.id));
+                unborn = unborn || !t.disk_when;
+            }
+        for (const auto& [who, data] : layouts) idx.layouts.push_back(disk::Layout{who, data});
+        idx.relay = relay->save_cold();
+        const std::string said = disk::encode(idx);   // (without its stamp: written only when it says something new)
+        const bool index_due = !unborn && said != disk_index && (all || !disk_index_when || now - *disk_index_when >= kDiskSoon);
+        const auto write_index = [&] {
+            idx.saved = unix_now();
+#if !MAYAG_OS_WINDOWS
+            // (the files of tabs that ended go before the index that no longer names
+            // them is in its place: one that names a tab with no file skips it)
+            const auto stage = [&idx, this] {
+                const disk::Staged s = disk::stage(opt.disk, idx);
+                if (s) disk::prune(opt.disk, idx.tabs);
+                return s;
+            };
+            if (!all && disk_fork(stage, DiskJob{.said = said})) return;
+#endif
+            if (!disk::write(opt.disk, idx)) {
+                note("could not keep the tabs on disk (%s)", opt.disk.c_str());
+                return;
+            }
+            disk::prune(opt.disk, idx.tabs);
+            disk_index = said;
+            disk_index_when = now;
+        };
+        if (index_due && !all) {
+            write_index();
+#if !MAYAG_OS_WINDOWS
+            if (disk_job) return;   // (in a child: the tabs' turn is the next)
+#endif
+        }
         // One tab a turn (half a second): writing a tab is covering its tail,
         // packing its screen and history and an fsync of megabytes, all on the
         // one thread that carries every tab's output to its links -- every tab
         // that had printed went at the same turn, thirty seconds after the
         // last, and a keeper another machine reads through stood still for all
         // of them at once.
-        bool wrote = false, unborn = false;
+        bool wrote = false;
+        unborn = false;
         for (Tab& t : tabs) {
             if (!keeps(t)) continue;
-            idx.tabs.push_back(static_cast<std::uint64_t>(t.id));
             if (t.restored && t.disk_when) continue;   // as it came back: on disk already
             const bool moved = t.disk_sig != sig(t);
             const bool printed = t.end() != t.disk_end;
@@ -1263,7 +1458,7 @@ struct Keeper::Impl final : Relay::Host {
                 bool behind = false;
                 if (!all && t.end() - std::max(t.at, t.held()) > (1u << 20)) {
                     behind = now - t.printed < kQuiet;
-                    if (!behind) {
+                    if (!behind && !forks()) {   // (a child folds it in itself, all of it)
                         cover(t, std::min<std::uint64_t>(t.end(), std::max(t.at, t.held()) + std::max<std::size_t>(t.ring.cap() / 32, kChunk)));
                         wrote = true;
                         if (t.end() - t.at > (1u << 20)) {
@@ -1274,25 +1469,16 @@ struct Keeper::Impl final : Relay::Host {
                         }
                     }
                 }
-                disk_write(t, behind);
+                disk_write(t, behind, all);
                 wrote = true;
             }
         }
         if (unborn) return;   // (the index names no tab that has no file yet)
-        for (const auto& [who, data] : layouts) idx.layouts.push_back(disk::Layout{who, data});
-        idx.relay = relay->save_cold();
-        // the index without its stamp: written only when it says something new
-        const std::string said = disk::encode(idx);
-        if (said == disk_index) return;
-        if (!all && disk_index_when && now - *disk_index_when < kDiskSoon) return;
-        idx.saved = unix_now();
-        if (!disk::write(opt.disk, idx)) {
-            note("could not keep the tabs on disk (%s)", opt.disk.c_str());
-            return;
-        }
-        disk::prune(opt.disk, idx.tabs);
-        disk_index = said;
-        disk_index_when = now;
+#if !MAYAG_OS_WINDOWS
+        if (disk_job) return;   // (...nor one whose file is being written this moment)
+#endif
+        // (every tab it names has a file now: tabs that had none were written this turn)
+        if (said != disk_index && (all || !disk_index_when || now - *disk_index_when >= kDiskSoon)) write_index();
     }
 
     /// At start: the tabs the last run kept (THP §6.1). Our own come back
@@ -1958,12 +2144,15 @@ struct Keeper::Impl final : Relay::Host {
             s->acked = std::clamp(a.upto, s->acked, s->sent);
         }
     }
-    void on(Link& l, const Checkpoint& c) {
+    /// (taken, not copied: a screen with its history is megabytes, and a copy is
+    /// that much new memory on the thread every link waits for -- 10 ms of a
+    /// turn of 25 on a machine short of it, by this keeper's own log)
+    void on(Link& l, Checkpoint& c) {
         Tab* t = tab(c.tab);
         if (t == nullptr || l.showing(c.tab) == nullptr || c.format != kPack) return;
         // a newer screen than the one kept, at an offset the ring can continue from
         if (c.at < t->at || c.at < t->held() || c.at > t->end()) return;
-        t->pack = c.data.data;
+        t->pack = std::move(c.data.data);
         t->at = c.at;
         t->model.reset();   // the window's covers it now: the keeper's own model goes
     }
@@ -2092,6 +2281,13 @@ struct Keeper::Impl final : Relay::Host {
     }
     void on(Link& l, const ext::Ask& a) {
         const std::string place = a.place.substr(0, 64), text = a.text.substr(0, 1024);
+        // a place's second link: only what was given for its first, and let ssh in
+        if (a.quiet != 0) {
+            const auto s = std::ranges::find_if(secrets, [&](const Secret& x) { return x.place == place && x.asks == text && x.proven && !x.pending; });
+            if (a.kind == ext::Asking::secret && s != secrets.end()) l.send(ext::Answer{.id = a.id, .text = s->text});
+            else l.send(ext::Answer{.id = a.id, .cancel = 1});
+            return;
+        }
         // given before, and it let ssh in: given again to a new run of the link.
         // Asked twice in one run: it was not right (a password changed there)
         if (a.kind == ext::Asking::secret)
@@ -2167,7 +2363,15 @@ struct Keeper::Impl final : Relay::Host {
                                   std::holds_alternative<ext::Named>(*m);
                 if (!said || std::string_view{l.why == nullptr ? "" : l.why} != "its socket broke") return;
             }
-            std::visit([&](const auto& msg) { on(l, msg); }, *m);
+            const auto began = Clock::now();
+            const unsigned type = std::visit([&](auto& msg) {
+                on(l, msg);
+                return static_cast<unsigned>(std::decay_t<decltype(msg)>::type);
+            }, *m);
+            if (const auto took = Clock::now() - began; took > slow_msg) {
+                slow_msg = took;
+                slow_type = type;
+            }
         }
         if (l.in.bad()) l.close("it is not speaking THP");
     }
@@ -2482,6 +2686,7 @@ struct Keeper::Impl final : Relay::Host {
         s.ring = opt.ring;
         s.linger_ms = opt.linger_ms;
         s.auto_upgrade = opt.auto_upgrade ? 1 : 0;
+        s.one_link = opt.second ? 0 : 1;
         s.listen_fd = listener.native();
         s.lock_fd = listener.lock_native();
         s.listen_path = listener.path();
@@ -2628,6 +2833,7 @@ struct Keeper::Impl final : Relay::Host {
             return fail("the new binary " + verdict);
         }
         // 2. become it
+        (void)disk_reap(true);   // (a write under way in a child: the next image would not know of it)
         note("upgrading in place to %s: %zu tabs, %zu links carried over", opt.exe.c_str(), tabs.size(), links.size());
         if (log != nullptr) std::fflush(log);
         std::string exe = opt.exe, keep = "keep", resume = "--resume", fd = fdarg;
@@ -2741,6 +2947,7 @@ struct Keeper::Impl final : Relay::Host {
         ipc::wait_any(ws, wait_ms(timeout_ms), ready);
         const auto turn_began = Clock::now();
         std::array<Clock::duration, 6> spent{};   // by Kind: what the reading and serving went to
+        slow_msg = {};
 
         for (std::size_t k = 0; k < ws.size(); ++k) {
             if (!ready[k]) continue;
@@ -2827,8 +3034,11 @@ struct Keeper::Impl final : Relay::Host {
                 const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
                 static constexpr std::array<const char*, 6> kinds{"a new link", "what a link said", "a link's backlog", "a program's output", "a program's input", "a place"};
                 const std::size_t most = static_cast<std::size_t>(std::ranges::max_element(spent) - spent.begin());
-                note("a turn of the loop took %.0f ms: reading and serving %.0f (%s %.0f), sending %.0f, the probe %.0f, disk %.0f (%u such since the last said)", ms(done - turn_began),
-                     ms(served - turn_began), kinds[most], ms(spent[most]), ms(pumped - served), ms(probed - pumped), ms(done - probed), slow_turns);
+                // (which message: a look at a tab, a checkpoint, an attach -- THP's type number)
+                char which[48] = "";
+                if (most == 1 && slow_msg >= 1ms) std::snprintf(which, sizeof which, ", %.0f of it one message of type 0x%02x", ms(slow_msg), slow_type);
+                note("a turn of the loop took %.0f ms: reading and serving %.0f (%s %.0f%s), sending %.0f, the probe %.0f, disk %.0f (%u such since the last said)", ms(done - turn_began),
+                     ms(served - turn_began), kinds[most], ms(spent[most]), which, ms(pumped - served), ms(probed - pumped), ms(done - probed), slow_turns);
                 slow_said = done;
                 slow_turns = 0;
             }
@@ -3200,7 +3410,7 @@ int open(const std::string& address, std::vector<std::string> argv) {
 int main(int argc, char** argv, std::string_view version) {
     Options o;
     bool want_status = false, want_upgrade = false, want_stdio = false, want_open = false;
-    std::optional<std::string> want_reach, want_leave;
+    std::optional<std::string> want_reach, want_leave, want_disk;
     std::uint64_t want_end = 0;
     std::vector<std::string> via;
     int resume_fd = -1, verify_fd = -1;
@@ -3227,6 +3437,12 @@ int main(int argc, char** argv, std::string_view version) {
         else if (a == "--verify-state" && i + 1 < argc) verify_fd = std::atoi(argv[++i]);
         else if (a == "--no-auto-upgrade") o.auto_upgrade = false;
         else if (a == "--exe" && i + 1 < argc) o.exe = argv[++i];   // what to upgrade to (tests; a package's stable path)
+        else if (a == "--disk" && i + 1 < argc) want_disk = argv[++i];   // where its tabs are kept (as HAND_KEEP_DISK; tests)
+        else if (a == "--sync" && i + 2 < argc) {
+            // what a keeper's child becomes for the wait for the disk (disk_fork):
+            // the file it wrote, synced, then in its place
+            return disk::commit(argv[i + 1], argv[i + 2]) ? kSynced : 1;
+        }
     }
     if (want_status) return print_status(o.address);
     if (want_stdio) return bridge(o.address);
@@ -3287,15 +3503,20 @@ int main(int argc, char** argv, std::string_view version) {
     if (!version.empty()) o.who = "hand " + std::string{version};
     if (const char* v = std::getenv("HAND_KEEP_AUTO_UPGRADE"); v == nullptr || std::string_view{v} != "0") o.auto_upgrade = true;
     o.notify = notify_wanted();
+    o.second = second_wanted();
+    o.alone = true;
     if (const char* v = std::getenv("HAND_KEEP_REMEMBER"); v != nullptr && std::string_view{v} == "0") o.remember = false;
     for (int i = 0; i < argc; ++i)
-        if (std::string_view{argv[i]} == "--no-auto-upgrade") o.auto_upgrade = false;
+        if (const std::string_view a{argv[i]}; a == "--no-auto-upgrade") o.auto_upgrade = false;
+        else if (a == "--one-link") o.second = false;   // (as HAND_KEEP_SECOND=0)
     if (o.log.empty()) {
         const std::string addr = o.address.empty() ? ipc::keep_address() : o.address;
         if (!addr.empty()) o.log = addr + ".log";
     }
     // THP §6.1: HAND_KEEP_DISK=<folder> keeps them there, =0 nowhere
-    if (const char* v = std::getenv("HAND_KEEP_DISK"); v != nullptr && *v != '\0')
+    if (want_disk)
+        o.disk = *want_disk == "0" ? std::string{} : *want_disk;
+    else if (const char* v = std::getenv("HAND_KEEP_DISK"); v != nullptr && *v != '\0')
         o.disk = std::string_view{v} == "0" ? std::string{} : std::string{v};
     else
         o.disk = disk::folder_for(o.address.empty() ? ipc::keep_address() : o.address, ipc::keep_address());

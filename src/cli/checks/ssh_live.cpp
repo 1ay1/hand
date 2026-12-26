@@ -1040,7 +1040,10 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                     // (a history of 10000 short lines), then lines as wide as a wide window, in
                     // colour (the same history is twenty times the bytes -- and when the flood
                     // outruns the link, the keeper there skips ahead with screens, THP §7)
-                    for (const bool wide : {false, true}) {
+                    // (HAND_LIVE_ROUNDS=N: all of it N times over, for more of a network's bad moments)
+                    const int rounds = std::getenv("HAND_LIVE_ROUNDS") != nullptr ? std::clamp(std::atoi(std::getenv("HAND_LIVE_ROUNDS")), 1, 100) : 1;
+                    for (int round = 0; round < 2 * rounds; ++round) {
+                        const bool wide = round % 2 != 0;
                         auto f = kept::open(wide ? PtySpec{.cols = 200, .rows = 50, .shell = "sh",
                                                            .args = {"-c", "yes \"$(printf '\\033[32m%0180d\\033[0m' 7)\""}}
                                                  : PtySpec{.cols = 80, .rows = 24, .shell = "sh", .args = {"-c", "while :; do seq 1 200000; done"}},
@@ -1095,6 +1098,17 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                                 ok(us.size() == 40 && us[us.size() * 9 / 10] < 50000,
                                    wide ? "places: ...and while it floods wide lines in colour" : "places: keys in one far tab echo promptly while another floods");
                                 cp.end();
+                            }
+                            // ...and on: by now the keeper here has the flood on a link of its own
+                            // (its second to the place), unless it was told not to (HAND_KEEP_SECOND=0)
+                            {
+                                const std::size_t f1 = flooded;
+                                const double on = say(wide ? "60 Hz from there, 8 s more beside the wide flood" : "60 Hz from there, 8 s more beside the flood", listen(p, 8.0, drain, 2));
+                                std::size_t went = 0;
+                                std::ifstream log{laddr + ".log"};
+                                for (std::string line; std::getline(log, line);) went += line.find("it goes by the second link") != std::string::npos ? 1 : 0;
+                                std::printf("    (worst %.1f ms, the flood at %.1f MB/s; the keeper here has put a flooding tab on its second link %zu times so far)\n", on,
+                                            static_cast<double>(flooded - f1) / 8e6, went);
                             }
                             fp.end();
                             ok(beside < 100.0, wide ? "places: ...and beside wide lines in colour" : "places: ...and a third tab's 60 frames a second still arrive evenly");

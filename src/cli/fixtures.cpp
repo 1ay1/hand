@@ -89,11 +89,19 @@ std::optional<int> fixture(int argc, char** argv) {
     // way (what a TCP send buffer and ssh's channel window hold on a real
     // link: whatever is in there is in front of the next byte, whose ever it
     // is). What we are sent goes to it as it comes. DELAY: milliseconds every
-    // byte takes on top, each way (a link that is far as well).
+    // byte takes on top, each way (a link that is far as well). EVERY STILL:
+    // after EVERY bytes it has carried to us it carries nothing for STILL
+    // milliseconds (a lost packet: the one stream waits for it to be sent
+    // again, whatever is behind it). A link that carries little loses little:
+    // the count leaks a tenth of EVERY a second, so only a flood gets there.
     if (argc >= 5 && std::string_view{argv[1]} == "--slow-link") {
         const double rate = std::strtod(argv[2], nullptr);
         const std::size_t held = static_cast<std::size_t>(std::strtoull(argv[3], nullptr, 10));
         const auto delay = std::chrono::milliseconds(argc >= 6 ? std::atoi(argv[5]) : 0);
+        const double every = argc >= 8 ? std::strtod(argv[6], nullptr) : 0.0;
+        const auto still = std::chrono::milliseconds(argc >= 8 ? std::atoi(argv[7]) : 0);
+        double carried = 0.0;
+        std::chrono::steady_clock::time_point still_until{};
         int to[2], from[2];
         if (::pipe(to) != 0 || ::pipe(from) != 0) return 127;
         const pid_t pid = ::fork();
@@ -119,7 +127,9 @@ std::optional<int> fixture(int argc, char** argv) {
         bool up_open = true;
         for (;;) {
             const auto now = std::chrono::steady_clock::now();
-            budget = std::min(budget + std::chrono::duration<double>(now - fed).count() * rate, std::max(rate / 50.0, 1500.0));   // (a packet or 20 ms of the link at once)
+            const double since = std::chrono::duration<double>(now - fed).count();
+            budget = std::min(budget + since * rate, std::max(rate / 50.0, 1500.0));   // (a packet or 20 ms of the link at once)
+            carried = std::max(0.0, carried - since * every / 10.0);
             fed = now;
             pollfd p[3] = {{up_open ? 0 : -1, POLLIN, 0}, {in_net.size() - at < held ? from[0] : -1, POLLIN, 0}, {up.empty() ? -1 : to[1], POLLOUT, 0}};
             (void)::poll(p, 3, in_net.size() != at || !far_down.empty() || !far_up.empty() ? 2 : 200);
@@ -145,10 +155,14 @@ std::optional<int> fixture(int argc, char** argv) {
                 if (n > 0) in_net.append(buf.data(), static_cast<std::size_t>(n));
                 else if (n == 0) break;
             }
-            if (const std::size_t go = std::min(in_net.size() - at, static_cast<std::size_t>(std::max(budget, 0.0))); go != 0) {
+            if (const std::size_t go = came < still_until ? 0 : std::min(in_net.size() - at, static_cast<std::size_t>(std::max(budget, 0.0))); go != 0) {
                 far_down.emplace_back(came + delay, in_net.substr(at, go));
                 at += go;
                 budget -= static_cast<double>(go);
+                if (carried += static_cast<double>(go); every > 0.0 && carried >= every) {
+                    carried = 0.0;
+                    still_until = came + still;
+                }
                 if (at == in_net.size()) { in_net.clear(); at = 0; }
                 else if (at >= (64u << 10) && at * 2 >= in_net.size()) { in_net.erase(0, at); at = 0; }
             }

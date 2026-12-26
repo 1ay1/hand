@@ -158,7 +158,11 @@ struct Ask {
     std::uint32_t id = 0;
     std::string place, text;
     Asking kind = Asking::secret;
-    auto fields(this auto& s) { return std::tie(s.id, s.place, s.text, s.kind); }
+    /// Nobody is to be asked: answered with what the keeper was given for
+    /// these words before and saw let ssh in, or not at all (a place's
+    /// second link, made while the user does something else).
+    std::uint8_t quiet = 0;
+    auto fields(this auto& s) { return std::tie(s.id, s.place, s.text, s.kind, s.quiet); }
     friend bool operator==(const Ask&, const Ask&) = default;
 };
 struct Prompt {

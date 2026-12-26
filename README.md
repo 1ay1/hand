@@ -194,7 +194,13 @@ wins, as ssh reads it), `known_hosts`, and hosts you add yourself.
   is asked once a session: the keeper holds it in memory (never on disk,
   no keyring needed) and gives it again when that link is made again, so a
   dropped network comes back by itself. One that stops working is
-  forgotten and asked for; `HAND_KEEP_REMEMBER=0` turns this off.
+  forgotten and asked for; `HAND_KEEP_REMEMBER=0` turns this off. A tab
+  there that floods while another tab of that machine is open goes by an
+  ssh connection of its own until it stops: one connection is one stream,
+  and a packet lost under the flood would hold the other tab's bytes too.
+  It is made without asking you anything (a key, an agent, or the password
+  the keeper already has; else it is not made), and `HAND_KEEP_SECOND=0`
+  turns it off.
 - **Tabs you left open come with you.** Connect to a machine where hand is
   still open and it names the tabs in that window and offers them:
   `ctrl+shift+r` brings them here, screens and history included (the menu

@@ -20,6 +20,8 @@
 
 #include "suites.hpp"
 
+#include "../../core/keep_disk.hpp"
+
 #include <hand/core/ipc.hpp>
 #include <hand/core/keep.hpp>
 #include <hand/core/kept.hpp>
@@ -27,6 +29,7 @@
 #include <hand/core/proc.hpp>
 #include <hand/core/pty.hpp>
 
+#include <toe/term/pack.hpp>
 #include <toe/term/update.hpp>
 #include <toe/thp/thp.hpp>
 
@@ -510,6 +513,88 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         if (s1) std::printf("    (refused: %s)\n", s1->refused.c_str());
         w.send(thp::End{.tab = t});
         (void)until(w, [&] { return w.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);
+    }
+
+    // ── a keeper process keeps its tabs on disk in a child of its own ─────────
+    // A tab's file is its screen packed, a checksum of megabytes, a write and an
+    // fsync: a turn of 61 ms with a busy disk (the median; the longest 658), on the one thread that serves every
+    // link (a keeper's own log said so 1118 times in three hours), in which a tab of
+    // another machine shown through it stood still. A keeper process forks: the
+    // child, a copy of it as it stood, writes; the keeper goes on.
+    {
+        namespace fs = std::filesystem;
+        const std::string addr = address("disk");
+        const fs::path dir = fs::temp_directory_path() / ("hand-keep-child-" + std::to_string(self_pid()));
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        const std::vector<std::string> keeper{self_exe(), "keep", "--address", addr, "--disk", dir.string(), "--no-auto-upgrade"};
+        const bool sh = fs::exists("/bin/sh");   // (a shell is run again after a restart; another command is not)
+        spawn_detached(keeper);
+        const bool up = sh && keeper_up(addr);
+        thp::TabId t = thp::TabId::none;
+        const auto on_disk = [&] { return keep::disk::read_tab(dir.string(), static_cast<std::uint64_t>(t)); };
+        /// The keeper at `addr` is gone (its socket answers nobody).
+        const auto gone = [&] {
+            for (int i = 0; i < 250; ++i) {
+                if (!ipc::Conn::connect(addr).ok()) return true;
+                mayag::pause_for(std::chrono::milliseconds(20));
+            }
+            return false;
+        };
+        bool first = false, resized = false, answers = false, killed = false;
+        if (up) {
+            Win w = connect(addr);
+            t = open(nullptr, w, {"/bin/sh"}, 1);
+            w.send(thp::Attach{.tab = t, .cols = 80, .rows = 24, .formats = {"vt"}});
+            w.send(thp::In{.tab = t, .data = {"echo first-$((40+2))\r"}});
+            first = until(w, [&] { return w.out.find("first-42") != std::string::npos; }, 8000);
+            // a new size is on disk two seconds on: by then with what it printed
+            w.send(thp::Size{.tab = t, .cols = 100, .rows = 30});
+            resized = until(w, [&] {
+                const auto d = on_disk();
+                const auto idx = keep::disk::read_index(dir.string());
+                return d && d->cols == 100 && idx && std::ranges::find(idx->tabs, static_cast<std::uint64_t>(t)) != idx->tabs.end();
+            }, 12000);
+            // ...and the keeper answers all the while (it never waited for its child)
+            w.send(thp::In{.tab = t, .data = {"echo still-$((40+3))\r"}});
+            answers = until(w, [&] { return w.out.find("still-43") != std::string::npos; }, 5000);
+            if (const auto st = keep::status(addr); st && st->pid > 1) killed = ::kill(static_cast<::pid_t>(st->pid), SIGKILL) == 0;
+        }
+        ok(up && first && resized && answers, "keep/disk: a keeper process writes a tab's file in a child of its own, and answers meanwhile");
+        if (!(up && first && resized && answers)) std::printf("    (up %d, first %d, on disk at its new size %d, answers %d)\n", up, first, resized, answers);
+        // killed outright: what its child wrote is whole, and the next keeper's
+        bool listed = false, screen = false, ended = false;
+        std::string said;
+        if (killed && gone()) {
+            spawn_detached(keeper);
+            if (keeper_up(addr)) {
+                Win w = connect(addr);
+                const auto* ts = w.last<thp::Tabs>();
+                if (ts != nullptr)
+                    for (const auto& i : ts->list) said += "tab " + std::to_string(i.id) + " state " + std::to_string(static_cast<int>(i.state)) + " cols " + std::to_string(i.cols) + "; ";
+                else said = "no listing";
+                listed = ts != nullptr && ts->list.size() == 1 && ts->list[0].id == static_cast<std::uint64_t>(t) &&
+                         ts->list[0].state == thp::TabInfo::State::restored && ts->list[0].cols == 100;
+                w.send(thp::Attach{.tab = t, .cols = 100, .rows = 30, .formats = {"vt"}});
+                screen = until(w, [&] { return w.snapshot && w.snap.data.data.find("first-42") != std::string::npos; }, 8000);
+                if (!screen) said += w.snapshot ? "a screen without it" : "no screen";
+                // ...and one that is told to go (the session ends) writes what it has
+                // then itself, after its child: the last line too
+                w.send(thp::In{.tab = t, .data = {"echo last-$((40+4))\r"}});
+                const bool last = until(w, [&] { return w.out.find("last-44") != std::string::npos; }, 10000);
+                if (const auto st = keep::status(addr); last && st && st->pid > 1 && ::kill(static_cast<::pid_t>(st->pid), SIGTERM) == 0 && gone()) {
+                    const auto d = on_disk();
+                    toe::term::Model m{toe::term::Config{}, toe::Extent{100, 30}};
+                    ended = d && (d->pack.empty() || toe::term::unpack(m, d->pack));
+                    if (ended) (void)toe::term::feed_output(m, d->tail);
+                    ended = ended && text(m).find("last-44") != std::string::npos;
+                }
+            }
+        }
+        ok(listed && screen, "keep/disk: ...killed outright, the next keeper process has the tab as the child wrote it: restored, its size, its screen");
+        if (!listed || !screen) std::printf("    (killed %d, listed %d, its screen %d: %s)\n", killed, listed, screen, said.c_str());
+        ok(ended, "keep/disk: ...and told to go, a keeper process leaves what its tabs had that moment");
+        fs::remove_all(dir, ec);
     }
 
     // ── `hand keep --open`: a tab with no window, there for the first that asks ─

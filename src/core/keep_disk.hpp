@@ -84,6 +84,20 @@ enum class End : std::uint8_t {
 [[nodiscard]] std::string encode(const Tab& t);
 bool write(const std::string& folder, const Index& i);
 bool write(const std::string& folder, const Tab& t);
+/// A write in its two halves. stage(): the bytes in a new file beside the
+/// one they are for -- written, not yet on disk for good, not yet in its
+/// place. commit(): that file synced, then renamed over the old one (or, if
+/// it cannot be, removed). write() is one after the other. They are apart for
+/// a keeper's child (keep.cpp, disk_fork): the first half is its work, and
+/// for the second -- the wait for the disk -- it becomes `hand keep --sync`,
+/// a process that shares no memory with the keeper any more.
+struct Staged {
+    std::string tmp, dst;   ///< "" and "": it could not be written
+    explicit operator bool() const noexcept { return !tmp.empty(); }
+};
+[[nodiscard]] Staged stage(const std::string& folder, const Index& i);
+[[nodiscard]] Staged stage(const std::string& folder, const Tab& t);
+bool commit(const std::string& tmp, const std::string& dst);
 void erase(const std::string& folder, std::uint64_t id);
 /// Every tab file the index does not name (tabs that ended since).
 void prune(const std::string& folder, const std::vector<std::uint64_t>& keep);

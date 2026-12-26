@@ -845,27 +845,62 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   more could go, or when what was on its way had been for longer than the
   round trip and 12 ms (it is queued somewhere). By the amount alone, a
   screenful sent at once on an empty link was a full link that carried
-  next to nothing, and 8 KiB was on its way at most from then on. A span
+  next to nothing, and 8 KiB was on its way at most from then on. A span is
+  counted on across a link that runs empty for less than 50 ms: a flood held
+  to 8 KiB on its way empties a near link between one mark and the next, and
+  counted anew each time no span was ever a span long -- whatever had put it
+  at 8 KiB (one pong late by 50 ms under a listing) kept it there, a flood at
+  7 MB/s on a LAN that carries 11.5. A span
   with a moment in it when dev had no more to send says the least the link
   carries, and lowers nothing. Links to windows of the same computer are
   not measured. The
   keeper's log says what it found (`link 3 (hand): it carries 959 KB/s,
   round trip 2.4 ms: 27 KB on its way at most`).
-- **One stream.** A place's link is one ssh connection: one TCP stream. A
-  packet lost in it holds back every tab's bytes behind it until it is sent
-  again, and nothing a keeper does about what is on its way changes that.
-  On a LAN with Wi-Fi at one end, a far tab's 60 frames a second beside
-  another tab's flood come with a gap of 37 to 59 ms in 3 runs of 10 (4 s
-  each); plain ssh with both in one connection, 39 to 280 ms in 4 of 11, and
-  with the flood in a connection of its own, none in 7
-  (`tools/bench/ssh_gaps.py`). A second link to a place, for the tabs with
-  little to say, would be the second of those; it is not built.
+- **One stream, and a second.** A place's link is one ssh connection: one
+  TCP stream. A packet lost in it holds back every tab's bytes behind it
+  until it is sent again, and nothing a keeper does about what is on its way
+  changes that. So a tab that floods while another tab of its place is shown
+  goes by a second link: the relay runs the place's command once more (ssh
+  with `ControlMaster=no`, a connection of its own) when a tab brings 256 KiB
+  in half a second beside one that does not. The second link asks nobody
+  anything: its askpass is answered only with what the keeper was given for
+  these words before and saw let ssh in, else not at all; refused twice, it is
+  not tried again on that first link.
+  - dev's keeper knows nothing of it. It gives a tab to the link that
+    attached it last and tells the one that had it (`taken`, THP §8). The
+    relay asks the second link for the tab from where the first has brought
+    it, reads on from the first until its `taken`, and skips of the second's
+    stream what the first brought past that. It acks the second from where it
+    was asked: dev counts that link's window from there. (Acked as the first
+    was, the second was owed an ack that never came whenever a quarter of a
+    megabyte was still to come by the first, and the tab stood still until it
+    was "quiet" and went back.)
+  - Keys typed into the tab meanwhile wait for the second link's `took`: sent
+    on the first they could arrive after dev gave the tab away, and be
+    dropped. Ten seconds at most.
+  - Three seconds without a flood and the tab goes back the same way; a
+    minute with no tab on it and the second link is closed.
+  - It dies: its tabs go on by the first link from where they stood, the
+    keys of the last second sent again if dev's count says they were lost.
+    It does not carry over an upgrade in place: the next image asks the
+    first link for its tabs, after a `ping` whose answer says the first has
+    brought everything the last image asked of it.
+  - `HAND_KEEP_SECOND=0` or `hand keep --one-link`: one link a place.
+
+  Checked over a link that carries nothing for 250 ms after every 2 MB (a
+  lost packet, made long): a key's echo in the tab beside a flood, worst 266
+  to 276 ms by one link, 37 to 38 by two (`keep/places`, three runs). Plain
+  ssh on a LAN with Wi-Fi at one end, a far tab's 60 frames a second beside a
+  flood: a gap of 39 to 280 ms in 4 runs of 11 with both in one connection,
+  none in 7 with the flood in its own (`tools/bench/ssh_gaps.py`).
 - **A turn of the loop.** One thread reads every program and serves every
   link. No more than 256 KiB of one program is read in a turn (a program
   that prints as fast as it is read never runs dry, and an empty ring has 8
   MiB of room), a ring is covered a 32nd at a time, and a turn of 25 ms or
   more is a line in the log with where it went (`a turn of the loop took 47
-  ms: reading and serving 47 (a place 47), sending 0, the probe 0, disk 0`).
+  ms: reading and serving 47 (a place 47), sending 0, the probe 0, disk 0`;
+  for what a link said, also which message: `what a link said 54, 37 of it
+  one message of type 0x0c`).
 - **A flood and the disk.** A tab is written to disk as its screen and the
   bytes since (THP §6.1), and a tail of more than a megabyte is folded into
   the screen first. Of a tab printing right now that was a ring's worth at
@@ -873,6 +908,39 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   where every other turn is 3): it is written as the screen has it, with no
   tail, and again in its time. Of one that has stopped the tail is folded in
   a 32nd of the ring a turn, then written.
+- **The disk, in a child.** A tab's file is its screen packed, a checksum
+  of all of it, a write and an fsync, and the index is another fsync. On the
+  keeper's one thread that was a turn of 61 ms with a busy disk (the median;
+  a tenth of them over 130 ms, the longest 658), for
+  every tab that had printed, every 30 s -- and every 2 s for the index
+  while a tab of another machine printed, since the index held how far each
+  such tab had come. A tab of another machine shown through that keeper
+  stood still for each of them (of 1214 slow turns one keeper logged in
+  three hours, 1118
+  were the disk; no check saw it: they run with no disk). A keeper process
+  (`hand keep`) forks: the child is the keeper as it stood, with none of its
+  descriptors. It folds a long tail into its own copy of the screen, packs,
+  sums and writes, and then becomes `hand keep --sync` for the fsync and the
+  rename: while a copy of the keeper lives, every page the keeper writes to
+  is copied first, and on a machine short of memory that is a wait too
+  (turns of 79 to 167 ms while the child sat out its own fsync). That
+  process exits 83 when the file is in its place, which is nobody else's 0.
+  One child at a time; what came of it is known half a second later, and a
+  child not done in a minute is given up on. The index goes before a tab
+  that is only written again, and no longer says how far a place's tabs
+  have printed (each tab's own file does, beside the screen it goes with).
+  On `SIGTERM` and before an upgrade in place the keeper waits for its
+  child, and at `SIGTERM` writes what is left itself. A keeper inside
+  another program (the self-test's) and one on Windows write as before.
+- **A checkpoint is taken, not copied.** A window's checkpoint is its
+  screen with its history: 4 to 5 MB for ten thousand lines. The decoder
+  copied it out of its buffer into a frame, out of the frame into the
+  message, and the keeper out of the message into the tab: three times that
+  much new memory in one turn (53 ms at the median with memory short, 315
+  at the longest; the log names the message since 0.6.5, and with the disk
+  gone every slow turn of that keeper was one of these). A frame that ends
+  the buffer takes the buffer, a message's bytes take the frame's, the tab
+  takes the message's (toe `thp.hpp`, `Decoder::next`).
 - **A screen in parts, and the screen alone** (`x-hand-parts`, which the
   relay lists). A snapshot is one frame, and with ten thousand wide lines
   above the screen it is megabytes in front of every other tab. dev sends it
