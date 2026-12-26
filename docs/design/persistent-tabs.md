@@ -840,9 +840,32 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   the last, twice as much goes. Every 10 s a link that is never empty is let
   run empty for a moment and timed again (a trip timed behind what is on its
   way would let more be on its way). A mark not answered in 10 s counts as
-  answered. Links to windows of the same computer are not measured. The
+  answered, and says nothing of what the link carries or how far it is. A
+  span tells what the link carries when the link was full in it: when no
+  more could go, or when what was on its way had been for longer than the
+  round trip and 12 ms (it is queued somewhere). By the amount alone, a
+  screenful sent at once on an empty link was a full link that carried
+  next to nothing, and 8 KiB was on its way at most from then on. A span
+  with a moment in it when dev had no more to send says the least the link
+  carries, and lowers nothing. Links to windows of the same computer are
+  not measured. The
   keeper's log says what it found (`link 3 (hand): it carries 959 KB/s,
   round trip 2.4 ms: 27 KB on its way at most`).
+- **One stream.** A place's link is one ssh connection: one TCP stream. A
+  packet lost in it holds back every tab's bytes behind it until it is sent
+  again, and nothing a keeper does about what is on its way changes that.
+  On a LAN with Wi-Fi at one end, a far tab's 60 frames a second beside
+  another tab's flood come with a gap of 37 to 59 ms in 3 runs of 10 (4 s
+  each); plain ssh with both in one connection, 39 to 280 ms in 4 of 11, and
+  with the flood in a connection of its own, none in 7
+  (`tools/bench/ssh_gaps.py`). A second link to a place, for the tabs with
+  little to say, would be the second of those; it is not built.
+- **A turn of the loop.** One thread reads every program and serves every
+  link. No more than 256 KiB of one program is read in a turn (a program
+  that prints as fast as it is read never runs dry, and an empty ring has 8
+  MiB of room), a ring is covered a 32nd at a time, and a turn of 25 ms or
+  more is a line in the log with where it went (`a turn of the loop took 47
+  ms: reading and serving 47 (a place 47), sending 0, the probe 0, disk 0`).
 - **A flood and the disk.** A tab is written to disk as its screen and the
   bytes since (THP §6.1), and a tail of more than a megabyte is folded into
   the screen first. Of a tab printing right now that was a ring's worth at

@@ -66,6 +66,7 @@ using namespace std::chrono_literals;
 constexpr std::string_view kPack = "x-toe-pack-1";
 constexpr std::string_view kVt = "vt";
 constexpr std::size_t kChunk = 64u << 10;        ///< one `out` frame at most
+constexpr std::size_t kReadTurn = 256u << 10;    ///< what is read of one tab's program in one turn of the loop: the links are served between
 constexpr std::size_t kQueued = 64u << 10;       ///< a link's backlog past its socket before we stop feeding it output (every tab of the link waits behind it)
 constexpr std::size_t kLittle = 16u << 10;       ///< a tab with this little to say (an echo, a prompt, a frame of a spinner)...
 constexpr std::size_t kLittleRoom = 256u << 10;  ///< ...is sent though that backlog is full, this far past it
@@ -83,6 +84,7 @@ constexpr auto kGrace = 3s;                      ///< SIGHUP -> SIGKILL; a close
 constexpr auto kYieldWait = 3s;                  ///< a window asked for a tab lets go of it by then, or keeps it
 constexpr auto kOwedWait = 250ms;                ///< a link lapped under a screen it never acked is skipped ahead again once it has been heard from this long after
 constexpr auto kQuiet = 100ms;                   ///< a tab that printed nothing for this long has stopped for now: a link behind it is brought to where it stands
+constexpr auto kSlowTurn = 25ms;                 ///< a turn of the loop this long is said in the log: nothing went to any link meanwhile
 // What is on its way to a link over a network (its flight). The window (§7) is
 // what a terminal lets a host send ahead of what it has PROCESSED, one number
 // for every link there is; what a network takes ahead of what it has CARRIED is
@@ -426,6 +428,17 @@ struct Link {
             most = std::clamp(static_cast<std::uint64_t>(r * (far + ahead) * more), known ? kFlightMin : kFlightStart, kFlightMax);
         }
     }
+    /// A mark never answered (the other end slept, the network was gone for a
+    /// while): what was sent before it counts as arrived, and the wait says
+    /// nothing of what the link carries or how far it is -- counted as a span,
+    /// ten seconds of nothing were a link of 0 KB/s with a round trip of ten.
+    void lost() {
+        if (marks.empty()) return;
+        got = std::max(got, marks.front().put);
+        marks.erase(marks.begin());
+        if (got == put) empty_at = Clock::now();
+        seen.clear();
+    }
     [[nodiscard]] double rate() const noexcept { return *std::ranges::max_element(rates); }
     [[nodiscard]] double trip() const noexcept {
         double t = 0.0;
@@ -655,6 +668,8 @@ struct Keeper::Impl final : Relay::Host {
     Clock::time_point probe_at = Clock::now() + kProbe;
     bool titled = false;   ///< a tab was named since the last listing (ext named)
     bool busy = false;     ///< pump has more to do without anything arriving (a ring being read up to its end, for a screen): the next turn does not wait
+    Clock::time_point slow_said{};   ///< when a slow turn was last said in the log
+    unsigned slow_turns = 0;         ///< ...and how many there were since
     std::vector<std::pair<std::uint64_t, std::uint32_t>> pump_order;   ///< pump's scratch: what each shown tab has to send, and which
     std::string scratch;
     std::FILE* log = nullptr;
@@ -1571,9 +1586,12 @@ struct Keeper::Impl final : Relay::Host {
 #else
         // never more than the ring has room for: a read past it would
         // overwrite output nobody has covered yet (lost for good) -- what
-        // stays in the kernel waits for the next turn, after make_room
+        // stays in the kernel waits for the next turn, after make_room.
+        // Nor more than kReadTurn: a program that prints as fast as this reads
+        // never runs dry, and into an empty ring (a flood's start, 8 MB of room)
+        // that is one turn with nothing sent to any link for as long as it lasts.
         const std::size_t held = static_cast<std::size_t>(t.end() - t.held());
-        std::size_t room = t.ring.cap() > held ? t.ring.cap() - held : 0;
+        std::size_t room = std::min(t.ring.cap() > held ? t.ring.cap() - held : 0, kReadTurn);
         char buf[65536];
         while (room > 0) {
             const ssize_t n = ::read(t.pty->fd(), buf, std::min(room, sizeof buf));
@@ -2216,7 +2234,7 @@ struct Keeper::Impl final : Relay::Host {
         if (pump_order.size() > 1) std::ranges::sort(pump_order);   // (least first; as shown among equals)
         if (l.paced) {
             const auto now = Clock::now();
-            if (!l.marks.empty() && now - l.marks.front().at >= kMarkLost) l.answered(l.marks.front().id);
+            if (!l.marks.empty() && now - l.marks.front().at >= kMarkLost) l.lost();
             if (l.known && (l.most > 2 * l.noted || 2 * l.most < l.noted) && now - l.noted_at >= 5s) {
                 note("link %llu (%s): it carries %.0f KB/s, round trip %.1f ms: %llu KB on its way at most", static_cast<unsigned long long>(l.id), l.who.c_str(),
                      l.rate() / 1e3, l.trip() * 1e3, static_cast<unsigned long long>(l.most >> 10));
@@ -2289,8 +2307,15 @@ struct Keeper::Impl final : Relay::Host {
         if (l.paced && !l.closed) {
             // (it stood all but empty and we had no more for it: what arrives over a
             // span with this in it is what we sent, the least the link carries.
-            // Full of the round trip's worth it carries all it can, room or no room.)
-            if (l.room() && l.conn.queued() < kQueued && static_cast<double>(l.put - l.got) < l.rate() * l.trip() + static_cast<double>(kFlightMin / 2))
+            // Full of the round trip's worth it carries all it can, room or no room --
+            // if what is on its way has been for longer than the trip takes, that is:
+            // behind something. By the amount alone, one frame of 4 KB on an idle
+            // link (a listing, a screen redrawn) was a full link carrying 1 KB/s, and
+            // from then on every such frame was: 8 KB on its way at most, whatever the
+            // link, and a flood had to find what it carries from there.)
+            const bool queued_up = l.trip_n != 0 && !l.marks.empty() && Clock::now() - l.marks.front().at > std::chrono::duration<double>(l.trip()) + kAhead;
+            if (l.room() && l.conn.queued() < kQueued &&
+                !(queued_up && static_cast<double>(l.put - l.got) >= l.rate() * l.trip() + static_cast<double>(kFlightMin / 2)))
                 l.slack_at = l.put;
             // a mark for every quarter of what may be on its way; the first at once,
             // and the last of it when the link is to run empty
@@ -2714,10 +2739,13 @@ struct Keeper::Impl final : Relay::Host {
         }
         std::vector<char> ready;
         ipc::wait_any(ws, wait_ms(timeout_ms), ready);
+        const auto turn_began = Clock::now();
+        std::array<Clock::duration, 6> spent{};   // by Kind: what the reading and serving went to
 
         for (std::size_t k = 0; k < ws.size(); ++k) {
             if (!ready[k]) continue;
             const auto [kind, i] = who[k];
+            const auto item_began = Clock::now();
             try {
                 switch (kind) {
                     case Kind::accept:
@@ -2748,6 +2776,7 @@ struct Keeper::Impl final : Relay::Host {
                     note("places: %s", e.what());
                 }
             }
+            spent[static_cast<std::size_t>(kind)] += Clock::now() - item_began;
         }
         const auto now = Clock::now();
         try {
@@ -2755,6 +2784,7 @@ struct Keeper::Impl final : Relay::Host {
         } catch (const std::exception& e) {
             note("places: %s", e.what());
         }
+        const auto served = Clock::now();
         for (Link& l : links)
             if (!l.greeted && now - l.born >= kGreet) l.close("it never said hello");
         for (Tab& t : tabs) bury(t, now);
@@ -2772,7 +2802,8 @@ struct Keeper::Impl final : Relay::Host {
         reap_links();
         settle_waiting();
         settle_peeks();
-        if (Clock::now() >= probe_at) {
+        const auto pumped = Clock::now();
+        if (pumped >= probe_at) {
             probe();
             if (std::exchange(titled, false)) announce();
             probe_at = Clock::now() + kProbe;
@@ -2781,10 +2812,26 @@ struct Keeper::Impl final : Relay::Host {
             note("an upgrade was asked for");
             (void)upgrade(nullptr);
         }
+        const auto probed = Clock::now();
         try {
             disk_tick(false);
         } catch (const std::exception& e) {
             note("disk: %s", e.what());
+        }
+        // One thread carries every tab to every link: a turn that takes long is
+        // that long with nothing sent to anyone. Said in the log with where it
+        // went, once a second at most.
+        if (const auto done = Clock::now(); done - turn_began >= kSlowTurn) {
+            ++slow_turns;
+            if (done - slow_said >= 1s) {
+                const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+                static constexpr std::array<const char*, 6> kinds{"a new link", "what a link said", "a link's backlog", "a program's output", "a program's input", "a place"};
+                const std::size_t most = static_cast<std::size_t>(std::ranges::max_element(spent) - spent.begin());
+                note("a turn of the loop took %.0f ms: reading and serving %.0f (%s %.0f), sending %.0f, the probe %.0f, disk %.0f (%u such since the last said)", ms(done - turn_began),
+                     ms(served - turn_began), kinds[most], ms(spent[most]), ms(pumped - served), ms(probed - pumped), ms(done - probed), slow_turns);
+                slow_said = done;
+                slow_turns = 0;
+            }
         }
         if (g_stop_asked.up()) {   // the session ends: the destructor keeps the tabs on disk
             note("asked to stop: %zu tabs kept on disk", static_cast<std::size_t>(std::ranges::count_if(tabs, [&](const Tab& t) { return keeps(t); })));

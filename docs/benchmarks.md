@@ -324,10 +324,20 @@ tools/bench/mac.py old/hand build-rel/hand
   second at most 30 ms apart, with one gap of 56 ms in one run of the five;
   beside the wide coloured flood, a key after 11 ms where it was 22 (worst 23,
   and one key of the 200 took 111), the flood at 11.6 MB/s as before, the
-  frames at most 31 ms apart. What the 56 and the 111 were is not known: one
-  gap of 55 to 80 ms came in 5 of the 16 runs made while this was built
-  (suite keep/places; `HAND_LIVE_SSH=host`). No link over the internet
-  was measured.
+  frames at most 31 ms apart. The 56 is the link's, not hand's: every tab of
+  a place comes through one ssh connection, one TCP stream, and a packet
+  lost in it holds back all that is behind it. With plain ssh and no hand
+  (`tools/bench/ssh_gaps.py HOST`; this LAN is Wi-Fi at the near end), 60
+  frames a second for 4 s beside `yes` of a wide line in the same connection
+  came with a gap over two frames in 4 of 11 runs (the longest 39, 71, 87
+  and 280 ms, the flood down to 4 MB/s in the worst); beside the same flood
+  in a second connection, in none of 7 (worst 31). hand 0.6.4 through its
+  one link: 3 of 10 (37, 48, 59 ms), and in none of the ten did either
+  keeper's loop take 25 ms for anything (it says so in its log when it
+  does). What is on its way is bounded; a stream cannot deliver around a
+  hole, and a second connection for the quiet tabs is not built. The one key
+  of 111 ms was not seen again in 400 more. No link over the internet was
+  measured.
 - **Non-ASCII text parses 3× faster.** Runs of three-byte UTF-8 (CJK,
   Hangul, kana, box drawing) are decoded four characters at a time with
   SIMD; CJK ideographs and Hangul syllables skip the width and grapheme

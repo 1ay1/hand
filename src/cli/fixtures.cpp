@@ -123,9 +123,14 @@ std::optional<int> fixture(int argc, char** argv) {
             fed = now;
             pollfd p[3] = {{up_open ? 0 : -1, POLLIN, 0}, {in_net.size() - at < held ? from[0] : -1, POLLIN, 0}, {up.empty() ? -1 : to[1], POLLOUT, 0}};
             (void)::poll(p, 3, in_net.size() != at || !far_down.empty() || !far_up.empty() ? 2 : 200);
+            // (late from NOW: by `now`, taken before a wait of up to 200 ms on an idle
+            // link, the first bytes after a pause were not late at all -- a ping with
+            // nothing before it, which is what times the round trip, came back in
+            // 40 ms or in none over a link of 40 ms each way)
+            const auto came = std::chrono::steady_clock::now();
             if ((p[0].revents & (POLLIN | POLLHUP)) != 0) {
                 const ssize_t n = ::read(0, buf.data(), buf.size());
-                if (n > 0) far_up.emplace_back(now + delay, std::string{buf.data(), static_cast<std::size_t>(n)});
+                if (n > 0) far_up.emplace_back(came + delay, std::string{buf.data(), static_cast<std::size_t>(n)});
                 else if (n == 0) up_open = false;
             }
             for (const auto t = std::chrono::steady_clock::now(); !far_up.empty() && far_up.front().first <= t; far_up.pop_front()) up += far_up.front().second;
@@ -141,7 +146,7 @@ std::optional<int> fixture(int argc, char** argv) {
                 else if (n == 0) break;
             }
             if (const std::size_t go = std::min(in_net.size() - at, static_cast<std::size_t>(std::max(budget, 0.0))); go != 0) {
-                far_down.emplace_back(now + delay, in_net.substr(at, go));
+                far_down.emplace_back(came + delay, in_net.substr(at, go));
                 at += go;
                 budget -= static_cast<double>(go);
                 if (at == in_net.size()) { in_net.clear(); at = 0; }

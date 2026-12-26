@@ -850,25 +850,38 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const thp::TabId pt = opened(pw, 2);
         const auto id = static_cast<std::uint64_t>(pt);
         pw.send(thp::Attach{.tab = pt, .cols = 200, .rows = 50, .have = 0, .formats = {"vt"}});   // ...and no ack: the program runs past it
+        // (a listing comes when something changes, not as a tab prints: the one this
+        // window has is from when the program was named, megabytes back on a build
+        // that prints for longer than a second -- the thread sanitizer's. So ask: a
+        // hello is answered with one)
+        const auto stands = [&] {
+            Win ask = hello(paddr, {});
+            (void)until(pstep, {&pw, &ask}, [&] { return ask.last<thp::Tabs>() != nullptr; }, 2000);
+            std::uint64_t at = 0;
+            if (const auto* ts = ask.last<thp::Tabs>())
+                for (const thp::TabInfo& i : ts->list)
+                    if (i.id == id) at = i.at;
+            ask.send(thp::Bye{});
+            (void)ask.conn.flush();
+            return at;
+        };
         std::uint64_t at_now = 0;
         auto moved = Clock::now();
+        auto asked = moved;
         const bool printed = until(pstep, {&pw}, [&] {   // all of it, and its offset still
-            const auto* ts = pw.last<thp::Tabs>();
-            if (ts == nullptr) return false;
-            for (const thp::TabInfo& i : ts->list)
-                if (i.id == id && i.at != at_now) {
-                    at_now = i.at;
-                    moved = Clock::now();
-                }
-            return at_now >= total && Clock::now() - moved > std::chrono::milliseconds(1500);
-        }, 30000);
+            if (Clock::now() - asked < std::chrono::milliseconds(250)) return false;
+            if (const std::uint64_t at = stands(); at != at_now) {
+                at_now = at;
+                moved = Clock::now();
+            }
+            asked = Clock::now();
+            return at_now >= total && asked - moved > std::chrono::milliseconds(1500);
+        }, 60000);
         const std::size_t g1 = pw.got.size();
         pw.send(thp::Ack{.tab = pt, .upto = pw.seen(pt).size()});
         const Screen whole = screen_after(g1, pt);
-        // (where it stands: at or past the last offset a listing said -- one comes a
-        // second apart, later on a slow build, and the last line being there is what
-        // says nothing follows; an equal offset failed under the thread sanitizer)
-        bool in_parts = printed && whole.snap != nullptr && whole.parts.size() >= 2 && whole.snap->data.data.size() <= 65536 && whole.snap->at >= at_now;
+        // (where it stands: the offset the last listing said -- nothing printed since)
+        bool in_parts = printed && whole.snap != nullptr && whole.parts.size() >= 2 && whole.snap->data.data.size() <= 65536 && whole.snap->at == at_now;
         for (std::size_t i = 0; i < whole.parts.size(); ++i)
             in_parts = in_parts && whole.parts[i].first == (i == 0 ? 1 : 0) && whole.parts[i].thin == 0 && whole.parts[i].data.data.size() <= 65536;
         const toe::term::Model wm = model_of(whole.data);
@@ -890,6 +903,13 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         if (whole.snap != nullptr)
             std::printf("    (the whole: %zu bytes in %zu parts and the snapshot; %d rows of history%s%s)\n", whole.data.size(), whole.parts.size(), wm.screen.history_rows(),
                         odd.empty() ? "" : "; ", odd.c_str());
+        if (!in_parts && whole.snap != nullptr) {
+            std::printf("    (printed %d: the listing said %llu of at least %llu; the snapshot is at %llu, %zu bytes; parts:", printed ? 1 : 0,
+                        static_cast<unsigned long long>(at_now), static_cast<unsigned long long>(total), static_cast<unsigned long long>(whole.snap->at),
+                        whole.snap->data.data.size());
+            for (const ext::Part& p : whole.parts) std::printf(" %d/%d/%zu", static_cast<int>(p.first), static_cast<int>(p.thin), p.data.data.size());
+            std::printf(")\n");
+        }
         pw.send(thp::End{.tab = pt});
         (void)until(pstep, {&pw}, [&] { return pk.tabs() == 0; }, 5000);
     }
@@ -1108,6 +1128,65 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             }
             w.send(ext::Leave{.name = "lan2"});
             (void)until(none, {&w}, [&] { return !w.place("lan2").has_value(); }, 3000);
+        }
+        // ...and a link that never carried more than a screenful now and then: a
+        // prompt, a build's last lines, a screen redrawn. That says little of what it
+        // carries and is no full link. The keeper there took 4 KB at once on an empty
+        // link for one (by the amount alone), said "it carries 1 KB/s", and had 8 KB
+        // on its way at most from then on: what a flood, or a screen with its
+        // history, then had to find the link's speed from.
+        {
+            const std::string log = raddr + ".log";
+            const auto said = [&] {   // what dev's keeper said its links carry, a line each
+                std::vector<std::string> r;
+                std::ifstream in{log};
+                for (std::string line; std::getline(in, line);)
+                    if (const auto at = line.find("it carries "); at != std::string::npos) r.push_back(line.substr(at));
+                return r;
+            };
+            const std::size_t before = said().size();
+            constexpr long kRate = 2000000;
+            w.send(ext::Reach{.name = "idle", .argv = {self_exe(), "--slow-link", std::to_string(kRate), "1000000", raddr, "40"}});
+            const bool up = until(none, {&w}, [&] {
+                const auto p = w.place("idle");
+                return p && p->state == S::up;
+            }, 10000);
+            // six programs there, one after another, each printing sixty wide lines at
+            // once and nothing more: some 10 KB on an empty link, a few times a second
+            std::string why;
+            std::size_t came = 0, opened_n = 0;
+            for (int i = 0; i < 6 && both && up; ++i) {
+                auto c = kept::open(PtySpec{.cols = 200, .rows = 50, .shell = self_exe(), .args = {"--lines", "60", "150"}}, kept::Want{.address = laddr, .place = "idle"}, &why);
+                if (!c) break;
+                ++opened_n;
+                Pty cp{c->pty};
+                std::size_t its = cp.prelude().size();
+                // (all sixty lines of it, however slowly this build starts a program, then a moment more)
+                auto until_at = Clock::now() + std::chrono::seconds(8);
+                for (bool whole = false; Clock::now() < until_at;) {
+                    std::string got;
+                    (void)pty_read(cp.fd(), got, 5);
+                    cp.tee(got);
+                    its += got.size();
+                    if (!whole && its >= 60 * 150) {
+                        whole = true;
+                        until_at = Clock::now() + std::chrono::milliseconds(300);
+                    }
+                }
+                came += its;
+                cp.end();
+            }
+            {
+                std::vector<std::string> lines = said();
+                lines.erase(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(std::min(before, lines.size())));
+                bool slow = false;
+                for (const std::string& l : lines) slow = slow || std::strtod(l.c_str() + 11, nullptr) * 1e3 < static_cast<double>(kRate) / 4.0;
+                ok(opened_n == 6 && came >= 6 * 60 * 150 && !slow, "keep/places: a link that only ever carried a screenful now and then is not taken for one that carries no more");
+                std::printf("    (%zu programs' sixty wide lines each over a link of %ld MB/s, 40 ms each way, %zu bytes; the keeper there: %s%s%s)\n", opened_n, kRate / 1000000, came,
+                            lines.empty() ? "said nothing of what it carries" : lines.back().c_str(), why.empty() ? "" : "; ", why.c_str());
+            }
+            w.send(ext::Leave{.name = "idle"});
+            (void)until(none, {&w}, [&] { return !w.place("idle").has_value(); }, 3000);
         }
         w.send(thp::Bye{});
         (void)until(none, {&w}, [] { return false; }, 100);

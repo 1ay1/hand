@@ -983,7 +983,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 const auto far_py = [&](const std::string& code) {
                     return kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "python3", .args = {"-u", "-c", code}}, kept::Want{.address = laddr, .place = dest}, &why);
                 };
-                struct Gaps { std::vector<double> ms; std::vector<double> at; std::size_t bytes = 0; double worst_at = 0.0; };
+                struct Gaps { std::vector<double> ms; std::vector<double> at; std::size_t bytes = 0; double worst_at = 0.0; double away = 0.0; };
                 const auto listen = [&](Pty& p, double secs, const std::function<void(double)>& during = {}, int wait_ms = 20) {
                     Gaps g;
                     const auto t0 = Clock::now();
@@ -992,7 +992,11 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                     for (;;) {
                         const double el = std::chrono::duration<double>(Clock::now() - t0).count();
                         if (el >= secs) break;
-                        if (during) during(el);
+                        if (during) {   // (this thread reads the other tab meanwhile: that long nothing here is timed)
+                            const auto d0 = Clock::now();
+                            during(el);
+                            g.away = std::max(g.away, std::chrono::duration<double, std::milli>(Clock::now() - d0).count());
+                        }
                         std::string got;
                         if (!pty_read(p.fd(), got, wait_ms)) break;
                         if (got.empty()) continue;
@@ -1019,8 +1023,9 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                             ++late;
                             if (late <= 8) when += " " + std::to_string(static_cast<int>(g.ms[i])) + "ms@" + std::to_string(g.at[i]).substr(0, 5) + "s";
                         }
-                    std::printf("    (%s: %zu arrivals, %zu frames; gap median %.1f, p99 %.1f, worst %.1f ms; gaps over two frames: %d%s)\n", what, g.ms.size() + 1,
-                                g.bytes / 7, s[s.size() / 2], s[std::min(s.size() - 1, s.size() * 99 / 100)], s.back(), late, when.c_str());
+                    std::printf("    (%s: %zu arrivals, %zu frames; gap median %.1f, p99 %.1f, worst %.1f ms; gaps over two frames: %d%s%s)\n", what, g.ms.size() + 1,
+                                g.bytes / 7, s[s.size() / 2], s[std::min(s.size() - 1, s.size() * 99 / 100)], s.back(), late, when.c_str(),
+                                g.away >= 1.0 ? ("; this reader away at the other tab for " + std::to_string(static_cast<int>(g.away)) + " ms at most").c_str() : "");
                     return s.back();
                 };
                 auto a = far_py(tick);
@@ -1207,6 +1212,9 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
 
     // its keeper there, and whatever a failed check left in it
     (void)::unsetenv("HAND_KEEP_THERE");
+    // (what that keeper said of its own loop and of the link, and this one of its)
+    if (const auto said = there_sh("grep -h -E 'a turn of the loop|it carries' " + there_addr + ".log | cut -c21-220 | tail -n 12"); !said.out.empty())
+        std::printf("    (the keeper there said:\n%s    )\n", said.out.c_str());
     (void)there_sh("p=$(hand keep --address " + there_addr + " --status 2>/dev/null | sed -n 's/^keeper  pid \\([0-9]*\\).*/\\1/p'); "
                    "[ -n \"$p\" ] && kill \"$p\"; rm -rf " + there_dir);
     (void)::setenv("HOME", home0.c_str(), 1);
