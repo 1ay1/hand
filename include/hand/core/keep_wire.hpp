@@ -86,6 +86,15 @@ inline constexpr std::string_view kSizedCap = "x-hand-sized";
 /// is skipped ahead (the whole follows once it has caught up): another
 /// machine's keeper, whose every tab comes through the one link.
 inline constexpr std::string_view kPartsCap = "x-hand-parts";
+/// `x-hand-window=<bytes>`, beside THP's `window=`: what a terminal takes
+/// unacked of a tab from a host that holds what is on the link's way to what
+/// the link carries (a keeper, of a link that answers `ping`: it marks its
+/// stream and counts the answers). Such a host puts no more in front of
+/// another tab's key whatever the window is, so this one is as much as the
+/// terminal can hold; `window=` stays what keeps a flood off that key with a
+/// host that does not measure -- and is all a round trip lets through: 128 KiB
+/// a trip is 640 KB/s at 200 ms, on any link.
+inline constexpr std::string_view kPacedWindowCap = "x-hand-window";
 
 enum class Ext : std::uint8_t { reach = 0x80, leave = 0x81, places = 0x82, ask = 0x83, prompt = 0x84, answer = 0x85, take = 0x86, yield = 0x87, lent = 0x88, named = 0x89, peek = 0x8a, peeked = 0x8b, part = 0x8c };
 constexpr thp::Type type_of(Ext e) { return static_cast<thp::Type>(e); }

@@ -267,10 +267,13 @@ std::optional<int> fixture(int argc, char** argv) {
     // watching" flood, no shell needed), then is --cat: it stays, so its tab does.
     // --lines N WIDTH: each of them WIDTH wide and in a colour (a build's log,
     // a wide window: the same history is many times the bytes).
+    // --lines N WIDTH EVERY: 4 KB of them every EVERY ms (a program that
+    // prints steadily, a little at a time).
     const bool lines = argc >= 3 && std::string_view{argv[1]} == "--lines";
     if (lines) {
         const long n = std::strtol(argv[2], nullptr, 10);
         const std::size_t width = argc >= 4 ? static_cast<std::size_t>(std::strtoul(argv[3], nullptr, 10)) : 0;
+        const long every = argc >= 5 ? std::strtol(argv[4], nullptr, 10) : 0;
         std::string chunk;
         for (long i = 1; i <= n; ++i) {
             std::string line = "line " + std::to_string(i);
@@ -279,6 +282,7 @@ std::optional<int> fixture(int argc, char** argv) {
             if (chunk.size() > 4096 || i == n) {
                 plat::write_stdout(chunk.data(), chunk.size());
                 chunk.clear();
+                if (every > 0) mayag::pause_for(std::chrono::milliseconds(every));
             }
         }
     }

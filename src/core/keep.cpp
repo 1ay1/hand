@@ -72,6 +72,7 @@ constexpr std::size_t kLittle = 16u << 10;       ///< a tab with this little to 
 constexpr std::size_t kLittleRoom = 256u << 10;  ///< ...is sent though that backlog is full, this far past it
 constexpr std::size_t kBacklog = 64u << 20;      ///< ...and before we drop it: it stopped reading altogether
 constexpr std::uint64_t kWindow = 1u << 20;      ///< §7 default flow window
+constexpr std::uint64_t kMaxWindow = 16u << 20;  ///< ...and the most a link is taken at its word for (x-hand-window)
 constexpr std::size_t kMaxLinks = 256;
 constexpr std::size_t kMaxTabs = 1024;
 constexpr std::size_t kMaxLayouts = 64;
@@ -102,7 +103,7 @@ constexpr std::uint64_t kFlightMin = 8u << 10;   ///< (a screen is a few KB: nev
 constexpr std::uint64_t kFlightStart = 64u << 10;   ///< ...before the link has said what it carries
 constexpr std::uint64_t kFlightMax = 1u << 20;
 constexpr std::uint64_t kMarkLeast = 256;        ///< less than this on its way is not worth a mark (a key's echo)
-constexpr std::size_t kMaxMarks = 64;
+constexpr std::size_t kMaxMarks = 256;
 constexpr auto kTripAge = 10s;                   ///< the round trip is timed again this often, on an empty link: a busy one is let run empty for it
 constexpr auto kMarkLost = 10s;                  ///< a mark not answered by then counts as answered: a link is never left standing for a pong
 constexpr auto kReapPoll = 20ms;
@@ -322,6 +323,7 @@ struct Link {
     Clock::time_point emptying_since{};
     std::uint64_t noted = 0;          ///< `most` as the log last said it
     Clock::time_point noted_at{};
+    Clock::time_point traced_at{};    ///< (HAND_LINK_TRACE)
     Clock::time_point heard = Clock::now();   ///< when it last said anything
     std::string from;     ///< its hello's place: the computer it comes from, as it names itself ("": a window here)
     std::string who;
@@ -358,12 +360,44 @@ struct Link {
         if (!conn.send(frame)) close("its socket broke");
         else if (conn.queued() > kBacklog) close("it stopped reading");
     }
-    /// More may be put on its way (a flood's next chunk, a screen: a little is
-    /// sent whatever is).
+    /// More may be put on its way (a flood's next frame, a screen's next part).
     [[nodiscard]] bool room() const noexcept { return !paced || (put - got < most && !emptying); }
-    /// One frame of a flood or a screen: a part of what may be on its way.
+    /// ...and a little goes though it is full (a key's echo, a prompt, a frame of
+    /// a spinner): kLittle past `most`, all told. (A tab has little to say in a
+    /// turn whenever its program prints a few KB at a time, and all of that went
+    /// past a full link, turn after turn, until the tab's window was full: 128
+    /// KiB once, and with the window a relay now gives, the megabyte a link of
+    /// 100 KB/s takes ahead -- beside 4 KB printed every 10 ms, two of twelve
+    /// keys' echoes not there in 8 s and a third after 2.8.)
+    [[nodiscard]] bool room_for_little() const noexcept { return !paced || put - got < most + kLittle; }
+    /// How much goes between one mark and the next: a quarter of kAhead's
+    /// worth, the link kept from three quarters of kAhead standing in it up to
+    /// all of it. Each mark's answer lets that much more go, so the link is
+    /// never empty and never has more than the trip's worth and kAhead on its
+    /// way. (It was one mark after a turn's whole burst, and the next burst
+    /// waited for its answer: on a far link nothing was on its way for a round
+    /// trip in every burst -- a link of 2 MB/s, 40 ms each way, carried 1.2 of a
+    /// flood, and was taken to carry that. By a quarter of what may be on its
+    /// way instead, a far link's quarter is a quarter of its round trip in
+    /// front of a key. And with three quarters of kAhead between marks, a
+    /// quarter standing: the answers of a link full the other way -- Wi-Fi --
+    /// come later than that lasts, and a LAN that carries 11.6 MB/s was empty a
+    /// third of the time and taken to carry 7.5.)
+    /// Where `most` is more than the link carries in all that (the least there
+    /// may be, on a link of 100 KB/s), the rest goes between marks too.
+    [[nodiscard]] std::uint64_t quantum() const noexcept {
+        const double r = rate();
+        if (r <= 0.0) return std::max<std::uint64_t>(most / 4, 2048);
+        const double keep = r * (trip() + std::chrono::duration<double>(kAhead).count() * 3 / 4);
+        return std::clamp<std::uint64_t>(static_cast<double>(most) > keep ? most - static_cast<std::uint64_t>(keep) : 0, 2048, std::max<std::uint64_t>(most, 2048));
+    }
+    /// One frame of a flood or a screen: what goes between two marks, at most,
+    /// and no more than there is room for (a frame over is that much more in
+    /// front of a key).
     [[nodiscard]] std::size_t chunk() const noexcept {
-        return paced ? static_cast<std::size_t>(std::clamp<std::uint64_t>(most / 2, 4096, kChunk)) : kChunk;
+        if (!paced) return kChunk;
+        const std::uint64_t on = put - got;
+        return static_cast<std::size_t>(std::min<std::uint64_t>({quantum(), kChunk, std::max<std::uint64_t>(most > on ? most - on : 0, 1024)}));
     }
     [[nodiscard]] bool stale(Clock::time_point now) const noexcept { return now - trip_at >= kTripAge; }
     /// A mark in the stream, here (`alone`: with nothing on its way before it).
@@ -377,6 +411,10 @@ struct Link {
             trip_at = now;
             emptying = false;
         }
+    }
+    /// A mark for each quantum, as it goes.
+    void between() {
+        if (paced && put - marked >= quantum()) mark(false);
     }
     /// Its answer to a mark: that much has arrived, and when.
     void answered(std::uint64_t id) {
@@ -1921,6 +1959,10 @@ struct Keeper::Impl final : Relay::Host {
         l.local = h.cap("handoff").has_value();
         l.parts = h.cap(ext::kPartsCap).has_value();
         l.paced = !l.local && h.cap("ping").has_value();
+        // (measured, a link has on its way what it carries in the trip and a moment,
+        // whatever its window: the window it gives a host that measures is this one)
+        if (const auto w = h.cap(ext::kPacedWindowCap); w && l.paced)
+            l.window = std::max(l.window, std::min<std::uint64_t>(std::strtoull(std::string{*w}.c_str(), nullptr, 10), kMaxWindow));
         l.from = h.place.substr(0, 64);
         l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
         if (l.paced) l.mark(true);   // its round trip, before anything is in the way
@@ -2362,12 +2404,16 @@ struct Keeper::Impl final : Relay::Host {
             }
             if (l.closed) {
                 // its socket broke under our answer: it said its piece and went
-                // (a layout, a detach, a take...). What it said still counts;
-                // nothing that wants an answer is served.
+                // (a layout, a detach, a take, the answer to ssh's question, "try that
+                // place again"...). What it said still counts; nothing that wants an
+                // answer is served. (A password typed into a window went nowhere when
+                // this keeper took over a second to say hello: the window's helper
+                // had left by then, and ssh went on waiting.)
                 const bool said = std::holds_alternative<Layout>(*m) || std::holds_alternative<Detach>(*m) || std::holds_alternative<End>(*m) ||
                                   std::holds_alternative<Checkpoint>(*m) || std::holds_alternative<Claim>(*m) ||
                                   std::holds_alternative<ext::Take>(*m) || std::holds_alternative<ext::Leave>(*m) ||
-                                  std::holds_alternative<ext::Named>(*m);
+                                  std::holds_alternative<ext::Named>(*m) || std::holds_alternative<ext::Answer>(*m) ||
+                                  std::holds_alternative<ext::Reach>(*m);
                 if (!said || std::string_view{l.why == nullptr ? "" : l.why} != "its socket broke") return;
             }
             const auto began = Clock::now();
@@ -2416,6 +2462,7 @@ struct Keeper::Impl final : Relay::Host {
                     const std::size_t n = d.size() - s.gone > most ? most : 0;
                     l.send(ext::Part{.tab = static_cast<std::uint64_t>(s.tab), .first = first, .thin = s.thin, .data = {d.substr(s.gone, n)}});
                     s.gone += n;
+                    l.between();
                     continue;
                 }
             }
@@ -2446,6 +2493,14 @@ struct Keeper::Impl final : Relay::Host {
         if (l.paced) {
             const auto now = Clock::now();
             if (!l.marks.empty() && now - l.marks.front().at >= kMarkLost) l.lost();
+            // (HAND_LINK_TRACE: what the link is taken to carry, as it changes -- twenty lines a second of a flood)
+            if (static const bool trace = std::getenv("HAND_LINK_TRACE") != nullptr; trace && (l.put != l.got || waiting_out != 0) && now - l.traced_at >= 50ms) {
+                l.traced_at = now;
+                note("link %llu now: %.0f KB/s, round trip %.1f ms, %llu of %llu KB on its way, %zu marks, %zu KB not yet in its socket, %llu KB waiting%s%s%s",
+                     static_cast<unsigned long long>(l.id), l.rate() / 1e3, l.trip() * 1e3, static_cast<unsigned long long>((l.put - l.got) >> 10),
+                     static_cast<unsigned long long>(l.most >> 10), l.marks.size(), l.conn.queued() >> 10, static_cast<unsigned long long>(waiting_out >> 10),
+                     l.rising ? ", rising" : "", l.known ? "" : ", not known yet", l.emptying ? ", emptying" : "");
+            }
             if (l.known && (l.most > 2 * l.noted || 2 * l.most < l.noted) && now - l.noted_at >= 5s) {
                 note("link %llu (%s): it carries %.0f KB/s, round trip %.1f ms: %llu KB on its way at most", static_cast<unsigned long long>(l.id), l.who.c_str(),
                      l.rate() / 1e3, l.trip() * 1e3, static_cast<unsigned long long>(l.most >> 10));
@@ -2507,12 +2562,13 @@ struct Keeper::Impl final : Relay::Host {
             }
             const bool little = waits != 0 && waits <= kLittle;
             while (s.sent < t->end() && s.sent >= t->held() && s.sent - s.acked < l.window &&
-                   ((l.conn.queued() < kQueued && l.room()) || (little && l.conn.queued() < kQueued + kLittleRoom)) && !l.closed) {
+                   ((l.conn.queued() < kQueued && l.room()) || (little && l.room_for_little() && l.conn.queued() < kQueued + kLittleRoom)) && !l.closed) {
                 const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>({t->end() - s.sent, l.chunk(), l.window - (s.sent - s.acked)}));
                 std::string bytes = t->since(s.sent, n);
                 if (bytes.size() != n) break;   // lapped while copying: resync next turn
                 l.send(Out{.tab = s.tab, .data = {std::move(bytes)}});
                 s.sent += n;
+                l.between();
             }
         }
         if (l.paced && !l.closed) {
@@ -2528,10 +2584,10 @@ struct Keeper::Impl final : Relay::Host {
             if (l.room() && l.conn.queued() < kQueued &&
                 !(queued_up && static_cast<double>(l.put - l.got) >= l.rate() * l.trip() + static_cast<double>(kFlightMin / 2)))
                 l.slack_at = l.put;
-            // a mark for every quarter of what may be on its way; the first at once,
-            // and the last of it when the link is to run empty
+            // a mark for every quantum of what may be on its way (between, as it
+            // went); the first at once, and the last of it when the link is to run empty
             if (const std::uint64_t fresh = l.put - l.marked;
-                fresh != 0 && (fresh >= std::max<std::uint64_t>(l.most / 4, 2048) || (l.marks.empty() && (fresh >= kMarkLeast || l.emptying)))) {
+                fresh != 0 && (fresh >= l.quantum() || (l.marks.empty() && (fresh >= kMarkLeast || l.emptying)))) {
                 l.mark(false);
             } else if (fresh != 0 && l.marks.empty()) {
                 // (a key's echo, and nothing else out: as good as there -- else the

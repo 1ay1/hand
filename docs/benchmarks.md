@@ -349,6 +349,34 @@ tools/bench/mac.py old/hand build-rel/hand
   113 ms, 0.52 s apart; a key's echo between them 4.6 ms at the
   median, 6.2 at the worst of 20. AWDL uses channels 6, 44 and 149: a
   router on one of those is said not to make the Mac leave it. Not tried.
+- **A far link is filled, and a tab on it is not held to 128 KiB a round
+  trip** (0.6.7). The 128 KiB this end let a far tab send ahead were, with
+  a far keeper that measures its link, only what a round trip let through:
+  640 KB/s at 200 ms. And that keeper put one mark after a turn's whole
+  burst and waited a round trip for its answer, the link empty meanwhile. A
+  keeper that measures is now given 2 MiB, and marks every frame or so: 9
+  to 12 ms' worth stands in the link, where it was a burst of 12 and then
+  nothing. Through `--slow-link`, 0.6.6's keeper at the far end and this
+  one, this end the same, two runs each on a quiet machine: a program that
+  says back what is typed, 1.2 MB/s for 2.5 s, over 8 MB/s that is 100 ms
+  each way, has the last of it back 2.5 and 2.7 s after it was typed, and
+  now 0.27 s both times; beside a flood over 2 MB/s that is 40 ms each way
+  the flood comes at 1.19 and 1.21 MB/s and now 1.63, a key in the tab
+  beside it after 85 and 89 ms at the median (worst 122, 125) and now 102
+  and 105 (124, 125). On the links with no delay the flood is what it was
+  and the key some 5 ms later at the median, no later at the worst: 1 MB/s,
+  8 and 10 ms (15, 19) and now 14 and 15 (16, 21); 100 KB/s, 43 and 44 (86,
+  88) and now 40 and 43 (77, 79); 10 MB/s of wide coloured lines, 10 and 11
+  (14, 18) and now 12 and 13 (18, 20). On the real LAN (Wi-Fi at this end),
+  0.6.7 at both ends, four runs: `seq` at 9.7 to 11.7 MB/s, wide coloured
+  lines at 11.2 to 11.4, a key beside them after 11.3 to 12.8 and 9.6 to
+  11.3 ms (worst of 40: 19.4 to 22.7, 18.2 to 20.6); a third tab's 60
+  frames a second no two more than two frames apart in two of the runs, and
+  in the others three gaps (34, 36, 62 ms) and one (58 ms) in the flood's
+  first two seconds. (With three quarters of the 12 ms between marks and a
+  quarter standing, that LAN carried 7.8 and 8.5 MB/s: the answers of a
+  wireless link full the other way come later than 3 ms' worth lasts.) No
+  link over the internet was measured.
 - **A tab of another machine does not wait for this keeper's disk, nor
   behind another tab's lost packet** (0.6.5). Those measures all ran with
   no disk, as every check does. A keeper with one wrote each tab's file

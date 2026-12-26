@@ -279,7 +279,10 @@ have hand, are not offered. Built: ssh.cpp check "typed in a plain tab".
   question (a password, a passphrase, an OTP, a host key's "yes") through
   askpass. hand-as-askpass asks the keeper; the keeper asks every window
   that listens (`prompt`), and the first answer wins: the others put the
-  question away. With an agent or keys nothing is asked.
+  question away. With an agent or keys nothing is asked. An answer counts
+  though the helper that brought it has left: it waits a second for the
+  keeper's hello, and a keeper busier than that used to read the hello,
+  find the socket closed and let the answer go (0.6.7).
 - Why askpass and not a pty: a pty would make hand parse ssh's prompts out
   of a byte stream; askpass hands over each question whole, with its kind
   (`SSH_ASKPASS_PROMPT`), as ssh itself intends.
@@ -820,7 +823,14 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   bytes the tab's socket has taken: a window that reads slowly slows dev's
   sends, never the keeper. (Every tab of dev shares the one stream: what one
   tab has in flight is in front of every other tab's next byte, so little
-  is.) A peer that sends past its window is dropped. A keeper never sends
+  is.) That is for a dev that does not measure its link. One that does (a
+  keeper, of a link that answers `ping`: below) has on its way what the link
+  carries in a round trip and a moment whatever the window, and a window is
+  then only what a round trip lets through: 128 KiB every 200 ms is 640
+  KB/s, on a link of any speed. The relay's hello says a second window for
+  such a keeper (`x-hand-window=2097152`, 0.6.7; an older keeper does not
+  read it), which is what the relay will hold of a tab, twice what a keeper
+  ever has on a link's way. A peer that sends past its window is dropped. A keeper never sends
   past a link's window by so much as a byte, and skips ahead with a
   snapshot only once the link has acked where its stream last started (THP
   §7): a link that stops reading is owed one snapshot and one window, not
@@ -836,8 +846,19 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   50 ms: links pass bursts) is what the link carries, and a mark sent with
   nothing before it times the round trip. No more of a flood or a screen is
   on its way than the link carries in the round trip and 12 ms, between 8
-  KiB and 1 MiB; frames and parts are half of that at most; a little (16
-  KiB: an echo, a prompt) goes whatever is. While each span says more than
+  KiB and 1 MiB; a little (16
+  KiB: an echo, a prompt) goes though the link is full, 16 KiB past that at
+  most, all told (0.6.7: a program that prints a few KB at a time has little
+  to say in every turn). A mark goes after every frame or
+  so: what goes between two marks is a quarter of the 12 ms' worth, the link
+  kept between 9 ms' worth standing in it and 12, and each answer lets that
+  much more go. (Three quarters between marks left a quarter standing, and
+  the answers of a link that is full the other way come later than that
+  lasts: a wireless LAN that carries 11.6 MB/s stood empty a third of the
+  time and was taken to carry 7.5.) (Until 0.6.7
+  one mark followed a turn's whole burst and the next burst waited for its
+  answer: nothing was on its way for a round trip in every burst, and a link
+  of 2 MB/s, 40 ms each way, was taken to carry the 1.2 it was given.) While each span says more than
   the last, twice as much goes. Every 10 s a link that is never empty is let
   run empty for a moment and timed again (a trip timed behind what is on its
   way would let more be on its way). A mark not answered in 10 s counts as
@@ -856,7 +877,8 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   carries, and lowers nothing. Links to windows of the same computer are
   not measured. The
   keeper's log says what it found (`link 3 (hand): it carries 959 KB/s,
-  round trip 2.4 ms: 27 KB on its way at most`).
+  round trip 2.4 ms: 27 KB on its way at most`), and with `HAND_LINK_TRACE`
+  set says it twenty times a second while anything is on its way.
 - **One stream, and a second.** A place's link is one ssh connection: one
   TCP stream. A packet lost in it holds back every tab's bytes behind it
   until it is sent again, and nothing a keeper does about what is on its way
@@ -882,7 +904,10 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   - Three seconds without a flood and the tab goes back the same way; a
     minute with no tab on it and the second link is closed.
   - It dies: its tabs go on by the first link from where they stood, the
-    keys of the last second sent again if dev's count says they were lost.
+    keys of the last second sent again if dev's count says they were lost
+    (the newest 2 MiB of a tab's keys are kept for that, two seconds long;
+    until 0.6.7 the first 256 pieces typed in any two seconds were, and a
+    paste read in small pieces had its last keys kept 0.85 s of every 2).
     It does not carry over an upgrade in place: the next image asks the
     first link for its tabs, after a `ping` whose answer says the first has
     brought everything the last image asked of it.

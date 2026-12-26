@@ -591,11 +591,13 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             struct Said {
                 mayag::Flag reached, reach_ok, heard, went, answered, enough;
                 mayag::Cell<kept::Question> question;
+                mayag::Cell<std::string> why;
             };
             const auto said = mayag::CoOwned<Said>::make();
             auto reacher = n.spawn([](std::vector<std::string> argv, std::string at, mayag::CoOwned<Said> s) {
                 std::string why;
                 if (kept::reach("dev2", argv, kept::Want{.address = at}, &why, 1200)) s->reach_ok.raise();
+                else s->why.with([](std::string& mine, std::string got) { mine = std::move(got); }, std::move(why));
                 s->reached.raise();
             }, fake, laddr, said);
             auto watcher = n.spawn([](std::string at, mayag::CoOwned<Said> s) {
@@ -630,9 +632,40 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             if (!(waited && said->answered.up() && let_in))
                 std::printf("    (shown %d, waited %d, answered %d, reach ok %d, the question went %d, reached %d)\n", shown ? 1 : 0, waited ? 1 : 0, said->answered.up() ? 1 : 0,
                             said->reach_ok.up() ? 1 : 0, said->went.up() ? 1 : 0, said->reached.up() ? 1 : 0);
+            if (!(waited && said->answered.up() && let_in)) {
+                std::printf("    (the reach says: %s; question %u at %s)\n", said->why.read([](const std::string& mine) { return mine; }).c_str(), q.id, q.address.c_str());
+                std::ifstream in{laddr + ".log"};
+                std::vector<std::string> lines;
+                for (std::string line; std::getline(in, line);)
+                    if (line.find("dev2") != std::string::npos || line.find("link ") != std::string::npos) lines.push_back(line.substr(0, 240));
+                for (std::size_t i = lines.size() > 30 ? lines.size() - 30 : 0; i < lines.size(); ++i) std::printf("      %s\n", lines[i].c_str());
+            }
             w.send(ext::Leave{.name = "dev2"});
             (void)until(step, {&w}, [&] { return !w.place("dev2"); }, 3000);
         });
+        // ...and an answer counts though the helper that gave it left before this
+        // keeper said hello back (it waits a second for that: a keeper busier than
+        // that read the hello, found the socket closed, and let the answer go --
+        // ssh went on waiting for a password that had been typed)
+        {
+            w.prompts.clear();
+            w.send(ext::Reach{.name = "dev2", .argv = fake});
+            const bool q4 = until(step, {&w}, asked, 8000);
+            if (q4) {
+                ipc::Conn c = ipc::Conn::connect(laddr);
+                std::string out = thp::encode(thp::Hello{.who = "hand answer", .caps = {std::string{ext::kCap}}});
+                out += thp::encode(ext::Answer{.id = std::ranges::find_if(w.prompts, [](const ext::Prompt& p) { return p.done == 0; })->id, .text = "sesame"});
+                (void)c.send_all(out, 1000);
+            }   // (and gone, before the keeper's next turn)
+            const bool in4 = q4 && until(step, {&w}, [&] {
+                const auto p = w.place("dev2");
+                return p && p->state == S::up;
+            }, 8000);
+            ok(in4, "keep/places: ...and an answer counts though the helper that gave it has left before the keeper's hello back");
+            w.prompts.clear();
+            w.send(ext::Leave{.name = "dev2"});
+            (void)until(step, {&w}, [&] { return !w.place("dev2"); }, 3000);
+        }
         // ...and a keeper that has no places to tell (an older one; Windows, where nothing
         // relays) still tells the watch its tabs: the tabs page's only word of what runs
         // in the background there
@@ -978,7 +1011,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             std::string b;
             if (w.conn.read_wait(b, 5) > 0) w.in.feed(b);
         };
-        struct Link { const char* name; const char* says; long rate, held; int width; std::uint16_t cols, rows; double med, worst, still; int delay = 0; double least = 0.0; };
+        struct Link { const char* name; const char* says; long rate, held; int width; std::uint16_t cols, rows; double med, worst, still; int delay = 0; double least = 0.0; int every = 0; };
         const auto beside = [&](const Link& k, const char* claim, const char* claim_flood) {
         w.send(ext::Reach{.name = k.name, .argv = {self_exe(), "--slow-link", std::to_string(k.rate), std::to_string(k.held), raddr, std::to_string(k.delay)}});
         const bool up = until(none, {&w}, [&] {
@@ -989,7 +1022,8 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         std::optional<kept::Taken> f, c;
         if (both && up) {
             std::vector<std::string> args{"--lines", "400000000"};
-            if (k.width != 0) args.push_back(std::to_string(k.width));
+            if (k.width != 0 || k.every != 0) args.push_back(std::to_string(k.width));
+            if (k.every != 0) args.push_back(std::to_string(k.every));
             f = kept::open(PtySpec{.cols = k.cols, .rows = k.rows, .shell = self_exe(), .args = args}, kept::Want{.address = laddr, .place = k.name}, &why);
             c = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--cat"}}, kept::Want{.address = laddr, .place = k.name}, &why);
         }
@@ -1072,6 +1106,19 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                     .med = 350.0, .worst = 900.0, .still = 2500.0, .least = 0.4},
                "keep/places: ...nor on one of 100 KB/s",
                "keep/places: ...which the flood still fills");
+        // ...nor behind a program that prints a little at a time, all the time: 4 KB
+        // every 10 ms, four times what the link carries. A tab with little to say in
+        // a turn goes ahead of a full link (a key's echo), and such a program has
+        // little to say in every turn: all of it went ahead until the tab's window
+        // was full -- and with the window a keeper that measures is given (0.6.7),
+        // that is the megabyte the link takes ahead: two of the twelve keys here
+        // had no echo in 8 s. (Beside a flood printed as fast as it can, one key's
+        // echo was not there in 8 s and the next took 5.5, once in some thirty runs
+        // on a busy machine: taken to be this, not shown to be.)
+        beside(Link{.name = "drip", .says = "a link of 100 KB/s, beside 4 KB printed every 10 ms", .rate = 100000, .held = 1000000, .width = 0, .cols = 80, .rows = 24,
+                    .med = 350.0, .worst = 900.0, .still = 2500.0, .least = 0.4, .every = 10},
+               "keep/places: ...nor behind a program there that prints a little at a time, all the time",
+               "keep/places: ...which fills the link too");
         // far as well as slow: every byte 40 ms on its way, each way. What is on its
         // way is the trip's worth and a moment's -- less, and the link stands empty
         // most of the time; the trip mistaken for a queue, and it carries nothing.
@@ -1129,7 +1176,9 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                 const auto t0 = Clock::now();
                 auto quiet = t0;
                 bool all = false;
-                while (Clock::now() - t0 < std::chrono::seconds(30)) {
+                // (a minute: the flood ends when its program has printed it, and a build under a
+                // sanitizer on a CI runner printed for 22 s of the 30 this waited)
+                while (Clock::now() - t0 < std::chrono::seconds(60)) {
                     std::string got;
                     if (!pty_read(fp.fd(), got, 20)) break;
                     if (got.empty()) {
@@ -1383,22 +1432,32 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
                 std::size_t same = 0;
                 while (same < came.size() && same < sent.size() && came[same] == sent[same]) ++same;
                 const std::size_t made = count(kMade), went = count(kWent), back = count("back on the first link"), dropped = count("its second link dropped"),
-                                  resent = count("sent again");
+                                  resent = count("sent again"), never = count("never arrived");
                 std::printf("    (%.1f MB typed into a tab there that says it back, 1.2 MB/s, then little, then 1.2 MB/s again, over a link of %ld MB/s, 100 ms each way; %zu bytes came back, "
                             "the first %zu as typed; the keeper here made a second link %zu times, the tab went by it %zu times and came back %zu times; that link dropped %zu times, "
-                            "and keys that went with a link were sent again %zu times; the first flood was all back %.0f ms after the last of it was typed, and never waited "
+                            "and keys that went with a link were sent again %zu times (and %zu times were not); the first flood was all back %.0f ms after the last of it was typed, and never waited "
                             "more than %.0f ms for more of it)\n",
-                            static_cast<double>(sent.size()) / 1e6, kRate / 1000000, came.size(), same, made, went, back, dropped, resent, caught_ms, worst_wait);
+                            static_cast<double>(sent.size()) / 1e6, kRate / 1000000, came.size(), same, made, went, back, dropped, resent, never, caught_ms, worst_wait);
                 ok(ready && !sent.empty() && came == sent,
                    "keep/places: a tab that floods beside another changes links and back, its keeper here is replaced in place, its second link dies: every byte of it once "
                    "and in order, every key typed into it meanwhile");
                 if (came != sent && same < came.size())
                     std::printf("    (at %zu it says \"%s\", where \"%s\" was typed)\n", same, std::string{came.substr(same, 40)}.c_str(),
                                 std::string{std::string_view{sent}.substr(same, 40)}.c_str());
+                if (came != sent) {   // what the keeper here said of the place meanwhile: which change of links it was
+                    std::ifstream in{taddr + ".log"};
+                    int shown = 0;
+                    for (std::string line; shown < 60 && std::getline(in, line);)
+                        if (line.find("place two") != std::string::npos) std::printf("      %s\n", line.substr(0, 240).c_str()), ++shown;
+                }
                 ok(mixed || (made >= 2 && went >= 3 && back >= 1 && upgraded && again),
                    "keep/places: ...by a second link to its place while it floods, by the first again when it is quiet, and by a second link of the new keeper's after that");
                 ok(mixed || (killed && dropped >= 1), "keep/places: ...and by the first when the second link dies under it");
-                ok(caught_ms >= 0.0 && worst_wait < 2000.0, "keep/places: ...and it does not stand still when it changes links: more of the flood keeps coming");
+                // (and is not held to a window's worth a round trip: 128 KiB every 200 ms was 640 KB/s
+                // of the 1.2 MB/s typed, on a link of 8 -- 2.5 to 2.8 s behind when the typing stopped,
+                // by arithmetic and on any machine; 0.2 to 0.9 s now, between two keepers that both know)
+                ok(caught_ms >= 0.0 && (mixed || caught_ms < 2000.0) && worst_wait < 2000.0,
+                   "keep/places: ...and it does not stand still when it changes links: more of the flood keeps coming, as fast as it is typed");
                 ok(keys == 3 && quiet.find("q100!") != std::string::npos && quiet.find("q101!") != std::string::npos && quiet.find("q102!") != std::string::npos,
                    "keep/places: ...and the tab beside it answers its keys all the while");
                 fp.end();

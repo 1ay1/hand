@@ -60,9 +60,17 @@ constexpr auto kHelloWait = 120s;                    ///< reached, and no hello 
 // flood, and a spinner there into three bursts a second. 128 KB is 11 ms of that
 // link; a 100 ms link still carries 1.3 MB/s of one tab's output, and what a
 // flood outruns is skipped ahead of anyway (§7).
+//
+// ...which is all a far link then carries of a tab, whatever the link: 128 KB a
+// round trip, 640 KB/s at 200 ms -- a tab that prints 1.2 MB/s over a link of
+// 8 MB/s was 2.6 s behind after 2.5. A keeper that measures the link (0.6.3 on)
+// has on its way what the link carries in the trip and a moment, by itself: to
+// such a one the window is kPacedWindow (keep_wire.hpp, x-hand-window), which
+// an older keeper does not read.
 constexpr std::uint64_t kWindow = 128u << 10;
+constexpr std::uint64_t kPacedWindow = 2u << 20;     ///< (twice what such a keeper ever has on a link's way: never what holds it)
 constexpr std::uint64_t kAckEvery = kWindow / 4;     ///< acks only keep dev's window open: rarely
-constexpr std::size_t kQueueCap = kWindow + (1u << 20);   ///< a tab's output not yet in its socket (dev respects the window)
+constexpr std::size_t kQueueCap = kPacedWindow + (1u << 20);   ///< a tab's output not yet in its socket (dev respects the window)
 constexpr std::size_t kMaxSnap = 256u << 20;         ///< a screen in parts: all of them at most
 constexpr std::size_t kErrTail = 2048;               ///< what we keep of the command's stderr
 constexpr std::size_t kInputChunk = 64u << 10;
@@ -73,6 +81,8 @@ constexpr auto kKillGrace = 3s;
 constexpr auto kQuiet = 5s;       ///< THP §7.1: a link quiet this long is pinged...
 constexpr auto kDead = 15s;       ///< ...and one that brings nothing this long is dead
 constexpr auto kFreshKeys = 1s;   ///< THP §5.2: keys lost in flight younger than this are sent again
+constexpr auto kKeyBurst = 20ms;  ///< ...and keys typed within this of each other are kept as one
+constexpr std::size_t kMaxRecent = 2u << 20;   ///< ...the newest of a tab's keys, at most: a link has no more of them on their way
 constexpr std::size_t kMaxPeeksOut = 16;   ///< looks asked of a place and not answered yet
 constexpr auto kPeekWait = 5s;             ///< ...one not answered by then is given up on
 constexpr std::size_t kMaxPeekData = 1u << 20;
@@ -515,7 +525,8 @@ struct Relay::Impl {
     /// reads. Said again after an upgrade in place: it is this binary's.
     [[nodiscard]] static thp::Hello hello() {
         return thp::Hello{.who = "hand", .place = proc::host_name().substr(0, 64),
-                          .caps = {"window=" + std::to_string(kWindow), "snap=vt", "ping", std::string{ext::kLentCap}, std::string{ext::kPartsCap}}};
+                          .caps = {"window=" + std::to_string(kWindow), std::string{ext::kPacedWindowCap} + "=" + std::to_string(kPacedWindow), "snap=vt", "ping",
+                                   std::string{ext::kLentCap}, std::string{ext::kPartsCap}}};
     }
 
     Place* place(std::string_view name) {
@@ -704,9 +715,9 @@ struct Relay::Impl {
         const bool was = b.greeted;
         second_err(p);
         const std::string said = last_line(b.errtail);
-        std::vector<std::uint64_t> back;
-        for (const RTab& t : p.tabs)
-            if (t.lane == 1 && !t.ended) back.push_back(t.remote);
+        std::vector<std::pair<std::uint64_t, std::string>> back;   // (and the keys each was holding: off a link, a tab lets them go)
+        for (RTab& t : p.tabs)
+            if (t.lane == 1 && !t.ended) back.emplace_back(t.remote, t.to == 0 ? std::string{} : std::exchange(t.held, {}));
         second_stop(p);
         const auto now = Clock::now();
         if (was) b.again_at = now + kSecondAgain;
@@ -714,7 +725,7 @@ struct Relay::Impl {
         else b.again_at = now + kSecondLater;
         note("place " + p.name + (was ? ": its second link dropped (" : ": no second link (") + (said.empty() ? why : said) + ")");
         if (!p.up()) return;
-        for (const std::uint64_t id : back) {
+        for (auto& [id, held] : back) {
             RTab* t = p.remote(id);
             if (t == nullptr) continue;
             // (on its way to the first already: what that link has brought of it is its stream now)
@@ -722,7 +733,9 @@ struct Relay::Impl {
                 join(p, *t);
             } else {
                 attach(p, *t);
-                if (t->attached) keep_keys(*t);   // keys on their way went with the link: its `took` says which, before more are typed after them
+                if (!t->attached) continue;
+                keep_keys(*t);   // keys on their way went with the link: its `took` says which, before more are typed after them
+                t->held = std::move(held);
             }
         }
     }
@@ -933,12 +946,36 @@ struct Relay::Impl {
     /// Keys for it, to dev.
     void type(Place& p, RTab& t, std::string keys) {
         if (t.counted) {   // THP §5.2: kept a moment, in case the link dies under them
-            const auto now = Clock::now();
-            std::erase_if(t.recent, [&](const RTab::Key& k) { return now - k.when > 2 * kFreshKeys; });
-            if (t.recent.size() < 256) t.recent.push_back(RTab::Key{.at = t.sent, .bytes = keys, .when = now});
+            remember(t, keys, Clock::now());
             t.sent += keys.size();
         }
         p.send(thp::In{.tab = TabId{t.remote}, .data = {std::move(keys)}}, t.lane);
+    }
+
+    /// `keys`, typed now, among the tab's last. What is let go for room is the
+    /// oldest: a `took` asks for the last keys sent, and a hole before them is
+    /// as good as none of them kept. (It was the newest that were not kept, once
+    /// there were 256: a tab typed into fast and in small pieces -- a paste, by
+    /// a socket that takes a few KB at a time -- had its last keys here 0.85 s of
+    /// every 2, and the rest of the time a link that died under them lost them.)
+    static void remember(RTab& t, const std::string& keys, Clock::time_point now) {
+        auto& r = t.recent;
+        std::size_t gone = 0;
+        while (gone < r.size() && now - r[gone].when > 2 * kFreshKeys) ++gone;
+        std::size_t bytes = keys.size();
+        for (std::size_t i = r.size(); i > gone; --i) {
+            bytes += r[i - 1].bytes.size();
+            if (bytes > kMaxRecent) {
+                gone = i;
+                break;
+            }
+        }
+        r.erase(r.begin(), r.begin() + static_cast<std::ptrdiff_t>(gone));
+        constexpr std::size_t kRun = 64u << 10;   // (one entry, at most: what is sent again is cut from it)
+        if (!r.empty() && r.back().at + r.back().bytes.size() == t.sent && now - r.back().when < kKeyBurst && r.back().bytes.size() + keys.size() <= kRun)
+            r.back().bytes += keys;
+        else
+            r.push_back(RTab::Key{.at = t.sent, .bytes = keys, .when = now});
     }
 
     /// Dev's output into the tab's socket, as far as it takes it now.
@@ -1396,12 +1433,13 @@ struct Relay::Impl {
             again += key.bytes.substr(static_cast<std::size_t>(at - key.at));
             at = end;
         }
-        t->recent.clear();
         if (fresh && at == t->at_attach && !again.empty()) {
+            // (they stay among its last keys: this link may die under them too)
             p.send(thp::In{.tab = k.tab, .data = {std::move(again)}}, t->lane);
             note("place " + p.name + ": " + std::to_string(lost) + " key bytes lost in the drop, sent again");
             return;
         }
+        t->recent.clear();
         t->sent = k.upto + since;
         p.lost = static_cast<std::uint32_t>(std::min<std::uint64_t>(std::uint64_t{p.lost} + lost, 1u << 30));   // a running total: a window says each rise
         note("place " + p.name + ": " + std::to_string(lost) + " key bytes typed as the link dropped never arrived");
@@ -1525,6 +1563,9 @@ struct Relay::Impl {
                         t->ours_until = {};
                         t->loose();
                         attach(p, *t);
+                        // keys typed since dev's keeper gave it to that link were not taken:
+                        // its `took` says which, before more are typed after them
+                        if (t->attached) keep_keys(*t);
                         return;
                     }
                 }
