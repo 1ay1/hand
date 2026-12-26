@@ -627,6 +627,9 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             ok(shown && q.kind == kept::Question::Kind::secret && q.text.find("password") != std::string::npos,
                "keep/places: a window's watch hears ssh's question (x-hand-prompt), with its kind and words");
             ok(waited && said->answered.up() && let_in, "keep/places: ...the window's reach waits while it is open, and its answer lets the place in");
+            if (!(waited && said->answered.up() && let_in))
+                std::printf("    (shown %d, waited %d, answered %d, reach ok %d, the question went %d, reached %d)\n", shown ? 1 : 0, waited ? 1 : 0, said->answered.up() ? 1 : 0,
+                            said->reach_ok.up() ? 1 : 0, said->went.up() ? 1 : 0, said->reached.up() ? 1 : 0);
             w.send(ext::Leave{.name = "dev2"});
             (void)until(step, {&w}, [&] { return !w.place("dev2"); }, 3000);
         });
