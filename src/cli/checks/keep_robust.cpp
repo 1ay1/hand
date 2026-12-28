@@ -368,6 +368,20 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const bool cat_gone = until(k, d, [&] { return d.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);
         for (int i = 0; i < 10; ++i) (void)k.step(5);
         ok(cat_gone && reaped(cpid) && k.tabs() == 0, "keep/robust: an ended tab's program leaves no zombie behind");
+
+        // the window that holds a tab goes (updated, crashed) in the very turn the next one asks for it
+        const thp::TabId n = open(&k, c, cat(), 3);
+        const thp::Attach take{.tab = n, .cols = 80, .rows = 24, .formats = {"x-toe-pack-1"}, .flags = thp::Attach::kHandoff};
+        Win was = connect(k, addr), next = connect(k, addr);
+        was.send(take);
+        const bool held = until(k, was, [&] { return was.last<thp::Handoff>() != nullptr; }, 3000);
+        was.conn = {};
+        next.send(take);
+        ok(held && until(k, next, [&] { return next.last<thp::Handoff>() != nullptr || next.last<thp::Error>() != nullptr; }, 3000) && next.last<thp::Error>() == nullptr,
+           "keep/robust: a tab asked for as the window that had it goes is given, not refused for a window that is no more");
+        if (const auto* e = next.last<thp::Error>()) std::printf("    (refused: %s)\n", e->text.c_str());
+        c.send(thp::End{.tab = n});
+        (void)until(k, c, [&] { return k.tabs() == 0; }, 5000);
 #else
         c.send(thp::End{.tab = t});
         (void)until(k, c, [&] { return c.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);

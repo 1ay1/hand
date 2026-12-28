@@ -109,6 +109,8 @@ constexpr auto kTripAge = 10s;                   ///< the round trip is timed ag
 constexpr int kLateBy = 3;                       ///< an answer this many kAhead later than the round trip is late: more stands in the link than was meant to
 constexpr auto kLateFor = 100ms;                 ///< ...and every answer late for this long (two round trips at least) says what the link carries now
 constexpr auto kLateOff = 10s;                   ///< ...unless less on its way brought them no sooner: they are that late by themselves, for this long
+constexpr auto kLinkQuiet = 5s;                  ///< THP §7.1: another computer's link that says nothing this long is pinged...
+constexpr auto kLinkDead = 10s;                  ///< ...and one that brings nothing this long after that is dead: its tabs are shown there no more
 constexpr auto kMarkLost = 10s;                  ///< a mark not answered by then counts as answered: a link is never left standing for a pong
 constexpr auto kReapPoll = 20ms;
 #if !MAYAG_OS_WINDOWS
@@ -370,6 +372,7 @@ struct Link {
     Clock::time_point noted_at{};
     Clock::time_point traced_at{};    ///< (HAND_LINK_TRACE)
     Clock::time_point heard = Clock::now();   ///< when it last said anything
+    Clock::time_point asked{};                ///< ...and when it was asked to, having been quiet (kLinkQuiet)
     std::string from;     ///< its hello's place: the computer it comes from, as it names itself ("": a window here)
     std::string who;
     std::uint64_t window = kWindow;
@@ -1661,7 +1664,7 @@ struct Keeper::Impl final : Relay::Host {
             ours[d.id] = sv[1];
         }
 #endif
-        const std::vector<std::uint64_t> took = cold.empty() ? std::vector<std::uint64_t>{} : relay->restore_cold(idx->relay, cold);
+        const std::vector<std::uint64_t> took = relay->restore_cold(idx->relay, cold);
         for (auto& [id, c] : cold)
             if (std::ranges::find(took, id) == took.end()) {
                 ipc::close_handle(c.fd);
@@ -2147,6 +2150,8 @@ struct Keeper::Impl final : Relay::Host {
         // readers would split the output between them. One the user asked for
         // (take) is asked back first; this attach waits for that.
         const bool asked = std::exchange(t->wanted, std::nullopt) == l.id;   // spent by this attach, whoever has the tab
+        // (the window that had it went this very turn: reap_links has not been yet)
+        if (t->handed && std::ranges::any_of(links, [&](const Link& w) { return w.id == *t->handed && w.closed; })) take_back(*t);
         if (t->handed && *t->handed != l.id) {
             // asked only of a window that lets go when asked: one that cannot
             // (an older hand's) is refused now, not after the wait
@@ -2332,7 +2337,8 @@ struct Keeper::Impl final : Relay::Host {
     void on(Link& l, const Bye&) { l.close(nullptr); }
     void on(Link&, const Error&) {}
     // §7.1: answered at once; this keeper never pings its own windows (a
-    // local socket does not stall), only its places (keep_relay.cpp)
+    // local socket does not stall), only its places (keep_relay.cpp) and
+    // other computers' links (pump)
     void on(Link& l, const Ping& p) {
         // a window whose pty just closed asks how its program ended
         for (const Shown& s : l.shown)
@@ -2601,6 +2607,18 @@ struct Keeper::Impl final : Relay::Host {
         if (l.paced) {
             const auto now = Clock::now();
             if (!l.marks.empty() && now - l.marks.front().at >= kMarkLost) l.lost();
+            // The computer there may be gone and nothing here say so (asleep, on
+            // another network: ssh's end here stays up for minutes, or hours).
+            // Its tabs were listed as shown by it all that while, so when it came
+            // back by a new link it took its own tabs for another computer's.
+            // (by a ping it did not answer, not by the silence: that may be this
+            // keeper's own, stopped for a while)
+            if (l.asked > l.heard) {
+                if (now - l.asked >= kLinkDead) return l.close("it stopped answering");
+            } else if (now - l.heard >= kLinkQuiet) {
+                l.asked = now;
+                if (l.marks.empty()) l.mark(l.put == l.got);   // (else one is on its way)
+            }
             // (HAND_LINK_TRACE: what the link is taken to carry, as it changes -- twenty lines a second of a flood)
             if (static const bool trace = std::getenv("HAND_LINK_TRACE") != nullptr; trace && (l.put != l.got || waiting_out != 0) && now - l.traced_at >= 50ms) {
                 l.traced_at = now;

@@ -475,6 +475,63 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
             std::printf("    (devd %d '%s'; seen: %s)\n", p ? static_cast<int>(p->state) : -1, p ? p->detail.c_str() : "",
                         text_of(w->seen(lt)).c_str());
         }
+        // a tab closed here while the link is down, and this machine restarts before it is back: it ends at dev all the same
+        const Step alone = [&] { (void)here->step(1); };
+        if (const pid_t b = bridge_pid(proc_ids(), raddr); resumed && b > 0) {
+            (void)::kill(b, SIGKILL);
+            (void)until(alone, {w.get()}, [&] { const auto p = w->place("devd"); return p && p->state != S::up; }, 5000);
+            w->send(thp::End{.tab = lt});
+            const bool closed = until(alone, {w.get()}, [&] { return w->tabs_at("devd").empty(); }, 5000);
+            w.reset();
+            here.reset();
+            here = std::make_unique<Keeper>(here_opts());
+            w = std::make_unique<Win>(hello(laddr));
+            ok(closed && until(step, {w.get()}, [&] { return dev->tabs() == 0; }, 10000),
+               "keep/places: a tab closed here with its link down ends at dev when the link is back, though this machine restarted in between");
+        }
+        // ...and when it is dev that restarts: with its disk the tab is back under its id, and ends; without, that id is another tab's
+        for (const bool disk : {true, false}) {
+            const auto at = [&] { const auto p = w->place("devd"); return p && p->state == S::up; };
+            (void)until(step, {w.get()}, at, 10000);
+            const std::uint32_t req = disk ? 2 : 3;
+            w->send(thp::Open{.req = req, .cols = 80, .rows = 24, .argv = cat(), .place = "devd"});
+            (void)until(step, {w.get()}, [&] { return has_opened(*w, req) && w->tabs_at("devd").size() == 1; }, 5000);
+            const thp::TabId mine = opened(*w, req);
+            std::uint64_t there = 0;
+            {
+                Win d = hello(raddr, {});
+                (void)until(step, {&d}, [&] { return d.last<thp::Tabs>() != nullptr; }, 3000);
+                if (const auto* ts = d.last<thp::Tabs>(); ts != nullptr && !ts->list.empty()) there = ts->list.front().id;
+            }
+            dev.reset();
+            (void)until(alone, {w.get()}, [&] { return !at(); }, 5000);
+            w->send(thp::End{.tab = mine});
+            const bool closed = there != 0 && until(alone, {w.get()}, [&] { return w->tabs_at("devd").empty(); }, 5000);
+            if (!disk) fs::remove_all(ddisk, ec);
+            dev = std::make_unique<Keeper>(dev_opts());
+            if (disk) {
+                const bool kept = dev->tabs() == 1;
+                ok(closed && kept && until(step, {w.get()}, [&] { return at() && dev->tabs() == 0 && w->tabs_at("devd").empty(); }, 15000),
+                   "keep/places: a tab closed here while dev restarted ends there, though dev brought it back from its disk");
+                continue;
+            }
+            Win d = hello(raddr, {});
+            const Step only_dev = [&] { (void)dev->step(1); };
+            std::uint64_t last = 0;
+            for (std::uint32_t r = 1; last < there && r <= 64; ++r) {
+                d.send(thp::Open{.req = r, .cols = 80, .rows = 24, .argv = cat()});
+                if (!until(only_dev, {&d}, [&] { return has_opened(d, r); }, 5000)) break;
+                last = static_cast<std::uint64_t>(opened(d, r));
+            }
+            const std::size_t n = dev->tabs();
+            const bool all = closed && last == there && until(step, {w.get(), &d}, [&] { return at() && w->tabs_at("devd").size() == n; }, 15000);
+            (void)until(step, {w.get(), &d}, [&] { return dev->tabs() != n; }, 500);
+            ok(all && dev->tabs() == n, "keep/places: ...and a new tab there that has the closed one's id is not ended for it");
+            if (!all || dev->tabs() != n) std::printf("    (closed %d, id %llu then %llu, %zu tabs of %zu)\n", closed ? 1 : 0, static_cast<unsigned long long>(there), static_cast<unsigned long long>(last), dev->tabs(), n);
+            if (const auto* ts = d.last<thp::Tabs>())
+                for (const auto& i : ts->list) d.send(thp::End{.tab = thp::TabId{i.id}});
+            (void)until(step, {w.get(), &d}, [&] { return dev->tabs() == 0; }, 5000);
+        }
         w->send(thp::End{.tab = lt});
         (void)until(step, {w.get()}, [&] { return dev->tabs() == 0; }, 8000);
         w->send(ext::Leave{.name = "devd"});
@@ -1774,6 +1831,55 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         a.send(ext::Leave{.name = "dev5"});
         b.send(ext::Leave{.name = "dev5"});
         (void)until(step, {&a, &b}, [] { return false; }, 100);
+    }
+
+    // ── the link dies and dev is not told (a laptop asleep, another network): no goodbye, no EOF ──
+    if (const auto running = proc_ids(); !running.empty() && std::filesystem::exists("/bin/sh")) {
+        const std::string raddr = address("dev9"), laddr = address("here9");
+        Keeper dev{Options{.address = raddr, .place = "dev9", .ring = 64u << 10, .linger_ms = -1}};
+        Keeper here{Options{.address = laddr, .ring = 64u << 10, .linger_ms = -1}};
+        const Step step = [&] {
+            (void)dev.step(1);
+            (void)here.step(1);
+        };
+        Win w = hello(laddr);
+        // the bridge is the shell's child: this keeper ends the shell, and dev's end of the link stays open
+        w.send(ext::Reach{.name = "dev9", .argv = {"/bin/sh", "-c", "exec 3<&0; \"$0\" keep --stdio --address \"$1\" <&3 & wait", self_exe(), raddr}});
+        const auto up = [&] { return w.place("dev9") && w.place("dev9")->state == S::up; };
+        (void)until(step, {&w}, up, 10000);
+        w.send(thp::Open{.req = 1, .cols = 80, .rows = 24, .argv = cat(), .place = "dev9"});
+        (void)until(step, {&w}, [&] { return has_opened(w, 1); }, 5000);
+        const thp::TabId t = opened(w, 1);
+        w.send(thp::Attach{.tab = t, .cols = 80, .rows = 24, .formats = {"vt"}});
+        w.send(thp::In{.tab = t, .data = {"before\r"}});
+        const bool typed = until(step, {&w}, [&] { return w.seen(t).find("before") != std::string::npos; }, 5000);
+        w.send(thp::Open{.req = 2, .cols = 80, .rows = 24, .argv = cat(), .place = "dev9"});
+        (void)until(step, {&w}, [&] { return has_opened(w, 2); }, 5000);
+        const std::size_t links = dev.links();
+        pid_t bridge = 0;
+        for (const pid_t p : proc_ids())
+            if (const auto argv = proc_argv(p); argv.size() > 2 && argv[1] == "keep" && std::ranges::find(argv, raddr) != argv.end()) bridge = p;
+        if (bridge > 0) (void)::kill(bridge, SIGSTOP);
+        w.send(thp::End{.tab = opened(w, 2)});   // closed here before anybody knows the link is dead
+        const bool down = typed && bridge > 0 && until(step, {&w}, [&] { return !up(); }, 25000);
+        const bool back = down && until(step, {&w}, up, 10000);
+        // dev lets the dead link go, so the tab is ours again with nobody asking for it
+        const bool let_go = back && until(step, {&w}, [&] { return dev.links() == links && w.place("dev9")->elsewhere.empty(); }, 8000);
+        ok(let_go, "keep/places: a link that died without a word is let go by dev too: its tab is shown here again by itself, not \"on another computer\"");
+        if (!let_go) std::printf("    (typed %d, bridge %d, down %d, back %d; %zu links at dev, %zu before)\n", typed ? 1 : 0, static_cast<int>(bridge), down ? 1 : 0, back ? 1 : 0, dev.links(), links);
+        w.send(thp::In{.tab = t, .data = {"after\r"}});
+        ok(let_go && until(step, {&w}, [&] { return w.seen(t).find("after") != std::string::npos; }, 5000), "keep/places: ...and what is typed goes there");
+        if (bridge > 0) (void)::kill(bridge, SIGKILL);
+        ok(let_go && until(step, {&w}, [&] { return dev.tabs() == 1 && w.tabs_at("dev9").size() == 1; }, 5000),
+           "keep/places: ...a tab closed while the link was dying ends there, and does not come back");
+        if (dev.tabs() != 1) std::printf("    (%zu tabs at dev, %zu of them listed here)\n", dev.tabs(), w.tabs_at("dev9").size());
+        w.send(thp::End{.tab = t});
+        (void)until(step, {&w}, [&] { return dev.tabs() == 0; }, 5000);
+        w.send(thp::Open{.req = 3, .cols = 80, .rows = 24, .argv = cat(), .place = "dev9"});
+        w.send(ext::Leave{.name = "dev9"});
+        ok(until(step, {&w}, [&] { return has_opened(w, 3); }, 2000) && opened(w, 3) == thp::TabId::none,
+           "keep/places: a place left with a tab still opening there: its window is told at once, not left waiting");
+        (void)until(step, {&w}, [] { return false; }, 100);
     }
 
     // ── two machines that reach each other: each lists the other's own tabs, once ──

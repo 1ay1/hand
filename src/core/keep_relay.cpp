@@ -394,7 +394,7 @@ struct Place {
     std::string refused;
     std::uint32_t refusals = 0;
     std::uint32_t next_req = 1;
-    std::vector<std::uint64_t> ends;          ///< tabs to end at dev once the link is up
+    std::vector<std::uint64_t> ends;          ///< tabs ended here, until dev lists them no more (the link may die with the word on its way)
 
     [[nodiscard]] bool up() const noexcept { return state == ext::PlaceInfo::State::up; }
     RTab* remote(std::uint64_t id) {
@@ -1080,7 +1080,6 @@ struct Relay::Impl {
             // and their ids mean nothing now -- except those it lists as
             // restored (THP §6.1): its `tabs`, next, says which
             p.reborn = true;
-            p.ends.clear();
             for (RTab& t : p.tabs) t.counted = false;   // its count of our keys starts over
         }
         p.instance = inst;
@@ -1096,9 +1095,12 @@ struct Relay::Impl {
         if (!p.ever_up) note("place " + p.name + ": up (" + p.who + ")");
         else note("place " + p.name + ": back");
         p.ever_up = true;
-        for (const std::uint64_t id : p.ends) p.send(thp::End{.tab = TabId{id}});
-        p.ends.clear();
+        if (!p.reborn) send_ends(p);   // (else once its `tabs` says which ids still mean what they did)
         host.relay_changed();
+    }
+
+    void send_ends(Place& p) {
+        for (const std::uint64_t id : p.ends) p.send(thp::End{.tab = TabId{id}});
     }
 
     void ping(Place& p) {
@@ -1159,10 +1161,19 @@ struct Relay::Impl {
                 gone(p, *t);
                 changed = true;
             }
-        if (p.reborn) reborn(p, ts);
+        // what was ended here and is listed no more is done
+        std::erase_if(p.ends, [&](std::uint64_t id) {
+            const auto i = std::ranges::find(ts.list, id, &thp::TabInfo::id);
+            return i == ts.list.end() || (p.reborn && i->state != thp::TabInfo::State::restored);
+        });
+        if (p.reborn) {
+            send_ends(p);
+            reborn(p, ts);
+        }
         for (const thp::TabInfo& said : ts.list) {
             RTab* t = p.remote(said.id);
             if (t == nullptr && said.state == thp::TabInfo::State::ended) continue;   // never ours: nothing to show
+            if (t == nullptr && std::ranges::find(p.ends, said.id) != p.ends.end()) continue;   // ended here: it is going
             const thp::TabInfo i = tidy(said);
             if (t == nullptr) {
                 if (p.tabs.size() >= kMaxPlaceTabs && p.refused_tabs) continue;   // (said, once: no room for more of its tabs)
@@ -1746,6 +1757,7 @@ void Relay::leave(const std::string& name) {
     if (p->greeted) p->send(thp::Bye{});
     (void)p->conn.flush();
     p_->stop(*p);
+    for (auto& [req, w] : p->opens) p_->host.relay_opened(w.link, w.req, TabId::none, name + " was left");
     for (RTab& t : p->tabs) {
         t.kq.clear();
         t.ended = true;
@@ -1859,7 +1871,7 @@ void Relay::end(TabId tab) {
     auto [p, t] = p_->find(tab);
     if (t == nullptr || t->ended) return;
     if (p->up()) p->send(toe::thp::End{.tab = TabId{t->remote}});
-    else p->ends.push_back(t->remote);   // when the link is back
+    p->ends.push_back(t->remote);   // said again when the link is back, if it is still there then
 }
 
 void Relay::forget(TabId tab) {
@@ -2292,6 +2304,7 @@ std::string Relay::save_cold() const {
         sp.who = p.who;
         sp.instance = p.instance;
         sp.ever_up = 1;
+        sp.ends = p.ends;
         for (const RTab& t : p.tabs) {
             if (t.ended || !t.mine) continue;   // only what a window here had: the rest is listed again when dev is back
             // (not how far it has printed: that is in the tab's own file, beside the
@@ -2322,11 +2335,13 @@ std::vector<std::uint64_t> Relay::restore_cold(std::string_view blob, const std:
     const auto now = Clock::now();
     for (SavedPlace& sp : s->places) {
         if (sp.argv.empty() || p_->place(sp.name) != nullptr || p_->places.size() >= kMaxPlaces) continue;
+        if (tabs.empty() && sp.ends.empty()) continue;   // nothing to go back for
         Place p;
         p.name = std::move(sp.name);
         p.argv = std::move(sp.argv);
         p.who = std::move(sp.who);
         p.instance = std::move(sp.instance);
+        p.ends = std::move(sp.ends);
         p.ever_up = true;   // it was: dropped, and retried at once (then with backoff)
         p.state = ext::PlaceInfo::State::retrying;
         p.detail = "reconnecting";
