@@ -148,7 +148,7 @@ void App::scroll_by(Model& m, float rows, bool now) {
         // Whole rows (smooth off) keep the fraction in the goal, so a
         // trackpad's small steps add up instead of each rounding to none.
         se.scroll_d = se.scroll_goal;
-        const int whole = std::clamp(static_cast<int>(m.cfg.smooth_scroll ? std::floor(se.scroll_d) : std::lround(se.scroll_d)), 0,
+        const int whole = std::clamp(static_cast<int>(m.cfg.smooth_scroll ? std::floor(se.scroll_d) : std::round(se.scroll_d)), 0,
                                      se.term->history());
         if (whole != se.scroll_applied) { se.term->set_scroll_offset(whole); se.scroll_applied = whole; }
     }

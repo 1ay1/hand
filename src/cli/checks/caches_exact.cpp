@@ -223,9 +223,9 @@ void caches_exact([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Chec
                     reused += kept.minimap_version() == v0 ? 1 : 0;
                     const auto b = afresh.minimap_afresh(buckets);
                     // the first bucket that samples live rows only
-                    const std::int64_t hist = at.total - at.visible;
+                    const std::int64_t above = at.total - at.visible;
                     int live = 0;
-                    if (!line_each) while (live < buckets && static_cast<std::int64_t>(at.total) * live / buckets < hist) ++live;
+                    if (!line_each) while (live < buckets && static_cast<std::int64_t>(at.total) * live / buckets < above) ++live;
                     const auto from = [&](const std::vector<dsl::ScrollbackRun>& runs) {
                         std::vector<dsl::ScrollbackRun> v;
                         std::ranges::copy_if(runs, std::back_inserter(v), [&](const dsl::ScrollbackRun& r) { return r.row >= live; });

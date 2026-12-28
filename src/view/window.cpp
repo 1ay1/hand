@@ -57,11 +57,14 @@ Node App::view(const Model& m) {
     const auto clipped = [](Node n, float x, float y, float w, float h) {
         return (z(std::move(n)) | size(w, h) | absolute(x, y) | clip).build();
     };
+    // Both ramps are fewer steps of 8 bits than they are pixels long: dithered
+    // by one such step of this paper, or the light would come down in bands.
+    const float soft = dither_step(c.theme.background, m.cfg.opacity);
     Node glow = (box() | size(W, std::min(H, std::max(120.0f, H * 0.42f))) | absolute(0.0f, 0.0f)
-                 | linear_gradient(white.fade(0.022f * k), white.fade(0.0f))).build();
+                 | linear_gradient(white.fade(0.022f * k), white.fade(0.0f)) | dither(soft)).build();
     // the pool's ellipse: centre (0.18, 0), radius 0.75 of the window -- none of it right of 0.93 or below 0.75
     Node pool = clipped((box() | size(W, H) | absolute(0.0f, 0.0f)
-                         | radial_gradient(white.fade(0.014f * k), white.fade(0.0f), {0.18f, 0.0f}, 0.75f)).build(),
+                         | radial_gradient(white.fade(0.014f * k), white.fade(0.0f), {0.18f, 0.0f}, 0.75f) | dither(soft)).build(),
                         0.0f, 0.0f, std::ceil(W * 0.93f), std::ceil(H * 0.75f));
     // the rim lights only the edge: the same window-sized box, seen through four strips along it
     // (each past the corner radius, so a rounded corner's curve is inside one)

@@ -110,10 +110,11 @@ void panes([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) 
         ok(m().tab().sid == first && m().tab().term->cols() > before + 8 && !m().pane_drag,
            "dragging the divider widens the left pane (and its shell's grid), and the press focused nothing");
     }
+    const int wide = m().tab().term->cols();
     rt.press_key(K::left, Mods{.shift = true, .ctrl = true, .alt = true});
     settle();
     const int narrowed = m().tab().term->cols();
-    ok(narrowed < m().area.x, "ctrl+alt+shift+left moves the divider back");
+    ok(narrowed < wide, "ctrl+alt+shift+left moves the divider back");
 
     // ── zoom ──
     rt.press_key(K::enter, cs);
@@ -333,8 +334,8 @@ void panes([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) 
         rt.send(hand::App::Msg{hand::App::Output{fill}});
         settle();
         auto& t = *m().tab().term;
-        const int row = 3;
-        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[row](hand::App::Model& mm) {
+        constexpr int row = 3;
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) {
             mm.tab().term->select_begin(0, row, 3);   // a whole line
         }}});
         const std::string picked = t.selection_text();
@@ -347,7 +348,7 @@ void panes([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) 
         rt.send(hand::App::Msg{hand::App::SelectClear{}});
         rt.send(hand::App::Msg{hand::App::ScrollLive{}});
         settle();
-        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[row](hand::App::Model& mm) {
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm) {
             mm.cfg.sel_follow = true;
             mm.tab().term->select_begin(0, row, 3);
         }}});

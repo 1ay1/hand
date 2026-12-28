@@ -559,6 +559,40 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             if (!gone) mayag::pause_for(std::chrono::milliseconds(20));
         }
         ok(gone, "keep: closing the tab ends its program in the keeper");
+        {   // taken over as it prints, window after window: what one read is, byte for byte, where the next one's begins --
+            // with what landed between the two (on Windows a read is under way as the keeper lets go of the pty)
+            auto f = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = self_exe(), .args = {"--lines", "4000000", "0", "1"}}, want, &why);
+            const std::uint64_t printing = f ? f->tab : 0;
+            bool same = f.has_value();
+            std::string last;   // the end of what the window before read
+            std::uint64_t from = 0;
+            int taken = 0;
+            for (; same && taken < 6; ++taken) {
+                if (taken != 0) {
+                    f = kept::attach(printing, 80, 24, from, want, &why);
+                    if (!f) break;
+                }
+                const Pty p{f->pty};   // (and lets go of it, the program printing)
+                std::string now = p.prelude();
+                same = taken == 0 || (p.origin() == from && now.starts_with(last));
+                if (!same) std::printf("    (window %d: from %llu, asked for %llu; %zu bytes, %zu of them read before)\n", taken, static_cast<unsigned long long>(p.origin()),
+                                       static_cast<unsigned long long>(from), now.size(), last.size());
+                const std::size_t before = now.size();
+                const auto by = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                while (now.size() < before + 40000 && std::chrono::steady_clock::now() < by) {
+                    std::string got;
+                    const bool alive = pty_read(p.fd(), got, 50);
+                    p.tee(got);
+                    now += got;
+                    if (!alive) break;
+                }
+                same = same && now.size() >= before + 40000;
+                last = now.substr(now.size() - std::min<std::size_t>(now.size(), 30000));
+                from = p.origin() + now.size() - last.size();
+                if (taken == 5) p.end();
+            }
+            ok(same && taken == 6, "keep: a tab taken over as it prints: each window goes on from the very byte the last one read");
+        }
         if (std::filesystem::exists("/bin/sh")) {   // a command left running when the window let go: when it ends, the keeper says so
             const std::string script = "printf '\\033]2;build-it\\007\\033]133;C\\007started\\n'; sleep 1; printf '\\033]133;D;3\\007'; sleep 30";
             auto w = kept::open(PtySpec{.cols = 80, .rows = 24, .shell = "/bin/sh", .args = {"-c", script}}, want, &why);
@@ -1406,7 +1440,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             if (step_limit > 40.0) std::printf("    (this build reads 256 KB in %.1f ms: a turn may take %.0f)\n", ms, step_limit);
         }
         const auto keys = [&](const char* what, double limit_ms) {
-            worst_step = 0.0;
+            worst_step = worst_work = 0.0;
             flooded = skipped = 0;
             skips = 0;
             std::vector<double> lat;
@@ -1423,9 +1457,15 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             const double secs = std::chrono::duration<double>(SClock::now() - t0).count();
             std::ranges::sort(lat);
             const double med = lat.empty() ? 1e9 : lat[lat.size() / 2], worst = lat.empty() ? 1e9 : lat.back();
-            std::printf("    (%s, the flood at %.1f MB/s and %d skips ahead of %.0f KB each: a key's echo median %.2f ms, worst %.1f ms, %zu of 40; the keeper's longest turn %.1f ms)\n", what,
-                        static_cast<double>(flooded) / 1e6 / std::max(secs, 1e-3), skips, skips != 0 ? static_cast<double>(skipped) / 1e3 / skips : 0.0, med, worst, lat.size(), worst_step);
-            return lat.size() == 40 && worst < limit_ms && worst_step < step_limit;
+            // The keeper's own work, where the OS says it; and nine echoes in ten by
+            // the clock: the thread and `cat` wait for a processor on a busy machine
+            // (one of forty once, at a load of 32), and a keeper that holds keys up
+            // behind a flood holds up every one of them.
+            const double turn_ms = plat::thread_cpu_ns() != 0 ? worst_work : worst_step;
+            const double most = lat.empty() ? 1e9 : lat[lat.size() * 9 / 10];
+            std::printf("    (%s, the flood at %.1f MB/s and %d skips ahead of %.0f KB each: a key's echo median %.2f ms, nine in ten %.1f, worst %.1f ms, %zu of 40; the keeper's longest turn %.1f ms, %.1f of work)\n", what,
+                        static_cast<double>(flooded) / 1e6 / std::max(secs, 1e-3), skips, skips != 0 ? static_cast<double>(skipped) / 1e3 / skips : 0.0, med, most, worst, lat.size(), worst_step, turn_ms);
+            return lat.size() == 40 && most < limit_ms && turn_ms < step_limit;
         };
         ok(keys("a link that takes all it is sent", 60.0), "keep: a tab that floods does not hold another tab's keys up, nor the keeper's loop");
         // the flood faster than the link: what waits in front of the echo is what the socket holds, not the flood
