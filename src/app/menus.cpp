@@ -8,6 +8,8 @@
 
 #include "detail.hpp"
 
+#include <hand/core/text.hpp>
+
 #include <mayag/widget/toast.hpp>
 
 namespace hand {
@@ -22,8 +24,7 @@ namespace {
 std::string tab_name(const Model& m, std::size_t i) {
     const Session& se = m.at(i);
     std::string s = !se.name.empty() ? se.name : !fg_process(se).empty() ? fg_process(se) : se.title.empty() ? "shell" : se.title;
-    if (s.size() > 24) s = s.substr(0, 23) + "\u2026";
-    return s;
+    return cut_text(std::move(s), 24);
 }
 
 /// The tab ctrl+shift+j (and arrange mode's m) brings in: the one used last, else the next.
@@ -46,8 +47,7 @@ void away_items(const Model& m, std::vector<Action>& out) {
     if (m.away.empty()) return;
     bool first = true;
     for (auto it = m.away.rbegin(); it != m.away.rend(); ++it) {
-        std::string label = it->title.empty() ? std::string{"shell"} : it->title;
-        if (label.size() > 32) label = label.substr(0, 31) + "\u2026";
+        std::string label = cut_text(it->title.empty() ? std::string{"shell"} : it->title, 32);
         if (!it->place.empty()) label += " \u00b7 on " + it->place;
         Action a = item(label, first ? chord(m, "ctrl+shift+R", "\u2303\u21e7R") : "", App::BringBack{it->serial});
         if (first) a.section = "PUT AWAY \u00b7 STILL RUNNING";

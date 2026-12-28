@@ -54,5 +54,6 @@ void keep_places(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ...and relays
 void ssh(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ssh: the book, the hosts page, ssh tabs, reconnecting, following a host
 void ssh_live(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< ...against a real machine (HAND_LIVE_SSH=host; skipped when unset)
 void clipboard(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< programs and the clipboard: OSC 52 / 5522 reads, writes, paste events
+void view_true(Runtime& rt, mayag::Vec2 size, Check& ok);   ///< what is drawn over the cells stays on what it is about
 
 }  // namespace hand::cli::checks

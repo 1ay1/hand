@@ -15,10 +15,9 @@ namespace hand::detail {
 using namespace mayag;
 using namespace mayag::dsl;
 
-/// Where the terminal area starts (the strip may sit above it or below it;
-/// the corner band, when the window's own buttons show, is always above) --
-/// and the focused pane, in it.
-float area_top(const Model& m) { return (m.cfg.tab_bottom ? 0.0f : m.strip_h()) + corner_band(m); }
+/// Where the terminal area starts (the strip may sit above it or below it)
+/// -- and the focused pane, in it.
+float area_top(const Model& m) { return m.cfg.tab_bottom ? 0.0f : m.strip_h(); }
 float term_top(const Model& m) { return area_top(m) + m.pane.origin.y; }
 float term_left(const Model& m) { return m.pane.origin.x; }
 bool in_strip(const Model& m, float y) {
@@ -72,7 +71,8 @@ std::string pretty_ms(std::int64_t ms) {
 
 /// A path for a header: $HOME as ~, long ones keep their last two parts.
 std::string short_path(const Model& m, std::string p) {
-    if (const std::string& h = m.env.home; !h.empty() && p.rfind(h, 0) == 0) p = "~" + p.substr(h.size());
+    if (const std::string& h = m.env.home; !h.empty() && p.starts_with(h) && (p.size() == h.size() || p[h.size()] == '/' || p[h.size()] == '\\'))
+        p = "~" + p.substr(h.size());
     int slashes = 0;
     for (char ch : p) slashes += ch == '/';
     if (p.size() > 28 && slashes > 2) {
@@ -161,14 +161,6 @@ void pace_minimap(Model& m, Session& se) {
 float minimap_w(const Model& m) { return minimap_on(m) ? std::max(m.minimap.width, mm_rest(m.cfg)) : 0.0f; }
 
 bool corner_buttons(const Model& m) { return !m.cfg.decorations && m.strip.t <= 0.0f; }
-
-float corner_band(const Model& m) {
-    if (m.cfg.decorations) return 0.0f;   // the system's title bar has them
-    // tall enough that the first row clears the buttons (the padding counts),
-    // and easing out as the strip eases in, so the grid never jumps
-    const float full = std::max(0.0f, corner_controls_size(CornerControlsProps{}).y + 4.0f - m.cfg.padding);
-    return std::round(full * (1.0f - std::clamp(m.strip.t, 0.0f, 1.0f)));
-}
 
 CornerControlsProps corner_props(const Model& m) {
     return {.width = m.win.x, .right_inset = minimap_w(m), .left = true};

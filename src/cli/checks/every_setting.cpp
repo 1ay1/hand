@@ -78,9 +78,7 @@ void every_setting([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Che
         const float bottom = mm.size.y - (mm.metrics.origin_y + static_cast<float>(mm.metrics.fit_rows) * mm.metrics.cell_h);
         ok(left >= 0.0f && mm.metrics.origin_x >= pad && mm.cfg.padding != d.padding, "window.padding moves the grid");
         ok(std::fabs(left - right) <= 1.0f, "the grid sits centred: the same space left and right");
-        const float band = hand::detail::corner_band(mm);   // the corner buttons' band reads as top margin
-        ok(top >= pad && (std::fabs(top + band - bottom) <= 1.0f || (top <= pad + 0.5f && bottom <= top + band)),
-           "the grid sits centred: the same space above and below");
+        ok(top >= pad && std::fabs(top - bottom) <= 1.0f, "the grid sits centred: the same space above and below");
         ok(left + right < mm.metrics.cell_w && top + bottom - 2.0f * pad < mm.metrics.cell_h,
            "no space wasted: under a cell left over each way");
     }

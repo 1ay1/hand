@@ -28,9 +28,9 @@ Node App::view(const Model& m) {
     TabbedWindowProps wp{.size = m.win, .strip_full = full, .strip_t = m.strip.t, .bottom = m.cfg.tab_bottom,
                          .switch_t = m.strip.switch_t, .switch_dir = m.strip.switch_dir};
     Node strip = m.strip.t > 0.0f ? view::tabs(c, m, full) : Node{};
-    // no strip and no system title bar: the window's buttons, small, in the
-    // top-left corner, over a band that keeps the first row clear of them
-    if (const float band = detail::corner_band(m); band > 0.0f) body = (v(std::move(body)) | pad(band, 0.0f, 0.0f, 0.0f)).build();
+    // no strip and no system title bar: the window's buttons, small, over the
+    // top-left corner of what is there -- they take no room, and are faint
+    // until the pointer is on them
     if (detail::corner_buttons(m)) corner_controls(c, "corner", detail::corner_props(m));
     Node win = tabbed_window(c, wp, std::move(strip), std::move(body));
     const float sheen = std::clamp(m.cfg.sheen, 0.0f, 1.0f);

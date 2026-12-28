@@ -418,10 +418,12 @@ Messages follow the same rules:
 | `--emit-red`, `--cat-v` | `cli/fixtures.cpp` | hand as a pty test fixture |
 
 The self-test's suites (`src/cli/checks/`) run in a fixed order on one
-runtime: `pty`, `settings_panel`, `every_setting`, `visual_settings`,
-`terminal_features`, `fish_integration`, `resize_fish`, `wide_squeeze`,
-`wrap_spaces`, `selection`, `tabs`, `tui_mouse`, `mac`,
-`config_roundtrip`. Each reports through a `Check`. To add a suite, declare it
+runtime: `pty`, `caches_exact`, `keystroke`, `settings_panel`,
+`every_setting`, `visual_settings`, `terminal_features`, `fish_integration`,
+`resize_fish`, `resize_history`, `wide_squeeze`, `wrap_spaces`, `selection`,
+`tab_list`, `tabs`, `panes`, `tui_mouse`, `mac`, `theme_editor`,
+`config_roundtrip`, `keep`, `keep_robust`, `keep_places`, `ssh`, `ssh_live`,
+`clipboard`, `view_true`. Each reports through a `Check`. To add a suite, declare it
 in `checks/suites.hpp`, add a file, and list it in `selftest.cpp`.
 
 ## Build and test

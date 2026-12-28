@@ -28,7 +28,7 @@ int selftest(Runtime& rt, Vec2 size) {
         ok(rt.model().tab().term->cols() < g.cols, "a resize reflows the grid");
     }
     // order matters: later suites start from the state earlier ones leave
-    static constexpr std::array<checks::Suite, 26> suites{
+    static constexpr std::array<checks::Suite, 27> suites{
         checks::pty,
         checks::caches_exact,
         checks::keystroke,
@@ -55,6 +55,7 @@ int selftest(Runtime& rt, Vec2 size) {
         checks::ssh,
         checks::ssh_live,
         checks::clipboard,
+        checks::view_true,
     };
     // keepers the checks start never tell this desktop of their commands
     plat::set_env("HAND_KEEP_NOTIFY", "0");

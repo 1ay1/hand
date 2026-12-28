@@ -155,6 +155,7 @@ struct Session {
     /// absolute row and edge column; edge < 0: not an edge drag.
     std::int64_t            sel_anchor_row = 0;
     int                     sel_anchor_edge = -1;
+    std::uint64_t           rows_trimmed = 0;     ///< Term::trimmed_rows() the absolute rows here (the anchor's, copy mode's) are counted from
     mayag::Vec2             sel_down{};           ///< where the press was (terminal coords): a drag must leave it
     float                   tail_t = 0.0f;        ///< the live tail, 0..1 (eased)
     float                   sticky_t = 0.0f;      ///< the sticky command header, 0..1 (eased)

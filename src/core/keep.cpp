@@ -13,6 +13,7 @@
 #include <hand/core/proc.hpp>
 #include <hand/core/pty.hpp>
 #include <hand/core/ring.hpp>
+#include <hand/core/text.hpp>
 
 #include <toe/term/pack.hpp>
 #include <toe/term/snapshot.hpp>
@@ -1042,8 +1043,7 @@ struct Keeper::Impl final : Relay::Host {
     static constexpr std::int64_t kTellAfterMs = 10000;
 
     void tell_finished(const Tab& t, const CommandWatch::Finished& f) {
-        std::string what = !f.title.empty() ? f.title : !t.title.empty() ? t.title : std::string{"a command"};
-        if (what.size() > 60) what = what.substr(0, 57) + "...";
+        const std::string what = cut_text(!f.title.empty() ? f.title : !t.title.empty() ? t.title : std::string{"a command"}, 60);
         const std::string where = t.place.empty() ? std::string{} : " on " + t.place;
         std::string title = (f.code == 0 ? "\u2713 done" : "\u2717 failed (" + std::to_string(f.code) + ")") + where + " \u00B7 " + what;
         std::string body = "in a tab no window shows";
@@ -2220,7 +2220,7 @@ struct Keeper::Impl final : Relay::Host {
         if (hs.empty()) return false;
         scratch.clear();
         pty_pause(t.pty->fd(), scratch);
-        t.ring.append(scratch);
+        take_in(t, scratch);
         hs.push_back(t.ring.handle());
         std::vector<std::uint64_t> names = l.conn.give(hs);
         if (names.size() != hs.size()) return false;

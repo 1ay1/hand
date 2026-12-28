@@ -225,9 +225,9 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
         {   // the margins of a full-screen program are the padding, give or take what a cell leaves over
             rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.cfg.extend = true; m.cfg.padding = 8.0f; hand::App::fit(m); }}});
             const std::string end = std::to_string(mm.metrics.fit_rows), above = std::to_string(mm.metrics.fit_rows - 1);
-            // as Emacs draws: every cell in the page's colour, a menu bar with a mark in it, a status line, and
-            // under it a message line with one highlighted word
-            out("\x1b[?1049h\x1b[?25l\x1b[48;2;20;30;40m\x1b[2J\x1b[1;1H\x1b[48;2;200;10;10m\x1b[K\x1b[1;4H\x1b[38;2;255;255;255m\u2588\x1b[" + above +
+            // as Emacs draws: every cell in the page's colour, a menu bar with a mark in it (braille, the text's size)
+            // and a block (a shape: the bar's), a status line, and under it a message line with one highlighted word
+            out("\x1b[?1049h\x1b[?25l\x1b[48;2;20;30;40m\x1b[2J\x1b[1;1H\x1b[48;2;200;10;10m\x1b[K\x1b[1;4H\x1b[38;2;255;255;255m\u28ff\x1b[1;9H\u2588\x1b[" + above +
                 ";1H\x1b[48;2;10;10;200m\x1b[K\x1b[" + end + ";1H\x1b[48;2;20;30;40m\x1b[K\x1b[" + end + ";5H\x1b[48;2;10;200;10mword\x1b[0m");
             for (int i = 0; i < 40; ++i) rt.tick();
             const float cw = mm.metrics.cell_w, chh = mm.metrics.cell_h, x = mm.metrics.origin_x, y = mm.metrics.origin_y;
@@ -236,8 +236,8 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
             ok(near(x, cw) && near(rx, cw) && near(y, chh) && near(by, chh),
                ("the marks and the minimap's strip sit in the padding, not beside it: margins " + std::to_string(x) + " " + std::to_string(rx) + " " +
                 std::to_string(y) + " " + std::to_string(by)).c_str());
-            // the block in the bar: as much bar above it as below
-            const float bx = x + 3.5f * cw;
+            // the mark in the bar: as much bar above it as below
+            const float bx = x + 3.25f * cw;
             float top = -1.0f, bot = -1.0f;
             rt.tick();
             const auto px = rt.window().read_pixels();
@@ -247,10 +247,29 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
                 if (px[i + 1] > 200) { if (top < 0.0f) top = yy; bot = yy; }
             }
             ok(top >= 0.0f && std::fabs(top - (y + chh - bot)) <= 1.0f + 1.0f / s, "a bar's text is centred in the bar the padding made taller");
+            const std::array<int, 3> white{255, 255, 255};
+            ok(rgb_at(x + 8.5f * cw, y - 1.5f) == white && rgb_at(x + 8.5f * cw, y + chh - 1.5f) == white,
+               "...and a character that draws a shape (a block, a separator) fills it");
             const std::array<int, 3> pg{20, 30, 40}, green{10, 200, 10};
             const float wx = x + 4.2f * cw, ry = y + static_cast<float>(mm.metrics.fit_rows) * chh;
             ok(rgb_at(wx, ry - chh + 1.5f) == green && rgb_at(wx, ry + 1.5f) == pg && rgb_at(1.0f, mm.size.y - 1.5f) == pg,
                "a highlighted word on the last row stays in its cells; the page runs on to the edges");
+            {   // a bar that is chips at both ends, the page between them; and the cursor on it
+                rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.cfg.cursor_blink = false; m.cfg.blink_style = hand::BlinkStyle::hard; }}});   // lit at once
+                const int cols = mm.metrics.fit_cols;
+                out("\x1b[0m\x1b[2J\x1b[" + end + ";1H\x1b[48;2;200;10;10m left \x1b[" + end + ";" + std::to_string(cols - 5) + "H\x1b[48;2;10;10;200m right\x1b[0m\x1b[" + end + ";3H\x1b[?25h");
+                for (int i = 0; i < 40; ++i) rt.tick();
+                const float low = mm.size.y - 2.5f, mid = x + 0.5f * static_cast<float>(cols) * cw;
+                ok(rgb_at(1.0f, low) == red && rgb_at(mm.size.x - 2.0f, low) == blue && rgb_at(mid, low) == rgb_at(mid, ry - 2.5f * chh),
+                   "a bar of chips with the page between them: the chips reach the edges, the page stays page");
+                const std::uint32_t cur = mm.palette.cursor;
+                const std::array<int, 3> ink{static_cast<int>(cur >> 16 & 255), static_cast<int>(cur >> 8 & 255), static_cast<int>(cur & 255)};
+                float c0 = -1.0f, c1 = -1.0f;
+                for (float yy = ry - chh + 0.5f / s; yy < mm.size.y; yy += 1.0f / s)
+                    if (rgb_at(x + 2.1f * cw, yy) == ink) { if (c0 < 0.0f) c0 = yy - 0.5f / s; c1 = yy + 0.5f / s; }
+                ok(c0 >= 0.0f && std::fabs((c0 - (ry - chh)) - (mm.size.y - c1)) <= 1.0f + 1.0f / s,
+                   ("the cursor on a bar stands where its text does: " + std::to_string(c0) + ".." + std::to_string(c1) + " of " + std::to_string(ry - chh) + ".." + std::to_string(mm.size.y)).c_str());
+            }
             out("\x1b[?1049l\x1b[2J\x1b[H\x1b[?25h");
         }
         rt.send(hand::App::Msg{E{[cfg0](hand::App::Model& m) { m.cfg = cfg0; hand::App::fit(m); }}});

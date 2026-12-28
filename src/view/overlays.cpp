@@ -6,6 +6,8 @@
 
 #include "view.hpp"
 
+#include <hand/core/text.hpp>
+
 #include <mayag/widget/context_menu.hpp>
 #include <mayag/widget/hud.hpp>
 #include <mayag/widget/resize_hud.hpp>
@@ -106,9 +108,7 @@ void torn_tab(const Ctx& c, const Model& m) {
                           .dismiss = Dismiss::never, .offset = 0.0f, .layer = 30, .at = at + Vec2{14.0f, 16.0f}, .passthrough = true});
     };
     const auto name_of = [&](const Session& se) {
-        std::string name = !se.name.empty() ? se.name : !fg_process(se).empty() ? fg_process(se) : se.title.empty() ? "shell" : se.title;
-        if (name.size() > 32) name = name.substr(0, 31) + "\u2026";
-        return name;
+        return cut_text(!se.name.empty() ? se.name : !fg_process(se).empty() ? fg_process(se) : se.title.empty() ? "shell" : se.title, 32);
     };
     // a pane in hand
     if (m.arrange.hold && m.arrange.hold->moving) {

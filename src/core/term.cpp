@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -451,7 +452,7 @@ void Term::set_prompt_protect(bool on) { p_->m.cfg.protect_prompt_on_resize = on
 void Term::set_scrollback(int lines) {
     lines = std::max(lines, 0);
     if (static_cast<std::size_t>(lines) == p_->m.screen.max_history()) return;
-    p_->m.screen.set_max_history(static_cast<std::size_t>(lines));
+    toe::term::set_max_history(p_->m, static_cast<std::size_t>(lines));
     p_->m.cfg.scrollback_lines = lines;
     ++epoch_;
 }
@@ -685,9 +686,15 @@ std::size_t Term::search_count() const { return p_->m.screen.search_count(); }
 std::size_t Term::search_current() const { return p_->m.screen.search_current(); }
 std::vector<std::int64_t> Term::search_rows() const {
     std::vector<std::int64_t> v;
-    for (const auto& mt : p_->m.screen.search_matches()) v.push_back(mt.start.row);
+    for (const auto& mt : p_->m.screen.search_matches())
+        if (v.empty() || v.back() != mt.start.row) v.push_back(mt.start.row);
     return v;
 }
+std::int64_t Term::search_current_row() const {
+    const std::size_t at = search_current();
+    return at == 0 ? -1 : p_->m.screen.search_matches()[at - 1].start.row;
+}
+std::uint64_t Term::trimmed_rows() const noexcept { return p_->m.screen.trimmed_rows(); }
 
 // ── shell integration ─────────────────────────────────────────────────────────────────
 
@@ -699,11 +706,13 @@ std::string uri_to_path(std::string w) {
         const auto slash = w.find('/');
         w = slash == std::string::npos ? std::string{} : w.substr(slash);   // drop the host
     }
-    // percent-decode
+    // percent-decode (a % that starts no escape is itself: a shell that sends its folder as it is)
     std::string out;
     for (std::size_t i = 0; i < w.size(); ++i) {
-        if (w[i] == '%' && i + 2 < w.size()) {
-            out.push_back(static_cast<char>(std::stoi(w.substr(i + 1, 2), nullptr, 16)));
+        unsigned byte = 0;
+        const char* const at = w.data() + i;
+        if (w[i] == '%' && i + 2 < w.size() && std::from_chars(at + 1, at + 3, byte, 16).ptr == at + 3) {
+            out.push_back(static_cast<char>(byte));
             i += 2;
         } else out.push_back(w[i]);
     }
@@ -1084,20 +1093,28 @@ std::vector<Term::Hint> Term::hints() const {
     const auto& s = p_->m.screen;
     std::vector<Hint> out;
     std::string line;
-    std::vector<int> col_of;
+    struct At { std::int64_t row; int col; };
+    std::vector<At> at;
     std::vector<std::pair<std::size_t, std::size_t>> taken;
-    for (int r = s.size().rows - 1; r >= 0; --r) {
-        // the row as text, with each byte's column
-        const auto cells = s.row(toe::Row{r});
+    const std::int64_t top = s.viewport_to_abs(0), end = top + s.size().rows;
+    constexpr std::int64_t kBeyond = 16;   // rows of a line read past the view's edges
+    for (std::int64_t next = end - 1; next >= top;) {
+        // the line on this row, over all the rows it wraps into, as text, with each byte's cell
+        std::int64_t first = next, last = next;
+        while (first > top - kBeyond && s.wrapped_abs(first - 1)) --first;
+        while (last < end + kBeyond && s.wrapped_abs(last)) ++last;
+        next = first - 1;
         line.clear();
-        col_of.clear();
-        for (int c = 0; c < static_cast<int>(cells.size()); ++c) {
-            const auto& cell = cells[static_cast<std::size_t>(c)];
-            if (cell.spacer()) continue;
-            put_utf8(line, cell.cp == 0 ? U' ' : cell.cp);
-            col_of.resize(line.size(), c);
+        at.clear();
+        for (std::int64_t r = first; r <= last; ++r) {
+            const auto cells = s.abs_row_cells(r);
+            for (int c = 0; c < static_cast<int>(cells.size()); ++c) {
+                const auto& cell = cells[static_cast<std::size_t>(c)];
+                if (cell.spacer()) continue;
+                put_utf8(line, cell.cp == 0 ? U' ' : cell.cp);
+                at.resize(line.size(), At{r, c});
+            }
         }
-        col_of.push_back(static_cast<int>(cells.size()));
         taken.clear();
         const auto add = [&](Scan scan, K kind) {
             for (std::size_t i = 0; i < line.size();) {
@@ -1120,8 +1137,11 @@ std::vector<Term::Hint> Term::hints() const {
                 }
                 if (kind == K::path && text.find('/') == std::string::npos) continue;
                 taken.push_back({b, e});
-                const int c0 = col_of[b], c1 = col_of[e - 1] + 1;
-                out.push_back({kind, r, c0, c1 - c0, std::move(text)});
+                while (b < e && at[b].row < top) ++b;   // (begun above the view: labelled where it comes into it)
+                if (b == e || at[b].row >= end) continue;
+                std::size_t z = b;
+                while (z + 1 < e && at[z + 1].row == at[b].row) ++z;
+                out.push_back({kind, static_cast<int>(at[b].row - top), at[b].col, at[z].col + 1 - at[b].col, std::move(text)});
             }
         };
         add(hint_scan::scan_url, K::url);
@@ -1291,24 +1311,27 @@ dsl::TermGrid Term::snapshot(bool above, dsl::TermGrid* reuse) const {
         }
         if (!selecting && !searching) return;
         // selection and search matches, as runs on this row
-        int sel_start = -1, hit_start = -1;
-        for (int c = 0; c < g.cols; ++c) {
-            const bool in_sel = selecting && s.is_selected(abs, c);
+        int sel_start = -1;
+        for (int c = 0; selecting && c < g.cols; ++c) {
+            const bool in_sel = s.is_selected(abs, c);
             if (in_sel && sel_start < 0) sel_start = c;
             if (!in_sel && sel_start >= 0) {
                 g.selection.push_back({r, sel_start, c - sel_start});
                 sel_start = -1;
             }
-            const bool hit = searching && s.is_search_match(abs, c);
-            if (hit && hit_start < 0) hit_start = c;
-            if (hit && s.is_current_search_match(abs, c)) g.current_match = static_cast<int>(g.matches.size());
-            if (!hit && hit_start >= 0) {
-                g.matches.push_back({r, hit_start, c - hit_start});
-                hit_start = -1;
-            }
         }
         if (sel_start >= 0) g.selection.push_back({r, sel_start, g.cols - sel_start});
-        if (hit_start >= 0) g.matches.push_back({r, hit_start, g.cols - hit_start});
+        if (!searching) return;
+        for (const auto& mt : s.search_matches_on(abs)) {   // side by side: one run, but for the current one
+            const int n = static_cast<int>(g.matches.size());
+            const bool current = s.is_current_search_match(abs, mt.start.col);
+            if (current) g.current_match = n;
+            else if (n > 0 && g.current_match != n - 1 && g.matches.back().row == r && g.matches.back().col + g.matches.back().len == mt.start.col) {
+                g.matches.back().len += mt.len;
+                continue;
+            }
+            g.matches.push_back({r, mt.start.col, mt.len});
+        }
     };
     if (above) { s.scroll(1); emit(0, 0); s.scroll(-1); }
     for (int r = 0; r < s.size().rows; ++r) emit(r, r + shift);

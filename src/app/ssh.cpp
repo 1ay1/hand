@@ -13,6 +13,8 @@
 // 255) the tab stays with its scrollback and reconnects on a schedule.
 
 #include "detail.hpp"
+
+#include <hand/core/text.hpp>
 #include "fx/fx.hpp"
 
 #include <hand/ssh/remote.hpp>
@@ -129,10 +131,7 @@ std::vector<kept::PlaceNow::Open> open_there(const Model& m, const std::string& 
 std::string open_name(const kept::PlaceNow::Open& t) {
     std::string s = !t.title.empty() ? t.title : !t.program.empty() ? t.program : t.cwd.substr(t.cwd.find_last_of('/') + 1);
     if (s.empty()) s = "shell";
-    if (s.size() <= 32) return s;
-    std::size_t n = 31;
-    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;   // not through a character
-    return s.substr(0, n) + "\u2026";
+    return cut_text(std::move(s), 32);
 }
 
 void offer_open(Model& m) {

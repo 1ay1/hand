@@ -1,6 +1,8 @@
 // hand::App — the shells (spawn, output, exit) and the clocks.
 
 #include "detail.hpp"
+
+#include <hand/core/text.hpp>
 #include "fx/fx.hpp"
 
 #include <hand/core/shell.hpp>
@@ -43,7 +45,7 @@ float App::Model::strip_h() const noexcept {
 }
 
 void App::fit(Model& m) {
-    m.area = Vec2{std::max(m.win.x, 1.0f), std::max(m.win.y - m.strip_h() - detail::corner_band(m), 1.0f)};
+    m.area = Vec2{std::max(m.win.x, 1.0f), std::max(m.win.y - m.strip_h(), 1.0f)};
     // the focused pane: its place in the area (the whole of it when the tab is not split)
     const Rect whole{0.0f, 0.0f, m.area.x, m.area.y};
     {
@@ -65,9 +67,8 @@ void App::fit(Model& m) {
     // minimap, not whether it shows: entering a full-screen program must not
     // resize it).
     const detail::GridSides sides = detail::grid_sides(m.cfg);
-    const float band = m.pane.origin.y < 0.5f ? detail::corner_band(m) : 0.0f;   // a pane at the top: the buttons' band is margin too
     const bool full = m.placed_full = detail::full_screen(m.tab());
-    const detail::GridPlace gp = detail::grid_place(m.cfg, m.size, cw, ch, m.dpi, 0, 0, band, full);
+    const detail::GridPlace gp = detail::grid_place(m.cfg, m.size, cw, ch, m.dpi, 0, 0, full);
     const int cols = gp.cols;
     const bool first = m.origin_goal < 0.0f;
     m.origin_goal = gp.x;
@@ -379,8 +380,22 @@ App::Cmd take_notes(Model& m, std::size_t i, Session& se, const Effects& fx) {
 
 /// `se` is in tab `i`: that tab's focused pane, or another of its panes
 /// (shown beside the focused one when `i` is in front: not unread).
+/// A full scrollback drops its oldest line for each new one, and absolute rows
+/// count from the oldest: the ones kept here move with their text (toe moves
+/// the selection, the search and the commands itself).
+void follow_history(Session& se) {
+    const std::uint64_t now = se.term->trimmed_rows();
+    const std::int64_t gone = now > se.rows_trimmed ? static_cast<std::int64_t>(now - se.rows_trimmed) : 0;
+    se.rows_trimmed = now;
+    if (gone == 0) return;
+    const auto up = [gone](std::int64_t& row) { row = std::max<std::int64_t>(row - gone, 0); };
+    up(se.sel_anchor_row);
+    if (se.copy) { up(se.copy->row); up(se.copy->anchor_row); }
+}
+
 App::Cmd feed_background(Model& m, std::size_t i, Session& se, const std::string& bytes) {
     Effects fx = se.term->feed(bytes, m.wall_ms);
+    follow_history(se);
     se.input += fx.reply;   // query answers go back to the program
     App::Cmd clip = fx.clip_asks.empty() && fx.clip_puts.empty() ? App::Cmd{} : clipboard_effects(m, se, fx, false);
     if (fx.title_set) se.title = fx.title.empty() ? "hand" : fx.title;
@@ -437,6 +452,7 @@ App::Cmd App::update(Model& m, Output o) {
     const int off0 = m.tab().term->scroll_offset(), hist0 = m.tab().term->history();
     const std::uint64_t opened0 = m.tab().term->frames_opened();
     Effects fx = m.tab().term->feed(o.bytes, m.wall_ms);
+    follow_history(m.tab());
     settle_typed_cursor(m, m.tab());
     {   // toe keeps a scrolled-back view still by bumping its offset: follow it
         const int off1 = m.tab().term->scroll_offset();
@@ -516,8 +532,7 @@ App::Cmd App::update(Model& m, Output o) {
         m.tab().progress = {};   // a progress its program left behind ends with the command
         const double secs = static_cast<double>(c.duration_ms) / 1000.0;
         if (m.cfg.notify_after <= 0.0f || secs < m.cfg.notify_after) continue;
-        std::string cmd = m.tab().term->command_text(c);
-        if (cmd.size() > 80) cmd = cmd.substr(0, 77) + "...";
+        const std::string cmd = cut_text(m.tab().term->command_text(c), 80);
         char took[32];
         std::snprintf(took, sizeof took, secs < 60 ? "%.1fs" : "%.0fm%02.0fs", secs < 60 ? secs : std::floor(secs / 60.0),
                       std::fmod(secs, 60.0));

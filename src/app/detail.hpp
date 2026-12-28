@@ -46,10 +46,6 @@ inline float mm_reserve(const Config& c) { return !c.minimap ? 0.0f : c.minimap_
 /// edge. Nothing is reserved twice: the gutter used to be mirrored onto the
 /// right edge (10 px drawn as nothing) and the vertical remainder all sat at
 /// the bottom, so the bottom gap swung between `padding` and padding + a line.
-/// `above`: space just over the room that already reads as top margin (the
-/// band kept clear for the corner buttons). The half-cell left over goes to
-/// the bottom first until the two gaps look even -- the band is not
-/// reserved twice, as band + padding + half the remainder.
 /// `full`: a full-screen program is on (the alternate screen). It has no
 /// marks and no minimap, so the room kept for them is shared evenly too: the
 /// same columns, dead centre (it never resizes on the way in or out).
@@ -60,7 +56,7 @@ inline GridSides grid_sides(const Config& c) {
 }
 struct GridPlace { int cols = 2, rows = 1; float x = 0.0f, y = 0.0f; };
 inline GridPlace grid_place(const Config& c, mayag::Vec2 room, float cw, float ch, float dpi, int cols = 0, int rows = 0,
-                            float above = 0.0f, bool full = false) {
+                            bool full = false) {
     const float pad = std::max(c.padding, 0.0f);
     const auto [left, right] = grid_sides(c);
     const float aw = std::max(room.x - left - right, 0.0f), ah = std::max(room.y - 2.0f * pad, 0.0f);
@@ -69,7 +65,7 @@ inline GridPlace grid_place(const Config& c, mayag::Vec2 room, float cw, float c
     g.rows = rows > 0 ? rows : std::max(1, static_cast<int>(ah / std::max(ch, 1.0f)));
     const auto half = [&](float slack) { return std::round(std::max(slack, 0.0f) * 0.5f * dpi) / std::max(dpi, 0.5f); };
     g.x = full ? half(room.x - static_cast<float>(g.cols) * cw) : left + half(aw - static_cast<float>(g.cols) * cw);
-    g.y = pad + half(ah - static_cast<float>(g.rows) * ch - std::max(above, 0.0f));
+    g.y = pad + half(ah - static_cast<float>(g.rows) * ch);
     return g;
 }
 /// A full-screen program is on this session's screen (vim, Emacs, htop).
@@ -146,11 +142,8 @@ void pace_minimap(Model& m, Session& se);
 /// The width the minimap (scrollbar) owns at the right edge right now (0 = none).
 float minimap_w(const Model& m);
 /// No strip and no system title bar: the window's buttons float in the
-/// top-left corner.
+/// top-left corner, over what is there.
 bool corner_buttons(const Model& m);
-/// The band above the terminal that keeps its first row clear of those
-/// buttons (0 with a system title bar; eases with the strip).
-float corner_band(const Model& m);
 mayag::dsl::CornerControlsProps corner_props(const Model& m);
 /// Is this window point on the corner buttons?
 bool in_corner(const Model& m, mayag::Vec2 p);
@@ -360,7 +353,7 @@ PaneLayout window_panes(const Model& m);
 std::optional<std::size_t> divider_at(const Model& m, mayag::Vec2 p);
 /// The pane under window point `p`.
 std::optional<SessionId> pane_at(const Model& m, mayag::Vec2 p);
-/// Where the terminal area starts in the window (the strip / corner band above it).
+/// Where the terminal area starts in the window (the strip above it).
 float area_top(const Model& m);
 /// Where the focused pane starts in the window, left.
 float term_left(const Model& m);

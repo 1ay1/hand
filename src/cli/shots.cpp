@@ -1278,6 +1278,30 @@ if (shot == "glyphs") {   // what the grid draws itself, and the decorations it 
     const auto& mt = rt.model().metrics;
     std::printf("glyphs: cell %.3f x %.3f  dpi %.2f  font %.2f\n", mt.cell_w, mt.cell_h, rt.model().dpi, rt.model().font_size);
 }
+if (shot == "bars") {   // a full-screen program's bars run on to the window's edges (window.extend): separators, chips, a meter, a spinner; HAND_BARS=cursor|select|gaps
+    const char* env = std::getenv("HAND_BARS");
+    const std::string what = env != nullptr ? env : "";
+    rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) { hand::App::fit(m); }}});
+    rt.window().move_to(Vec2{rt.model().win.x * 0.5f, rt.model().win.y * 0.5f});   // off the window's buttons
+    for (int i = 0; i < 40; ++i) rt.tick();   // its size settled
+    const int rows = rt.model().tab().term->rows(), cols = rt.model().tab().term->cols();
+    const auto at = [](int r, int c) { return "\x1b[" + std::to_string(r) + ";" + std::to_string(c) + "H"; };
+    const std::string bar = what == "gaps" ? "\x1b[49m" : "\x1b[48;2;42;38;56m";   // gaps: a bar with the page showing through its middle
+    std::string s = "\x1b[?1049h\x1b[2J\x1b[?25l";
+    s += at(1, 1) + bar + "\x1b[K" + "\x1b[48;2;124;165;231;38;2;17;11;23;1m NORMAL \x1b[22;38;2;124;165;231;48;2;70;62;92m\ue0b0\x1b[38;2;222;216;229m main \x1b[38;2;70;62;92m" + bar + "\ue0b0"
+         "\x1b[38;2;194;186;204m src/view/terminal.cpp \u2502 utf-8 \u2502 \u2581\u2582\u2584\u2586\u2588\u2585\u2583 \u2819 \u256d\u2500\u256e";
+    s += at(1, cols - 14) + "\x1b[38;2;116;185;129m" + bar + "\ue0b6\x1b[48;2;116;185;129;38;2;17;11;23m 42% \x1b[48;2;217;185;104;38;2;116;185;129m\ue0b4\x1b[38;2;17;11;23m 128:14 \x1b[0m";
+    for (int r = 3; r < rows - 1; ++r) s += at(r, 3) + "\x1b[38;2;93;83;104m" + std::to_string(r - 2) + "\x1b[0m" + at(r, 8) + (r % 4 == 0 ? "\x1b[38;2;198;144;207mreturn\x1b[0m out;" : "const float y = row_y(r);");
+    s += at(rows, 1) + bar + "\x1b[K" + "\x1b[48;2;231;144;132;38;2;17;11;23;1m ayush \x1b[0m" + bar + "\x1b[38;2;147;137;160m  1 agentty \u2839  2 emacs \x1b[48;2;74;66;96;38;2;244;240;249;1m 3 hand \x1b[0m" + bar + "\x1b[38;2;147;137;160m 4 linuxity  5 ~ \x1b[4mlink\x1b[24m ";
+    s += at(rows, cols - 6) + "\x1b[48;2;74;66;96;38;2;244;240;249m 23:30 \x1b[0m";
+    if (what == "cursor") s += at(rows, 34) + "\x1b[?25h";
+    rt.send(hand::App::Msg{hand::App::Output{std::move(s)}});
+    if (what == "select")
+        rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[rows](hand::App::Model& m) {
+            m.tab().term->select_begin(9, rows - 1, 1);
+            m.tab().term->select_extend(30, rows - 1); }}});
+    for (int i = 0; i < 40; ++i) rt.tick();
+}
 if (shot == "tofu") {   // characters no installed font draws: each is a labelled box (U+134xx reads 134/XX), never blank
     rt.send(hand::App::Msg{hand::App::Output{std::string{
         "\x1b[2J\x1b[H"
@@ -1323,10 +1347,9 @@ if (shot == "corner") {   // tabs.always off: the window's buttons alone in the 
     rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& m) {
         m.cfg.tabs_always = false; m.strip.t = 0.0f; hand::App::fit(m); }}});
     for (int i = 0; i < 4; ++i) rt.tick();
-    if (std::getenv("HAND_TABHOVER")) {
-        rt.window().move_to(rt.host().center_of(dsl::part_id("corner", dsl::tab_part_window + 2)));
-        for (int i = 0; i < 4; ++i) rt.tick();
-    }
+    rt.window().move_to(std::getenv("HAND_TABHOVER") ? rt.host().center_of(dsl::part_id("corner", dsl::tab_part_window + 2))
+                                                     : Vec2{rt.model().win.x * 0.5f, rt.model().win.y * 0.5f});
+    for (int i = 0; i < 4; ++i) rt.tick();
 }
 if (shot == "cool" || shot == "hints") {
     std::string s = "\x1b[2J\x1b[H";

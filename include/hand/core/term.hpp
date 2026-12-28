@@ -215,8 +215,13 @@ class Term {
     void search_clear();
     [[nodiscard]] std::size_t search_count() const;
     [[nodiscard]] std::size_t search_current() const;   ///< 1-based, 0 = none
-    /// Search matches as absolute rows (for the minimap).
+    /// The absolute rows with a search match, each once, and the current
+    /// match's (-1: none) -- for the minimap.
     [[nodiscard]] std::vector<std::int64_t> search_rows() const;
+    [[nodiscard]] std::int64_t search_current_row() const;
+    /// Rows a full scrollback (or a clear) dropped off its top so far: an
+    /// absolute row kept from before is that much further up now.
+    [[nodiscard]] std::uint64_t trimmed_rows() const noexcept;
 
     // ── shell integration (OSC 133 / 7) ───────────────────────────────────────
     struct Command {
@@ -273,7 +278,8 @@ class Term {
         int row = 0, col = 0, len = 0;   ///< viewport cells
         std::string text;
     };
-    /// URLs, paths, git hashes, IPs on the visible screen (bottom first).
+    /// URLs, paths, git hashes, IPs on the visible screen (bottom line first),
+    /// whole when they wrap: row, col and len are the part on their first row in view.
     [[nodiscard]] std::vector<Hint> hints() const;
 
     /// The visible screen as mayag's TermGrid. `above`: also the row just

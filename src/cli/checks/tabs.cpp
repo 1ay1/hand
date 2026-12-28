@@ -390,8 +390,27 @@ void tabs([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         ok(c0 && hand::detail::in_corner(rt.model(), mayag::Vec2{c0->left() + 2.0f, 4.0f})
                && !hand::detail::in_corner(rt.model(), mayag::Vec2{rt.model().win.x - 20.0f, 4.0f}),
            "...and a press there is theirs, one at the top right is the terminal's");
-        ok(c0 && hand::detail::term_top(rt.model()) + rt.model().metrics.origin_y >= c0->bottom(),
-           "...and the first row starts below them: nothing of the prompt is under the buttons");
+        ok(hand::detail::term_top(rt.model()) == 0.0f && rt.model().size.y == rt.model().win.y,
+           "...and take no room: the terminal has the whole window, they lie over it");
+        if (c0) {
+            const auto brightest = [&](Vec2 pointer) {
+                rt.window().move_to(pointer);
+                for (int i = 0; i < 4; ++i) rt.tick();
+                const auto px = rt.window().read_pixels();
+                const float s = rt.window().dpi_scale();
+                const auto W = static_cast<std::size_t>(rt.window().size().x * s);
+                int most = 0;
+                for (auto y = static_cast<std::size_t>(c0->top() * s); y < static_cast<std::size_t>(c0->bottom() * s); ++y)
+                    for (auto x = static_cast<std::size_t>(c0->left() * s); x < static_cast<std::size_t>(c0->right() * s); ++x) {
+                        const std::size_t i = (y * W + x) * 4;
+                        most = std::max(most, px[i] + px[i + 1] + px[i + 2]);
+                    }
+                return most;
+            };
+            rt.send(hand::App::Msg{hand::App::Output{"\x1b[2J\x1b[H\x1b[5;1H"}});   // nothing under them
+            const int rest = brightest(Vec2{rt.model().win.x * 0.5f, rt.model().win.y * 0.5f}), lit = brightest(c0->center());
+            ok(rest < lit * 3 / 4, ("...faint until the pointer is on them (" + std::to_string(rest) + ", then " + std::to_string(lit) + " of 765)").c_str());
+        }
         rt.send(hand::App::Msg{mayag::Edit<hand::App::Model>{[](hand::App::Model& mm2) { mm2.minimap.width = 96.0f; }}});
         rt.tick();
         const auto cx2 = rt.node_rect(dsl::part_id("corner", dsl::tab_part_window + 2));
