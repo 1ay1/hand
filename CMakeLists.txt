@@ -322,8 +322,6 @@ if(MAYAG_SYSTEM STREQUAL "windows")
     # (A fully static MinGW link was measured: +15 ms to first text, as the
     # bigger image pages in cold, while the shared runtime DLLs are already
     # resident. So the runtime stays dynamic.)
-elseif(NOT MAYAG_SYSTEM STREQUAL "apple")
-    target_link_libraries(hand_core PUBLIC util)   # glibc forkpty
 endif()
 # Release ships no symbols: an 8.9 MB unstripped hand.exe took 11 ms longer
 # to launch than the stripped 5.1 MB one (on-access scanning reads the whole

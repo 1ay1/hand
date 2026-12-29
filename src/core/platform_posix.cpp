@@ -1,18 +1,19 @@
 // hand::plat — POSIX. Every entry point is the real primitive, unwrapped.
 
+#include <mayag/core/os.hpp>
 #include <mayag/core/target.hpp>
 #include <hand/core/platform.hpp>
 
 #if !MAYAG_OS_WINDOWS
 
-#include <fcntl.h>
 #include <fnmatch.h>
-#include <poll.h>
 #include <signal.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
+#include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -114,13 +115,9 @@ std::uint64_t thread_cpu_ns() {
 }
 
 Waker::Ends Waker::open() {
-    int p[2] = {-1, -1};
-    if (::pipe(p) != 0) return {};
-    for (int fd : p) {
-        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
-        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-    }
-    return {p[0], p[1]};
+    auto p = mayag::os::local_stream::pair();
+    if (!p) return {};
+    return {p->first.release(), p->second.release()};
 }
 
 Waker::~Waker() {
@@ -141,18 +138,9 @@ void Waker::drain() const noexcept {
 }
 
 Ready wait_readable(const Waker& w, std::intptr_t pty, int timeout_ms) {
-    pollfd p[2] = {{static_cast<int>(w.handle()), POLLIN, 0},
-                   {static_cast<int>(pty), POLLIN, 0}};
-    const int r = ::poll(p, 2, timeout_ms);
-    Ready out;
-    if (r < 0) {
-        out.error = errno != EINTR;
-        return out;
-    }
-    if (r == 0) return out;
-    out.woke = (p[0].revents & POLLIN) != 0;
-    out.data = (p[1].revents & (POLLIN | POLLHUP | POLLERR)) != 0;
-    return out;
+    std::array<mayag::os::wait_item, 2> w2{{{.h = static_cast<int>(w.handle())}, {.h = static_cast<int>(pty)}}};
+    const auto n = mayag::os::wait_once(w2, timeout_ms < 0 ? mayag::os::wait_timeout{} : mayag::os::wait_timeout{std::chrono::milliseconds(timeout_ms)});
+    return {.woke = w2[0].ready, .data = w2[1].ready, .error = !n};
 }
 
 }  // namespace hand::plat

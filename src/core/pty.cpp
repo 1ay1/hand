@@ -1,24 +1,20 @@
-// hand::Pty — forkpty + nonblocking I/O. (POSIX; see pty_win.cpp for ConPTY.)
+// hand::Pty — POSIX (see pty_win.cpp for ConPTY). The terminal, its program,
+// the reads, writes and waits are jaal's, through <mayag/core/os.hpp>; here is
+// what hand puts on them: a shell's environment, the input that waits, the
+// line feeds, and what /proc says.
 
+#include <mayag/core/os.hpp>
 #include <mayag/core/target.hpp>
 #include <hand/core/pty.hpp>
 
 #if !MAYAG_OS_WINDOWS
 
-#include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
-#include <poll.h>
-#if MAYAG_OS_APPLE || MAYAG_OS_FREEBSD || MAYAG_OS_OPENBSD || MAYAG_OS_NETBSD
-#include <util.h>
-#else
-#include <pty.h>
-#endif
 #include <sys/ioctl.h>
-#include <sys/socket.h>
-#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 #if MAYAG_OS_APPLE
@@ -27,13 +23,26 @@
 #endif
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 #include <vector>
 
 #include <hand/core/kept.hpp>
 
 namespace hand {
+
+namespace os = mayag::os;
+
+namespace {
+/// Is `fd` ready for `what` within `ms`?
+bool ready(int fd, os::interest what, int ms) {
+    std::array<os::wait_item, 1> w{{{.h = fd, .what = what}}};
+    return os::wait_once(w, std::chrono::milliseconds(ms)).value_or(0) > 0;
+}
+}  // namespace
 
 /// A child starts with the signals a terminal's program expects: every
 /// disposition default and nothing blocked. Ignored signals survive exec, so
@@ -59,8 +68,8 @@ Pty::~Pty() {
     }
     if (master >= 0) ::close(master);
     if (child > 0 && !reaped.read([](const bool& r) { return r; })) {
-        ::kill(child, SIGHUP);
-        (void)::waitpid(child, nullptr, WNOHANG);
+        os::hang_up(static_cast<std::uint64_t>(child));
+        (void)os::reap_child(static_cast<std::uint64_t>(child));
     }
 }
 
@@ -74,12 +83,6 @@ Pty::Started Pty::adopt(const PtyAdopt& a) {
     const int fd = static_cast<int>(a.handles.front());
     ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
-#ifdef SO_NOSIGPIPE
-    {   // (put_now: where send() has no flag for it; a pty is no socket and takes none)
-        const int one = 1;
-        (void)::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
-    }
-#endif
     for (std::size_t i = 1; i < a.handles.size(); ++i) ::close(static_cast<int>(a.handles[i]));
     return Started{fd, a.pid, a.kept};
 }
@@ -103,80 +106,55 @@ std::string Pty::resolve_shell(std::string shell) {
 
 Pty::Started Pty::start(const PtySpec& spec) {
     const std::string shell = resolve_shell(spec.shell);
-    const auto& env = spec.env;
-    const auto& args = spec.args;
-    const auto& cwd = spec.cwd;
-    winsize ws{};
-    ws.ws_col = static_cast<unsigned short>(spec.cols);
-    ws.ws_row = static_cast<unsigned short>(spec.rows);
-    int fd = -1;
-    const pid_t pid = ::forkpty(&fd, nullptr, nullptr, &ws);
-    if (pid < 0) return {};
-    if (pid == 0) {
-        // child: a clean terminal environment, then the shell
-        ::setenv("TERM", "xterm-256color", 1);
-        ::setenv("COLORTERM", "truecolor", 1);
-        ::setenv("TERM_PROGRAM", "hand", 1);
-        // hand holds a DEC 2026 frame until it closes (term.cpp), so a program that
-        // paints in synchronized frames shows each whole -- no half-drawn spinner or
-        // tape between its erase and its redraw. Programs find that out from the
-        // environment (maya's env_supports_synchronized_output knows no "hand"), so say it.
-        ::setenv("MAYA_FORCE_SYNC", "1", 0);
-        ::unsetenv("COLUMNS");
-        ::unsetenv("LINES");
-        // The line discipline knows input is UTF-8 (as foot, alacritty and
-        // kitty set it): backspace at a cooked-mode prompt (`read`, `cat`)
-        // erases a whole multibyte character, not its last byte.
-#ifdef IUTF8
-        if (termios t{}; ::tcgetattr(STDIN_FILENO, &t) == 0) {
-            t.c_iflag |= IUTF8;
-            (void)::tcsetattr(STDIN_FILENO, TCSANOW, &t);
-        }
-#endif
-        reset_signals();
-        for (const auto& [k, v] : env) ::setenv(k.c_str(), v.c_str(), 1);
-        if (!cwd.empty() && ::chdir(cwd.c_str()) != 0) { /* keep the inherited directory */ }
-        const char* argv0 = std::strrchr(shell.c_str(), '/');
-        argv0 = argv0 != nullptr ? argv0 + 1 : shell.c_str();
-        std::vector<char*> av;
-        av.push_back(const_cast<char*>(argv0));
-        for (const auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
-        av.push_back(nullptr);
-        ::execvp(shell.c_str(), av.data());
-        ::execlp("/bin/sh", "sh", static_cast<char*>(nullptr));
-        ::_exit(127);
+    os::pty_spec s;
+    s.cols = spec.cols;
+    s.rows = spec.rows;
+    s.keeps_exit = true;   // a tab says how its program ended
+    // a clean terminal environment, then the caller's on top
+    s.env = {{"TERM", "xterm-256color"}, {"COLORTERM", "truecolor"}, {"TERM_PROGRAM", "hand"}};
+    // hand holds a DEC 2026 frame until it closes (term.cpp), so a program that
+    // paints in synchronized frames shows each whole -- no half-drawn spinner or
+    // tape between its erase and its redraw. Programs find that out from the
+    // environment (maya's env_supports_synchronized_output knows no "hand"), so say it.
+    if (std::getenv("MAYA_FORCE_SYNC") == nullptr) s.env.emplace_back("MAYA_FORCE_SYNC", "1");
+    for (const auto& [k, v] : spec.env) {
+        const auto at = std::ranges::find(s.env, k, &std::pair<std::string, std::string>::first);
+        if (at != s.env.end()) at->second = v;
+        else s.env.emplace_back(k, v);
     }
-    ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
-    ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-    return {fd, pid};
+    s.env_without = {"COLUMNS", "LINES"};
+    // a folder that is gone: the one we are in, not the home jaal falls back to
+    if (std::error_code ec; std::filesystem::is_directory(spec.cwd, ec)) s.cwd = spec.cwd;
+    s.argv = {shell};
+    s.argv.insert(s.argv.end(), spec.args.begin(), spec.args.end());
+    s.arg0 = shell.substr(shell.rfind('/') + 1);   // (npos + 1 is 0: the whole of it)
+    auto p = os::Pty::spawn(s);
+    if (!p) {   // not there, or not a program: a shell all the same
+        s.argv = {"/bin/sh"};
+        s.arg0 = "sh";
+        p = os::Pty::spawn(s);
+    }
+    if (!p) return {};
+    const auto pid = static_cast<pid_t>(p->id());
+    return {p->release(), pid};
 }
 
 namespace {
 enum class Put { all, some, none, gone };
-#ifdef MSG_NOSIGNAL
-constexpr int kNoSignal = MSG_NOSIGNAL;
-#else
-constexpr int kNoSignal = 0;   // (SO_NOSIGPIPE, set where the descriptor was taken: Pty::adopt)
-#endif
 /// As much of the waiting input as the pty takes now. The lock is held for
 /// the (nonblocking) writes only: two writers' bytes never interleave.
 ///
 /// A tab the keeper carries from another machine is a socket here, not a
-/// pty, and the keeper closes its end when the tab's link goes. A pty
-/// written to after its program left says EIO; a socket raises SIGPIPE,
-/// and nothing of a window ignores that -- a key typed in the moment
-/// between the link going and the window reading that it had was the end
-/// of the window and every tab in it. So: send(), which says EPIPE; a pty
-/// is no socket, and is written as ever.
+/// pty, and the keeper closes its end when the tab's link goes: a key typed
+/// before the window reads that must not be the end of the window and every
+/// tab in it. write_some_to says broken_pipe, on either, and raises nothing.
 Put put_now(int pty, mayag::Cell<PtyUnsent>& cell) {
     return cell.with([](PtyUnsent& u, int fd) {
         bool moved = false;
         while (u.at < u.bytes.size()) {
-            ssize_t n = ::send(fd, u.bytes.data() + u.at, u.bytes.size() - u.at, kNoSignal);
-            if (n < 0 && errno == ENOTSOCK) n = ::write(fd, u.bytes.data() + u.at, u.bytes.size() - u.at);
-            if (n > 0) { u.at += static_cast<std::size_t>(n); moved = true; continue; }
-            if (n < 0 && errno == EINTR) continue;
-            if (n < 0 && errno == EAGAIN) {
+            const auto n = os::write_some_to(os::borrowed_handle{fd}, u.bytes.data() + u.at, u.bytes.size() - u.at);
+            if (n && *n > 0) { u.at += *n; moved = true; continue; }
+            if (!n && n.error().code == std::errc::operation_would_block) {
                 if (u.at * 2 >= u.bytes.size()) { u.bytes.erase(0, u.at); u.at = 0; }
                 return moved ? Put::some : Put::none;
             }
@@ -203,8 +181,7 @@ void Pty::write(std::string_view bytes) const {
         const Put p = put_now(master, unsent);
         if (p == Put::all || p == Put::gone) return;
         stalls = p == Put::some ? 0 : stalls + 1;
-        pollfd w{master, POLLOUT, 0};
-        (void)::poll(&w, 1, 10);
+        (void)ready(master, os::interest::write, 10);
     }
 }
 
@@ -214,8 +191,8 @@ bool Pty::flush() const {
     for (;;) {
         const Put p = put_now(master, unsent);
         if (p == Put::all || p == Put::gone) return told;
-        pollfd w{master, POLLOUT, 0};   // it reads again: keep up with it
-        if (p == Put::none || ::poll(&w, 1, 2) <= 0) return false;
+        // it reads again: keep up with it
+        if (p == Put::none || !ready(master, os::interest::write, 2)) return false;
     }
 }
 
@@ -233,17 +210,15 @@ void Pty::resize(int cols, int rows, int px_w, int px_h) const {
 }
 
 bool pty_read(int fd, std::string& out, int timeout_ms) {
-    pollfd p{fd, POLLIN, 0};
-    const int r = ::poll(&p, 1, timeout_ms);
-    if (r < 0) return errno == EINTR;
-    if (r == 0) return true;   // timeout: nothing yet, still alive
+    std::array<os::wait_item, 1> w{{{.h = fd}}};
+    const auto r = os::wait_once(w, timeout_ms < 0 ? os::wait_timeout{} : os::wait_timeout{std::chrono::milliseconds(timeout_ms)});
+    if (!r) return false;
+    if (*r == 0) return true;   // timeout: nothing yet, still alive
     char buf[65536];
     for (;;) {
-        const ssize_t n = ::read(fd, buf, sizeof buf);
-        if (n > 0) { out.append(buf, static_cast<std::size_t>(n)); if (out.size() >= (1u << 20)) return true; continue; }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && errno == EAGAIN) return true;
-        return false;   // EOF or EIO: the child closed the pty
+        const auto n = os::read_some_from(os::borrowed_handle{fd}, buf, sizeof buf);
+        if (n && *n > 0) { out.append(buf, *n); if (out.size() >= (1u << 20)) return true; continue; }
+        return !n && n.error().code == std::errc::operation_would_block;   // else the child closed the pty
     }
 }
 
@@ -366,10 +341,9 @@ int Pty::reap() {
 
 int pty_reap(pid_t pid) {
     if (pid <= 0) return -1;   // no child (a relayed tab): waitpid(-1) would take another tab's exit
-    int status = 0;
-    const pid_t r = ::waitpid(pid, &status, WNOHANG);
-    if (r != pid) return -1;
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    const auto st = os::reap_child(static_cast<std::uint64_t>(pid));
+    if (!st) return -1;
+    return st->how == os::exit_status::kind::signalled ? 128 + st->code : st->code;
 }
 
 pid_t pty_foreground(int fd) {

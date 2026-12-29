@@ -19,12 +19,14 @@
 #elif MAYAG_OS_APPLE
 #include <CoreFoundation/CoreFoundation.h>
 #else
-#include <poll.h>
+#include <mayag/core/os.hpp>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #endif
 
@@ -360,10 +362,10 @@ private:
 
     /// Wait for bytes until `until`; false on timeout or a closed bus.
     bool fill(std::chrono::steady_clock::time_point until) {
-        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
-        pollfd p{fd_, POLLIN, 0};
-        const int r = ::poll(&p, 1, static_cast<int>(std::max<long long>(left, 0)));
-        if (r <= 0) return false;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
+        std::array<mayag::os::wait_item, 1> w{{{.h = fd_}}};
+        const auto r = mayag::os::wait_once(w, left);
+        if (!r || *r == 0) return false;
         char buf[4096];
         const ssize_t n = ::recv(fd_, buf, sizeof buf, 0);
         if (n <= 0) { if (!(n < 0 && errno == EINTR)) dead_ = true; return false; }

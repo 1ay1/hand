@@ -9,6 +9,3 @@
 # call is a mayag::scope, shared state is a mayag Cell, Flag or CoOwned<T> of a
 # Sync T. Each grant below is a claim a human checked, with the reason beside it.
 
-# POSIX exec* takes char* const argv[]; the strings outlive the call and exec
-# never writes them. The C API's signature, not a mutation.
-core/pty.cpp: const_cast

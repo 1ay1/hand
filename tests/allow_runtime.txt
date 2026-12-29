@@ -8,21 +8,26 @@ src/core/keep.cpp: 21
 # The relay: ssh on a socket pair, passed on to the keeper.
 src/core/keep_relay.cpp: 12
 
-# The pty: its exit code, its foreground program, the ONLCR takeover and the
-# adoption from another keeper are not in jaal's pty yet.
-src/core/pty.cpp: 10
+# reset_signals, for the children the keeper and the relay still fork.
+src/core/pty.cpp: 1
+# ConPTY: the console host hand ships, reads that stay armed, and the handles a
+# keeper duplicates into a window are not in jaal's pty.
 src/core/pty_win.cpp: 11
 
-# The local socket: the peer's uid, the lock and the handles passed with it.
-src/core/ipc_posix.cpp: 13
+# The one-keeper lock: flock, which goes with its fd through an exec and is
+# what keepers before this one take (jaal's file lock is a record lock).
+src/core/ipc_posix.cpp: 1
+# Windows: an overlapped named pipe, its DACL, and handles duplicated into the
+# peer. jaal's local socket there passes no handles.
 src/core/ipc_win.cpp: 10
 
-# The reader's wait on a pty and its waker, and pid_alive.
-src/core/platform_posix.cpp: 3
+# pid_alive (POSIX); the reader's wait on a pty and its waker (Windows).
+src/core/platform_posix.cpp: 1
 src/core/platform_win.cpp: 4
 
-# The desktop's light or dark: D-Bus on its socket, the registry's event.
-src/core/appearance.cpp: 5
+# The desktop's light or dark: a D-Bus socket whose name may be abstract
+# (POSIX), the registry's event (Windows).
+src/core/appearance.cpp: 4
 
 # The self-test plays the far side: a D-Bus, programs that hang, keepers killed.
 src/cli/fixtures.cpp: 11
