@@ -618,6 +618,43 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const auto r = proc::run({self_exe(), "--version"}, std::string(4u << 20, 'x'), 15000);
         ok(r.started && r.code == 0 && !r.timed_out, "proc: a program that leaves without reading what it was given ends alone, not the one that ran it");
     }
+    if (std::filesystem::exists("/bin/sh")) {
+        using std::chrono::milliseconds;
+        const auto sh = [](const char* line, std::string_view in = {}, int ms = 15000) { return proc::run({"/bin/sh", "-c", line}, in, ms); };
+        const auto said = sh("cat; echo why >&2; exit 3", "heard");
+        ok(said.started && said.code == 3 && said.out == "heard" && said.err == "why\n", "proc: what it was given, both its outputs and its code come through");
+        // more each way than any pipe holds: whoever only wrote, or only read, would stand still
+        const std::string much(4u << 20, 'x');
+        const auto both = sh("cat", much);
+        ok(both.code == 0 && !both.timed_out && both.out == much, "proc: megabytes in and out at once arrive whole");
+        const auto t0 = proc::Clock::now();
+        const auto late = sh("echo first; sleep 30", {}, 300);
+        ok(late.started && late.timed_out && late.out == "first\n" && late.code == 128 + 9 && proc::Clock::now() - t0 < std::chrono::seconds(5),
+           "proc: a program past its time is ended, and what it said is kept");
+        // its outputs closed and still there: its time counts all the same
+        const auto t1 = proc::Clock::now();
+        const auto mute = sh("exec >&- 2>&-; sleep 30", {}, 300);
+        ok(mute.timed_out && proc::Clock::now() - t1 < std::chrono::seconds(5), "proc: ...also one that has closed its outputs");
+        const auto none = proc::run({"/nonexistent/hand-program"});
+        ok(!none.started && none.code == 127, "proc: a program that is not there is said not to have started");
+
+        if (const auto ch = proc::Channel::open({"/bin/sh"})) {
+            const auto by = proc::Clock::now() + std::chrono::seconds(15);
+            std::string line, got, rest;
+            const bool asked = ch->write("echo one; echo note >&2; echo two\n", by) && ch->read_line(line, by) && ch->read_exact(4, got, by);
+            ok(asked && line == "one" && got == "two\n", "proc: a program kept open answers one request");
+            const bool again = ch->write("printf 'a b END'; echo\n", by) && ch->read_until("END", rest, by) && ch->read_line(line, by);
+            ok(again && rest == "a b " && line.empty() && ch->err() == "note\n" && !ch->broken(), "proc: ...and the next, its stderr kept apart");
+            const bool in_time = ch->write("sleep 30\n", by) && ch->read_line(line, proc::Clock::now() + milliseconds(200));
+            ok(!in_time && ch->broken(), "proc: ...one that does not answer in time is out of step, and says so");
+        } else ok(false, "proc: a program is kept open");
+        if (const auto ch = proc::Channel::open({"/bin/sh", "-c", "exit 0"})) {
+            const auto by = proc::Clock::now() + std::chrono::seconds(15);
+            std::string line;
+            const bool answered = ch->read_line(line, by);
+            ok(!answered && !ch->write(much, by) && ch->broken() && proc::Clock::now() < by, "proc: ...and writing to one that has gone fails, and ends nobody");
+        } else ok(false, "proc: a program that ends at once is kept open");
+    }
 
     // ── `hand keep --open`: a tab with no window, there for the first that asks ─
     {

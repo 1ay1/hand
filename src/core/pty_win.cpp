@@ -942,34 +942,6 @@ std::vector<std::string> proc_argv(pid_t pid) {
     return out;
 }
 
-void spawn_detached(const std::vector<std::string>& argv) {
-    if (argv.empty() || argv[0].empty()) return;
-    std::string cmd;
-    for (const auto& a : argv) append_arg(cmd, a);
-    std::wstring wcmd = widen(cmd);
-    wcmd.push_back(L'\0');
-
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;   // no console flash when opening a link
-    PROCESS_INFORMATION pi{};
-    // DETACHED_PROCESS + BREAKAWAY: the child outlives hand and never shares
-    // our console or job, which is the double-fork/setsid equivalent.
-    if (::CreateProcessW(nullptr, wcmd.data(), nullptr, nullptr, FALSE,
-                         DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP, nullptr, nullptr,
-                         &si, &pi) == FALSE) {
-        // A job object may forbid breakaway; retry without it.
-        wcmd = widen(cmd);
-        wcmd.push_back(L'\0');
-        if (::CreateProcessW(nullptr, wcmd.data(), nullptr, nullptr, FALSE,
-                             DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &si, &pi) == FALSE)
-            return;
-    }
-    ::CloseHandle(pi.hThread);
-    ::CloseHandle(pi.hProcess);   // never waited on: no zombie to reap
-}
-
 }  // namespace hand
 
 #endif  // _WIN32

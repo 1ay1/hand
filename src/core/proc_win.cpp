@@ -1,7 +1,6 @@
 // hand::proc — Windows.
 
 #include <mayag/core/target.hpp>
-#include <mayag/core/scope.hpp>
 #include <hand/core/proc.hpp>
 
 #if MAYAG_OS_WINDOWS
@@ -11,7 +10,6 @@
 #include <shellapi.h>    // ShellExecuteW
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -36,30 +34,6 @@ std::string narrow(std::wstring_view w) {
     return s;
 }
 
-/// One argument as CommandLineToArgvW will read it back (MSDN's rules:
-/// backslashes are literal unless they precede a quote).
-std::wstring quote(const std::wstring& a) {
-    if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
-    std::wstring q = L"\"";
-    for (std::size_t i = 0;; ++i) {
-        std::size_t bs = 0;
-        while (i < a.size() && a[i] == L'\\') { ++bs; ++i; }
-        if (i == a.size()) { q.append(bs * 2, L'\\'); break; }
-        if (a[i] == L'"') { q.append(bs * 2 + 1, L'\\'); q += L'"'; }
-        else { q.append(bs, L'\\'); q += a[i]; }
-    }
-    return q + L"\"";
-}
-
-/// All a pipe says until it ends. A helper's body: the handle as a number.
-std::string drain(std::intptr_t pipe) {
-    std::string out;
-    char buf[8192];
-    DWORD got = 0;
-    while (::ReadFile(reinterpret_cast<HANDLE>(pipe), buf, sizeof buf, &got, nullptr) && got > 0) out.append(buf, got);
-    return out;
-}
-
 std::string exe_name_of(DWORD pid) {
     const HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!h) return {};
@@ -77,48 +51,6 @@ std::string exe_name_of(DWORD pid) {
 }
 
 }  // namespace
-
-Result run(const std::vector<std::string>& argv, std::string_view in, int timeout_ms) {
-    Result r;
-    if (argv.empty()) return r;
-    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-    HANDLE in_r = nullptr, in_w = nullptr, out_r = nullptr, out_w = nullptr, err_r = nullptr, err_w = nullptr;
-    if (!::CreatePipe(&in_r, &in_w, &sa, 0) || !::CreatePipe(&out_r, &out_w, &sa, 0) || !::CreatePipe(&err_r, &err_w, &sa, 0)) return r;
-    ::SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
-    ::SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
-    ::SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
-    std::wstring cmd;
-    for (const auto& a : argv) cmd += (cmd.empty() ? L"" : L" ") + quote(widen(a));
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = in_r; si.hStdOutput = out_w; si.hStdError = err_w;
-    PROCESS_INFORMATION pi{};
-    const BOOL ok = ::CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
-    ::CloseHandle(in_r); ::CloseHandle(out_w); ::CloseHandle(err_w);
-    if (!ok) { ::CloseHandle(in_w); ::CloseHandle(out_r); ::CloseHandle(err_r); return r; }
-    r.started = true;
-    // both pipes drained at once, or a chatty stderr would wedge the child
-    mayag::scope([&](mayag::Nursery& n) {
-        auto to = n.spawn([](std::intptr_t h) { return drain(h); }, reinterpret_cast<std::intptr_t>(out_r));
-        auto te = n.spawn([](std::intptr_t h) { return drain(h); }, reinterpret_cast<std::intptr_t>(err_r));
-        if (!in.empty()) { DWORD put = 0; ::WriteFile(in_w, in.data(), static_cast<DWORD>(in.size()), &put, nullptr); }
-        ::CloseHandle(in_w);
-        if (::WaitForSingleObject(pi.hProcess, timeout_ms < 0 ? INFINITE : static_cast<DWORD>(timeout_ms)) == WAIT_TIMEOUT) {
-            r.timed_out = true;
-            ::TerminateProcess(pi.hProcess, 124);
-            ::WaitForSingleObject(pi.hProcess, 2000);
-        }
-        DWORD code = 0;
-        ::GetExitCodeProcess(pi.hProcess, &code);
-        r.code = static_cast<int>(code);
-        r.out = to.join();
-        r.err = te.join();
-    });
-    ::CloseHandle(out_r); ::CloseHandle(err_r);
-    ::CloseHandle(pi.hThread); ::CloseHandle(pi.hProcess);
-    return r;
-}
 
 std::vector<Listener> tcp_listeners(bool* ok) {
     // GetExtendedTcpTable, loaded at runtime (iphlpapi is not otherwise
@@ -232,16 +164,6 @@ std::string host_name() {
     const char* c = std::getenv("COMPUTERNAME");
     return c ? c : "";
 }
-
-// No kept-open channels on Windows (its OpenSSH has no ControlMaster, so a
-// channel would buy little); open() says so and remote::exec runs one-off.
-std::unique_ptr<Channel> Channel::open(const std::vector<std::string>&) { return nullptr; }
-Channel::~Channel() = default;
-bool Channel::write(std::string_view, Deadline) { return false; }
-bool Channel::read_line(std::string&, Deadline) { return false; }
-bool Channel::read_exact(std::size_t, std::string&, Deadline) { return false; }
-bool Channel::read_until(std::string_view, std::string&, Deadline) { return false; }
-bool Channel::fill(Deadline) { return false; }
 
 }  // namespace hand::proc
 

@@ -466,25 +466,6 @@ std::vector<pid_t> proc_ids() {
     return out;
 }
 
-void spawn_detached(const std::vector<std::string>& argv) {
-    if (argv.empty() || argv[0].empty()) return;
-    const pid_t pid = ::fork();
-    if (pid < 0) return;
-    if (pid == 0) {
-        reset_signals();
-        ::setsid();
-        if (::fork() != 0) ::_exit(0);   // the grandchild is adopted by init
-        const int null = ::open("/dev/null", O_RDWR);
-        if (null >= 0) { ::dup2(null, 0); ::dup2(null, 1); ::dup2(null, 2); }
-        std::vector<char*> av;
-        for (const auto& a : argv) av.push_back(const_cast<char*>(a.c_str()));
-        av.push_back(nullptr);
-        ::execvp(av[0], av.data());
-        ::_exit(127);
-    }
-    (void)::waitpid(pid, nullptr, 0);   // the intermediate child exits at once
-}
-
 }  // namespace hand
 
 #endif  // !_WIN32

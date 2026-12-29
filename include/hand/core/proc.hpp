@@ -13,7 +13,8 @@
 //   notify(note)          a desktop notification
 //   host_name()           this machine, as OSC 7 names it
 //
-// POSIX in proc_posix.cpp, Windows in proc_win.cpp; nothing above this
+// run, Channel: one implementation, on jaal's processes (proc_child.cpp). The
+// rest: POSIX in proc_posix.cpp, Windows in proc_win.cpp. Nothing above this
 // header includes an OS header.
 
 #include <chrono>
@@ -38,13 +39,15 @@ struct Result {
 using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
 
+struct Talk;   // a child, its pipes and the wait on them (proc_child.cpp)
+
 /// A child that stays up and is spoken to in requests: write bytes to its
 /// stdin, read its answer off stdout. What a remote shell kept open over
 /// ssh is (hand::remote): one spawn and one login, then every request costs
 /// a round trip instead of a new process (measured: 3 ms against 40-65 ms).
 ///
-/// stdin is a socket that can never raise SIGPIPE (a write to a dead child
-/// fails instead of killing hand); stderr is drained as it comes, into err().
+/// A write to a dead child fails and never raises SIGPIPE (it would take hand
+/// with it); stderr is drained as it comes, into err().
 /// Not shared between threads: one user at a time (ChannelPool hands them out).
 class Channel {
   public:
@@ -76,11 +79,9 @@ class Channel {
     bool b64 = false;
 
   private:
-    Channel() = default;
+    Channel();
     bool fill(Deadline by);   ///< read more of stdout into buf_ (and drain stderr)
-#ifndef _WIN32
-    int in_ = -1, out_ = -1, errfd_ = -1, pid_ = -1;
-#endif
+    std::unique_ptr<Talk> talk_;
     std::string buf_, err_;
     bool broken_ = false;
 };

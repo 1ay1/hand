@@ -224,9 +224,9 @@ int pty_reap(pid_t pid);
 /// POSIX only; async-signal-safe.
 void reset_signals() noexcept;
 
-/// Run `argv` fully detached (double fork, setsid, stdio on /dev/null;
-/// DETACHED_PROCESS on Windows): never blocks, never leaves a zombie.
-/// For opening links, notifications.
+/// Run `argv` fully detached (nobody's child, stdio on /dev/null, no console):
+/// never blocks on it, never leaves a zombie. For opening links,
+/// notifications, a keeper. One implementation (proc_child.cpp).
 void spawn_detached(const std::vector<std::string>& argv);
 
 /// Stop this process's in-flight read on `fd` (ConPTY keeps one armed),

@@ -12,4 +12,3 @@
 # POSIX exec* takes char* const argv[]; the strings outlive the call and exec
 # never writes them. The C API's signature, not a mutation.
 core/pty.cpp: const_cast
-core/proc_posix.cpp: const_cast
