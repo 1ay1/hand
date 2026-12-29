@@ -9,7 +9,6 @@
 
 #if !MAYAG_OS_WINDOWS
 
-#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -44,22 +43,6 @@ bool ready(int fd, os::interest what, int ms) {
 }
 }  // namespace
 
-/// A child starts with the signals a terminal's program expects: every
-/// disposition default and nothing blocked. Ignored signals survive exec, so
-/// without this a hand started where SIGINT is ignored (a `cmd &` from a
-/// script, nohup, some launchers) gave shells that ctrl-C could not stop --
-/// the tty sent SIGINT and `yes` shrugged. Async-signal-safe: fork child only.
-void reset_signals() noexcept {
-    struct sigaction dfl{};
-    dfl.sa_handler = SIG_DFL;
-    sigemptyset(&dfl.sa_mask);
-    for (int s = 1; s < NSIG; ++s)
-        if (s != SIGKILL && s != SIGSTOP) (void)::sigaction(s, &dfl, nullptr);
-    sigset_t none;
-    sigemptyset(&none);
-    (void)::sigprocmask(SIG_SETMASK, &none, nullptr);
-}
-
 Pty::~Pty() {
     if (kept >= 0) {   // the keeper's program: let go of our fd, tell it, never signal
         if (master >= 0) ::close(master);
@@ -68,7 +51,7 @@ Pty::~Pty() {
     }
     if (master >= 0) ::close(master);
     if (child > 0 && !reaped.read([](const bool& r) { return r; })) {
-        os::hang_up(static_cast<std::uint64_t>(child));
+        os::signal_child(static_cast<std::uint64_t>(child), os::child_signal::hang_up);
         (void)os::reap_child(static_cast<std::uint64_t>(child));
     }
 }

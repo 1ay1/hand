@@ -18,7 +18,6 @@
 #include "cli/cli.hpp"
 
 #include <filesystem>
-#include <thread>
 #include <chrono>
 
 #include <hand/config/schemes_gen.hpp>

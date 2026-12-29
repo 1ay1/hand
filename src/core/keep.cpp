@@ -21,6 +21,7 @@
 #include <toe/thp/thp.hpp>
 
 #include <mayag/core/target.hpp>
+#include <mayag/core/os.hpp>
 #include <mayag/core/sync.hpp>
 
 #include <algorithm>
@@ -44,11 +45,8 @@
 #if !MAYAG_OS_WINDOWS
 #include <cerrno>
 #include <fcntl.h>
-#include <poll.h>
 #include <sys/ioctl.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 #if MAYAG_OS_LINUX
@@ -1454,10 +1452,7 @@ struct Keeper::Impl final : Relay::Host {
     template <class Stage>
     bool disk_fork(const Stage& stage, DiskJob job) {
         if (!opt.alone || disk_job) return false;
-        if (log != nullptr) std::fflush(log);   // (what is buffered is this process's to write, once)
-        const pid_t pid = ::fork();
-        if (pid < 0) return false;
-        if (pid == 0) {
+        const auto pid = mayag::os::start_copy([&] {
             // (its file is finished whatever ends the session meanwhile)
             for (const int sig : {SIGTERM, SIGINT, SIGHUP, SIGUSR2}) (void)std::signal(sig, SIG_IGN);
             disk::Staged s;
@@ -1470,18 +1465,17 @@ struct Keeper::Impl final : Relay::Host {
                 s = stage();
                 if (s) {
                     // this image, whatever is at its path by now (where there is such a name for it)
-                    std::string exe = std::filesystem::exists("/proc/self/exe", ec) ? std::string{"/proc/self/exe"} : self_exe();
-                    std::string keep = "keep", sync = "--sync";
-                    char* argv[] = {exe.data(), keep.data(), sync.data(), s.tmp.data(), s.dst.data(), nullptr};
-                    ::execv(exe.c_str(), argv);
+                    const std::string exe = std::filesystem::exists("/proc/self/exe", ec) ? std::string{"/proc/self/exe"} : self_exe();
+                    (void)mayag::os::exec_keeping({exe, "keep", "--sync", s.tmp, s.dst}, {});
                 }
             } catch (...) {
                 s = {};
             }
             // (no exec: here, then. No destructor of this copy runs: its ptys are the keeper's)
-            ::_exit(s && disk::commit(s.tmp, s.dst) ? kSynced : 1);
-        }
-        job.pid = pid;
+            return s && disk::commit(s.tmp, s.dst) ? kSynced : 1;
+        });
+        if (!pid) return false;
+        job.pid = static_cast<pid_t>(*pid);
         job.began = Clock::now();
         disk_job = std::move(job);
         return true;
@@ -1496,20 +1490,14 @@ struct Keeper::Impl final : Relay::Host {
         return true;
 #else
         if (!disk_job) return true;
-        int status = 0;
-        pid_t r = 0;
-        do {
-            r = ::waitpid(disk_job->pid, &status, wait ? 0 : WNOHANG);
-        } while (r < 0 && errno == EINTR);
-        if (r == 0) {
+        const auto id = static_cast<std::uint64_t>(disk_job->pid);
+        auto st = wait ? mayag::os::wait_child(id) : mayag::os::reap_child(id);
+        if (!st && st.error().code == std::errc::operation_would_block) {
             if (Clock::now() - disk_job->began < kDiskChild) return false;
-            (void)::kill(disk_job->pid, SIGKILL);   // a disk that does not answer: this write is given up on
-            do {
-                r = ::waitpid(disk_job->pid, &status, 0);
-            } while (r < 0 && errno == EINTR);
+            st = mayag::os::end_child(id);   // a disk that does not answer: this write is given up on
         }
         const DiskJob job = *std::exchange(disk_job, std::nullopt);
-        const bool ok = r == job.pid && WIFEXITED(status) && WEXITSTATUS(status) == kSynced;
+        const bool ok = st && st->how == mayag::os::exit_status::kind::exited && st->code == kSynced;
         if (job.tab) {
             if (Tab* t = tab(*job.tab)) disk_wrote(*t, ok, job.upto, job.said);
         } else if (ok) {
@@ -1654,14 +1642,10 @@ struct Keeper::Impl final : Relay::Host {
 #if !MAYAG_OS_WINDOWS
         for (const disk::Tab& d : back) {
             if (d.place.empty()) continue;
-            int sv[2] = {-1, -1};
-            if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) continue;
-            for (const int fd : sv) {   // SOCK_CLOEXEC | SOCK_NONBLOCK are Linux's: the Mac's way
-                (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
-                (void)::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
-            }
-            cold[d.id] = Relay::Cold{.fd = sv[0], .upstream = d.upstream};
-            ours[d.id] = sv[1];
+            auto pair = mayag::os::local_stream::pair();
+            if (!pair) continue;
+            cold[d.id] = Relay::Cold{.fd = pair->first.release(), .upstream = d.upstream};
+            ours[d.id] = pair->second.release();
         }
 #endif
         const std::vector<std::uint64_t> took = relay->restore_cold(idx->relay, cold);
@@ -2001,9 +1985,11 @@ struct Keeper::Impl final : Relay::Host {
 #else
         if (const pid_t pid = t.pid(); pid > 0) {
             const pid_t fg = pty_foreground(t.pty->fd());
-            (void)::kill(pid, SIGHUP);
-            if (fg > 0 && fg != pid) (void)::kill(-fg, SIGHUP);
-            (void)::kill(pid, SIGCONT);   // a stopped shell must run to take its hangup
+            using mayag::os::child_signal;
+            const auto id = static_cast<std::uint64_t>(pid);
+            mayag::os::signal_child(id, child_signal::hang_up);
+            if (fg > 0 && fg != pid) mayag::os::signal_child(static_cast<std::uint64_t>(fg), child_signal::hang_up, mayag::os::stop_scope::tree);
+            mayag::os::signal_child(id, child_signal::go_on);   // a stopped shell must run to take its hangup
         } else {
             t.reaped = true;
         }
@@ -2030,7 +2016,7 @@ struct Keeper::Impl final : Relay::Host {
 #if !MAYAG_OS_WINDOWS
         if (t.hung_up && !t.killed) {
             // still our unreaped child: its pid cannot have been reused
-            (void)::kill(t.pid(), SIGKILL);
+            mayag::os::signal_child(static_cast<std::uint64_t>(t.pid()), mayag::os::child_signal::kill);
             t.killed = true;
             t.dying_since = now;
             note("tab %llu: its program ignored the hangup: killed", static_cast<unsigned long long>(t.id));
@@ -2044,8 +2030,8 @@ struct Keeper::Impl final : Relay::Host {
     void reap_graves() {
 #if !MAYAG_OS_WINDOWS
         std::erase_if(graves, [](pid_t p) {
-            const pid_t r = ::waitpid(p, nullptr, WNOHANG);
-            return r == p || (r < 0 && errno == ECHILD);
+            const auto st = mayag::os::reap_child(static_cast<std::uint64_t>(p));
+            return st || st.error().code == std::errc::no_child_process;
         });
 #endif
     }
@@ -3030,12 +3016,9 @@ struct Keeper::Impl final : Relay::Host {
         (void)disk_reap(true);   // (a write under way in a child: the next image would not know of it)
         note("upgrading in place to %s: %zu tabs, %zu links carried over", opt.exe.c_str(), tabs.size(), links.size());
         if (log != nullptr) std::fflush(log);
-        std::string exe = opt.exe, keep = "keep", resume = "--resume", fd = fdarg;
-        char* argv[] = {exe.data(), keep.data(), resume.data(), fd.data(), nullptr};
-        ::execv(exe.c_str(), argv);
-        const int e = errno;
+        const auto ran = mayag::os::exec_keeping({opt.exe, "keep", "--resume", fdarg}, {});   // (what it keeps was marked above)
         restore();
-        return fail(std::string{"exec failed: "} + std::strerror(e));
+        return fail(std::string{"exec failed: "} + std::strerror(ran.error().native));
 #endif
     }
 
@@ -3043,36 +3026,32 @@ struct Keeper::Impl final : Relay::Host {
     /// `exe keep --verify-state FD`, bounded by kVerify: true when it read
     /// the state and could resume it.
     bool dry_run(const std::string& fdarg, std::string& verdict) {
-        const pid_t pid = ::fork();
-        if (pid < 0) {
-            verdict = "could not be started";
+        mayag::os::process_spec spec;
+        spec.argv = {opt.exe, "keep", "--verify-state", fdarg};
+        spec.stdin_from = spec.stdout_to = spec.stderr_to = mayag::os::stream_to::inherit;
+        const auto id = mayag::os::start_child(spec, {.others_too = true});   // (the state, and all it speaks of)
+        if (!id) {
+            verdict = "could not be run";
             return false;
         }
-        if (pid == 0) {
-            reset_signals();
-            ::execl(opt.exe.c_str(), opt.exe.c_str(), "keep", "--verify-state", fdarg.c_str(), static_cast<char*>(nullptr));
-            ::_exit(127);
-        }
         const auto until = Clock::now() + kVerify;
-        int status = 0;
-        for (;;) {
-            const pid_t r = ::waitpid(pid, &status, WNOHANG);
-            if (r == pid) break;
-            if (r < 0 && errno != EINTR) {
+        auto st = mayag::os::reap_child(*id);
+        for (; !st; st = mayag::os::reap_child(*id)) {
+            if (st.error().code != std::errc::operation_would_block) {
                 verdict = "vanished during its dry run";
                 return false;
             }
             if (Clock::now() >= until) {
-                (void)::kill(pid, SIGKILL);
-                (void)::waitpid(pid, &status, 0);
+                (void)mayag::os::end_child(*id);
                 verdict = "did not answer its dry run in time";
                 return false;
             }
             mayag::pause_for(std::chrono::milliseconds(5));
         }
-        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return true;
-        if (WIFEXITED(status) && WEXITSTATUS(status) == 127) verdict = "could not be run";
-        else if (WIFEXITED(status)) verdict = "cannot resume this keeper (it said so: exit " + std::to_string(WEXITSTATUS(status)) + ")";
+        const bool exited = st->how == mayag::os::exit_status::kind::exited;
+        if (exited && st->code == 0) return true;
+        if (exited && st->code == 127) verdict = "could not be run";
+        else if (exited) verdict = "cannot resume this keeper (it said so: exit " + std::to_string(st->code) + ")";
         else verdict = "crashed reading this keeper's state";
         return false;
     }

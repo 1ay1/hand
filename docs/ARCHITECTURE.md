@@ -28,7 +28,7 @@ Each arrow is one-way and checked by ctest on every hand build:
 | `jaal_upward` | jaal never names mayag or hand |
 | `concurrency_*`, `mayag_concurrency` | jaal's own banlist over hand and over mayag (next section) |
 | `one_hand`, `mayag_one_look` | one source on every platform (next section but one) |
-| `one_runtime` | hand runs no program, opens no socket and waits on nothing by the OS's own calls: jaal has the one fork, reaper and wait, and hand names them through `<mayag/core/os.hpp>` (`hand::proc::run`, `Channel`, `spawn_detached` are built on it). What has not moved yet -- the pty, the keeper, its socket -- is granted line by line in `tests/allow_runtime.txt`, and a grant only shrinks |
+| `one_runtime` | hand runs no program, opens no socket and waits on nothing by the OS's own calls: jaal has the one fork, reaper and wait, and hand names them through `<mayag/core/os.hpp>` (`hand::proc::run`, `Channel`, `spawn_detached`, `Pty`, `hand::ipc`, the keeper and its relay are built on it). What is left -- Windows' named pipe and ConPTY, the keeper's signal handlers, its flock, the self-test's own fakes -- is granted line by line in `tests/allow_runtime.txt`, and a grant only shrinks |
 
 ## One source on every platform
 

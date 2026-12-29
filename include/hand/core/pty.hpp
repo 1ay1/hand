@@ -219,11 +219,6 @@ int pty_reap(pid_t pid);
 /// (Windows) or does not say.
 [[nodiscard]] std::vector<pid_t> proc_ids();
 
-/// In a fork child, before exec: every signal disposition default, nothing
-/// blocked (ignored signals survive exec; a child must not inherit hand's).
-/// POSIX only; async-signal-safe.
-void reset_signals() noexcept;
-
 /// Run `argv` fully detached (nobody's child, stdio on /dev/null, no console):
 /// never blocks on it, never leaves a zombie. For opening links,
 /// notifications, a keeper. One implementation (proc_child.cpp).

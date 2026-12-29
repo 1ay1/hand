@@ -8,6 +8,7 @@
 #include <hand/core/proc.hpp>
 #include <hand/core/pty.hpp>
 
+#include <mayag/core/os.hpp>
 #include <mayag/core/target.hpp>
 
 #include <toe/term/pack.hpp>
@@ -15,6 +16,7 @@
 #include <toe/term/update.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <concepts>
 #include <cstdio>
@@ -27,9 +29,7 @@
 #if !MAYAG_OS_WINDOWS
 #  include <csignal>
 #  include <fcntl.h>
-#  include <poll.h>
 #  include <sys/socket.h>
-#  include <sys/wait.h>
 #  include <unistd.h>
 extern char** environ;
 #endif
@@ -125,23 +125,15 @@ std::string fit(const std::string& vt, toe::Extent from, toe::Extent to) {
 }
 
 #if !MAYAG_OS_WINDOWS
-/// socketpair / pipe, close-on-exec (and non-blocking if asked), the portable
-/// way: SOCK_CLOEXEC, SOCK_NONBLOCK and pipe2 are Linux's, not the Mac's.
-void seal(const int (&fds)[2], bool nonblock) {
-    for (int fd : fds) {
-        (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
-        if (nonblock) (void)::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+/// Two ends of a stream, ours nonblocking and `theirs` plain, as a program
+/// expects its stdin and stdout. Both close-on-exec.
+mayag::os::result<std::pair<mayag::os::local_stream, mayag::os::local_stream>> stream_for_child() {
+    auto p = mayag::os::local_stream::pair();
+    if (p) {
+        const int theirs = p->second.handle().get();
+        (void)::fcntl(theirs, F_SETFL, ::fcntl(theirs, F_GETFL) & ~O_NONBLOCK);
     }
-}
-int socket_pair(int (&sv)[2], bool nonblock) {
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
-    seal(sv, nonblock);
-    return 0;
-}
-int pipe_cloexec(int (&fds)[2]) {
-    if (::pipe(fds) != 0) return -1;
-    seal(fds, false);
-    return 0;
+    return p;
 }
 #endif
 
@@ -511,10 +503,7 @@ struct Relay::Impl {
         }
 #if !MAYAG_OS_WINDOWS
         for (const Leaving& l : leaving)
-            if (l.pid > 0) {
-                (void)::kill(l.pid, SIGKILL);
-                (void)::waitpid(l.pid, nullptr, 0);
-            }
+            if (l.pid > 0) (void)mayag::os::end_child(static_cast<std::uint64_t>(l.pid));
 #endif
     }
 
@@ -550,7 +539,7 @@ struct Relay::Impl {
         std::string why;
     };
     /// Run `args` for place `name`: its stdin and stdout one end of a socket
-    /// pair (the link), its stderr a pipe (what it says when it fails), no
+    /// pair (the link), its stderr another's (what it says when it fails), no
     /// controlling tty -- ssh asks through askpass instead, which asks the
     /// user, or (`quiet`) only what the keeper was given before.
     Child spawn(const std::string& name, std::vector<std::string> args, bool quiet) {
@@ -571,58 +560,36 @@ struct Relay::Impl {
             c.why = args.front() + " is not installed";
             return c;
         }
-        int sv[2] = {-1, -1}, ep[2] = {-1, -1};
-        if (socket_pair(sv, false) != 0) {
-            c.why = std::string{"no socket: "} + std::strerror(errno);
+        auto link = stream_for_child(), said = stream_for_child();
+        if (!link || !said) {
+            c.why = std::string{"no socket: "} + std::strerror((link ? said : link).error().native);
             return c;
         }
-        if (pipe_cloexec(ep) != 0) {
-            ::close(sv[0]);
-            ::close(sv[1]);
-            c.why = std::string{"no pipe: "} + std::strerror(errno);
-            return c;
-        }
-        // everything the child needs, made before fork: after it only
-        // async-signal-safe calls (the keeper may live in a threaded process)
-        std::vector<std::string> env;
+        mayag::os::process_spec spec;
+        spec.argv = std::move(args);
+        spec.argv.front() = path;
+        spec.new_session = true;   // no controlling tty: ssh asks through askpass
+        spec.env_is_complete = true;
         for (char** e = environ; e != nullptr && *e != nullptr; ++e) {
             const std::string_view kv{*e};
             if (kv.starts_with("SSH_ASKPASS=") || kv.starts_with("SSH_ASKPASS_REQUIRE=") || kv.starts_with("HAND_ASKPASS")) continue;
-            env.emplace_back(kv);
+            if (const auto eq = kv.find('='); eq != std::string_view::npos) spec.env.emplace_back(kv.substr(0, eq), kv.substr(eq + 1));
         }
-        env.push_back("SSH_ASKPASS=" + exe);
-        env.emplace_back("SSH_ASKPASS_REQUIRE=force");
-        env.push_back("HAND_ASKPASS=" + address);
-        env.push_back("HAND_ASKPASS_PLACE=" + name);
-        if (quiet) env.emplace_back("HAND_ASKPASS_QUIET=1");
-        std::vector<char*> cenv, cargv;
-        for (std::string& s : env) cenv.push_back(s.data());
-        cenv.push_back(nullptr);
-        for (std::string& s : args) cargv.push_back(s.data());
-        cargv.push_back(nullptr);
-        const pid_t pid = ::fork();
-        if (pid < 0) {
-            for (int fd : {sv[0], sv[1], ep[0], ep[1]}) ::close(fd);
-            c.why = std::string{"could not start it: "} + std::strerror(errno);
+        spec.env.emplace_back("SSH_ASKPASS", exe);
+        spec.env.emplace_back("SSH_ASKPASS_REQUIRE", "force");
+        spec.env.emplace_back("HAND_ASKPASS", address);
+        spec.env.emplace_back("HAND_ASKPASS_PLACE", name);
+        if (quiet) spec.env.emplace_back("HAND_ASKPASS_QUIET", "1");
+        const auto theirs = link->second.handle().get();
+        // (known by its id: it goes on through an upgrade of this keeper)
+        const auto id = mayag::os::start_child(spec, {.in = theirs, .out = theirs, .err = said->second.handle().get()});
+        if (!id) {
+            c.why = std::string{"could not start it: "} + std::strerror(id.error().native);
             return c;
         }
-        if (pid == 0) {
-            (void)::setsid();   // no controlling tty: ssh asks through askpass
-            reset_signals();
-            (void)::dup2(sv[1], 0);
-            (void)::dup2(sv[1], 1);
-            (void)::dup2(ep[1], 2);
-            // every other descriptor this process has (ptys of other tabs,
-            // links) is CLOEXEC; these three are not (dup2 clears it)
-            ::execve(path.c_str(), cargv.data(), cenv.data());
-            ::_exit(127);
-        }
-        ::close(sv[1]);
-        ::close(ep[1]);
-        (void)::fcntl(ep[0], F_SETFL, ::fcntl(ep[0], F_GETFL) | O_NONBLOCK);
-        c.pid = pid;
-        c.fd = sv[0];
-        c.err = ep[0];
+        c.pid = static_cast<std::int64_t>(*id);
+        c.fd = link->first.release();
+        c.err = said->first.release();
         return c;
 #endif
     }
@@ -828,20 +795,17 @@ struct Relay::Impl {
             return nullptr;
         }
         const thp::TabInfo i = tidy(said);
-        int sv[2] = {-1, -1};
-        if (socket_pair(sv, true) != 0) {
-            note("place " + p.name + ": no socket for a tab: " + std::strerror(errno));
+        auto pair = mayag::os::local_stream::pair();
+        if (!pair) {
+            note("place " + p.name + ": no socket for a tab: " + std::strerror(pair.error().native));
             return nullptr;
         }
-        const TabId local = host.relay_add(p.name, i, sv[1]);
-        if (local == TabId::none) {
-            ::close(sv[0]);
-            return nullptr;
-        }
+        const TabId local = host.relay_add(p.name, i, pair->second.release());
+        if (local == TabId::none) return nullptr;
         RTab t;
         t.local = local;
         t.remote = i.id;
-        t.k = sv[0];
+        t.k = pair->first.release();
         t.cols = i.cols;
         t.rows = i.rows;
         t.title = i.title;
@@ -2025,41 +1989,43 @@ Relay::Clock::time_point Relay::due(Clock::time_point d) const {
 void Relay::tick(Clock::time_point now) {
 #if !MAYAG_OS_WINDOWS
     // commands that are leaving: reaped; a TERM, then a KILL, if they linger
+    using mayag::os::child_signal;
     std::erase_if(p_->leaving, [&](Leaving& l) {
-        const pid_t r = ::waitpid(l.pid, nullptr, WNOHANG);
-        if (r == l.pid || (r < 0 && errno == ECHILD)) return true;
+        const auto id = static_cast<std::uint64_t>(l.pid);
+        if (const auto st = mayag::os::reap_child(id); st || st.error().code == std::errc::no_child_process) return true;
         if (l.stage == 0 && now - l.since >= kLeaveEof) {
-            (void)::kill(l.pid, SIGTERM);
+            mayag::os::signal_child(id, child_signal::terminate);
             l.stage = 1;
             l.since = now;
         } else if (l.stage == 1 && now - l.since >= kKillGrace) {
-            (void)::kill(l.pid, SIGKILL);
+            mayag::os::signal_child(id, child_signal::kill);
             l.stage = 2;
         }
         return false;
     });
     // a command that exited on its own: its link is done (serve sees the
     // EOF too; this catches one that closed stdout but lingers)
+    const auto how = [](const mayag::os::exit_status& st) {
+        return st.how == mayag::os::exit_status::kind::exited ? "it exited (" + std::to_string(st.code) + ")" : std::string{"it was killed"};
+    };
     for (Place& p : p_->places)
         if (p.pid > 0) {
-            int status = 0;
-            if (::waitpid(p.pid, &status, WNOHANG) == p.pid) {
+            if (const auto st = mayag::os::reap_child(static_cast<std::uint64_t>(p.pid))) {
                 p.pid = -1;
                 if (p.conn.ok()) {
                     // what it wrote before going is still to be read
                     p_->serve(p);
-                    if (p.conn.ok()) p_->drop(p, WIFEXITED(status) ? "it exited (" + std::to_string(WEXITSTATUS(status)) + ")" : "it was killed");
+                    if (p.conn.ok()) p_->drop(p, how(*st));
                 }
             }
         }
     for (Place& p : p_->places)
         if (Second& b = p.second; b.pid > 0) {
-            int status = 0;
-            if (::waitpid(static_cast<pid_t>(b.pid), &status, WNOHANG) == static_cast<pid_t>(b.pid)) {
+            if (const auto st = mayag::os::reap_child(static_cast<std::uint64_t>(b.pid))) {
                 b.pid = -1;
                 if (b.conn.ok()) {
                     p_->serve_second(p);   // what it wrote before going is still to be read
-                    if (b.conn.ok()) p_->second_drop(p, WIFEXITED(status) ? "it exited (" + std::to_string(WEXITSTATUS(status)) + ")" : "it was killed");
+                    if (b.conn.ok()) p_->second_drop(p, how(*st));
                 }
             }
         }
@@ -2493,8 +2459,8 @@ int bridge(const std::string& address) {
             while (waiting() != 0) {
                 if (!write_down()) break;
                 if (waiting() != 0) {
-                    pollfd pf{1, POLLOUT, 0};
-                    (void)::poll(&pf, 1, 1000);
+                    std::array<mayag::os::wait_item, 1> w{{{.h = 1, .what = mayag::os::interest::write}}};
+                    (void)mayag::os::wait_once(w, 1s);
                 }
             }
             return 0;

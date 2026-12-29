@@ -15,7 +15,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <thread>
 #include <chrono>
 
 #include <hand/config/schemes_gen.hpp>

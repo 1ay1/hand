@@ -2,14 +2,10 @@
 # socket or a wait, and on how many lines. Checked by tests/one_runtime.cmake
 # (ctest `one_runtime`); a count only goes down.
 
-# The keeper: hands its ptys and sockets to the hand that replaces it (exec,
-# fork for the trial run and the disk), and waits for the programs in its tabs.
-src/core/keep.cpp: 21
-# The relay: ssh on a socket pair, passed on to the keeper.
-src/core/keep_relay.cpp: 12
+# The keeper's own signals: `--upgrade` asks with SIGUSR2, the end of the
+# session with SIGTERM or SIGINT, each a flag its loop reads.
+src/core/keep.cpp: 4
 
-# reset_signals, for the children the keeper and the relay still fork.
-src/core/pty.cpp: 1
 # ConPTY: the console host hand ships, reads that stay armed, and the handles a
 # keeper duplicates into a window are not in jaal's pty.
 src/core/pty_win.cpp: 11
