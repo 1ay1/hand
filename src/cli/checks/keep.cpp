@@ -384,12 +384,12 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             const d::Tab full{.id = 4, .cols = 80, .rows = 24, .tail = "uno\r\ndos\r\n\x1b[?1049h\x1b[2J\x1b[Hfull-screen", .saved = today, .argv = cat()};
             const d::Index i{.instance = "run", .next_tab = 5, .tabs = {3, 4}};
             const bool put = d::write(disk.string(), shell) && d::write(disk.string(), full) && d::write(disk.string(), i);
-            keep::Keeper k{keep::Options{.address = addr2, .linger_ms = -1, .disk = disk.string()}};
-            Window w = connect(k, addr2);
+            keep::Keeper k4{keep::Options{.address = addr2, .linger_ms = -1, .disk = disk.string()}};
+            Window w = connect(k4, addr2);
             const auto screen_of = [&](std::uint64_t id) {
                 w.snapshot = false;
                 w.send(thp::Attach{.tab = thp::TabId{id}, .cols = 80, .rows = 24, .formats = {"vt"}});
-                return until(k, w, [&] { return w.snapshot; }, 5000) ? w.snap.data.data : std::string{};
+                return until(k4, w, [&] { return w.snapshot; }, 5000) ? w.snap.data.data : std::string{};
             };
             const auto in_order = [](const std::string& s, std::initializer_list<std::string_view> parts) {
                 std::size_t at = 0;
@@ -411,7 +411,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                "keep/disk: ...and of a full-screen program, below what its shell had before it (the alternate screen is left)");
             if (!in_order(s3, {"one", "two", "three", "$", "restarted"})) std::printf("    (the screen: %s)\n", s3.substr(0, 300).c_str());
             for (const std::uint64_t id : {3u, 4u}) w.send(thp::End{.tab = thp::TabId{id}});
-            (void)until(k, w, [&] { return k.tabs() == 0; }, 5000);
+            (void)until(k4, w, [&] { return k4.tabs() == 0; }, 5000);
         }
         fs::remove_all(disk, ec);
         if (posix) {   // a nested session: its own runtime folder, the same home

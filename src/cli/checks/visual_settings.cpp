@@ -23,6 +23,8 @@ using namespace mayag;
 void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
     // ── the visual settings, checked on actual PIXELS ────────────────────
     using E = mayag::Edit<hand::App::Model>;
+    rt.window().resize(size);   // selftest halved it: run alone, no suite before put it back
+    rt.tick();
     const auto px_at = [&](float x, float y) {
         rt.tick();
         const auto px = rt.window().read_pixels();
@@ -231,19 +233,19 @@ void visual_settings([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, C
                 ";1H\x1b[48;2;10;10;200m\x1b[K\x1b[" + end + ";1H\x1b[48;2;20;30;40m\x1b[K\x1b[" + end + ";5H\x1b[48;2;10;200;10mword\x1b[0m");
             for (int i = 0; i < 40; ++i) rt.tick();
             const float cw = mm.metrics.cell_w, chh = mm.metrics.cell_h, x = mm.metrics.origin_x, y = mm.metrics.origin_y;
-            const float rx = mm.size.x - x - static_cast<float>(mm.metrics.fit_cols) * cw, by = mm.size.y - y - static_cast<float>(mm.metrics.fit_rows) * chh;
+            const float rx = mm.size.x - x - static_cast<float>(mm.metrics.fit_cols) * cw, by_low = mm.size.y - y - static_cast<float>(mm.metrics.fit_rows) * chh;
             const auto near = [](float v, float cell) { return v >= 7.5f && v <= 12.0f + cell * 0.5f + 1.0f; };
-            ok(near(x, cw) && near(rx, cw) && near(y, chh) && near(by, chh),
+            ok(near(x, cw) && near(rx, cw) && near(y, chh) && near(by_low, chh),
                ("the marks and the minimap's strip sit in the padding, not beside it: margins " + std::to_string(x) + " " + std::to_string(rx) + " " +
-                std::to_string(y) + " " + std::to_string(by)).c_str());
+                std::to_string(y) + " " + std::to_string(by_low)).c_str());
             // the mark in the bar: as much bar above it as below
-            const float bx = x + 3.25f * cw;
+            const float mark_x = x + 3.25f * cw;
             float top = -1.0f, bot = -1.0f;
             rt.tick();
             const auto px = rt.window().read_pixels();
             const auto W = static_cast<std::size_t>(rt.window().size().x * s);
             for (float yy = 0.5f / s; yy < y + chh; yy += 1.0f / s) {
-                const auto i = (static_cast<std::size_t>((yy + hand::detail::term_top(mm)) * s) * W + static_cast<std::size_t>(bx * s)) * 4;
+                const auto i = (static_cast<std::size_t>((yy + hand::detail::term_top(mm)) * s) * W + static_cast<std::size_t>(mark_x * s)) * 4;
                 if (px[i + 1] > 200) { if (top < 0.0f) top = yy; bot = yy; }
             }
             ok(top >= 0.0f && std::fabs(top - (y + chh - bot)) <= 1.0f + 1.0f / s, "a bar's text is centred in the bar the padding made taller");

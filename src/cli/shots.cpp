@@ -743,7 +743,8 @@ if (shot == "snap") {   // a REAL program, driven and photographed as it runs: H
                     dx0 = std::min(dx0, px_); dx1 = std::max(dx1, px_); dy0 = std::min(dy0, py_); dy1 = std::max(dy1, py_);
                 }
         if (differ) std::printf("snap %03d: the frame drawn differs from a fresh draw of the same screen in %zu pixels, in x %d..%d y %d..%d (cells %.0f..%.0f x %.0f..%.0f)\n", taken, differ,
-                                dx0, dx1, dy0, dy1, dx0 / (rt.model().metrics.cell_w * shot_dpi), dx1 / (rt.model().metrics.cell_w * shot_dpi), dy0 / (rt.model().metrics.cell_h * shot_dpi), dy1 / (rt.model().metrics.cell_h * shot_dpi));
+                                dx0, dx1, dy0, dy1, static_cast<float>(dx0) / (rt.model().metrics.cell_w * shot_dpi), static_cast<float>(dx1) / (rt.model().metrics.cell_w * shot_dpi),
+                                static_cast<float>(dy0) / (rt.model().metrics.cell_h * shot_dpi), static_cast<float>(dy1) / (rt.model().metrics.cell_h * shot_dpi));
         const auto& px = std::getenv("HAND_SNAP_FRESH") ? fresh : natural;
         const int W = static_cast<int>(size.x * shot_dpi);
         const int H = static_cast<int>(px.size() / 4 / static_cast<std::size_t>(W));
@@ -980,7 +981,8 @@ if (shot.starts_with("replay:")) {   // --replay FILE [HAND_REPLAY_CHUNK=n]: a r
                 }
                 if (stale_frames <= 12)
                     std::printf("stale: after byte %zu the drawn frame differs from a fresh draw in %zu pixels (x %d..%d, y %d..%d; cells %.0f..%.0f x %.0f..%.0f)\n", i + chunk, differ, dx0, dx1, dy0, dy1,
-                                dx0 / (rt.model().metrics.cell_w * 2.0f), dx1 / (rt.model().metrics.cell_w * 2.0f), dy0 / (rt.model().metrics.cell_h * 2.0f), dy1 / (rt.model().metrics.cell_h * 2.0f));
+                                static_cast<float>(dx0) / (rt.model().metrics.cell_w * 2.0f), static_cast<float>(dx1) / (rt.model().metrics.cell_w * 2.0f),
+                                static_cast<float>(dy0) / (rt.model().metrics.cell_h * 2.0f), static_cast<float>(dy1) / (rt.model().metrics.cell_h * 2.0f));
             }
         }
         if (const char* sl = std::getenv("HAND_REPLAY_SLOW"); sl && step_ms.back() > std::atof(sl))

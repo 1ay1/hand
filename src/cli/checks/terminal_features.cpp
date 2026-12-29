@@ -24,6 +24,8 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
     // ── the cool stuff ───────────────────────────────────────────────────
     using K = mayag::Key;
     using E = mayag::Edit<hand::App::Model>;
+    rt.window().resize(size);   // selftest halved it: run alone, no suite before put it back
+    rt.tick();
     const auto feed = [&](std::string s) { rt.send(hand::App::Msg{hand::App::Output{std::move(s)}}); rt.tick(); };
     feed("\x1b[2J\x1b[H");
     // two commands through OSC 133, as the injected script emits them
@@ -82,7 +84,6 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
     for (int i = 0; i < 40; ++i) rt.tick();
     ok(rt.model().tab().out_shift == 0.0f, "...and settles");
     {   // in a window (the real clock): a line right behind another snaps, one from rest glides
-        using E = mayag::Edit<hand::App::Model>;
         rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.env.real_time = true; m.tab().grew_ms = m.wall_ms + 60'000; }}});   // one came this instant
         feed("\r\n");
         const bool snapped = rt.model().tab().out_shift == 0.0f;
@@ -272,7 +273,6 @@ void terminal_features([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size,
     feed(many);
     ok(rt.node_rect(dsl::node_id("minimap")).has_value(), "the minimap is on screen");
     {   // output streaming: the map is not rebuilt for every line of it (in a window: by the real clock, so the times are set here)
-        using E = mayag::Edit<hand::App::Model>;
         rt.send(hand::App::Msg{E{[](hand::App::Model& m) { m.env.real_time = true; m.tab().map_ms = -1; }}});   // no map drawn of late
         feed("a line the map shows\r\n");
         const bool own = !rt.model().tab().map_held;

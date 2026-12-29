@@ -469,17 +469,17 @@ themes {
                     std::printf("    (darkest paper L %.3f, most tinted C %.3f, six's chroma %.3f .. %.3f)\n", paper_lo, wash_hi, chroma_lo, chroma_hi);
                 }
                 {   // one's own theme (a paste, an edited scheme) is never written over: a roll makes another
-                    const auto themes0 = rt.model().cfg.themes;
+                    const auto kept_themes = rt.model().cfg.themes;
                     const int scheme0 = rt.model().cfg.scheme;
                     rt.send(hand::App::Msg{A{.what = D::import, .text = th::to_vibe("Mine", "", nord)}});
                     const std::size_t n1 = rt.model().cfg.themes.size();
                     rt.send(hand::App::Msg{A{.what = D::randomize, .slot = 0}});
                     const auto& ts = rt.model().cfg.themes;
-                    const auto mine = std::ranges::find_if(ts, [](const hand::UserTheme& u) { return u.name == "Mine"; });
+                    const auto own = std::ranges::find_if(ts, [](const hand::UserTheme& u) { return u.name == "Mine"; });
                     const hand::UserTheme* now = hand::theme_in_use(rt.model().cfg);
-                    ok(mine != ts.end() && mine->pal == nord && ts.size() == n1 + 1 && now && now->name != "Mine",
+                    ok(own != ts.end() && own->pal == nord && ts.size() == n1 + 1 && now && now->name != "Mine",
                        "Randomize on a theme of your own leaves it as it was, and makes a new one");
-                    rt.send(hand::App::Msg{Edit<hand::App::Model>{[themes0, scheme0](hand::App::Model& m) { m.cfg.themes = themes0; m.cfg.scheme = scheme0; }}});
+                    rt.send(hand::App::Msg{Edit<hand::App::Model>{[kept_themes, scheme0](hand::App::Model& m) { m.cfg.themes = kept_themes; m.cfg.scheme = scheme0; }}});
                 }
                 rt.send(hand::App::Msg{A{.what = D::remove}});
             }
