@@ -36,6 +36,11 @@ const kept::Row* kept_row(const Model& m, const Session& se) {
     return r == l->second.end() ? nullptr : &*r;
 }
 
+bool listed_twice(const Model& m, const kept::Row& k) {
+    const auto p = k.place.empty() ? m.ssh.places.end() : m.ssh.places.find(k.place);
+    return p != m.ssh.places.end() && !p->second.now.same.empty() && m.ssh.places.contains(p->second.now.same);
+}
+
 std::string cwd_of(const Model& m, const Session& se) {
     std::string c = se.term ? se.term->cwd() : std::string{};
     // an `ssh` typed in it: the far shell's folder is no path here

@@ -141,7 +141,7 @@ struct Status {
         std::string name, detail, who;
         std::uint8_t state = 0;        ///< keep_wire.hpp PlaceInfo::State: 0 connecting, 1 up, 2 retrying, 3 failed
         std::uint32_t tabs = 0;
-        std::string same;              ///< PlaceInfo::same: the place listed before it that is this very machine
+        std::string same;              ///< PlaceInfo::same: the place that is this very machine and speaks for it
     };
     std::vector<Place> places;
 };

@@ -1009,6 +1009,22 @@ window ── handoff: the socket itself ── keeper here ── relay ── 
   up, made at the end of what was printed (the ring is read up to there
   first, 256 KiB a turn). A relay whose link drops while its last snapshot
   was thin attaches again with no `have`.
+- **A phone is shown the screen, then given the rest** (`x-hand-behind`). What
+  is looked at is the last fifty lines, and it waited for ten thousand. An
+  attach is answered with the screen and the 200 rows above it; the history
+  follows as `part`s with `thin` 2 once the tab is quiet (150 ms at the
+  soonest, a second at the latest), made where the stream stands, and the
+  tab's output goes on in front of it: the phone puts it under what it shows
+  and what was printed since on top. A phone more than 256 KB and 150 ms of its
+  link behind is taken to where the tab stands: programs that print all they
+  ever said again at a new size do that whenever a phone opens their tab. Over
+  100 ms and 20 Mbit: the screen after 0.1 s (it was 0.73), such a program's
+  end after 0.31 (1.24); over 200 ms and 6 Mbit, 0.5% lost: 0.21 (2.2 to 4.2)
+  and 0.65 (4.7 to 7.0). Measured by hand-android's `native/tests/link.sh opens`.
+  A phone that does not list it, and another machine's keeper that lists
+  `x-hand-first`, are given the screen `thin` and then the whole in its place: a
+  tab two computers away, the second 100 ms and 6 Mbit off, 0.1 s (1.4). The
+  relay puts the whole in one synchronized frame, so it does not scroll by.
 - **Held to the spec.** `ctest -R thp_conformance` runs toe's `thp-check`
   against `hand keep --stdio` (a scratch keeper): THP's rules as a
   terminal with no window sees them, byte for byte (THP §12.3).

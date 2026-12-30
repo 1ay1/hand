@@ -71,6 +71,10 @@ constexpr std::size_t kLittle = 16u << 10;       ///< a tab with this little to 
 constexpr std::size_t kLittleRoom = 256u << 10;  ///< ...is sent though that backlog is full, this far past it
 constexpr std::size_t kBacklog = 64u << 20;      ///< ...and before we drop it: it stopped reading altogether
 constexpr std::uint64_t kWindow = 1u << 20;      ///< §7 default flow window
+constexpr std::size_t kNearRows = 200;           ///< a screen sent ahead of its history has this much of it: what a thumb reaches before the rest is there
+constexpr std::uint64_t kFold = 1u << 20;        ///< output read into the screen as a tab is opened, at most, not sent after it
+constexpr auto kHistoryAfter = 150ms;            ///< a screen's history begins this long after it, at the soonest
+constexpr double kMoment = 0.15;                 ///< seconds of what its link carries: a phone further behind than that is taken to where the tab stands
 constexpr std::uint64_t kMaxWindow = 16u << 20;  ///< ...and the most a link is taken at its word for (x-hand-window)
 constexpr std::size_t kMaxLinks = 256;
 constexpr std::size_t kMaxTabs = 1024;
@@ -237,6 +241,10 @@ struct Tab {
     }
     /// What the keeper can still replay from: the window may have lapped `base`.
     [[nodiscard]] std::uint64_t held() const noexcept { return std::max(base, ring.first()); }
+    /// How far the keeper's own model has read: past `at` by what was not whole
+    /// there. `at` stands where that began -- a pack has no half-read sequence or
+    /// character in it, and what continues it reads from its start.
+    [[nodiscard]] std::uint64_t read_to() const noexcept { return at + (model ? model->parser.unfinished() : 0); }
     /// Gone for good: links are told `ended` (after the last of the output).
     [[nodiscard]] bool finished() const noexcept { return !alive && (reaped || gave_up); }
     [[nodiscard]] pid_t pid() const noexcept { return pty && !reaped && place.empty() ? pty->pid() : -1; }
@@ -265,6 +273,9 @@ struct Shown {
     std::optional<Snapshot> going;
     std::size_t gone = 0;
     bool begun = false;
+    /// `going` is the history behind a screen this link has (kBehindCap): the
+    /// tab's output does not wait for it.
+    bool behind = false;
 };
 
 struct Link {
@@ -281,6 +292,11 @@ struct Link {
     bool lent = false;    ///< it lists x-hand-lent: told which tabs only another computer shows, and which
     bool local = false;   ///< it lists handoff: a window of this computer (a pty is handed to no other)
     bool parts = false;   ///< it lists x-hand-parts: a snapshot goes to it in parts, and a skip ahead is the screen alone
+    bool behind = false;  ///< ...and x-hand-behind: a tab's screen comes first, and its history while the tab goes on
+    bool early = false;   ///< ...and x-hand-first: a keeper elsewhere, and its screen comes first too
+    /// A phone, of any age: it takes parts and is no keeper. One that does not list
+    /// x-hand-behind is given the screen, then the whole in its place.
+    [[nodiscard]] bool phone() const noexcept { return parts && !lent; }
     /// It answers ping and is no window of this computer: a network is in
     /// between, and what is on its way is held to what that carries (kAhead).
     bool paced = false;
@@ -629,10 +645,10 @@ struct SavedLink {
     std::uint8_t places = 0, prompts = 0, yields = 0;
     std::uint8_t held = 0, lent = 0;
     std::string from;
-    std::uint8_t local = 0, parts = 0, paced = 0;
+    std::uint8_t local = 0, parts = 0, paced = 0, behind = 0, first = 0;
     auto fields(this auto& s) {
         return std::tie(s.id, s.fd, s.unsent, s.pending, s.who, s.greeted, s.quiet, s.window, s.shown, s.places, s.prompts, s.yields,
-                        s.held, s.lent, s.from, s.local, s.parts, s.paced);
+                        s.held, s.lent, s.from, s.local, s.parts, s.paced, s.behind, s.first);
     }
 };
 struct SavedTab {
@@ -826,6 +842,7 @@ struct Keeper::Impl final : Relay::Host {
     }();
     Clock::time_point idle_since = Clock::now();
     Clock::time_point probe_at = Clock::now() + kProbe;
+    Clock::time_point looked_at{};   ///< when pump last began on the links: what came due after that has not been seen to
     bool titled = false;   ///< a tab was named since the last listing (ext named)
     bool busy = false;     ///< pump has more to do without anything arriving (a ring being read up to its end, for a screen): the next turn does not wait
     Clock::time_point slow_said{};   ///< when a slow turn was last said in the log
@@ -948,6 +965,8 @@ struct Keeper::Impl final : Relay::Host {
             l.lent = sl.lent != 0;
             l.local = sl.local != 0;
             l.parts = sl.parts != 0;
+            l.behind = sl.behind != 0;
+            l.early = sl.first != 0;
             // (an image before 0.6.3 did not say: a link that reads x-hand-lent is
             // hand's relay on another computer, and that has always answered ping)
             l.paced = sl.paced != 0 || (l.lent && !l.local);
@@ -1236,7 +1255,7 @@ struct Keeper::Impl final : Relay::Host {
             toe::term::Config cfg;
             cfg.scrollback_lines = 0;
             t.peek.emplace(std::move(cfg), toe::Extent{t.cols, t.rows});
-            if (const std::string pk = t.model ? toe::term::pack(*t.model) : t.pack; !pk.empty()) (void)toe::term::unpack(*t.peek, pk);
+            if (const std::string pk = t.model ? toe::term::pack(*t.model, 0) : t.pack; !pk.empty()) (void)toe::term::unpack(*t.peek, pk);
             // (a window's pack from before it changed size: made the tab's, or every look would start over)
             if (const toe::Extent grid{t.cols, t.rows}; t.peek->screen.size() != grid) toe::term::resize(*t.peek, grid);
             t.peek_at = t.at;
@@ -1590,12 +1609,12 @@ struct Keeper::Impl final : Relay::Host {
                 // before it is closed: it is written as the screen has it. Of one that
                 // has stopped, the tail is folded in a little a turn, then written.
                 bool behind = false;
-                if (!all && t.end() - std::max(t.at, t.held()) > (1u << 20)) {
+                if (!all && t.end() - std::max(t.read_to(), t.held()) > (1u << 20)) {
                     behind = now - t.printed < kQuiet;
                     if (!behind && !forks()) {   // (a child folds it in itself, all of it)
-                        cover(t, std::min<std::uint64_t>(t.end(), std::max(t.at, t.held()) + std::max<std::size_t>(t.ring.cap() / 32, kChunk)));
+                        cover(t, std::min<std::uint64_t>(t.end(), std::max(t.read_to(), t.held()) + std::max<std::size_t>(t.ring.cap() / 32, kChunk)));
                         wrote = true;
-                        if (t.end() - t.at > (1u << 20)) {
+                        if (t.end() - t.read_to() > (1u << 20)) {
                             busy = true;
                             disk_at = now;
                             unborn = unborn || !t.disk_when;
@@ -1769,60 +1788,85 @@ struct Keeper::Impl final : Relay::Host {
         });
     }
 
+    /// The checkpoint as a model, where it was a window's pack.
+    static void wake(Tab& t, toe::Extent size) {
+        t.model.emplace(toe::term::Config{}, size);
+        if (!t.pack.empty()) (void)toe::term::unpack(*t.model, t.pack);
+        t.pack.clear();
+    }
+    static void wake(Tab& t) { wake(t, t.at < t.sized_at ? toe::Extent{t.was_cols, t.was_rows} : toe::Extent{t.cols, t.rows}); }
+
     /// Fold [t.at, upto) into the keeper's own model: the checkpoint moves
-    /// to `upto`. Only for output nobody else covered. Each byte is read at
+    /// to `upto`, or to where what is not whole there began (Tab::read_to).
+    /// Only for output nobody else covered. Each byte is read at
     /// the size it was drawn for: what printed before the grid last changed
     /// at the size it had then (a window's pack is that size), and the screen
     /// is made the tab's only once that is read.
     void cover(Tab& t, std::uint64_t upto) {
-        if (upto <= t.at) return;
-        try {
+        if (const std::uint64_t had = t.read_to(); upto > had) try {
             const toe::Extent now{t.cols, t.rows};
-            if (!t.model) {
-                t.model.emplace(toe::term::Config{}, t.at < t.sized_at ? toe::Extent{t.was_cols, t.was_rows} : now);
-                if (!t.pack.empty()) (void)toe::term::unpack(*t.model, t.pack);
-                t.pack.clear();
-            }
+            if (!t.model) wake(t, t.at < t.sized_at ? toe::Extent{t.was_cols, t.was_rows} : now);
             // a window that read for long without a checkpoint may have lapped
             // `at`: the screen then continues from what is left (rarely exact,
             // and the program's next redraw makes it so)
-            std::uint64_t from = std::max(t.at, t.ring.first());
+            std::uint64_t from = std::max(had, t.ring.first());
+            if (from != had) t.model->parser.forget_unfinished();
             const auto read = [&](std::uint64_t to) {
                 if (from < to) (void)toe::term::feed_output(*t.model, t.since(from, static_cast<std::size_t>(to - from)));
                 from = std::max(from, to);
             };
-            if (t.at < t.sized_at) read(std::min(t.sized_at, upto));
+            if (had < t.sized_at) read(std::min(t.sized_at, upto));
             if (upto >= t.sized_at && t.model->screen.size() != now) toe::term::resize(*t.model, now);
             read(upto);
+            t.at = upto - t.model->parser.unfinished();
         } catch (const std::exception& e) {
             // a model the keeper could not keep: start over from a blank
             // screen rather than lose the tab (its next redraw fixes it)
             note("tab %llu: its screen could not be kept (%s): starting a fresh one", static_cast<unsigned long long>(t.id), e.what());
             t.model.reset();
             t.pack.clear();
+            t.at = upto;
         }
-        t.at = upto;
+        if (t.model && t.at < t.held()) {   // (what is not whole began before all that is left)
+            t.at = t.read_to();
+            t.model->parser.forget_unfinished();
+        }
+    }
+
+    /// The keeper's screen of a tab stays close behind what the tab prints, a
+    /// little a turn. What needs that screen where the tab stands -- a new size,
+    /// an attach, a look at it -- reads all it lacks in one turn, and that was as
+    /// much as a ring (8 MB, 25 to 50 ms) in which no tab's output went anywhere.
+    /// (Not of a tab a window reads: that window's checkpoints are its screen.)
+    void keep_close() {
+        const auto lacks = [](const Tab& t) { return t.handed ? 0 : t.end() - std::max(t.read_to(), t.held()); };
+        const auto far = [&](const Tab& t) { return lacks(t) > std::max<std::uint64_t>(t.ring.cap() / 16, kChunk); };
+        const auto most = std::ranges::max_element(tabs, {}, lacks);
+        if (most == tabs.end() || !far(*most)) return;
+        cover(*most, std::max(most->read_to(), most->held()) + std::max<std::size_t>(most->ring.cap() / 32, kChunk));
+        busy = busy || std::ranges::any_of(tabs, far);
     }
 
     /// The screen a link starts from, in a format it reads: a pack if it
     /// lists x-toe-pack-1, else `vt` -- which any terminal reads (THP §6).
-    /// `thin` (a `vt` one): the screen alone, none of the history above it --
-    /// set false when there is none to leave out.
-    Snapshot snapshot_of(Tab& t, bool packs, bool* thin = nullptr) {
+    /// `thin`: the screen with the newest `near` rows of the history above it --
+    /// set false when there is no more than that. (A tab that is a window's pack
+    /// still, unread here, goes as it is: to a pack reader that is whole.)
+    Snapshot snapshot_of(Tab& t, bool packs, bool* thin = nullptr, std::size_t near = 0) {
         // the checkpoint must reach the ring -- and the grid's last change: what
         // is sent after it is then all drawn for the size the tab has
         if (const std::uint64_t need = std::max(t.held(), std::min(t.sized_at, t.end())); t.at < need) cover(t, need);
         Snapshot s{.tab = t.id, .at = t.at, .cols = t.cols, .rows = t.rows};
         if (packs) {
-            if (thin != nullptr) *thin = false;
+            if (thin != nullptr && *thin && (!t.model || t.model->screen.primary_history_rows() <= static_cast<std::int64_t>(near))) *thin = false;
             s.format = std::string{kPack};
-            s.data.data = t.model ? toe::term::pack(*t.model) : t.pack;
+            s.data.data = !t.model ? t.pack : thin != nullptr && *thin ? toe::term::pack(*t.model, near) : toe::term::pack(*t.model);
             return s;
         }
         s.format = std::string{kVt};
         const auto vt = [&](const toe::term::Model& m) {
-            if (thin != nullptr && *thin && m.screen.history_rows() == 0 && !m.screen.on_alt_screen()) *thin = false;
-            return thin != nullptr && *thin ? toe::term::vt_snapshot(m, 0) : toe::term::vt_snapshot(m);
+            if (thin != nullptr && *thin && m.screen.history_rows() <= static_cast<std::int32_t>(near) && !m.screen.on_alt_screen()) *thin = false;
+            return thin != nullptr && *thin ? toe::term::vt_snapshot(m, near) : toe::term::vt_snapshot(m);
         };
         if (t.model) {
             s.data.data = vt(*t.model);
@@ -1857,11 +1901,15 @@ struct Keeper::Impl final : Relay::Host {
         // thread every tab and link of this keeper is served by -- a quarter of the
         // ring, 2 MB, was that thread away for tens of milliseconds every time a
         // flooding tab filled its ring, and every other tab's output waited)
-        const std::uint64_t want = base + std::max<std::size_t>(t.ring.cap() / 32, kChunk);
-        const std::uint64_t to = std::min(keep_from, want);
+        const std::uint64_t step = std::max<std::size_t>(t.ring.cap() / 32, kChunk);
+        std::uint64_t to = std::min(keep_from, base + step);
         if (to <= base) return false;
         cover(t, to);
-        t.base = to;
+        // a picture longer than that: the screen stays where it began until it is
+        // whole -- or, longer than the ring, is given up
+        while (t.at <= base && to < keep_from) cover(t, to = std::min(keep_from, to + step));
+        if (t.at <= base && keep_from < t.end()) return false;
+        t.base = t.at <= base ? to : std::min(to, t.at);
         return true;
     }
 
@@ -2052,6 +2100,8 @@ struct Keeper::Impl final : Relay::Host {
         l.lent = h.cap(ext::kLentCap).has_value();
         l.local = h.cap("handoff").has_value();
         l.parts = h.cap(ext::kPartsCap).has_value();
+        l.behind = l.parts && h.cap(ext::kBehindCap).has_value();
+        l.early = l.parts && h.cap(ext::kFirstCap).has_value();
         l.paced = !l.local && h.cap("ping").has_value();
         // (measured, a link has on its way what it carries in the trip and a moment,
         // whatever its window: the window it gives a host that measures is this one)
@@ -2181,22 +2231,31 @@ struct Keeper::Impl final : Relay::Host {
         // a scrambled screen in this one, so that comes as a snapshot
         std::uint64_t from = 0;
         std::optional<Snapshot> snap;
-        if (a.have != kNothing && a.have >= t->held() && a.have <= t->end() && a.have >= t->sized_at) {
+        // (to a phone, its screen first: neither what it missed, if that is much, nor
+        // all of what a tab printed since it was opened -- megabytes to read for the
+        // last fifty lines)
+        const bool hand = (a.flags & Attach::kHandoff) != 0;
+        const bool ahead = (l.phone() || l.early) && !hand;
+        bool thin = ahead;
+        if (a.have != kNothing && a.have >= t->held() && a.have <= t->end() && a.have >= t->sized_at && !(ahead && l.phone() && t->end() - a.have > kFold / 4)) {
             from = a.have;
-        } else if (t->at == 0 && t->pack.empty() && !t->model && t->held() == 0 && t->sized_at == 0) {
+        } else if (t->at == 0 && t->pack.empty() && !t->model && t->held() == 0 && t->sized_at == 0 && !(ahead && t->end() > kChunk)) {
             from = 0;   // nothing to rebuild: all of it is here, drawn for this size
         } else {
-            snap = snapshot_of(*t, packs);
+            if (ahead) {
+                if (t->end() - std::max(t->read_to(), t->held()) <= kFold) cover(*t, t->end());
+                if (!t->model && t->pack.size() > kChunk) wake(*t);
+            }
+            snap = snapshot_of(*t, packs, &thin, kNearRows);
             from = snap->at;
         }
-        const bool hand = (a.flags & Attach::kHandoff) != 0;
         if (snap && (hand || !l.parts)) l.send(*std::exchange(snap, std::nullopt));
         if (hand && handoff(l, *t, from)) {
             l.shown.push_back(Shown{.tab = a.tab, .sent = t->end(), .acked = t->end(), .handed = true, .packs = packs});
             l.quiet = true;
         } else {
             l.shown.push_back(Shown{.tab = a.tab, .sent = from, .acked = from, .packs = packs, .owed = from, .owed_since = Clock::now()});
-            if (snap) start(l, l.shown.back(), std::move(*snap), false);   // (in parts: pump sends them)
+            if (snap) start(l, l.shown.back(), std::move(*snap), thin);   // (in parts: pump sends them)
             if (t->mode >= 0) l.send(Mode{.tab = a.tab, .flags = static_cast<std::uint8_t>(t->mode)});   // §5.3
         }
         announce();
@@ -2248,6 +2307,13 @@ struct Keeper::Impl final : Relay::Host {
                 t.was_rows = t.rows;
             }
             t.sized_at = t.end();
+            // a history on its way was made at the size before, and what is printed
+            // from here on, which goes on top of it, is not: it is made anew
+            for (Link& l : links)
+                if (Shown* s = l.showing(t.id); s != nullptr && s->behind) {
+                    s->going.reset();
+                    s->behind = false;
+                }
         }
         t.cols = cols;
         t.rows = rows;
@@ -2542,6 +2608,7 @@ struct Keeper::Impl final : Relay::Host {
         s.owed = snap.at;
         s.owed_since = Clock::now();
         s.thin = thin;
+        s.behind = false;
         if (!l.parts) {
             l.send(snap);
             return;
@@ -2558,9 +2625,9 @@ struct Keeper::Impl final : Relay::Host {
             const std::size_t most = all ? kChunk : l.chunk();
             // (a thin one is said to be by a part, if an empty one)
             if (const bool first = !std::exchange(s.begun, true); first || d.size() - s.gone > most) {
-                if (!first || s.thin || d.size() > most) {
+                if (!first || s.thin || s.behind || d.size() > most) {
                     const std::size_t n = d.size() - s.gone > most ? most : 0;
-                    l.send(ext::Part{.tab = static_cast<std::uint64_t>(s.tab), .first = first, .thin = s.thin, .data = {d.substr(s.gone, n)}});
+                    l.send(ext::Part{.tab = static_cast<std::uint64_t>(s.tab), .first = first, .thin = static_cast<std::uint8_t>(s.behind ? 2 : s.thin ? 1 : 0), .data = {d.substr(s.gone, n)}});
                     s.gone += n;
                     l.between();
                     continue;
@@ -2569,8 +2636,35 @@ struct Keeper::Impl final : Relay::Host {
             d.erase(0, s.gone);
             l.send(*s.going);
             s.going.reset();
+            if (std::exchange(s.behind, false)) s.thin = false;   // (it has all of it now)
         }
         return !s.going;
+    }
+    /// When that is worth beginning: once the program has done with what its new
+    /// size had it print (all of its own over again, some of them: the history is
+    /// another then), but not later than a second for one that never rests.
+    [[nodiscard]] static Clock::time_point history_due(const Shown& s, const Tab& t) {
+        return std::max(s.owed_since + kHistoryAfter, std::min(t.printed + kQuiet, s.owed_since + 1s));
+    }
+    /// The history behind a screen this link was sent ahead of it, once it has all
+    /// that was printed: made there, so that what comes next goes on top of it. Last
+    /// in a turn: nothing any tab prints waits for it.
+    void send_history(Link& l, Shown& s, Tab& t) {
+        if (!s.going && s.thin && !s.resync && s.sent == t.end() && history_due(s, t) <= Clock::now() && l.conn.queued() < kQueued && l.room() && !l.closed) {
+            if (t.read_to() < t.end()) {
+                cover(t, std::min<std::uint64_t>(t.end(), std::max(t.read_to(), t.held()) + std::max<std::size_t>(t.ring.cap() / 32, kChunk)));
+                busy = true;
+            }
+            if (t.at != s.sent) {   // in the middle of a sequence: with what ends it -- or, if nothing does, from where that began
+                if (t.read_to() == t.end() && Clock::now() - t.printed >= kQuiet) start(l, s, snapshot_of(t, s.packs), false);
+                return;
+            }
+            s.going = snapshot_of(t, s.packs);
+            s.gone = 0;
+            s.begun = false;
+            s.behind = true;
+        }
+        if (s.behind) (void)send_parts(l, s, false);
     }
 
     void pump(Link& l) {
@@ -2585,7 +2679,7 @@ struct Keeper::Impl final : Relay::Host {
         for (std::uint32_t i = 0; i < l.shown.size(); ++i) {
             const Shown& s = l.shown[i];
             const Tab* t = tab(s.tab);
-            const std::uint64_t screen = s.going ? s.going->data.data.size() - s.gone + 1 : 0;
+            const std::uint64_t screen = s.going && !s.behind ? s.going->data.data.size() - s.gone + 1 : 0;
             pump_order.emplace_back(screen + (t == nullptr || s.handed || s.sent >= t->end() ? 0 : t->end() - s.sent), i);
             waiting_out += pump_order.back().first;
         }
@@ -2640,21 +2734,26 @@ struct Keeper::Impl final : Relay::Host {
             Shown& s = l.shown[at];
             Tab* t = tab(s.tab);
             if (t == nullptr || s.handed) continue;
-            if (!send_parts(l, s, false)) continue;   // its screen first: what printed since follows it
+            if (!s.behind && !send_parts(l, s, false)) continue;   // its screen first: what printed since follows it
             // behind what the keeper still holds (or marked so): skip ahead (§7),
             // once it has acked what its stream last started with. To a link that
             // takes it so, with the screen alone: a flood that outruns the link is
             // one skip after another, and the history each time is megabytes that
             // the next skip throws away -- the whole comes once, when it has caught up.
             const bool lapped = s.sent < t->held();
-            const bool behind = s.resync || lapped;
+            // (a phone sooner, when it is more behind than a moment of its link: a
+            // program that prints all it ever said again at a new size -- the phone's,
+            // as it opens the tab -- was seconds of that running by)
+            const bool late = l.phone() && t->end() - s.sent > std::max<std::uint64_t>(kFold / 4, static_cast<std::uint64_t>(l.rate() * kMoment));
+            const bool behind = s.resync || lapped || late;
             // Its program has stopped for now, or it has caught up: where the tab
             // stands, whole. At the END of what was printed -- the checkpoint is as
             // much as a ring behind that (8 MB: most of a second of a LAN, eight of a
             // slow link, all of it scrolling by after the program had stopped), so
             // the ring is read up to its end first, a little a turn.
             const bool quiet = Clock::now() - t->printed >= kQuiet;
-            const bool whole = (s.thin && (quiet || (!behind && s.sent == t->end()))) || (behind && quiet);
+            const bool caught = !behind && s.sent == t->end(), due = s.thin && history_due(s, *t) <= Clock::now();
+            const bool whole = l.behind ? false : l.phone() ? due && caught : (due && (quiet || caught)) || (behind && quiet);
             // (lapped under a screen never acked: nothing can follow that screen, so a
             // terminal that acks only output -- THP before it said a snapshot is acked,
             // hand before 0.6.3 -- has nothing to ack and the tab stood still for good.
@@ -2662,13 +2761,17 @@ struct Keeper::Impl final : Relay::Host {
             // heard from since: it reads. One that does not is sent nothing more.)
             const bool free = s.owed == kNothing || (lapped && l.conn.queued() == 0 && l.heard > s.owed_since + kOwedWait);
             if ((behind || whole) && free && l.conn.queued() < kQueued && l.room() && !l.closed) {
-                if (whole && t->at < t->end()) {
-                    cover(*t, std::min<std::uint64_t>(t->end(), std::max(t->at, t->held()) + std::max<std::size_t>(t->ring.cap() / 32, kChunk)));
+                if (whole && t->read_to() < t->end()) {
+                    cover(*t, std::min<std::uint64_t>(t->end(), std::max(t->read_to(), t->held()) + std::max<std::size_t>(t->ring.cap() / 32, kChunk)));
                     busy = true;
-                    if (t->at < t->end()) continue;
+                    if (t->read_to() < t->end()) continue;
                 }
                 bool thin = !whole && l.parts;
-                Snapshot snap = snapshot_of(*t, s.packs, &thin);
+                if (l.phone() && !whole) {   // (where it stands, its history to follow)
+                    if (t->end() - std::max(t->read_to(), t->held()) <= kFold) cover(*t, t->end());
+                    if (!t->model && t->pack.size() > kChunk) wake(*t);
+                }
+                Snapshot snap = snapshot_of(*t, s.packs, &thin, l.phone() ? kNearRows : 0);
                 start(l, s, std::move(snap), thin);
                 if (!send_parts(l, s, false)) continue;
             }
@@ -2683,6 +2786,8 @@ struct Keeper::Impl final : Relay::Host {
                 l.between();
             }
         }
+        for (Shown& s : l.shown)
+            if (Tab* t = l.behind && !s.handed ? tab(s.tab) : nullptr) send_history(l, s, *t);
         if (l.paced && !l.closed) {
             // (it stood all but empty and we had no more for it: what arrives over a
             // span with this in it is what we sent, the least the link carries.
@@ -2925,6 +3030,8 @@ struct Keeper::Impl final : Relay::Host {
             sl.lent = l.lent;
             sl.local = l.local;
             sl.parts = l.parts;
+            sl.behind = l.behind;
+            sl.first = l.early;
             sl.paced = l.paced;
             sl.from = l.from;
             sl.window = l.window;
@@ -3071,8 +3178,19 @@ struct Keeper::Impl final : Relay::Host {
             if (!l.greeted) due = std::min(due, l.born + kGreet);
         for (const Waiting& w : waiting) due = std::min(due, w.by);
         if (!peek_waits.empty()) due = std::min(due, now + kPeekTick);
+        for (const Link& l : links)
+            if (l.parts && !l.closed)
+                for (const Shown& s : l.shown) {
+                    if (!s.thin || s.going || s.handed) continue;
+                    const auto t = std::ranges::find(tabs, s.tab, &Tab::id);
+                    if (t == tabs.end()) continue;
+                    // (due since pump looked: at once. By the clock as it is now that one was neither
+                    // done nor waited for, and it lay there until the next probe)
+                    if (const auto at = history_due(s, *t); at > looked_at) due = std::min(due, at);
+                }
         due = relay->due(due);
-        const int ms = static_cast<int>(std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(due - now).count()));
+        // (rounded up: a wait that ends within the millisecond before it is due is begun again, over and over)
+        const int ms = static_cast<int>(std::max<std::int64_t>(0, std::chrono::ceil<std::chrono::milliseconds>(due - now).count()));
         return timeout_ms < 0 ? ms : std::min(timeout_ms, ms);
     }
 
@@ -3172,6 +3290,7 @@ struct Keeper::Impl final : Relay::Host {
         // a pty a link-less ring had stopped reading may have room again;
         // finished tabs say so after their last byte
         busy = false;
+        looked_at = Clock::now();
         for (Link& l : links) {
             try {
                 pump(l);
@@ -3183,6 +3302,7 @@ struct Keeper::Impl final : Relay::Host {
         reap_links();
         settle_waiting();
         settle_peeks();
+        keep_close();
         const auto pumped = Clock::now();
         if (pumped >= probe_at) {
             probe();
@@ -3623,6 +3743,8 @@ int main(int argc, char** argv, std::string_view version) {
             return disk::commit(argv[i + 1], argv[i + 2]) ? kSynced : 1;
         }
     }
+    // the keeper a window started here would have (cli/env.cpp)
+    if (const char* v = std::getenv("HAND_KEEP_ADDRESS"); v != nullptr && o.address.empty()) o.address = v;
     if (want_status) return print_status(o.address);
     if (want_stdio) return bridge(o.address);
     if (want_reach) return reach(o.address, *want_reach, std::move(via));

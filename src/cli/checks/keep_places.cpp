@@ -32,6 +32,7 @@
 #include <toe/term/update.hpp>
 #include <toe/thp/thp.hpp>
 
+#include <mayag/core/os.hpp>
 #include <mayag/core/scope.hpp>
 #include <mayag/core/sync.hpp>
 #include <mayag/core/target.hpp>
@@ -923,7 +924,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const std::string paddr = address("parts");
         Keeper pk{Options{.address = paddr, .ring = 64u << 10, .linger_ms = -1}};
         const Step pstep = [&] { (void)pk.step(1); };
-        Win pw = hello(paddr, {std::string{ext::kPartsCap}, "window=65536"});
+        Win pw = hello(paddr, {std::string{ext::kPartsCap}, std::string{ext::kLentCap}, "window=65536"});
         // the next snapshot of `tab` after got[from], and the parts before it
         struct Screen { std::vector<ext::Part> parts; const thp::Snapshot* snap = nullptr; std::string data; };
         const auto screen_after = [&](std::size_t from, thp::TabId tab) {
@@ -1034,6 +1035,143 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         }
         pw.send(thp::End{.tab = pt});
         (void)until(pstep, {&pw}, [&] { return pk.tabs() == 0; }, 5000);
+
+        // a phone: the screen first, and its history behind it while the tab goes on
+        if (std::filesystem::exists("/bin/sh")) {
+            Win ph = hello(paddr, {std::string{ext::kPartsCap}, std::string{ext::kBehindCap}, "window=1048576"});
+            ph.send(thp::Open{.req = 3, .cols = 200, .rows = 50, .argv = {"/bin/sh", "-c", "i=0; while [ $i -lt 6000 ]; do i=$((i+1)); printf '\\033[3%dmline %d\\033[0m of a long tab, in many colours and words\\n' $((i%8)) $i; done; exec cat"}});
+            (void)until(pstep, {&ph}, [&] { return has_opened(ph, 3); }, 5000);
+            const thp::TabId bt = opened(ph, 3);
+            const auto bid = static_cast<std::uint64_t>(bt);
+            // (printed to nobody, all of it: its offset stands still)
+            for (std::uint64_t was = 1, now = 0; now == 0 || now != was;) {
+                was = now;
+                (void)until(pstep, {&ph}, [] { return false; }, 400);
+                Win ask = hello(paddr, {});
+                (void)until(pstep, {&ph, &ask}, [&] { return ask.last<thp::Tabs>() != nullptr; }, 2000);
+                if (const auto* ts = ask.last<thp::Tabs>())
+                    for (const thp::TabInfo& i : ts->list) if (i.id == bid) now = i.at;
+                ask.send(thp::Bye{});
+                (void)ask.conn.flush();
+            }
+            const std::size_t g = ph.got.size();
+            ph.send(thp::Attach{.tab = bt, .cols = 200, .rows = 50, .formats = {"x-toe-pack-1"}});
+            // read as a phone does: what comes while the history does goes to the screen, and on top of it
+            toe::term::Model near{toe::term::Config{}, toe::Extent{200, 50}}, full{toe::term::Config{}, toe::Extent{200, 50}};
+            std::size_t next = g, first_size = 0, out_between = 0;
+            std::uint64_t at = 0, full_at = 0;
+            int first_rows = -1;
+            bool under = false, typed = false;
+            std::string parts, since;
+            const auto read_on = [&] {
+                for (; next < ph.got.size(); ++next) {
+                    if (const auto* p = std::get_if<ext::Part>(&ph.got[next]); p != nullptr && p->tab == bid) {
+                        if (p->first != 0) { parts.clear(); since.clear(); under = p->thin == 2; }
+                        parts += p->data.data;
+                    } else if (const auto* x = std::get_if<thp::Snapshot>(&ph.got[next]); x != nullptr && x->tab == bt) {
+                        const std::string data = parts + x->data.data;
+                        parts.clear();
+                        if (!under) {
+                            (void)toe::term::unpack(near, data);
+                            first_size = data.size();
+                            first_rows = near.screen.history_rows();
+                            at = x->at;
+                        } else {
+                            (void)toe::term::unpack(full, data);
+                            (void)toe::term::feed_output(full, since);
+                            full_at = x->at + since.size();
+                            out_between = since.size();
+                        }
+                    } else if (const auto* o = std::get_if<thp::Out>(&ph.got[next]); o != nullptr && o->tab == bt) {
+                        (void)toe::term::feed_output(near, o->data.data);
+                        at += o->data.data.size();
+                        if (under && full_at == 0) since += o->data.data;
+                        if (full_at != 0) { (void)toe::term::feed_output(full, o->data.data); full_at += o->data.data.size(); }
+                    }
+                }
+            };
+            const bool all = until(pstep, {&ph}, [&] {
+                read_on();
+                if (first_rows >= 0 && !std::exchange(typed, true)) ph.send(thp::In{.tab = bt, .data = {"typed meanwhile\n"}});
+                return full_at != 0 && text_of(full).find("typed meanwhile\ntyped meanwhile") != std::string::npos;
+            }, 10000);
+            ok(first_rows >= 0 && first_rows <= 200 && first_size < 64u << 10 && all && full_at == at && full.screen.history_rows() > 5900 && text_of(full).find("line 1 of") != std::string::npos &&
+                   text_of(full).ends_with(text_of(near).substr(text_of(near).find("line "))),
+               "keep/parts: a phone is sent a tab's screen first, then all of its history under it, and the tab goes on meanwhile");
+            std::printf("    (first: %zu bytes, %d rows above it; all: %d rows; %zu bytes of output in between; at %llu, and with its history %llu)\n", first_size, first_rows, full.screen.history_rows(), out_between,
+                        static_cast<unsigned long long>(at), static_cast<unsigned long long>(full_at));
+            // ...and to one from before that, the whole in the screen's place
+            Win was = hello(paddr, {std::string{ext::kPartsCap}, "window=1048576"});
+            was.send(thp::Attach{.tab = bt, .cols = 200, .rows = 50, .formats = {"x-toe-pack-1"}});
+            std::vector<std::pair<std::size_t, int>> screens;   // its size, and whether it was said to be the screen alone
+            std::size_t read_to = 0, size = 0;
+            int alone = 0;
+            (void)until(pstep, {&was}, [&] {
+                for (; read_to < was.got.size(); ++read_to) {
+                    if (const auto* p = std::get_if<ext::Part>(&was.got[read_to])) {
+                        if (p->first != 0) { size = 0; alone = p->thin; }
+                        size += p->data.data.size();
+                    } else if (const auto* x = std::get_if<thp::Snapshot>(&was.got[read_to])) {
+                        screens.emplace_back(size + x->data.data.size(), alone);
+                        size = 0;
+                        alone = 0;
+                        was.send(thp::Ack{.tab = bt, .upto = x->at});
+                    }
+                }
+                return screens.size() == 2;
+            }, 5000);
+            ok(screens.size() == 2 && screens[0].second == 1 && screens[0].first < 64u << 10 && screens[1].second == 0 && screens[1].first > 128u << 10,
+               "keep/parts: an older phone is sent the screen first too, and the whole in its place");
+            // ...when it is due, by a keeper that nothing else wakes (stepped with no end to
+            // its waits, as its own process is; forty more tabs, for a turn of its loop to
+            // take a moment): left lying, it came with the next probe
+            {
+                const std::string oaddr = address("itself");
+                std::vector<double> took;
+                mayag::scope([&](mayag::Nursery& n) {
+                    const auto done = mayag::CoOwned<mayag::Flag>::make();
+                    auto by_itself = n.spawn([](std::string at, mayag::CoOwned<mayag::Flag> enough) {
+                        keep::Keeper own{keep::Options{.address = at, .linger_ms = -1}};
+                        while (own.ok() && !enough->up()) (void)own.step(-1);
+                    }, oaddr, done);
+                    for (int i = 0; i < 250 && !ipc::Conn::connect(oaddr).ok(); ++i) mayag::pause_for(std::chrono::milliseconds(10));
+                    Win lone = hello(oaddr, {std::string{ext::kPartsCap}, std::string{ext::kBehindCap}, "window=1048576"});
+                    const Step only = [&] {
+                        (void)lone.conn.flush();
+                        std::string b;
+                        if (lone.conn.read_wait(b, 5) > 0) lone.in.feed(b);
+                    };
+                    lone.send(thp::Open{.req = 1, .cols = 200, .rows = 50, .argv = {"/bin/sh", "-c", "i=0; while [ $i -lt 6000 ]; do i=$((i+1)); echo \"line $i of a long tab\"; done; exec cat"}});
+                    for (std::uint32_t i = 2; i <= 41; ++i) lone.send(thp::Open{.req = i, .cols = 80, .rows = 24, .argv = cat()});
+                    (void)until(only, {&lone}, [&] { return has_opened(lone, 1) && has_opened(lone, 41); }, 5000);
+                    const thp::TabId lt = opened(lone, 1);
+                    for (int i = 0; i < 13; ++i) {
+                        const auto began = std::chrono::steady_clock::now();
+                        std::size_t seen = lone.got.size();
+                        lone.send(thp::Attach{.tab = lt, .cols = 200, .rows = 50, .formats = {"x-toe-pack-1"}});
+                        int whole = 0;
+                        (void)until(only, {&lone}, [&] {
+                            for (; seen < lone.got.size(); ++seen)
+                                if (const auto* x = std::get_if<thp::Snapshot>(&lone.got[seen])) { ++whole; lone.send(thp::Ack{.tab = lt, .upto = x->at}); }
+                            return whole == 2;
+                        }, 3000);
+                        // (the first while it still prints: not counted)
+                        if (i > 0) took.push_back(whole == 2 ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() : 3000.0);
+                        lone.send(thp::Detach{.tab = lt});
+                        (void)lone.conn.flush();
+                    }
+                    done->raise();
+                    lone.send(thp::Ping{.id = 1});
+                    (void)lone.conn.flush();
+                    (void)by_itself.join();
+                });
+                std::ranges::sort(took);
+                ok(took.back() < 600.0, "keep/parts: ...and its history as soon as it is due, though nothing else wakes the keeper");
+                std::printf("    (twelve times: %.0f ms at best, %.0f in the middle, %.0f at worst)\n", took.front(), took[took.size() / 2], took.back());
+            }
+            ph.send(thp::End{.tab = bt});
+            (void)until(pstep, {&ph, &pw}, [&] { return pk.tabs() == 0; }, 5000);
+        }
     }
 
     // ── a slow link: a key in one tab there, beside another tab's flood ────────────
@@ -2293,6 +2431,51 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         w.send(ext::Leave{.name = "dev7"});
         w.send(thp::Bye{});
         (void)until(step, {&w}, [] { return false; }, 200);
+    }
+
+    // ── one machine under two names: one of them speaks for it, whichever links are up ──
+    {
+        const std::string raddr = address("twin"), other = raddr + "-b", laddr = address("here9");
+        auto dev = std::make_unique<Keeper>(Options{.address = raddr, .place = "twin", .linger_ms = -1});
+        Keeper here{Options{.address = laddr, .linger_ms = -1}};
+        const Step step = [&] {
+            if (dev) (void)dev->step(1);
+            (void)here.step(1);
+        };
+        std::error_code ec;
+        std::filesystem::create_symlink(raddr, other, ec);   // (its first name goes by another path to the same keeper: that link can be told from the other's)
+        Win w = hello(laddr);
+        const auto is = [&](const char* name, S s) { const auto p = w.place(name); return p && p->state == s; };
+        const auto reach = [&](const char* name, const std::string& at) {
+            w.send(ext::Reach{.name = name, .argv = stdio_to(at)});
+            return until(step, {&w}, [&] { return is(name, S::up); }, 10000);
+        };
+        const bool both = reach("first", other) && reach("second", raddr);
+        ok(both && w.place("first")->same.empty() && w.place("second")->same == "first", "keep/places: one machine reached by two names: the second says it is the first");
+        if (const auto pids = proc_ids(); both && !pids.empty()) {
+            const std::size_t from = w.got.size();
+            const pid_t b = bridge_pid(pids, other);
+            if (b > 0) mayag::os::signal_child(static_cast<std::uint64_t>(b), mayag::os::child_signal::kill);
+            const bool back = b > 0 && until(step, {&w}, [&] { return !is("first", S::up); }, 5000) && until(step, {&w}, [&] { return is("first", S::up); }, 10000);
+            int told = 0, turned = 0, wrong = 0;
+            for (std::size_t i = from; i < w.got.size(); ++i)
+                if (const auto* p = std::get_if<ext::Places>(&w.got[i]); p != nullptr && p->list.size() == 2) {
+                    ++told;
+                    const auto& a = p->list[0];
+                    const auto& z = p->list[1];
+                    turned += a.state != S::up && a.same == "second" && z.same.empty() ? 1 : 0;
+                    wrong += a.same.empty() == z.same.empty() ? 1 : 0;
+                }
+            ok(back && turned > 0 && wrong == 0 && w.place("second")->same == "first", "keep/places: ...the first's link drops: the second speaks for it until it is back, never both");
+            if (!back || turned == 0 || wrong != 0) std::printf("    (bridge %d back %d; told %d times, %d of them by the second, %d wrong)\n", static_cast<int>(b), back ? 1 : 0, told, turned, wrong);
+        }
+        // all of its links down
+        dev.reset();
+        const bool down = both && until(step, {&w}, [&] { return !is("first", S::up) && !is("second", S::up); }, 5000);
+        ok(down && w.place("first")->same.empty() && w.place("second")->same == "first", "keep/places: ...and with both links down it is still one machine");
+        for (const char* name : {"first", "second"}) w.send(ext::Leave{.name = name});
+        (void)until(step, {&w}, [&] { return !w.place("first") && !w.place("second"); }, 3000);
+        std::filesystem::remove(other, ec);
     }
 
     // ── this machine's keeper is too old for places: one beside it keeps them ──

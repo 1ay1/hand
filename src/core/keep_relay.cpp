@@ -88,6 +88,7 @@ constexpr auto kPeekWait = 5s;             ///< ...one not answered by then is g
 constexpr std::size_t kMaxPeekData = 1u << 20;
 constexpr std::string_view kVt = "vt";
 constexpr std::string_view kReset = "\x1b" "c" "\x1b[3J";   ///< before a mid-stream snapshot: RIS, then the history too
+constexpr std::string_view kFrame = "\x1b[?2026h", kFrameEnd = "\x1b[?2026l";   ///< ...which is shown when all of it is there, not as it goes by
 constexpr std::uint16_t kMaxSnapCols = 2000, kMaxSnapRows = 1000;   ///< a snapshot's size we will rewrap from
 // A second link to a place, for the tabs that print most. One link is one TCP
 // stream: a packet lost in it holds back every tab's bytes behind it until it
@@ -219,6 +220,7 @@ struct RTab {
     /// the whole follows once we have caught up -- or is asked for, if the link
     /// drops before then.
     bool thin = false;
+    bool opening = false;          ///< asked for, and nothing of it here yet: its screen comes ahead of the whole (kFirstCap), and that is no flood
     std::string parts;             ///< the next snapshot's data so far (ext part)
     bool parts_thin = false;
     /// A snapshot is in kq: acked (its `at`) once the socket has all of it. dev
@@ -515,7 +517,7 @@ struct Relay::Impl {
     [[nodiscard]] static thp::Hello hello() {
         return thp::Hello{.who = "hand", .place = proc::host_name().substr(0, 64),
                           .caps = {"window=" + std::to_string(kWindow), std::string{ext::kPacedWindowCap} + "=" + std::to_string(kPacedWindow), "snap=vt", "ping",
-                                   std::string{ext::kLentCap}, std::string{ext::kPartsCap}}};
+                                   std::string{ext::kLentCap}, std::string{ext::kPartsCap}, std::string{ext::kFirstCap}}};
     }
 
     Place* place(std::string_view name) {
@@ -823,6 +825,7 @@ struct Relay::Impl {
         t.lane = 0;
         t.mine = true;
         t.at_attach = t.sent;
+        t.opening = true;
         // a window has it: only the user asking gets here (want, a key), so
         // that window is asked for it
         if (t.far_shown && p.yields) p.send(ext::Take{.tab = t.remote});
@@ -878,6 +881,7 @@ struct Relay::Impl {
         // again, all of it
         if (now->thin && now->join != thp::kNothing && now->attached && !now->ended && now->lane == to) {
             now->at_attach = now->sent;
+            now->opening = true;
             p.send(thp::Attach{.tab = TabId{now->remote}, .cols = now->cols, .rows = now->rows, .have = thp::kNothing, .formats = {std::string{kVt}}}, to);
         }
     }
@@ -1233,9 +1237,11 @@ struct Relay::Impl {
         // mid-stream: what came before is replaced -- and when that is more than a tab's
         // queue may hold (a snapshot upon a snapshot the socket has not taken), it is
         // dropped unsent: the reset that follows starts the screen over either way
-        if (!t->fresh) {
+        const bool over = !t->fresh;
+        if (over) {
             if (t->kq.size() > kQueueCap) t->kq.clear();
             t->kq += kReset;
+            t->kq += kFrame;
         }
         // made at another size than the window here has (a size said while the
         // attach waited for a window there, an older hand there): rewrapped to ours,
@@ -1247,6 +1253,7 @@ struct Relay::Impl {
         } else {
             t->kq += s.data.data;
         }
+        if (over) t->kq += kFrameEnd;
         t->fresh = false;
         t->anew = false;
         t->lost = false;
@@ -1254,7 +1261,8 @@ struct Relay::Impl {
         t->acked = s.at;   // dev counts its window from here
         t->snap_ack = true;
         t->skip = 0;       // (its stream starts over here)
-        if (t->thin) t->loud_at = Clock::now();   // skipped ahead: it prints more than the link carries
+        const bool opened = std::exchange(t->opening, false);
+        if (t->thin && !opened) t->loud_at = Clock::now();   // skipped ahead: it prints more than the link carries
         push(p, *t);
     }
     void on(Place& p, const thp::Out& o) {
@@ -1277,6 +1285,7 @@ struct Relay::Impl {
             return;
         }
         t->fresh = false;
+        t->opening = false;
         t->rat += rest.size();
         if (const auto now = Clock::now(); now - t->span_at >= kLoudSpan) {
             t->span_at = now;
@@ -1863,15 +1872,14 @@ std::vector<ext::PlaceInfo> Relay::places() const {
                 if (p.up() && p.yields)
                     i.open.push_back(ext::OpenTab{.tab = static_cast<std::uint64_t>(t.local), .title = t.title, .cwd = t.cwd, .program = t.program, .by = t.far_by});
             }
-        // one machine reached by two names (an alias and its address): the same keeper answers both
-        if (p.up() && !p.instance.empty())
-            for (const Place& q : p_->places) {
-                if (&q == &p) break;
-                if (q.up() && q.instance == p.instance) {
-                    i.same = q.name;
-                    break;
-                }
-            }
+        // one machine reached by two names (an alias and its address): the same keeper answers both,
+        // and still does while a link of them is down. The first name whose link is up speaks for it
+        if (!p.instance.empty()) {
+            const Place* one = nullptr;
+            for (const Place& q : p_->places)
+                if (q.instance == p.instance && (one == nullptr || (q.up() && !one->up()))) one = &q;
+            if (one != &p) i.same = one->name;
+        }
         i.refused_tab = p.refused_tab;
         i.refused = p.refused;
         i.refusals = p.refusals;

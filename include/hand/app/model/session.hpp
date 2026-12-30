@@ -205,6 +205,8 @@ struct Session {
     std::uint64_t           kept_origin = 0;      ///< the tab offset of the kept pty's first byte here
     std::uint64_t           kept_base = 0;        ///< `bytes` when that byte came
     std::uint64_t           kept_saved = 0;       ///< `bytes` at the last checkpoint sent
+    /// Where the screen a checkpoint holds stands: before what is not whole yet.
+    [[nodiscard]] std::uint64_t kept_at() const { return kept_origin + (bytes - kept_base) - std::min(term->unfinished(), bytes - kept_base); }
     bool                    lent = false;         ///< a window on another computer has this kept tab (TabWanted): no pty here until taken back
     bool                    lent_seen = false;    ///< ...and the keeper has said so since (LentNews): once it stops saying so, that computer let go
     std::string             lent_to;              ///< ...that computer, as it names itself ("": not said)

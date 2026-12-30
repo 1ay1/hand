@@ -126,6 +126,14 @@ void selection([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& 
     rt.press_key(K::escape);
     ok(!rt.model().tab().copy.has_value(), "...then copy mode");
     // paste guard
+    {
+        hand::Term t{80, 24, hand::palette_of(hand::reference_config())};
+        const bool plain = t.encode_paste("a\r\nb\nc\rd\te\u00e9\r\n\r\n") == "a\rb\rc\rd\te\u00e9\r\r";
+        const bool clean = t.encode_paste("a\x03\x04\x1a\x1b[201~b\u009b201~c\x7f") == "a[201~b201~c" && t.encode_paste("\xc2\xc2\x9b\x9b" "1") == "\x9b" "1" &&
+                           t.encode_paste("\xc2\x01\x9b\u00a9\xc2") == "\x9b\u00a9";
+        (void)t.feed("\x1b[?2004h");
+        ok(plain && clean && t.encode_paste("a\r\nb") == "\x1b[200~a\rb\x1b[201~", "a paste is one Enter a line however its lines end, and holds nothing the tty or its bracket acts on");
+    }
     rt.send(hand::App::Msg{hand::App::Pasted{"rm -rf a\nrm -rf b\n"}});
     ok(rt.model().dialog.ask && !rt.model().dialog.ask->paste.empty(), "a multi-line paste waits for confirmation");
     rt.press_key(K::escape);

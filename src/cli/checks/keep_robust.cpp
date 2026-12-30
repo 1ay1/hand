@@ -271,6 +271,42 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         (void)until(k, n, [&] { return n.ended.contains(static_cast<std::uint64_t>(t)); }, 5000);
     }
 
+    // ── a screen kept in the middle of a sequence ─────────────────────────────────
+    // The ring moves on by bytes, not by sequences: the screen a window is given
+    // stood wherever that was, with what followed it. Inside a colour or a
+    // character, the rest of it was printed as text.
+    if (std::filesystem::exists("/bin/sh")) {
+        const std::string addr = address("cut");
+        keep::Keeper k{keep::Options{.address = addr, .ring = 16u << 10, .linger_ms = -1}};
+        Win w = connect(k, addr);
+        // (each a byte longer than the one before: they are cut in as many places)
+        const std::string script = "i=0; while [ $i -lt 1500 ]; do printf '\\033[38;5;196;48;5;17mred\\033[0m \\342\\224\\200\\342\\224\\200 \\033]0;title\\033\\\\%s\\n' \"$1\"; i=$((i+1)); done; printf done; exec sleep 60";
+        constexpr int kTabs = 8;
+        std::vector<thp::TabId> all;
+        for (int i = 0; i < kTabs; ++i) all.push_back(open(&k, w, {"/bin/sh", "-c", script, "sh", std::string(static_cast<std::size_t>(i + 1), 'x')}, static_cast<std::uint32_t>(i + 1)));
+        for (int i = 0; i < 400; ++i) (void)k.step(5);   // all of it to nobody, through a 16 KiB ring
+        int whole = 0;
+        std::string first;
+        for (int i = 0; i < kTabs; ++i) {
+            Win v = connect(k, addr);
+            v.send(thp::Attach{.tab = all[static_cast<std::size_t>(i)], .cols = 80, .rows = 24, .formats = {"vt"}});
+            (void)until(k, v, [&] { return v.snapshot && (v.snap.data.data + v.after).find("done") != std::string::npos; }, 15000);
+            const std::string got = v.snapshot ? text(shown(v.snap.data.data + v.after, 80, 24)) : std::string{};
+            std::string want;
+            for (int n = 0; n < 1500; ++n) want += "red    " + std::string(static_cast<std::size_t>(i + 1), 'x') + "\n";
+            if (got == want + "done\n") ++whole;
+            else if (first.empty()) {
+                const auto at = static_cast<std::size_t>(std::ranges::mismatch(got, want).in1 - got.begin());
+                first = got.substr(at > 40 ? at - 40 : 0, 90);
+                std::ranges::replace(first, '\n', '|');
+            }
+            v.send(thp::End{.tab = all[static_cast<std::size_t>(i)]});
+            (void)until(k, v, [&] { return v.ended.contains(static_cast<std::uint64_t>(all[static_cast<std::size_t>(i)])); }, 5000);
+        }
+        ok(whole == kTabs, "keep: a screen kept in the middle of a colour, a title or a character goes on with the whole of it");
+        if (whole != kTabs) std::printf("    (%d of %d; \"%s\")\n", whole, kTabs, first.c_str());
+    }
+
     // ── what a tab printed is read at the size it was printed for ─────────────
     if (std::filesystem::exists("/bin/sh")) {
         const std::string addr = address("sz");
@@ -662,6 +698,12 @@ void keep_robust(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const auto r = proc::run({self_exe(), "keep", "--address", addr, "--open", "--", self_exe(), "--lines", "3"}, {}, 15000);
         const auto rows = kept::list(addr);
         ok(r.code == 0 && rows.size() == 1 && !rows.front().shown, "keep: `hand keep --open` starts a tab no window shows (and the keeper, if none ran)");
+        if (std::filesystem::exists("/usr/bin/env")) {
+            const auto pid = [](const std::string& said) { const auto at = said.find("pid "); return at == std::string::npos ? std::string{} : said.substr(at, said.find(' ', at + 4) - at); };
+            const std::string said = pid(proc::run({self_exe(), "keep", "--address", addr, "--status"}, {}, 5000).out);
+            const std::string heard = pid(proc::run({"/usr/bin/env", "HAND_KEEP_ADDRESS=" + addr, self_exe(), "keep", "--status"}, {}, 5000).out);
+            ok(!said.empty() && heard == said, "keep: `hand keep` speaks to the keeper HAND_KEEP_ADDRESS names, as a window does");
+        }
         if (!rows.empty()) {
             Win w = connect(addr);
             const thp::TabId t{rows.front().id};

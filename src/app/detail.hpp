@@ -117,6 +117,9 @@ const std::string& fg_process(const Session& se);
 /// A kept tab as its keeper lists it now (what runs in it, where): for a tab on
 /// another machine, the only word on that. Null: not kept, or not listed here yet.
 const kept::Row* kept_row(const Model& m, const Session& se);
+/// Whether a keeper's row is one more of a tab listed already: one machine linked
+/// under two names has its tabs under each, and they are shown under one.
+bool listed_twice(const Model& m, const kept::Row& k);
 /// Where a session's shell is on this machine: what it said (OSC 7), else
 /// what the OS says (a shell without hand's integration, a kept tab's screen
 /// from before, an `ssh` typed in it).

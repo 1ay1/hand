@@ -384,6 +384,7 @@ Effects Term::feed(std::string_view bytes, std::int64_t now_ms) {
 }
 
 std::string Term::pack() const { return toe::term::pack(p_->m); }
+std::uint64_t Term::unfinished() const noexcept { return p_->m.parser.unfinished(); }
 
 std::pair<int, int> Term::pack_size(std::string_view packed) noexcept {
     const toe::Extent e = toe::term::pack_size(packed);
@@ -523,9 +524,23 @@ std::string Term::encode_text(std::string_view utf8, mayag::Mods mods) const {
 std::string Term::encode_paste(std::string_view utf8) const {
     std::string body;
     body.reserve(utf8.size());
-    for (char ch : utf8) {
-        if (ch == '\x1b') continue;   // never let a paste end the bracket early
-        body.push_back(ch == '\n' ? '\r' : ch);
+    for (std::size_t i = 0; i < utf8.size(); ++i) {
+        const char ch = utf8[i];
+        const auto b = static_cast<unsigned char>(ch);
+        if (ch == '\n' || ch == '\r') {   // a line ends once, whoever wrote it: \r\n was Enter twice
+            if (ch == '\r' && i + 1 < utf8.size() && utf8[i + 1] == '\n') ++i;
+            body.push_back('\r');
+            continue;
+        }
+        // never let a paste end the bracket early, nor be a ^C or ^D to the tty
+        // under it: bracketed or not, that acts on them before the program reads
+        if ((b < 0x20 && ch != '\t') || b == 0x7f) continue;
+        if (b == 0xc2) {   // (U+009B: ESC [ in one character -- and no half of one that could make it once something between is gone)
+            const auto next = i + 1 < utf8.size() ? static_cast<unsigned char>(utf8[i + 1]) : 0;
+            if (next == 0x9b) ++i;
+            if (next == 0x9b || (next & 0xc0) != 0x80) continue;
+        }
+        body.push_back(ch);
     }
     if (p_->m.screen.bracketed_paste()) return "\x1b[200~" + body + "\x1b[201~";
     return body;

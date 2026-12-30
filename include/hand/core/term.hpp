@@ -74,6 +74,9 @@ class Term {
     Effects feed(std::string_view bytes, std::int64_t now_ms = 0);
     /// The screen, its history and modes as a toe pack (a THP checkpoint).
     [[nodiscard]] std::string pack() const;
+    /// How many of the last bytes fed are of a sequence or a character that is
+    /// not whole yet: a pack is the screen as it was before them.
+    [[nodiscard]] std::uint64_t unfinished() const noexcept;
     /// Become the screen a pack holds (a keeper's snapshot). False: damaged
     /// (what was read before the damage stays).
     bool unpack(std::string_view packed);

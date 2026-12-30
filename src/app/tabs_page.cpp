@@ -164,8 +164,7 @@ std::vector<TabRow> tab_rows(const Model& m) {
                        (se.launch && se.launch->adopt == k.id && (se.launch->keep_address == address || se.kept_address == address));
             });
             if (mine) continue;
-            // one machine linked under two names: its tabs are listed once, under the first
-            if (const auto p = m.ssh.places.find(k.place); !k.place.empty() && p != m.ssh.places.end() && !p->second.now.same.empty() && m.ssh.places.contains(p->second.now.same)) continue;
+            if (listed_twice(m, k)) continue;
             TabRow r{.machine = k.place, .address = address, .tab = k.id, .name = leaf_name(k.title, k.program, k.cwd),
                      .folder = k.place.empty() ? short_path(m, k.cwd) : k.cwd, .program = k.program, .title = k.title,
                      .where = k.shown ? W::window : W::background};

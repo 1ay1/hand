@@ -96,7 +96,7 @@ TermTabInfo tab_info(const Model& m, std::size_t i) {
         m.each_session([&](const Session& s) { n += s.page() ? 0 : 1; });
         for (const auto& [address, rows] : m.ssh.listed)
             for (const kept::Row& k : rows) {
-                bool mine = false;
+                bool mine = listed_twice(m, k);
                 m.each_session([&](const Session& s) { mine = mine || (s.kept_tab == k.id && s.kept_address == address); });
                 n += mine ? 0 : 1;
             }

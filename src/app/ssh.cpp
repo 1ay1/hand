@@ -836,7 +836,7 @@ App::Cmd App::update(Model& m, TabWanted w) {
     if (se == nullptr) return {};   // another window's, or let go already
     std::vector<Cmd> cmds;
     if (se->term)
-        cmds.push_back(Cmd::run(fx::pty_checkpoint, se->pty.share(), se->kept_origin + (se->bytes - se->kept_base), se->term->pack()));
+        cmds.push_back(Cmd::run(fx::pty_checkpoint, se->pty.share(), se->kept_at(), se->term->pack()));
     cmds.push_back(Cmd::run(fx::pty_let_go, std::exchange(se->pty, PtyRef{}).share()));
     se->lent = true;
     se->lent_seen = false;

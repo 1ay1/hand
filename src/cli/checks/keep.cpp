@@ -1362,6 +1362,8 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         using SClock = std::chrono::steady_clock;
         const std::string addr5 = address("fair");
         const std::filesystem::path fair_disk = std::filesystem::temp_directory_path() / ("hand-keep-fair-" + std::to_string(self_pid()));
+        // (after the keeper, which writes there as it goes)
+        const struct Gone { const std::filesystem::path& dir; ~Gone() { std::error_code ec; std::filesystem::remove_all(dir, ec); } } gone{fair_disk};
         keep::Keeper kk{keep::Options{.address = addr5, .linger_ms = -1, .disk = fair_disk.string()}};
         Window w = connect(kk, addr5);
         w.send(thp::Open{.req = 1, .cols = 80, .rows = 24, .argv = lines(40000000)});
@@ -1428,7 +1430,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
         // covers of a flood (a 32nd of the ring, 256 KB), several times over: 2 ms
         // as shipped, twenty under a thread sanitizer -- where 40 ms was a limit
         // on the sanitizer (41.5 on CI), not on the keeper.
-        double step_limit = 40.0;
+        double step_limit = 40.0, quarter_ms = 0.0;
         {
             std::string text;
             for (int i = 0; text.size() < (256u << 10); ++i) text += "line " + std::to_string(i) + "\r\n";
@@ -1437,6 +1439,7 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
             (void)toe::term::feed_output(m, text);
             const double ms = std::chrono::duration<double, std::milli>(SClock::now() - c0).count();
             step_limit = std::max(step_limit, ms * 6.0);
+            quarter_ms = ms;
             if (step_limit > 40.0) std::printf("    (this build reads 256 KB in %.1f ms: a turn may take %.0f)\n", ms, step_limit);
         }
         const auto keys = [&](const char* what, double limit_ms) {
@@ -1495,11 +1498,26 @@ void keep(Runtime& rt, mayag::Vec2 /*size*/, Check& ok) {
                         static_cast<double>(flooded) / 1e6, worst_step, measured ? worst_work : worst_step);
             ok(written && flooded != 0 && (measured ? worst_work : worst_step) < step_limit, "keep/disk: a tab in full flood is kept on disk without the keeper's loop standing still for it");
         }
+        // ...nor does a new size, which every byte printed for the old one is read
+        // before: a ring's worth of them (8 MB: 32 of those quarters), when the
+        // keeper's screen was let fall that far behind. The least of four, in the
+        // keeper's own work: what a turn has to take, not what else took the machine.
+        {
+            double least = 1e9;
+            for (const int cols : {90, 110, 95, 105}) {
+                spin(300);
+                worst_step = worst_work = 0.0;
+                w.send(thp::Size{.tab = flood, .cols = static_cast<std::uint16_t>(cols), .rows = 30});
+                spin(60);
+                least = std::min(least, plat::thread_cpu_ns() != 0 ? worst_work : worst_step);
+            }
+            const double limit = 5.0 + quarter_ms * 10.0;
+            std::printf("    (a new size in the flood: a turn of %.1f ms at least; %.1f allowed)\n", least, limit);
+            ok(least < limit, "keep: a tab in full flood takes a new size without the keeper's loop standing still for it");
+        }
         w.send(thp::End{.tab = flood});
         w.send(thp::End{.tab = echo});
         for (int i = 0; i < 40; ++i) (void)kk.step(5);
-        std::error_code gone;
-        std::filesystem::remove_all(fair_disk, gone);
     }
 }
 

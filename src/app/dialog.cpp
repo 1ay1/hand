@@ -28,7 +28,7 @@ App::Cmd save_and_quit(Model& m) {
     std::vector<App::Cmd> out = end_closed(m);
     m.each_session([&](const Session& se) {
         if (se.pty && se.kept && se.term && se.bytes != se.kept_saved)
-            out.push_back(App::Cmd::run(fx::pty_checkpoint, se.pty.share(), se.kept_origin + (se.bytes - se.kept_base), se.term->pack()));
+            out.push_back(App::Cmd::run(fx::pty_checkpoint, se.pty.share(), se.kept_at(), se.term->pack()));
     });
     if (!m.cfg.demo) out.push_back(App::Cmd::run(fx::save_config, m.cfg, m.env.config_path));
     // ...and the tabs and splits as they are now, for the next window

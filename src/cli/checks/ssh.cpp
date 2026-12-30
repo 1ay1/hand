@@ -43,6 +43,7 @@ std::optional<std::size_t> hosts_tab(const hand::App::Model& m) {
 }  // namespace
 
 void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
+    rt.window().resize(size);
     using A = hand::App;
     using E = mayag::Edit<A::Model>;
     using K = mayag::Key;
@@ -841,7 +842,11 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             const int ending = count([](const auto& r) { return r.ending && r.machine == "dev"; });
             ok(offered && armed == 80 && asks && ending == 80 && count(&hand::detail::TabRow::ending) == 80,
                "...a machine's head ends all of its tabs, asked twice, and no other's");
-            if (!(offered && armed == 80 && asks && ending == 80)) std::printf("    (offered %d, armed %d, asks %d, ending %d)\n", offered, armed, asks, ending);
+            if (!(offered && armed == 80 && asks && ending == 80)) {
+                const Vec2 at = rt.host().center_of(dsl::part_id("tabsend", dev0));
+                std::printf("    (offered %d, armed %d, asks %d, ending %d; the head at %.0f,%.0f of %.0fx%.0f, scrolled %.0f)\n", offered, armed, asks, ending,
+                            at.x, at.y, rt.model().size.x, rt.model().size.y, pg.scroll.offset.y);
+            }
             rt.send(A::Msg{E{[](A::Model& mm) { mm.ssh.tabs_page.ending.clear(); }}});
             rt.send(A::Msg{A::TabsNav{.to = 0}});
             rt.press_key(K::del, Mods{.shift = true});
@@ -937,6 +942,13 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
                 ok(std::ranges::count_if(once, [](const auto& r) { return r.machine == "dev"; }) == 2 && has_text(rt, "also 10.0.0.9") &&
                        std::ranges::none_of(hand::detail::tab_rows(rt.model()), [](const auto& r) { return r.machine == "10.0.0.9"; }),
                    "...a machine linked under two names is one machine: its tabs once, its other name on its line");
+                const auto counted = [&] { return hand::view::tab_info(rt.model(), rt.model().active()).cwd; };
+                const std::string with_both = counted();
+                rt.send(A::Msg{A::KeptNews{"", local}});
+                rt.tick();
+                ok(rt.model().tab().tabs_page && with_both.ends_with(" running") && with_both == counted() && rt.model().ssh.listed.at("").size() == local.size(),
+                   "...and counted once on the page's own tab");
+                if (with_both != counted()) std::printf("    (%s with both names, %s with one)\n", with_both.c_str(), counted().c_str());
                 rt.send(A::Msg{A::PlaceNews{{dev}}});
                 rt.send(A::Msg{A::KeptNews{"", local}});
                 rt.send(A::Msg{E{[](A::Model& mm) { mm.toast.card.reset(); }}});
