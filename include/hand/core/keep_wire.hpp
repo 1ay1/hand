@@ -86,6 +86,18 @@ inline constexpr std::string_view kSizedCap = "x-hand-sized";
 /// is skipped ahead (the whole follows once it has caught up): another
 /// machine's keeper, whose every tab comes through the one link.
 inline constexpr std::string_view kPartsCap = "x-hand-parts";
+/// A terminal that lists it (with x-hand-parts) is given a tab's screen first --
+/// with the newest lines above it, a `thin` snapshot -- and all of its history
+/// behind it, the tab's output going on meanwhile: `part`s with `thin` 2, then the
+/// snapshot with the last of it, whose `at` is where the output stood when the
+/// first of them was sent. It goes under what is shown: what was printed since
+/// `at` is on top of it, and the stream goes on from where it was. For a phone:
+/// ten thousand lines are megabytes, and what is looked at is the last fifty.
+inline constexpr std::string_view kBehindCap = "x-hand-behind";
+/// Another machine's keeper that lists it (with x-hand-parts) is given a tab it
+/// opens as it is given one skipped ahead: the screen first, `thin`, then the
+/// whole in its place. (One that does not took a `thin` for a flood, always.)
+inline constexpr std::string_view kFirstCap = "x-hand-first";
 /// `x-hand-window=<bytes>`, beside THP's `window=`: what a terminal takes
 /// unacked of a tab from a host that holds what is on the link's way to what
 /// the link carries (a keeper, of a link that answers `ping`: it marks its
@@ -139,7 +151,7 @@ struct PlaceInfo {
     std::uint32_t rtt_ms = 0;   ///< the link's round trip (THP ping), once up; 0: not known
     std::uint32_t lost = 0;     ///< key bytes that never arrived across drops, so far (THP took): a window says each rise
     std::vector<OpenTab> open;  ///< the tabs of `elsewhere`, by name -- empty when that keeper cannot be asked for them (no x-hand-yield)
-    std::string same;           ///< the place reached before it that is this very keeper (one machine, two names): its tabs are listed there
+    std::string same;           ///< the place that is this very keeper (one machine, two names) and speaks for it: its tabs are listed there
     /// A tab asked for there and not had: the window that shows it kept it. Which (this
     /// keeper's id), in that keeper's words why, and how many times so far (it rises with
     /// each: a window says each one once).
@@ -250,7 +262,8 @@ struct Peeked {
 /// snapshot never finished are forgotten). `thin` 1: the snapshot is the
 /// screen without the history above it -- the terminal was skipped ahead (THP
 /// §7), and the whole follows once it has caught up; a terminal that loses the
-/// link before then asks for the whole (attach with no `have`).
+/// link before then asks for the whole (attach with no `have`). `thin` 2: the
+/// history of a screen that is there already (kBehindCap).
 struct Part {
     static constexpr thp::Type type = type_of(Ext::part);
     std::uint64_t tab = 0;
