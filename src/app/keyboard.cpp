@@ -23,7 +23,10 @@ App::Cmd App::update(Model& m, Typed t) {
     se.scroll_applied = 0;
     se.new_below = 0;
     se.input += t.bytes;
-    return {};
+    if (!se.remote && se.place.empty()) return {};
+    se.ahead.typed(*se.term, t.bytes, m.wall_ms);   // it runs on another machine: drawn before its echo is here
+    detail::settle_typed_cursor(m, se);
+    return detail::ahead_due(m, se);
 }
 
 App::Cmd App::update(Model& m, ModifierDown d) {

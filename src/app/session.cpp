@@ -263,16 +263,15 @@ App::Cmd App::init(Model& m, const Flags& f) {
     return Cmd::batch(std::move(cmds));
 }
 
-namespace {
 /// The echo of a keystroke: the cursor stepped a cell or two along its row,
 /// just after you typed. It is THERE at once -- no glide, no tail. A glide
 /// between keys keeps a frame drawing every refresh, and a compositor busy
 /// with that frame shows the echo a whole refresh later (measured on
 /// Hyprland: typing p50 15 ms gliding, 3.3 ms not). Bigger jumps -- an
 /// editor's motions, a new prompt -- still travel.
-void settle_typed_cursor(const Model& m, Session& se) {
+void detail::settle_typed_cursor(const Model& m, Session& se) {
     if (m.cfg.cursor_anim == CursorAnim::none || !se.cur_known || m.time - se.fx.typed_at > 0.35) return;
-    const auto cur = se.term->cursor();
+    const auto cur = cursor_of(m, se);
     const float tx = static_cast<float>(cur.col), ty = static_cast<float>(cur.row);
     if (ty != se.cur_y || std::fabs(tx - se.cur_x) > 2.5f) return;
     se.cur_x = tx;
@@ -280,11 +279,17 @@ void settle_typed_cursor(const Model& m, Session& se) {
     se.fx.vx = se.fx.vy = 0.0f;
 }
 
+App::Cmd detail::ahead_due(const Model& m, Session& se) {
+    const int ms = se.ahead.again(m.wall_ms);
+    return ms == 0 ? App::Cmd{} : App::Cmd::after(std::chrono::milliseconds(ms), App::Msg{App::AheadDue{se.sid}});
+}
+
+namespace {
 /// The box the cursor is drawn in, in cells: a block fills its cell, a beam
 /// is a 2 px sliver at its left, an underline one along its foot (as
 /// terminal_view draws them), so the trail ends exactly in the cursor.
 motion::TrailBox cursor_box(const Model& m, const Session& se) {
-    const auto cur = se.term->cursor();
+    const auto cur = cursor_of(m, se);
     const float l = static_cast<float>(cur.col), t = static_cast<float>(cur.row);
     const float cw = std::max(m.metrics.cell_w, 1.0f), ch = std::max(m.metrics.cell_h, 1.0f);
     const auto shape = se.grid ? se.grid->cursor_shape
@@ -305,7 +310,7 @@ motion::TrailBox cursor_box(const Model& m, const Session& se) {
 /// that glides or springs itself keeps the comet's head on it.
 void step_trail(Model& m, Session& se, float mdt) {
     const motion::TrailBox to = cursor_box(m, se);
-    const auto cur = se.term->cursor();
+    const auto cur = cursor_of(m, se);
     const float len = m.cfg.cursor_trail;
     bool animate = m.cfg.motion && m.cfg.cursor_anim != CursorAnim::none && len > 0.0f && cur.visible && m.focused &&
                    se.term->scroll_offset() == 0 && !modal_open(m);
@@ -395,6 +400,7 @@ void follow_history(Session& se) {
 
 App::Cmd feed_background(Model& m, std::size_t i, Session& se, const std::string& bytes) {
     Effects fx = se.term->feed(bytes, m.wall_ms);
+    se.ahead.heard(*se.term, m.wall_ms, trip_of(m, se));
     follow_history(se);
     se.input += fx.reply;   // query answers go back to the program
     App::Cmd clip = fx.clip_asks.empty() && fx.clip_puts.empty() ? App::Cmd{} : clipboard_effects(m, se, fx, false);
@@ -434,7 +440,7 @@ App::Cmd App::update(Model& m, Output o) {
             if (bg.link.launched && !o.bytes.empty()) bg.link.answered = true;   // the server spoke: connected
             const std::uint64_t opened = bg.term->frames_opened();
             notes = feed_background(m, *i, bg, o.bytes);
-            due = frame_due(bg, opened);
+            due = Cmd::batch(frame_due(bg, opened), ahead_due(m, bg));
         } else if (Session* held = closed_session(m, o.sid)) {   // closed a moment ago: its screen keeps up, for an undo
             const Effects fx = held->term->feed(o.bytes, m.wall_ms);
             if (fx.title_set) held->title = fx.title.empty() ? "hand" : fx.title;
@@ -453,6 +459,7 @@ App::Cmd App::update(Model& m, Output o) {
     const std::uint64_t opened0 = m.tab().term->frames_opened();
     Effects fx = m.tab().term->feed(o.bytes, m.wall_ms);
     follow_history(m.tab());
+    m.tab().ahead.heard(*m.tab().term, m.wall_ms, trip_of(m, m.tab()));
     settle_typed_cursor(m, m.tab());
     {   // toe keeps a scrolled-back view still by bumping its offset: follow it
         const int off1 = m.tab().term->scroll_offset();
@@ -545,6 +552,7 @@ App::Cmd App::update(Model& m, Output o) {
         ++m.toast.serial;
     }
     cmds.push_back(frame_due(m.tab(), opened0));     // a synchronized frame just opened: its timeout
+    cmds.push_back(ahead_due(m, m.tab()));           // what was typed and is not echoed yet: when that is late
     cmds.push_back(probe_soon(m));                   // what runs there may have changed
     // A flood is ahead of us (the reader had more behind this slice): the
     // host spaces frames so folding it gets the time (mayag SetBacklog). On
@@ -565,6 +573,11 @@ App::Cmd App::update(Model& m, FrameDue d) {
         if (t.frame_open() && t.frames_opened() == d.serial) t.let_frame_show();
     }
     return {};
+}
+
+App::Cmd App::update(Model& m, AheadDue d) {
+    Session* s = m.session(d.sid);   // (drawn anew by this message alone)
+    return s == nullptr ? Cmd{} : ahead_due(m, *s);
 }
 
 App::Cmd App::update(Model& m, PtyWaits w) {
@@ -1291,7 +1304,7 @@ App::Cmd App::update(Model& m, Tick t) {
         if (whole != se.scroll_applied) { se.term->set_scroll_offset(whole); se.scroll_applied = whole; }
         if (se.scroll_d == 0.0f) se.new_below = 0;
     }
-    const auto cur = se.term->cursor();
+    const auto cur = cursor_of(m, se);
     const float tx = static_cast<float>(cur.col), ty = static_cast<float>(cur.row);
     const float cw = m.metrics.cell_w, chh = m.metrics.cell_h;
     // the cursor moved because you typed: the effect plays at its new cell

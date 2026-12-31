@@ -48,8 +48,10 @@ const TermGrid& snapshot(const Model& m, const Session& se, bool above) {
     if (!se.term->app_cursor_shape())
         shape = m.cfg.cursor == CursorShape::beam ? TermCursorShape::beam
               : m.cfg.cursor == CursorShape::underline ? TermCursorShape::underscore : TermCursorShape::block;
+    const auto early = detail::typed_ahead(m, se);
     return screen::grid_of(se.grid, se.grid_key, se.grid_live, *se.term, above, shape, front ? std::string_view{m.preedit} : std::string_view{},
-                           hint != nullptr ? std::hash<std::string>{}(hint->typed) * 31 + 0x9E37 : 0, [&](TermGrid& g) {
+                           (hint != nullptr ? std::hash<std::string>{}(hint->typed) * 31 + 0x9E37 : 0) ^ (early ? early->key() : 0), [&](TermGrid& g) {
+        if (early) ahead::put(g, *early, m.palette);
         if (hint == nullptr) return;
         for (std::size_t i = 0; i < hint->hints.size(); ++i) {
             const auto& h = hint->hints[i];
@@ -114,7 +116,7 @@ TermViewOptions term_options(const Model& m, float frac, bool above) {
         }
     }
     if (cfg.cursor_anim != CursorAnim::none && cfg.cursor_anim != CursorAnim::smear && se.cur_known) {
-        const auto cur = se.term->cursor();
+        const auto cur = detail::cursor_of(m, se);
         o.cursor_dx = se.cur_x - static_cast<float>(cur.col);
         o.cursor_dy = se.cur_y - static_cast<float>(cur.row);
     }

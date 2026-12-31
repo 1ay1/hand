@@ -87,7 +87,10 @@ struct FrameDue { SessionId sid = kNoSession; std::uint64_t serial = 0; };
 /// Input (or a size for the keeper) is still waiting to go: the pty is flushed
 /// again in a moment (`due`: now). One such timer a session.
 struct PtyWaits { SessionId sid = kNoSession; bool due = false; };
-using ShellMsg = std::variant<Output, Exited, Spawned, SpareReady, KeptTabs, Probe, Probed, ResizeSettle, FrameDue, PtyWaits>;
+/// What was typed at a tab on another machine is not echoed yet: time to look
+/// at it again (hand/app/ahead.hpp).
+struct AheadDue { SessionId sid = kNoSession; };
+using ShellMsg = std::variant<Output, Exited, Spawned, SpareReady, KeptTabs, Probe, Probed, ResizeSettle, FrameDue, PtyWaits, AheadDue>;
 
 // ── tabs ───────────────────────────────────────────────────────────────────
 struct NewTab {};

@@ -357,6 +357,64 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
         news(S::up);
         ok(!hand::detail::place_down(rt.model(), rt.model().tab()) && !rt.node_rect(dsl::node_id("place.reconnect")).has_value(),
            "a tab kept on dev, its link up: nothing over it");
+        {   // dev is far: what is typed there is drawn before its echo is here (hand/app/ahead.hpp; hand-mobile's test_ahead has the rest)
+            const auto far = [&](std::uint32_t ms) {
+                rt.send(A::Msg{A::PlaceNews{{kept::PlaceNow{.name = "dev", .state = S::up, .tabs = 1, .rtt_ms = ms}}}});
+            };
+            const auto prints = [&](const char* s) { rt.send(A::Msg{A::Output{s, kt}}); };
+            const auto row = [&] {   // the cursor's row as it is drawn, the cursor in it as |
+                const auto& g = hand::view::screen_grid(rt.model(), rt.model().tab());
+                std::string s;
+                const auto& cells = g.lines[static_cast<std::size_t>(g.cursor_row)].cells;
+                for (std::size_t i = 0; i < cells.size(); ++i) { if (static_cast<int>(i) == g.cursor_col) s += '|'; s += cells[i].text; }
+                return s.substr(0, s.find_last_not_of(' ') + 1);
+            };
+            const auto is = [&](const std::string& want, const char* what) {
+                const std::string got = row();
+                ok(got == want, what);
+                if (got != want) std::printf("    (\"%s\", not \"%s\")\n", got.c_str(), want.c_str());
+            };
+            const bool starting = rt.model().tab().starting;
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.tab().starting = true; }}});   // (it takes keys)
+            far(300);
+            prints("\x1b[2J\x1b[H$ ");
+            rt.type("git");
+            is("$ |", "typed at a tab 300 ms away: nothing is drawn before the line has echoed anything");
+            prints("g");
+            is("$ git|", "...one letter echoed, and the rest of what was typed is there");
+            rt.window().drive_frames(true);
+            for (int i = 0; i < 120; ++i) rt.tick();
+            for (const char* k : {" ", "l", "o"}) { rt.type(k); rt.tick(); }
+            is("$ git lo|", "...and every key after it at once");
+            ok(std::fabs(rt.model().tab().cur_x - 8.0f) < 0.001f && !rt.model().tab().trail.moving, "...the cursor with it, no glide and no trail");
+            for (int i = 0; i < 120; ++i) rt.tick();
+            ok(hand::frames_wanted_by(rt.model()).empty() && !rt.host().frames_on(), "...and nothing keeps animating while the echo is on its way");
+            rt.window().drive_frames(false);
+            rt.press_key(K::backspace);
+            is("$ git l|", "...a letter taken back, too");
+            news(S::retrying, 4000);
+            is("$ g|", "...its link drops: only what the program said stands");
+            far(300);
+            prints("it lo\b \b");
+            is("$ git l|", "...the echoes come: the line is as it was drawn");
+            rt.press_key(K::enter);
+            prints("\r\nPassword: ");
+            rt.type("hunter2");
+            is("Password: |", "...what a program keeps to itself is never drawn");
+            prints("\r\n$ a");
+            rt.send(A::Msg{E{[](A::Model& mm) { mm.tab().place.clear(); mm.tab().remote.reset(); }}});
+            rt.type("b");
+            prints("b");
+            rt.type("c");
+            is("$ ab|", "a tab that runs here: its shell alone says what is on it");
+            rt.send(A::Msg{E{[starting](A::Model& mm) {
+                mm.tab().place = "dev";
+                mm.tab().remote = mm.ssh.book.hosts[2];
+                mm.tab().starting = starting;
+                mm.tab().input.clear();
+            }}});
+            rt.tick();
+        }
         news(S::retrying, 4000);
         ok(hand::detail::place_down(rt.model(), rt.model().tab()) && rt.node_rect(dsl::node_id("place.reconnect")).has_value() &&
                has_text(rt, "lost dev") && has_text(rt, "still running there") && has_text(rt, "reconnecting in ") &&

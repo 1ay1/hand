@@ -87,7 +87,7 @@ void App::subscribe_rest(const Model& m, std::vector<Sub>& s) {
 }
 
 std::string frames_wanted_by(const Model& m) {
-    const auto cur = m.tab().term->cursor();
+    const auto cur = detail::cursor_of(m, m.tab());
     const bool gliding = m.cfg.cursor_anim != CursorAnim::none &&
                          (!m.tab().cur_known || !motion::cursor_settled(m.tab().fx, m.cfg.cursor_anim, m.tab().cur_x, m.tab().cur_y,
                                                                   static_cast<float>(cur.col), static_cast<float>(cur.row)));

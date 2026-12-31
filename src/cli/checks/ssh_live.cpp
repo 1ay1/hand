@@ -188,6 +188,39 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         const auto type = [&](const std::string& s) { rt.send(A::Msg{E{[s](A::Model& mm) { mm.tab().input += s; }}}); };
         const auto shows = [&](const std::string& s) { return screen_of(rt.model().tab()).find(s) != std::string::npos; };
         const auto dump = [&] { std::printf("    (screen:\n%s)\n", screen_of(rt.model().tab()).c_str()); };
+        // a command typed at a person's pace: over a link with a round trip to feel, each key is drawn as it is typed (hand/app/ahead.hpp)
+        const auto ahead_of_echo = [&](const std::string& where) {
+            const auto line = [&] {   // the cursor's row as it is drawn, up to the cursor
+                const auto& g = hand::view::screen_grid(rt.model(), rt.model().tab());
+                std::string s;
+                const auto& cells = g.lines[static_cast<std::size_t>(g.cursor_row)].cells;
+                for (int i = 0; i < g.cursor_col; ++i) s += cells[static_cast<std::size_t>(i)].text;
+                return s;
+            };
+            const auto wait = [&](int ms) { (void)pump_until(ms, [] { return false; }); };
+            const int trip = hand::detail::trip_of(rt.model(), rt.model().tab());
+            wait(3 * trip + 200);
+            const std::string prompt = line(), command = "echo AHEAD_$(expr 5 + 6) of its echo";
+            std::string typed, seen;   // of each key: drawn at once, or not
+            int wrong = 0;
+            for (const char c : command) {
+                rt.type(std::string(1, c));
+                typed += c;
+                const bool drawn = line() == prompt + typed;
+                seen += drawn ? '#' : '.';
+                wait(60);
+                wrong += drawn && line() != prompt + typed ? 1 : 0;
+            }
+            // (those typed before the line's first echo wait for it: a packet lost there costs a few more)
+            const auto first = seen.find('#');
+            ok(trip < hand::ahead::Ahead::kNear || (first < seen.size() / 2 && seen.find('.', first) == std::string::npos && wrong == 0),
+               where + ": what is typed is on the screen before its echo is");
+            std::printf("    (%s: keys drawn at once, %d of them gone again; a round trip is %d ms)\n", seen.c_str(), wrong, trip);
+            wait(3 * trip + 200);
+            ok(line() == prompt + command && !hand::detail::typed_ahead(rt.model(), rt.model().tab()), where + ": ...and the echo says the same");
+            rt.press_key(K::enter);
+            ok(pump_until(8000, [&] { return shows("AHEAD_11 of its echo"); }), where + ": ...as does the shell that runs it");
+        };
 
         // the hosts page: the book from hosts.vibe, the host probed
         const std::size_t tabs0 = rt.model().tab_count();
@@ -224,6 +257,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
         ok(echoed && !far.empty() && far != rt.model().env.host_name && far.find('$') == std::string::npos,
            "live: typing runs on the far machine (" + far + "), its answer on the screen");
         if (!echoed) dump();
+        else ahead_of_echo("live");
 
         // its folder (OSC 7, as a far shell with integration says it) titles the tab
         type("cd /tmp && printf '\\033]7;file://%s%s\\033\\\\' \"$(uname -n)\" \"$PWD\"\r");
@@ -628,6 +662,7 @@ void ssh_live([[maybe_unused]] Runtime& rt, Vec2 /*size*/, [[maybe_unused]] Chec
                 if (relinked) std::printf("    (back in %lld ms)\n", ms_since(t_back));
                 type("echo AFTER_$(expr 6 \\* 7)\r");
                 ok(relinked && pump_until(8000, [&] { return shows("AFTER_42"); }) && shows("KEPT_12"), "keep there: ...the same shell, its screen as it was, typing works again");
+                if (shows("AFTER_42")) ahead_of_echo("keep there");
             }
             // a new tab from it: there too
             rt.press_key(K::t, cs);

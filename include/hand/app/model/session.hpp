@@ -1,6 +1,7 @@
 #pragma once
 // hand::model — one tab: its pty, its screen, and what animates over it.
 
+#include <hand/app/ahead.hpp>
 #include <hand/app/model/modes.hpp>
 #include <hand/config/config.hpp>
 #include <hand/core/pty.hpp>
@@ -129,6 +130,7 @@ struct Session {
     int                     size_cols = 0, size_rows = 0; ///< the grid size last seen by the drain...
     mayag::SteadyClock::time_point size_since{};      ///< ...and since when it has held (Env::resize_settle_ms)
     std::shared_ptr<Term>   term;
+    hand::ahead::Ahead      ahead;                ///< a tab on another machine: what was typed and is not echoed yet
     std::string             title = "hand";       ///< OSC 0/2
     std::string             name;                 ///< a name the user gave the tab ("" = automatic)
     std::string             place;                ///< "": runs on this computer; else where (a keeper's place: "dev")

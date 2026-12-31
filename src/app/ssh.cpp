@@ -98,6 +98,27 @@ const SshModel::PlaceLink* place_down(const Model& m, const Session& se) {
     return &it->second;
 }
 
+int trip_of(const Model& m, const Session& se) {
+    if (!se.place.empty()) {
+        const auto p = m.ssh.places.find(se.place);
+        return p == m.ssh.places.end() ? 0 : static_cast<int>(p->second.now.rtt_ms);
+    }
+    if (!se.remote) return 0;
+    const auto l = m.ssh.manager.links.find(se.remote->alias);
+    return l == m.ssh.manager.links.end() ? 0 : std::max(l->second.rtt_ms, 0);
+}
+
+std::optional<ahead::Over> typed_ahead(const Model& m, const Session& se) {
+    if (!se.term || (!se.remote && se.place.empty()) || se.link.dropped || place_down(m, se) != nullptr || taken_elsewhere(m, se)) return std::nullopt;
+    return se.ahead.over(*se.term, m.wall_ms, trip_of(m, se));
+}
+
+Term::Cursor cursor_of(const Model& m, const Session& se) {
+    Term::Cursor c = se.term->cursor();
+    if (const auto o = typed_ahead(m, se); o && !o->drawn) c.col = o->cursor();
+    return c;
+}
+
 bool taken_elsewhere(const Model& m, const Session& se) {
     if (se.lent) return true;
     if (se.place.empty() || se.kept_tab == 0) return false;

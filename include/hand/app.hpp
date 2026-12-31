@@ -80,6 +80,7 @@ struct App {
     using KeptTabs = msg::KeptTabs;
     using ResizeSettle = msg::ResizeSettle;
     using FrameDue = msg::FrameDue;     using PtyWaits = msg::PtyWaits;
+    using AheadDue = msg::AheadDue;
     using SplitPane = msg::SplitPane;   using ClosePane = msg::ClosePane;   using FocusPane = msg::FocusPane;
     using FocusDir = msg::FocusDir;     using ResizePane = msg::ResizePane; using ZoomPane = msg::ZoomPane;
     using DividerPress = msg::DividerPress; using DividerDrag = msg::DividerDrag; using DividerRelease = msg::DividerRelease;
@@ -134,6 +135,7 @@ struct App {
     static Cmd update(Model& m, ResizeSettle);
     static Cmd update(Model& m, FrameDue d);
     static Cmd update(Model& m, PtyWaits w);
+    static Cmd update(Model& m, AheadDue d);
     // ClockMsg (src/app/session.cpp)
     static Cmd update(Model& m, Blink);
     static Cmd update(Model& m, TextBlink);

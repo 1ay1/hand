@@ -312,6 +312,16 @@ std::string link_line(const Model& m, const Session& se);
 /// A tab kept on another machine whose link is down (its keeper says so):
 /// that place's link; nullptr when up, unknown, or the tab runs here.
 const SshModel::PlaceLink* place_down(const Model& m, const Session& se);
+/// ms to where a tab's program runs and back, as last measured; 0: not known, or it runs here.
+int trip_of(const Model& m, const Session& se);
+/// What is drawn of a tab on another machine before its echo is here (hand/app/ahead.hpp).
+std::optional<ahead::Over> typed_ahead(const Model& m, const Session& se);
+/// The cursor where it is drawn: after what was typed ahead.
+Term::Cursor cursor_of(const Model& m, const Session& se);
+/// The echo of a keystroke moved the cursor: it is there at once (session.cpp).
+void settle_typed_cursor(const Model& m, Session& se);
+/// The timer what was typed ahead asks for, if one is due.
+App::Cmd ahead_due(const Model& m, Session& se);
 /// A tab a window on another computer took -- one kept on a place (its
 /// keeper says so) or one of this machine's (Session::lent): this pane no
 /// longer follows it until taken back.
