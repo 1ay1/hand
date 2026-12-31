@@ -10,6 +10,7 @@
 
 #include "view.hpp"
 
+#include <hand/app/screen.hpp>
 #include <hand/core/text.hpp>
 
 #include <mayag/widget/scrollback_bar.hpp>
@@ -29,16 +30,8 @@ using namespace mayag;
 using namespace mayag::dsl;
 using namespace hand::detail;
 
-TermTheme term_theme_of(const Palette& p, const Config& cfg) {
-    // bold is bright is settled per cell (Term: the 8 ANSI colours take their
-    // bright twins), so the view lightens nothing itself
-    TermTheme th{.fg = p.fg, .bg = p.bg, .cursor = p.cursor, .cursor_text = p.cursor_text_or_bg(), .selection_bg = p.selection,
-                 .selection_fg = p.selection_fg == kNoColor ? 0u : p.selection_fg | 0x01000000u,
-                 .bold_brighten = 0.0f, .min_contrast = cfg.min_contrast, .faint = cfg.faint, .distinguish = cfg.distinguish ? 3.0f : 0.0f};
-    th.mark_prompt = p.ansi[8]; th.mark_ok = p.ansi[2]; th.mark_error = p.ansi[1]; th.mark_running = p.ansi[4];
-    th.match_bg = p.selection; th.hint_bg = p.ansi[3]; th.hint_fg = p.bg; th.link = p.ansi[6];
-    return th;
-}
+static screen::Eyes eyes_of(const Config& cfg) { return {cfg.min_contrast, cfg.faint, cfg.distinguish}; }
+TermTheme term_theme_of(const Palette& p, const Config& cfg) { return screen::theme_of(p, eyes_of(cfg)); }
 
 namespace {
 
@@ -50,189 +43,37 @@ const TermGrid& snapshot(const Model& m, const Session& se, bool above) {
     // now. Scrolled back, this pane's own history is what is asked for.
     if (se.mirror && !above && m.cfg.tabs_mirror && se.term->scroll_offset() == 0 && detail::taken_elsewhere(m, se) && !detail::lent_free(m, se)) return *se.mirror;
     const bool front = &se == &m.tab();
-    const Config& cfg = m.cfg;
-    // DEC 2026: the program is mid-frame (a multiplexer's bar, an inline TUI's
-    // repaint). Draw the last whole frame until it closes, as kitty does --
-    // never a bar half erased or rows half rewritten. Scrolled back, the live
-    // rows are not what is on screen: follow the scroll as ever.
-    if (!above && se.grid && se.term->frame_held() && se.term->scroll_offset() == 0 && se.grid_live) return *se.grid;
-    const bool app_shape = se.term->app_cursor_shape();
-    std::uint64_t key = (se.term->epoch() * 8 + (app_shape ? 7 : static_cast<std::uint64_t>(cfg.cursor))) * 2 + (above ? 1 : 0);
-    if (se.hint && front) key ^= std::hash<std::string>{}(se.hint->typed) * 31 + 0x9E37;
-    if (!m.preedit.empty() && front) key ^= std::hash<std::string>{}(m.preedit) * 131 + 0x51ED;
-    if (!se.grid || se.grid_key != key) {
-        // the grid before gives its unchanged rows to the new one, unless something else still holds it
-        std::shared_ptr<TermGrid> last = std::move(se.grid);
-        auto g = se.term->snapshot(above, last && last.use_count() == 1 ? last.get() : nullptr);
-        if (!app_shape)
-            g.cursor_shape = cfg.cursor == CursorShape::beam ? TermCursorShape::beam
-                           : cfg.cursor == CursorShape::underline ? TermCursorShape::underscore : TermCursorShape::block;
-        if (se.hint && front) {
-            for (std::size_t i = 0; i < se.hint->hints.size(); ++i) {
-                const auto& h = se.hint->hints[i];
-                g.hints.push_back({TermSpan{h.row, h.col, h.len}, se.hint->labels[i]});
-                g.matches.push_back({h.row, h.col, h.len});   // light up what is pickable
-            }
-            g.hint_typed = se.hint->typed;
+    const auto* hint = front && se.hint ? &*se.hint : nullptr;
+    std::optional<TermCursorShape> shape;   // none: the program's
+    if (!se.term->app_cursor_shape())
+        shape = m.cfg.cursor == CursorShape::beam ? TermCursorShape::beam
+              : m.cfg.cursor == CursorShape::underline ? TermCursorShape::underscore : TermCursorShape::block;
+    return screen::grid_of(se.grid, se.grid_key, se.grid_live, *se.term, above, shape, front ? std::string_view{m.preedit} : std::string_view{},
+                           hint != nullptr ? std::hash<std::string>{}(hint->typed) * 31 + 0x9E37 : 0, [&](TermGrid& g) {
+        if (hint == nullptr) return;
+        for (std::size_t i = 0; i < hint->hints.size(); ++i) {
+            const auto& h = hint->hints[i];
+            g.hints.push_back({TermSpan{h.row, h.col, h.len}, hint->labels[i]});
+            g.matches.push_back({h.row, h.col, h.len});   // light up what is pickable
         }
-        if (front) g.preedit = m.preedit;
-        se.grid = std::make_shared<TermGrid>(std::move(g));
-        se.grid_key = key;
-        se.grid_live = se.term->scroll_offset() == 0 && !above;
-    }
-    return *se.grid;
+        g.hint_typed = hint->typed;
+    });
 }
 
-/// A session's theme: the scheme, under what its program set over it (OSC
-/// 10/11/12/17/19), the screen reversed if it asked (DECSCNM).
+/// A session's theme: the scheme, under what its program set over it.
 TermTheme term_theme(const Model& m, const Session& se) {
-    TermTheme th = term_theme_of(m.palette, m.cfg);
-    if (!se.term) return th;
-    const Term::Overrides o = se.term->overrides();
-    if (!o.any()) return th;
-    if (o.fg) th.fg = *o.fg;
-    if (o.bg) { th.bg = *o.bg; if (m.palette.cursor_text == kNoColor) th.cursor_text = *o.bg; }
-    if (o.cursor) th.cursor = *o.cursor;
-    if (o.selection) th.selection_bg = th.match_bg = *o.selection;
-    if (o.selection_fg) th.selection_fg = *o.selection_fg | 0x01000000u;
-    if (o.reverse) {   // xterm: the default colours trade places, and the cursor's text with them
-        std::swap(th.fg, th.bg);
-        if (m.palette.cursor_text == kNoColor) th.cursor_text = th.bg;
-    }
-    return th;
+    return se.term ? screen::theme_of(m.palette, eyes_of(m.cfg), *se.term) : term_theme_of(m.palette, m.cfg);
 }
 /// The paper the window clear shows isn't this session's: the view paints its own.
 bool own_paper(const Model& m, const Session& se, const TermTheme& th) { return se.term && th.bg != m.palette.bg; }
 
-/// A full-screen program's surfaces, run on from the grid's edge cells to the
-/// edges of its room (window.extend; Ghostty's window-padding-color). A grid
-/// is whole cells, so up to a cell is left over each way, and a menu bar or a
-/// status line that stopped at the last cell showed it as a frame of paper
-/// whose width changed with every size of the window.
-///   left, right  the row's surface at that edge: its first run of 3+ cells.
-///                A shorter one on the edge (a scrollbar, a cursor drawn as a
-///                cell) is a thing ON the surface: looked past, not smeared --
-///                but on a bar, whose segments are as short as their words.
-///   top, bottom  the first / last row, when it is
-///                  a BAR (a menu, a status line): the row itself is taller
-///                  (TermViewOptions::first_row_rise, last_row_drop), its
-///                  segments, separators and selection with it, its text in
-///                  the middle. Coloured from end to end, in neither the
-///                  page's colour nor its neighbour's -- or at both ends
-///                  alone, the page showing through between its chips;
-///                  a row of the page, coloured from end to end: the page's
-///                  colour. A highlighted word on it stays in its cells.
-///                  (Emacs asks for the terminal's background and paints
-///                  every cell in it, so "coloured" alone does not tell its
-///                  echo area from a bar.)
-/// Drawn under the grid; the default paper is left be.
-struct EdgeBleed {
-    std::vector<Node> under;
-    float rise = 0.0f, drop = 0.0f;          ///< TermViewOptions::first_row_rise, last_row_drop
-};
-EdgeBleed edge_bleed(const Model& m, const Session& se, const TermGrid& g, const TermTheme& th, Vec2 room, float ox, float oy) {
-    EdgeBleed out;
-    const int rows = std::min(g.rows, static_cast<int>(g.lines.size()));
-    if (!m.cfg.extend || !full_screen(se) || rows <= 0 || g.cols <= 0) return out;
-    const float cw = m.metrics.cell_w, ch = m.metrics.cell_h, dpr = std::max(m.dpi, 0.5f);
-    const auto snap = [&](float v) { return std::round(v * dpr) / dpr; };
-    ox = snap(ox);   // where terminal_view snaps them
-    oy = snap(oy);
-    const float right = ox + static_cast<float>(g.cols) * cw, bottom = oy + static_cast<float>(rows) * ch;
-    const auto rect = [&](float x0, float y0, float x1, float y1, std::uint32_t col) {
-        if (x1 > x0 && y1 > y0) out.under.push_back((box() | size(x1 - x0, y1 - y0) | bg(rgb(col)) | absolute(x0, y0)).build());
-    };
-    using Colour = std::optional<std::uint32_t>;
-    const auto at = [&](int r, int c) -> Colour {   // the cell's own ground; none: the default paper
-        const auto& cells = g.lines[static_cast<std::size_t>(r)].cells;
-        if (c >= static_cast<int>(cells.size())) return {};
-        const TermCell& cell = cells[static_cast<std::size_t>(c)];
-        if ((cell.flags & term_attr::inverse) != 0) return cell.default_fg ? th.fg : cell.fg;
-        return cell.default_bg ? Colour{} : Colour{cell.bg};
-    };
-    constexpr int kSurface = 3;
-    const auto surface = [&](int r, bool from_left) -> Colour {
-        const auto cell = [&](int k) { return at(r, from_left ? k : g.cols - 1 - k); };
-        for (int k = 0; k < std::min(kSurface, g.cols);) {
-            const Colour c = cell(k);
-            if (!c) return {};
-            int n = 1;
-            while (n < kSurface && k + n < g.cols && cell(k + n) == c) ++n;
-            if (n >= kSurface) return c;
-            k += n;
-        }
-        return {};
-    };
-    std::vector<Colour> side[2];   // left, right: each row's surface
-    for (int r = 0; r < rows; ++r) { side[0].push_back(surface(r, true)); side[1].push_back(surface(r, false)); }
-    // the page: the surface most rows have at their edges
-    Colour page;
-    {
-        std::vector<std::pair<Colour, int>> votes;
-        for (const auto& s : side)
-            for (const Colour& c : s) {
-                const auto it = std::find_if(votes.begin(), votes.end(), [&](const auto& v) { return v.first == c; });
-                if (it == votes.end()) votes.push_back({c, 1}); else ++it->second;
-            }
-        page = std::max_element(votes.begin(), votes.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
-    }
-    struct Edge { bool whole = true, bar = false; };
-    const auto edge = [&](int r, int next) {
-        Edge e;
-        int as_page = 0, as_next = 0;
-        for (int c = 0; c < g.cols; ++c) {
-            const Colour k = at(r, c);
-            if (!k) { e.whole = false; break; }
-            as_page += k == page ? 1 : 0;
-            as_next += rows > 1 && k == at(next, c) ? 1 : 0;
-        }
-        const auto end = [&](const std::vector<Colour>& s) {
-            const Colour k = s[static_cast<std::size_t>(r)];
-            return k && k != page && rows > 1 && k != s[static_cast<std::size_t>(next)];
-        };
-        e.bar = e.whole ? as_page * 2 < g.cols && as_next * 2 < g.cols : end(side[0]) && end(side[1]);
-        return e;
-    };
-    const int last = rows - 1;
-    const Edge up = edge(0, 1), down = edge(last, last - 1);
-    for (const auto& [r, e] : {std::pair{0, up}, std::pair{last, down}})
-        if (e.bar) {
-            side[0][static_cast<std::size_t>(r)] = at(r, 0);
-            side[1][static_cast<std::size_t>(r)] = at(r, g.cols - 1);
-        }
-    for (const bool left : {true, false}) {
-        const auto& s = side[left ? 0 : 1];
-        for (int r = 0; r < rows;) {   // equal neighbours are one box: no seams, few nodes
-            const Colour c = s[static_cast<std::size_t>(r)];
-            int e = r + 1;
-            while (e < rows && s[static_cast<std::size_t>(e)] == c) ++e;
-            if (c) {
-                const float y0 = r == 0 && (up.whole || up.bar) ? 0.0f : oy + static_cast<float>(r) * ch;
-                const float y1 = e == rows && (down.whole || down.bar) ? room.y : oy + static_cast<float>(e) * ch;
-                if (left) rect(0.0f, y0, ox, y1, *c);
-                else rect(right, y0, room.x, y1, *c);
-            }
-            r = e;
-        }
-    }
-    const auto across = [&](int r, int next, float y0, float y1) {   // a row of the page: its colour, and what goes on through it
-        const auto ground = [&](int c) -> Colour {
-            const Colour k = at(r, c);
-            return !page || k == page || (rows > 1 && k == at(next, c)) ? k : page;   // else: a word on the page
-        };
-        for (int c = 0; c < g.cols;) {
-            const Colour k = ground(c);
-            int e = c + 1;
-            while (e < g.cols && ground(e) == k) ++e;
-            if (k) rect(ox + static_cast<float>(c) * cw, y0, ox + static_cast<float>(e) * cw, y1, *k);
-            c = e;
-        }
-    };
-    if (up.bar) out.rise = oy;
-    else if (up.whole) across(0, 1, 0.0f, oy);
-    if (down.bar) out.drop = std::max(room.y - bottom, 0.0f);
-    else if (down.whole) across(last, last - 1, bottom, room.y);
-    return out;
+/// Where a session's cells are in its room.
+screen::Place place_of(const Model& m, Vec2 room, float x, float y) {
+    return {.room = room, .x = x, .y = y, .cell_w = m.metrics.cell_w, .cell_h = m.metrics.cell_h, .dpr = std::max(m.dpi, 0.5f)};
+}
+/// A full-screen program's surfaces, run on to the edges of its room (window.extend).
+screen::Edges edges_of(const Model& m, const Session& se, const TermGrid& g, const TermTheme& th, const screen::Place& at) {
+    return m.cfg.extend && full_screen(se) ? screen::edges(g, th, at) : screen::Edges{};
 }
 
 /// The cursor's blink as an opacity: hard (on/off), fade, or a slow breath.
@@ -514,34 +355,10 @@ void minimap(std::vector<Node>& layers, const Ctx& c, const Model& m, const Term
     push_all(layers, scrollback_peek(c, "peek", b, pp));
 }
 
-/// Inline pictures (kitty graphics, sixel, iTerm2), where toe says each
-/// lands, in device pixels: under the cell backgrounds (kitty z <
-/// INT32_MIN/2), between them and the text (z < 0), or over the text.
-std::array<std::vector<Node>, 3> pictures_of(const Model& m, const Session& se, const TermBox& b, bool above) {
-    std::array<std::vector<Node>, 3> pics;
-    if (!se.term || se.pics.empty()) return pics;
-    const float dpr = std::max(m.dpi, 0.5f);
-    const auto close = [](float x, float y) { return std::fabs(x - y) < 0.01f; };
-    for (const auto& p : se.term->pictures()) {
-        const auto it = se.pics.find(p.image);
-        if (it == se.pics.end() || p.src_w <= 0.0f || p.src_h <= 0.0f) continue;
-        const float dw = static_cast<float>(p.width) / dpr, dh = static_cast<float>(p.height) / dpr;
-        const float x = b.col_x(static_cast<float>(p.col)) + static_cast<float>(p.x) / dpr;
-        const float y = b.row_y(static_cast<float>(p.row + (above ? 1 : 0))) + static_cast<float>(p.y) / dpr;
-        const bool cropped = !close(p.src_x, 0) || !close(p.src_y, 0) || !close(p.src_w, static_cast<float>(p.img_w)) ||
-                             !close(p.src_h, static_cast<float>(p.img_h));
-        Node pic;
-        if (!cropped) {
-            pic = (image(it->second.tex) | size(dw, dh) | absolute(x, y)).build();
-        } else {   // the whole image, scaled so the crop fills the box, the rest clipped away
-            const float sx = dw / p.src_w, sy = dh / p.src_h;
-            pic = (z(image(it->second.tex) | size(static_cast<float>(p.img_w) * sx, static_cast<float>(p.img_h) * sy)
-                         | absolute(-p.src_x * sx, -p.src_y * sy))
-                   | size(dw, dh) | clip | absolute(x, y)).build();
-        }
-        pics[static_cast<std::size_t>(std::clamp(p.layer, 0, 2))].push_back(std::move(pic));
-    }
-    return pics;
+/// Its inline pictures, by the layer they lie in.
+std::array<std::vector<Node>, 3> pictures_of(const Session& se, const screen::Place& at, bool above, float y_offset) {
+    if (!se.term || se.pics.empty()) return {};
+    return screen::pictures(*se.term, [&](std::uint64_t image) { const auto it = se.pics.find(image); return it == se.pics.end() ? 0u : it->second.tex; }, at, above, y_offset);
 }
 
 }  // namespace
@@ -566,11 +383,12 @@ Node terminal(const Ctx& c, const Model& m) {
                      : se.term->mouse_reporting() && !se.term->mouse_passive() ? mayag::CursorShape::arrow : mayag::CursorShape::text;
     std::vector<Node> layers;
     const TermTheme th = term_theme(m, se);
+    const screen::Place place = place_of(m, m.size, m.metrics.origin_x, m.metrics.origin_y);
     std::vector<Node> bleed;
     const TermViewOptions plain = o;   // the history's own views have no bars
     TermBox bars = b;   // where what lies on the text goes: on a bar's, in its middle
     if (!above) {
-        EdgeBleed e = edge_bleed(m, se, grid, th, m.size, m.metrics.origin_x, m.metrics.origin_y);
+        screen::Edges e = edges_of(m, se, grid, th, place);
         bleed = std::move(e.under);
         o.first_row_rise = e.rise;
         o.last_row_drop = e.drop;
@@ -578,7 +396,7 @@ Node terminal(const Ctx& c, const Model& m) {
         bars.first_shift = term_edge_shift(0.0f, grid.rows, e.rise, e.drop, std::max(m.dpi, 0.5f));
         bars.last_shift = term_edge_shift(static_cast<float>(grid.rows - 1), grid.rows, e.rise, e.drop, std::max(m.dpi, 0.5f));
     }
-    auto pics = pictures_of(m, se, b, above);
+    auto pics = pictures_of(se, place, above, b.y_offset);
     const auto shake = [&](Node&& n) {
         return m.cfg.bell_shake && se.bell_at >= 0.0 ? bell_shake(std::move(n), static_cast<float>(m.time - se.bell_at)) : std::move(n);
     };
@@ -635,12 +453,13 @@ static Node other_pane(const Ctx& c, const Model& m, const Session& se, Vec2 roo
     if (m.fonts) o.font_key = m.fonts->generation();
     const TermTheme th = term_theme(m, se);
     const bool own = own_paper(m, se, th);
-    EdgeBleed edges = edge_bleed(m, se, grid, th, room, gp.x, gp.y);
+    const screen::Place place = place_of(m, room, gp.x, gp.y);
+    screen::Edges edges = edges_of(m, se, grid, th, place);
     std::vector<Node> bleed = std::move(edges.under);
     o.first_row_rise = edges.rise;
     o.last_row_drop = edges.drop;
     if (own && bleed.empty()) o.opacity = 1.0f;
-    auto pics = pictures_of(m, se, TermBox{.size = room, .origin_x = gp.x, .origin_y = gp.y, .cell_w = m.metrics.cell_w, .cell_h = m.metrics.cell_h}, false);
+    auto pics = pictures_of(se, place, false, 0.0f);
     const std::string id = "pane." + std::to_string(se.sid.get());
     const auto grid_node = [&](std::string_view name, const TermViewOptions& as) {
         return (node(terminal_view(c, name, grid, th, as)) | size(room.x, room.y)).build();
