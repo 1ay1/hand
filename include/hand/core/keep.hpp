@@ -49,7 +49,7 @@ namespace hand::keep {
 
 struct Options {
     std::string address;               ///< "" = this user's (ipc::keep_address)
-    std::string place = "this computer";
+    std::string place;                 ///< what it calls itself; "": its computer's name
     std::size_t ring = 8u << 20;       ///< output kept per tab before it must be covered
     int linger_ms = 10000;             ///< exit this long after the last tab and link are gone (<0: never)
     std::string who = "hand";

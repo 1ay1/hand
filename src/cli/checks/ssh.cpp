@@ -828,7 +828,7 @@ void ssh([[maybe_unused]] Runtime& rt, [[maybe_unused]] Vec2 size, Check& ok) {
             const auto rows_now = [&] { return hand::detail::tab_rows(rt.model()); };
             const auto count = [&](auto what) { return static_cast<int>(std::ranges::count_if(rows_now(), what)); };
             const auto all0 = rows_now();
-            const std::size_t dev0 = static_cast<std::size_t>(std::ranges::find(all0, "dev", &hand::detail::TabRow::machine) - all0.begin());
+            const std::size_t dev0 = static_cast<std::size_t>(std::ranges::find(all0, std::string{"dev"}, &hand::detail::TabRow::machine) - all0.begin());
             const auto click_end = [&] {
                 rt.window().click(rt.host().center_of(dsl::part_id("tabsend", dev0)));
                 rt.tick();

@@ -889,6 +889,7 @@ struct Keeper::Impl final : Relay::Host {
     explicit Impl(Saved&& s) {
         opt.address = std::move(s.address);
         opt.place = std::move(s.place);
+        if (opt.place == "this computer") opt.place.clear();   // (what one up to 0.6.11 called itself)
         opt.who = g_version.empty() ? std::move(s.who) : "hand " + g_version;   // the binary serving now
         opt.exe = std::move(s.exe);
         opt.log = std::move(s.log);
@@ -991,7 +992,7 @@ struct Keeper::Impl final : Relay::Host {
         // greeted: each hears it again (a relay on another computer learns
         // it can ask for tabs now; a window's watch, that it will be asked)
         for (Link& l : links)
-            if (l.greeted && !l.quiet && !l.closed) l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
+            if (l.greeted && !l.quiet && !l.closed) l.send(hello());
     }
 
     ~Impl() override {
@@ -1080,6 +1081,8 @@ struct Keeper::Impl final : Relay::Host {
 
     // ── what links are told ────────────────────────────────────────────────
 
+    /// By its computer's name, whoever is linked to several of them knows which of them another calls that.
+    [[nodiscard]] Hello hello() const { return {.who = opt.who, .place = !opt.place.empty() ? opt.place : proc::host_name().substr(0, 64), .caps = caps()}; }
     [[nodiscard]] std::vector<std::string> caps() const {
         std::vector<std::string> c{"checkpoint", "layout", "handoff=" + std::string{pty_kind()},
                                    "snap=" + std::string{kPack} + "," + std::string{kVt}, "max=" + std::to_string(kMaxFrame),
@@ -2108,7 +2111,7 @@ struct Keeper::Impl final : Relay::Host {
         if (const auto w = h.cap(ext::kPacedWindowCap); w && l.paced)
             l.window = std::max(l.window, std::min<std::uint64_t>(std::strtoull(std::string{*w}.c_str(), nullptr, 10), kMaxWindow));
         l.from = h.place.substr(0, 64);
-        l.send(Hello{.who = opt.who, .place = opt.place, .caps = caps()});
+        l.send(hello());
         if (l.paced) l.mark(true);   // its round trip, before anything is in the way
         // the windows' layouts first: a window reading up to the listing has them
         for (const auto& [who, blob] : layouts) l.send(Layout{.who = who, .data = {blob}});

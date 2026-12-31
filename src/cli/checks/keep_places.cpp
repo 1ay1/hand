@@ -137,6 +137,7 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         const auto* hi = w.last<thp::Hello>();
         ok(hi != nullptr && hi->cap("relay") && hi->cap(ext::kCap) && hi->cap("instance"),
            "keep/places: the keeper says it relays (caps relay, x-hand-place, instance)");
+        ok(hi != nullptr && !hi->place.empty() && hi->place == proc::host_name().substr(0, 64), "keep/places: ...and what its computer is called");
         const auto t0 = Clock::now();
         w.send(ext::Reach{.name = "dev", .argv = stdio_to(raddr)});
         const bool up = until(step, {&w, &d}, [&] {
@@ -148,6 +149,15 @@ void keep_places(Runtime& /*rt*/, mayag::Vec2 /*size*/, Check& ok) {
         if (up) std::printf("    (up, with its tabs listed, in %lld ms)\n", static_cast<long long>(took));
         else if (const auto p = w.place("dev")) std::printf("    (dev: state %d, %s)\n", static_cast<int>(p->state), p->detail.c_str());
         const thp::TabId l1 = up ? thp::TabId{w.tabs_at("dev").front().id} : thp::TabId::none;
+        {   // whose it is: dev's keeper by the name it gives itself, and the tab by dev's own id
+            const auto* its = d.last<thp::Hello>();
+            const std::pair ids{static_cast<std::uint64_t>(l1), static_cast<std::uint64_t>(r1)};
+            const bool said = up && its != nullptr && until(step, {&w, &d}, [&] {
+                const auto p = w.place("dev");
+                return p && std::ranges::find(p->runs, ids) != p->runs.end();
+            }, 3000);
+            ok(said && !w.place("dev")->instance.empty() && w.place("dev")->instance == its->cap("instance"), "keep/places: ...and says whose it is: dev's instance, and the tab's id there");
+        }
 
         // its screen and history, here
         w.send(thp::Attach{.tab = l1, .cols = 80, .rows = 24, .formats = {"vt"}});

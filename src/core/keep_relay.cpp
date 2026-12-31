@@ -1865,13 +1865,16 @@ std::vector<ext::PlaceInfo> Relay::places() const {
     for (const Place& p : p_->places) {
         ext::PlaceInfo i{.name = p.name, .state = p.state, .detail = p.detail,
                          .tabs = static_cast<std::uint32_t>(std::ranges::count_if(p.tabs, [](const RTab& t) { return !t.ended; })),
-                         .who = p.who, .rtt_ms = p.up() ? p.rtt_ms : 0, .lost = p.lost};
-        for (const RTab& t : p.tabs)
-            if (t.far_shown && !t.attached && !t.ended) {
+                         .who = p.who, .rtt_ms = p.up() ? p.rtt_ms : 0, .lost = p.lost, .instance = p.instance};
+        for (const RTab& t : p.tabs) {
+            if (t.ended) continue;
+            i.runs.emplace_back(static_cast<std::uint64_t>(t.local), t.remote);
+            if (t.far_shown && !t.attached) {
                 i.elsewhere.push_back(static_cast<std::uint64_t>(t.local));
                 if (p.up() && p.yields)
                     i.open.push_back(ext::OpenTab{.tab = static_cast<std::uint64_t>(t.local), .title = t.title, .cwd = t.cwd, .program = t.program, .by = t.far_by});
             }
+        }
         // one machine reached by two names (an alias and its address): the same keeper answers both,
         // and still does while a link of them is down. The first name whose link is up speaks for it
         if (!p.instance.empty()) {

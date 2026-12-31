@@ -47,6 +47,7 @@
 #include <cstdint>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -158,7 +159,12 @@ struct PlaceInfo {
     std::uint64_t refused_tab = 0;
     std::string refused;
     std::uint32_t refusals = 0;
-    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who, s.elsewhere, s.rtt_ms, s.lost, s.open, s.same, s.refused_tab, s.refused, s.refusals); }
+    /// Whose its tabs are, for who hears of them by more than one way (a phone linked
+    /// to this computer and to that one): THP's `instance` of the keeper that runs
+    /// them ("": not known), and each tab by this keeper's id and by that one's.
+    std::string instance;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> runs;
+    auto fields(this auto& s) { return std::tie(s.name, s.state, s.detail, s.tabs, s.who, s.elsewhere, s.rtt_ms, s.lost, s.open, s.same, s.refused_tab, s.refused, s.refusals, s.instance, s.runs); }
     friend bool operator==(const PlaceInfo&, const PlaceInfo&) = default;
 };
 struct Places {
