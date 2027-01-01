@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# tools/logo.py -- hand's marks, drawn from the pixel font hand.xibe.ai's
-# terminal page prints (curl hand.xibe.ai; the site's scripts/terminal.mjs
+# tools/logo.py -- hand's marks, drawn from the pixel font handterm.org's
+# terminal page prints (curl handterm.org; the site's scripts/terminal.mjs
 # keeps the same glyphs as half blocks):
 #   res/hand.svg       the app icon: a pixel h and a cursor on a dark tile
 #   res/wordmark.svg   the logo: "hand" in pixels, teal to blue
